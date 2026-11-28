@@ -1,22 +1,23 @@
 import { useState } from 'react';
 import { GitCompareArrows, Map as MapIcon, Plus } from 'lucide-react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { messageOf, send, useResource } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
 import { ErrorBox } from '../../shared/ui/components';
-import { BackLink, WorkbenchHeading, WorkbenchPanel } from '../../shared/ui/Workbench';
-import { researchApi, researchPath, revisionSuffix, type ResearchTask, type RevisionSummary } from './api';
+import { BackLink, returnLinkState, WorkbenchHeading, WorkbenchPanel } from '../../shared/ui/Workbench';
+import { displayResearchTitle, researchApi, researchPath, revisionSuffix, type ResearchTask, type RevisionSummary } from './api';
 import { nodeStatuses, type AdoptionPreview, type MapComparison, type ResearchMap, type ResearchNode } from './mapApi';
 import { ResearchAdoption } from './ResearchAdoption';
 import { ResearchMapCanvas } from './ResearchCommitMap';
 import { ResearchNodeEditor, type ResearchNodeDraft } from './ResearchNodeEditor';
 
-function NodeDetail({ node, version, nodes, onSelect, metadataOnly = false }: {
+function NodeDetail({ node, version, nodes, onSelect, metadataOnly = false, returnState }: {
   node?: ResearchNode;
   version?: number;
   nodes: ResearchNode[];
   onSelect?: (id: string) => void;
   metadataOnly?: boolean;
+  returnState?: { returnTo?: string; returnLabel?: string };
 }) {
   if (!node) return <p className="m-0 text-sm text-control">这个版本没有该主题。</p>;
   return <article className="grid min-w-0 gap-4">
@@ -34,7 +35,7 @@ function NodeDetail({ node, version, nodes, onSelect, metadataOnly = false }: {
       <h4 className="m-0 text-sm font-semibold">原始依据</h4>
       <ul className="mt-2 mb-0 grid gap-2 pl-4 text-sm">
         {node.evidence.map(item => <li key={item.id}>
-          {item.url ? <Link to={item.url}>{item.title ?? '打开固定证据'}</Link> : <strong>固定证据无法读取</strong>}
+          {item.url ? <Link to={item.url} state={returnState}>{item.title ?? '打开固定证据'}</Link> : <strong>固定证据无法读取</strong>}
           {item.available && <p className="mt-1 mb-0 text-control [overflow-wrap:anywhere]">
             {item.page ? `第 ${item.page} 页 · ` : ''}
             {item.offset_unit === 'lines' ? `${(item.start ?? 0) + 1}–${item.end} 行` : `${item.start}–${item.end} 字符`}
@@ -165,19 +166,44 @@ function ResearchMapScreen({ taskId, query, setQuery, initialNodeId, embedded = 
     return versions.data?.items.map(row => <option key={row.id} value={row.id}>V{row.number} · {row.reason}</option>);
   }
 
-  return <div className="mx-auto max-w-6xl">
+  const location = useLocation();
+  const returnToMap = returnLinkState(location, '返回研究地图');
+  const resolvedCount = nodes.filter((item) => item.status === 'resolved').length;
+  const shortTitle = task.data ? displayResearchTitle(task.data.title, 36) : '研发工作台';
+
+  return <div className={embedded ? 'min-w-0' : 'mx-auto max-w-6xl'}>
     {!embedded && <BackLink to={researchPath(taskId)}>返回研发任务</BackLink>}
-    <WorkbenchHeading title="研究地图" eyebrow={task.data?.title ?? '研发工作台'} actions={<>
-      {(comparing || fixed) && <Button type="button" className="button-secondary" onClick={() => setQuery({})}>当前进展</Button>}
-      {!comparing && <Button type="button" className="button-secondary" disabled={!versions.data?.items.length}
-        onClick={() => {
-          const available = versions.data?.items;
-          if (available?.length) chooseVersions(available[1]?.id ?? available[0].id, available[0].id);
-        }}><GitCompareArrows size={16} aria-hidden="true" /> 版本对比</Button>}
-      {editable && <Button type="button" onClick={() => setEdit({ node: null })}>
-        <Plus size={16} aria-hidden="true" /> 新增主题
-      </Button>}
-    </>} />
+    {embedded ? (
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <span className="text-xs text-muted">
+          当前分支 <strong className="text-ink">{task.data?.write_branch_name ?? 'main'}</strong>
+          {map.data ? ` · 版本 ${map.data.number}` : ''} · 共 {nodes.length} 个议题（{resolvedCount} 已解决）
+        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          {(comparing || fixed) && <Button type="button" className="button-secondary rounded-full text-xs" onClick={() => setQuery({})}>当前进展</Button>}
+          {!comparing && <Button type="button" className="button-secondary rounded-full text-xs" disabled={!versions.data?.items.length}
+            onClick={() => {
+              const available = versions.data?.items;
+              if (available?.length) chooseVersions(available[1]?.id ?? available[0].id, available[0].id);
+            }}><GitCompareArrows size={14} aria-hidden="true" /> 版本对比</Button>}
+          {editable && <Button type="button" className="rounded-full text-xs" onClick={() => setEdit({ node: null })}>
+            <Plus size={14} aria-hidden="true" /> 新增主题
+          </Button>}
+        </div>
+      </div>
+    ) : (
+      <WorkbenchHeading title="研究地图" eyebrow={shortTitle} actions={<>
+        {(comparing || fixed) && <Button type="button" className="button-secondary rounded-full" onClick={() => setQuery({})}>当前进展</Button>}
+        {!comparing && <Button type="button" className="button-secondary rounded-full" disabled={!versions.data?.items.length}
+          onClick={() => {
+            const available = versions.data?.items;
+            if (available?.length) chooseVersions(available[1]?.id ?? available[0].id, available[0].id);
+          }}><GitCompareArrows size={16} aria-hidden="true" /> 版本对比</Button>}
+        {editable && <Button type="button" className="rounded-full" onClick={() => setEdit({ node: null })}>
+          <Plus size={16} aria-hidden="true" /> 新增主题
+        </Button>}
+      </>} />
+    )}
     {comparing && <div className="mb-5 grid items-end gap-3 rounded-xl border border-line bg-white p-4 sm:grid-cols-[1fr_1fr_auto]">
       <label className="grid min-w-0 gap-1.5 text-sm font-semibold">起始版本
         <select value={before} onChange={event => chooseVersions(event.target.value, after)}>{versionOptions()}</select>
@@ -189,13 +215,17 @@ function ResearchMapScreen({ taskId, query, setQuery, initialNodeId, embedded = 
         onChange={event => setOnlyChanges(event.target.checked)} /> 只看差异</label>
     </div>}
     <ErrorBox message={error || task.error || map.error || diff.error || versions.error || working.error} />
-    <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+    <div className={selected ? 'grid items-start gap-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]' : 'grid items-start gap-5'}>
       <WorkbenchPanel title={comparing ? '主题差异' : '研究主题'} description={map.data ? `版本 ${map.data.number}` : undefined}>
-        {task.data && !map.loading && !diff.loading && <ResearchMapCanvas nodes={nodes} taskTitle={task.data.title}
+        {task.data && !map.loading && !diff.loading && <ResearchMapCanvas nodes={nodes} taskTitle={shortTitle}
           changes={differences} selectedId={selected?.id} onSelect={setSelected} />}
-        {!nodes.length && <p className="flex items-center gap-2 text-sm text-control">
+        {(map.loading || diff.loading) && <p className="flex items-center gap-2 text-sm text-control">
           <MapIcon size={16} aria-hidden="true" />
-          {map.loading || diff.loading ? '正在读取地图…' : comparing ? '所选版本没有地图差异。' : '研究地图还没有主题。'}
+          正在读取地图…
+        </p>}
+        {!map.loading && !diff.loading && comparing && !nodes.length && <p className="mt-2 flex items-center gap-2 text-sm text-control">
+          <MapIcon size={16} aria-hidden="true" />
+          所选版本没有地图差异。
         </p>}
       </WorkbenchPanel>
       {selected && <WorkbenchPanel title={comparing ? '版本详情' : '主题详情'}>
@@ -207,15 +237,15 @@ function ResearchMapScreen({ taskId, query, setQuery, initialNodeId, embedded = 
           </p>}
           <div className="grid gap-4 md:grid-cols-2">
             <div className="min-w-0 rounded-xl border border-line p-4"><NodeDetail node={selectedBefore}
-              version={diff.data.before.number} nodes={diff.data.before.nodes} /></div>
+              version={diff.data.before.number} nodes={diff.data.before.nodes} returnState={returnToMap} /></div>
             <div className="min-w-0 rounded-xl border border-line p-4"><NodeDetail node={selectedAfter}
-              version={diff.data.after.number} nodes={diff.data.after.nodes} /></div>
+              version={diff.data.after.number} nodes={diff.data.after.nodes} returnState={returnToMap} /></div>
           </div>
           {task.data?.status === 'open' && selectedBefore?.conclusion && before !== task.data.head.id &&
             <Button type="button" className="button-secondary mt-4" disabled={previewBusy} onClick={() => void preview()}>预览采纳历史结论</Button>}
         </> : <>
           {removed && <p className="mb-2 text-xs font-medium text-danger">已删除 · 历史详情</p>}
-          <NodeDetail node={selected} nodes={nodes} onSelect={setSelected} metadataOnly={inline} />
+          <NodeDetail node={selected} nodes={nodes} onSelect={setSelected} metadataOnly={inline} returnState={returnToMap} />
           {adopted && <p className="mt-2 mb-0 text-xs text-control">
             来源提交 {adopted.research_commit_id.slice(0, 8)} · <Link target="_blank" rel="noreferrer"
               to={researchPath(taskId) + '/map?' + new URLSearchParams({ revision: adopted.research_revision_id, node: adopted.node_id })}>

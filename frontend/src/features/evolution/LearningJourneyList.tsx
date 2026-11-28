@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { messageOf, send, useResource } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
 import { Empty, ErrorBox, Loading } from '../../shared/ui/components';
+import { returnLinkState } from '../../shared/ui/Workbench';
 import { EvolutionDiffView, type EvolutionDiff } from './EvolutionDiffView';
 
 export type Job = {
@@ -269,6 +270,9 @@ export function LearningJourneyList({
     }
   }
 
+  const location = useLocation();
+  const returnToReview = returnLinkState(location, '返回复盘中心');
+
   return (
     <section className={panel + ' min-w-0'} aria-label="复盘记录">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -336,7 +340,7 @@ export function LearningJourneyList({
                   )}
                 </div>
                 <div className="flex flex-wrap items-center gap-3">
-                  {job.run_id && <Link to={`/runs/${job.run_id}`}>任务详情 →</Link>}
+                  {job.run_id && <Link to={`/runs/${job.run_id}`} state={returnToReview}>任务详情 →</Link>}
                   {job.conversation_id && <Link to={`/chat/${job.conversation_id}`}>复盘会话</Link>}
                   {['pending', 'running', 'interrupted'].includes(job.status) && (
                     <Button

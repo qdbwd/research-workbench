@@ -33,6 +33,7 @@
 @layer base {
   :root {
     @apply bg-white font-sans text-ink leading-[1.6];
+    accent-color: var(--color-brand);
     font-synthesis: none;
   }
   a {
@@ -56,8 +57,13 @@
   textarea {
     @apply w-full;
   }
+  input[type='checkbox'],
+  input[type='radio'],
+  input[type='range'] {
+    @apply accent-brand;
+  }
   input[type='checkbox'] {
-    @apply size-[15px] shrink-0 accent-brand;
+    @apply size-[15px] shrink-0;
   }
   textarea {
     @apply resize-y leading-[1.75];

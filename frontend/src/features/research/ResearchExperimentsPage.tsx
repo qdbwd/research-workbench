@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { ApiError, messageOf, send, useResource } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
 import { Dialog } from '../../shared/ui/Dialog';
 import { ErrorBox } from '../../shared/ui/components';
-import { BackLink, WorkbenchHeading, WorkbenchPanel } from '../../shared/ui/Workbench';
-import { researchApi, researchPath, revisionSuffix, type ResearchTask } from './api';
+import { BackLink, returnLinkState, WorkbenchHeading, WorkbenchPanel } from '../../shared/ui/Workbench';
+import { displayResearchTitle, researchApi, researchPath, revisionSuffix, type ResearchTask } from './api';
 
 type Attempt = {
   id: string;
@@ -49,7 +49,9 @@ const actionLabels: Record<Action, string> = {
 };
 const inflight = ['approved', 'dispatched', 'running', 'cancel_requested'];
 
-function ExperimentsScreen({ taskId }: { taskId: string }) {
+function ExperimentsScreen({ taskId, embedded = false }: { taskId: string; embedded?: boolean }) {
+  const location = useLocation();
+  const returnToExp = returnLinkState(location, '返回独立实验');
   const base = researchApi(taskId);
   const [version, refresh] = useState(0);
   const [selection, setSelection] = useState<string>();
@@ -103,64 +105,118 @@ function ExperimentsScreen({ taskId }: { taskId: string }) {
     }
   }
 
-  return <div className="mx-auto max-w-6xl">
-    <BackLink to={researchPath(taskId)}>返回研发任务</BackLink>
-    <WorkbenchHeading eyebrow={task.data?.title ?? '研发工作台'} title="独立实验" />
+  return <div className={embedded ? 'min-w-0' : 'mx-auto max-w-6xl'}>
+    {!embedded && <BackLink to={researchPath(taskId)}>返回研发任务</BackLink>}
+    {!embedded && <WorkbenchHeading eyebrow={task.data ? displayResearchTitle(task.data.title, 36) : '研发工作台'} title="独立实验" />}
     <ErrorBox message={task.error || collection.error} />
-    {collection.data?.enabled === false && <p className="text-sm text-control">当前部署尚未配置独立执行器。</p>}
-    <div className="grid gap-5 lg:grid-cols-[minmax(16rem,0.8fr)_minmax(0,1.5fr)]">
-      <WorkbenchPanel title="实验尝试">
+    {collection.data?.enabled === false && <p className="mb-4 rounded-xl border border-line bg-canvas px-4 py-2.5 text-xs text-control">当前部署尚未配置独立执行器。</p>}
+    <div className="grid items-start gap-5 lg:grid-cols-[minmax(16rem,0.85fr)_minmax(0,1.6fr)]">
+      <WorkbenchPanel title={`实验尝试${collection.data?.items.length ? `（${collection.data.items.length}）` : ''}`}>
         {collection.data?.items.length ? <ul className="m-0 grid list-none gap-2 p-0">
           {collection.data.items.map(row => <li key={row.id}>
             <button type="button" aria-pressed={selected?.id === row.id} onClick={() => setSelection(row.id)}
-              className={`grid w-full gap-1 rounded-lg border px-3 py-2 text-left ${selected?.id === row.id ? 'border-brand/30 bg-sidebar' : 'border-line hover:bg-sidebar'}`}>
-              <span className="text-sm font-semibold [overflow-wrap:anywhere]">{row.question}</span>
-              <span className="text-xs text-control">{labels[row.status] ?? row.status}</span>
+              className={`grid w-full cursor-pointer gap-1.5 rounded-xl border px-3.5 py-2.5 text-left transition-colors ${selected?.id === row.id ? 'border-brand bg-[#eef5f2]' : 'border-line bg-white hover:border-[#c5d6cf] hover:bg-canvas/60'}`}>
+              <span className="flex items-center justify-between gap-2 text-[11px]">
+                <span className={`rounded-full px-2 py-0.5 font-medium ${row.status === 'completed' ? 'bg-[#e3f1e8] text-brand' : row.status === 'awaiting_approval' ? 'bg-[#fef3c7] text-[#b45309]' : 'bg-canvas text-control'}`}>
+                  {labels[row.status] ?? row.status}
+                </span>
+                <span className="text-muted">{row.case_count} 条样本</span>
+              </span>
+              <span className="text-sm font-semibold text-ink [overflow-wrap:anywhere]">{row.question}</span>
             </button>
           </li>)}
-        </ul> : <p className="text-sm text-control">{collection.loading ? '正在读取实验…' : '本任务尚无实验提案。'}</p>}
+        </ul> : <p className="text-sm text-muted">{collection.loading ? '正在读取实验…' : '本任务尚无实验提案。'}</p>}
       </WorkbenchPanel>
-      {selected && <WorkbenchPanel title={selected.question}>
+      {selected ? <WorkbenchPanel title={selected.question}>
         <div className="grid gap-4">
-          <p role="status" className="m-0 text-sm font-semibold text-brand">{labels[selected.status]}</p>
-          <p className="m-0 text-sm">{selected.hypothesis}</p>
-          {selected.reason && <p className="m-0 text-sm text-control">{selected.reason}</p>}
-          <div className="flex flex-wrap gap-3 text-sm">
-            {task.data && <Link to={researchPath(taskId) + revisionSuffix(selected.branch_id) + '/' + selected.source_revision_id}>
-              固定研究版本
-            </Link>}
-            {selected.evidence_id && <Link to={researchPath(taskId) + '/evidence/' + selected.evidence_id}>查看实验回执和全部指标</Link>}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span role="status" className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold ${selected.status === 'completed' ? 'bg-[#eef5f2] text-brand' : selected.status === 'awaiting_approval' ? 'bg-[#fef3c7] text-[#b45309]' : 'bg-canvas text-control'}`}>
+              {labels[selected.status] ?? selected.status}
+            </span>
+            <div className="flex flex-wrap gap-3 text-xs">
+              {task.data && <Link to={researchPath(taskId) + revisionSuffix(selected.branch_id) + '/' + selected.source_revision_id} state={returnToExp}>
+                固定研究版本 ↗
+              </Link>}
+              {selected.evidence_id && <Link to={researchPath(taskId) + '/evidence/' + selected.evidence_id} state={returnToExp}>查看实验回执和全部指标 ↗</Link>}
+            </div>
           </div>
-          {selected.result && <div className="grid gap-3 rounded-lg border border-line p-3 text-sm">
-            {selected.status === 'stale' && <p className="m-0 font-medium text-control">历史回执，仅供核对</p>}
-            <p className="m-0 font-semibold">{selected.result.conclusion}</p>
-            {selected.result.cases.map(row => <div key={row.id} className="border-t border-line pt-2">
-              <span className="font-medium">{row.id} · {faults[row.fault] ?? row.fault}</span>
-              <p className="my-1 text-control">
-                正确片段在上下文中 · {row.observed_context_has_gold ? '是' : '否'} → {row.reranked_context_has_gold ? '是' : '否'}
-                {' · 原回答'}{row.observed_answer_correct ? '正确' : '有误'}
-              </p>
-            </div>)}
-            <p className="m-0 text-control">{selected.result.limitation}</p>
+          <div className="rounded-xl border border-[#eef0f2] bg-canvas px-4 py-3 text-sm leading-relaxed text-ink">
+            <strong className="mb-1 block text-xs text-muted">实验假设</strong>
+            {selected.hypothesis}
+          </div>
+          {selected.reason && <p className="m-0 text-sm text-control">{selected.reason}</p>}
+          {selected.result && <div className="grid gap-3">
+            {selected.status === 'stale' && <p className="m-0 text-xs font-medium text-control">历史回执，仅供核对</p>}
+            <div className="rounded-xl border border-[#cde0d8] bg-[#eef5f2] px-4 py-3 text-sm text-[#1e463a]">
+              <strong className="mb-1 block text-xs text-brand">实验结论与局限</strong>
+              <p className="m-0 font-medium">{selected.result.conclusion}</p>
+              {selected.result.limitation && <p className="mt-1.5 mb-0 text-xs text-control">{selected.result.limitation}</p>}
+            </div>
+            {selected.result.cases.length > 0 && (
+              <div className="overflow-x-auto rounded-xl border border-line">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-line bg-canvas text-muted">
+                      <th className="px-3 py-2 font-semibold">样本</th>
+                      <th className="px-3 py-2 font-semibold">故障归因</th>
+                      <th className="px-3 py-2 font-semibold">上下文命中</th>
+                      <th className="px-3 py-2 font-semibold">原回答</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line">
+                    {selected.result.cases.map(row => (
+                      <tr key={row.id}>
+                        <td className="px-3 py-2 font-mono font-medium text-ink">{row.id}</td>
+                        <td className="px-3 py-2 text-control">{faults[row.fault] ?? row.fault}</td>
+                        <td className="px-3 py-2 text-control">
+                          {row.observed_context_has_gold ? '是' : '否'} →{' '}
+                          <strong className={row.reranked_context_has_gold ? 'text-brand' : 'text-control'}>
+                            {row.reranked_context_has_gold ? '是' : '否'}
+                          </strong>
+                        </td>
+                        <td className="px-3 py-2 text-control">{row.observed_answer_correct ? '正确' : '有误'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>}
-          <dl className="m-0 grid gap-1 break-all rounded-lg bg-sidebar p-3 text-xs text-control">
-            <div>镜像 · {selected.image}</div>
-            <div>输入 SHA256 · {selected.input_sha256}</div>
-            <div>脚本 SHA256 · {selected.script_sha256}</div>
-            <div>{selected.case_count} 个固定问题 · {selected.timeout_seconds} 秒执行上限</div>
+          <dl className="m-0 grid gap-2 sm:grid-cols-3 text-xs">
+            <div className="rounded-lg border border-[#eef0f2] bg-canvas px-3 py-2 break-all">
+              <dt className="text-muted">执行镜像</dt>
+              <dd className="mt-0.5 ml-0 font-mono text-ink">{selected.image}</dd>
+            </div>
+            <div className="rounded-lg border border-[#eef0f2] bg-canvas px-3 py-2 break-all">
+              <dt className="text-muted">脚本 SHA256</dt>
+              <dd className="mt-0.5 ml-0 font-mono text-ink">{selected.script_sha256.slice(0, 16)}…</dd>
+            </div>
+            <div className="rounded-lg border border-[#eef0f2] bg-canvas px-3 py-2 break-all">
+              <dt className="text-muted">输入与超时</dt>
+              <dd className="mt-0.5 ml-0 font-mono text-ink">{selected.case_count} 题 · {selected.timeout_seconds}s</dd>
+            </div>
           </dl>
           <div className="flex flex-wrap gap-2">
             {task.data?.status === 'open' && collection.data?.enabled && selected.status === 'awaiting_approval'
-              && <Button type="button" onClick={() => setAction('approve')}>审批实验</Button>}
+              && <Button type="button" className="rounded-full" onClick={() => setAction('approve')}>审批实验</Button>}
             {['awaiting_approval', 'approved', 'dispatched', 'running'].includes(selected.status)
-              && <Button type="button" className="button-secondary" onClick={() => setAction('cancel')}>撤回实验</Button>}
-            {selected.status === 'unknown' && <Button type="button" className="button-secondary"
+              && <Button type="button" className="button-secondary rounded-full" onClick={() => setAction('cancel')}>撤回实验</Button>}
+            {selected.status === 'unknown' && <Button type="button" className="button-secondary rounded-full"
               onClick={() => setAction('acknowledge_stop')}>记录停止确认</Button>}
             {task.data?.status === 'open' && ['completed', 'failed', 'cancelled', 'timed_out', 'stale'].includes(selected.status)
-              && <Button type="button" className="button-secondary" onClick={() => setAction('reproduce')}>准备复现</Button>}
+              && <Button type="button" className="button-secondary rounded-full" onClick={() => setAction('reproduce')}>准备复现</Button>}
           </div>
         </div>
-      </WorkbenchPanel>}
+      </WorkbenchPanel> : (
+        <section className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-line bg-canvas/50 px-6 py-12 text-center">
+          <p className="m-0 text-sm font-semibold text-ink">
+            {collection.loading ? '正在读取实验记录…' : '暂无待审批或已完成的独立实验'}
+          </p>
+          <p className="mt-1.5 mb-0 max-w-md text-xs leading-relaxed text-muted">
+            当助手在研究过程中发现需要用固定数据集验证假设时，会提出独立实验提案；审批后在这里查看镜像/脚本摘要、结论与逐样本对比表。
+          </p>
+        </section>
+      )}
     </div>
     {action && selected && <Dialog title={actionLabels[action]} busy={busy}
       onClose={() => { setAction(undefined); setError(''); }}
@@ -194,4 +250,8 @@ function ExperimentsScreen({ taskId }: { taskId: string }) {
 export function ResearchExperimentsPage() {
   const { taskId } = useParams();
   return taskId ? <ExperimentsScreen key={taskId} taskId={taskId} /> : null;
+}
+
+export function EmbeddedResearchExperiments({ taskId }: { taskId: string }) {
+  return <ExperimentsScreen key={taskId} taskId={taskId} embedded />;
 }

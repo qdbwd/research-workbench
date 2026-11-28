@@ -354,11 +354,12 @@ it('shows only provider-declared reasoning levels and submits the selected value
       </Routes>
     </MemoryRouter>,
   );
-  const selector = await screen.findByRole('combobox', { name: '思考强度' });
-  expect(screen.queryByRole('option', { name: '中' })).not.toBeInTheDocument();
-  await waitFor(() => expect(selector).toBeEnabled());
-  await user.selectOptions(selector, 'max');
-  await waitFor(() => expect(selector).toHaveValue('max'));
+  const effortTrigger = await screen.findByRole('button', { name: '模型与思考强度' });
+  await waitFor(() => expect(effortTrigger).toBeEnabled());
+  await user.click(effortTrigger);
+  expect(screen.queryByRole('radio', { name: '思考强度：中' })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('radio', { name: '思考强度：最高' }));
+  await waitFor(() => expect(effortTrigger).toHaveTextContent('最高'));
   await waitFor(() => expect(screen.getByRole('textbox', { name: '发送给研发助手的消息' })).toBeEnabled());
   await user.type(screen.getByRole('textbox', { name: '发送给研发助手的消息' }), '分析材料');
   await sendMessage(user);

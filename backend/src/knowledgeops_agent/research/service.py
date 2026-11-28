@@ -232,6 +232,20 @@ def _record_goal_message(session, conversation, task, goal):
     touch_messages(session, conversation.id, activity_at=now)
 
 
+def _derive_task_title(goal: str) -> str:
+    """从长研发目标提取紧凑短标题，避免 150 字需求全文撑爆目录和页头；短目标原样保留。"""
+    first_line = " ".join(
+        next((line for line in goal.splitlines() if line.strip()), goal).split()
+    )
+    if len(first_line) <= 44:
+        return first_line[:300]
+    for sep in ("。", "；", "？", "！", ". ", "; "):
+        idx = first_line.find(sep)
+        if 10 <= idx <= 48:
+            return first_line[:idx].strip()
+    return first_line[:43].rstrip("，,、：:（(") + "…"
+
+
 class ResearchService:
     def __init__(self, sessions, jobs=None):
         self.sessions = sessions
@@ -289,7 +303,7 @@ class ResearchService:
                     raise ValueError(f"材料「{source.title}」还没有可用正文。")
                 claim_source(session, source.id, conversation_id=conversation_id)
                 materials.append({"source_id": source.id, "source_version_id": version.id, "title": source.title})
-            task = _new_task(session, conversation_id, body.goal.splitlines()[0][:300],
+            task = _new_task(session, conversation_id, _derive_task_title(body.goal),
                              BriefPatch(goal=body.goal).model_dump(), materials)
             _record_goal_message(session, conversation, task, body.goal)
             return _save_receipt(session, key, request_hash, task)

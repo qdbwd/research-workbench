@@ -119,3 +119,94 @@ it('mounts the library or selected collections and disables mounting for a trial
   rerender(<MemoryRouter><ComposerControls {...props} knowledgeMount={{ ...mount, trial: true }} /></MemoryRouter>);
   expect(screen.getByRole('button', { name: '挂载知识库' })).toBeDisabled();
 });
+
+
+it('formats model display name, renders dynamic effort slider stops, and allows model picker view', async () => {
+  const onChange = vi.fn();
+  render(
+    <MemoryRouter>
+      <ComposerControls
+        {...props}
+        model="deepseek-flash"
+        modelEnabled
+        reasoning="default"
+        changeSetting={onChange}
+        capabilities={{
+          levels: ['low', 'high'],
+          default_level: 'high',
+          can_disable: true,
+          note: '按模型真实档位调节',
+        }}
+      />
+    </MemoryRouter>,
+  );
+
+  const trigger = screen.getByRole('button', { name: '模型与思考强度' });
+  expect(trigger).toHaveTextContent('DeepSeek Flash');
+  expect(trigger).toHaveTextContent('默认·高');
+
+  await userEvent.click(trigger);
+  // 仅渲染后端实际支持的 3 档（关闭 / 低 / 高），不虚造「中 / 最高」
+  expect(screen.getByRole('radio', { name: '思考强度：关闭' })).toBeInTheDocument();
+  expect(screen.getByRole('radio', { name: '思考强度：低' })).toBeInTheDocument();
+  expect(screen.getByRole('radio', { name: '思考强度：高' })).toBeChecked();
+  expect(screen.queryByRole('radio', { name: '思考强度：中' })).not.toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole('radio', { name: '思考强度：低' }));
+  expect(onChange).toHaveBeenCalledWith('reasoning_effort', 'low');
+
+  // 点击模型名切入模型选择列表
+  await userEvent.click(screen.getByRole('button', { name: 'DeepSeek Flash' }));
+  expect(screen.getByText('选择模型')).toBeVisible();
+  expect(screen.getByText(/deepseek-flash/)).toBeVisible();
+});
+
+it('imports text material in-place inside the material picker dialog without leaving chat', async () => {
+  const setSelected = vi.fn();
+  const requests: { url: string; body: Record<string, unknown> }[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, options?: RequestInit) => {
+      if (url === '/api/sources/text' && options?.method === 'POST') {
+        requests.push({ url, body: JSON.parse(String(options.body)) });
+        return Response.json({
+          id: 'src-new-1',
+          title: '压测摘录',
+          kind: 'text',
+          origin: null,
+        });
+      }
+      return Response.json({});
+    }),
+  );
+
+  render(
+    <MemoryRouter initialEntries={['/chat/conversation']}>
+      <ComposerControls {...props} setSelected={setSelected} />
+    </MemoryRouter>,
+  );
+
+  await userEvent.click(screen.getByRole('button', { name: '更多设置与材料' }));
+  await userEvent.click(screen.getByRole('button', { name: '文件和文件夹' }));
+  const dialog = within(screen.getByRole('dialog', { name: '文件和文件夹' }));
+
+  await userEvent.click(dialog.getByRole('button', { name: '导入材料' }));
+  const importDialog = within(screen.getByRole('dialog', { name: '导入材料到本会话' }));
+  await userEvent.click(importDialog.getByRole('button', { name: '粘贴文本' }));
+  await userEvent.type(importDialog.getByLabelText('新材料标题'), '压测摘录');
+  await userEvent.type(importDialog.getByLabelText('新材料内容'), '3500 QPS 压测结果');
+  await userEvent.click(importDialog.getByRole('button', { name: '保存并关联' }));
+
+  expect(requests).toHaveLength(1);
+  expect(requests[0].body).toMatchObject({
+    title: '压测摘录',
+    content: '3500 QPS 压测结果',
+    conversation_id: 'conversation',
+  });
+
+  // 自动回到选择列表并勾选新材料
+  const picker = within(await screen.findByRole('dialog', { name: '文件和文件夹' }));
+  expect(picker.getByRole('checkbox', { name: /压测摘录/ })).toBeChecked();
+  await userEvent.click(picker.getByRole('button', { name: '确定（1）' }));
+  expect(setSelected).toHaveBeenCalledWith(['src-new-1']);
+});

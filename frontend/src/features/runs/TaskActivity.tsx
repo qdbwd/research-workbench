@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { api, messageOf, send, useResource } from '../../shared/api/api';
 import type { Run } from '../../shared/types/types';
 import { Button } from '../../shared/ui/Button';
 import { ErrorBox, Loading } from '../../shared/ui/components';
+import { returnLinkState } from '../../shared/ui/Workbench';
 import { BrowserScreenshotButton } from './BrowserScreenshotButton';
 import { formatDuration } from './runPresentation';
 import { ChangeCard, type Change, type Job } from '../evolution/LearningJourneyList';
@@ -162,6 +163,9 @@ export function TaskActivity({ run, refreshKey }: { run: Run; refreshKey: string
     }
   }
 
+  const location = useLocation();
+  const returnToRun = returnLinkState(location, '返回任务详情');
+
   return (
     <section
       className="mb-6 min-w-0 rounded-xl border border-line bg-white p-5 max-md:p-4"
@@ -250,7 +254,7 @@ export function TaskActivity({ run, refreshKey }: { run: Run; refreshKey: string
                     <div key={source.id}
                       className="flex flex-wrap items-center justify-between gap-2 border-b border-line py-2 last:border-0">
                       <div className="min-w-0 flex-1">
-                        <Link className="font-medium [overflow-wrap:anywhere]" to={source.view_url}>
+                        <Link className="font-medium [overflow-wrap:anywhere]" to={source.view_url} state={returnToRun}>
                           {source.title}
                         </Link>
                         <span className="ml-2 rounded bg-white px-1.5 py-0.5 text-[11px] text-muted">
@@ -258,7 +262,7 @@ export function TaskActivity({ run, refreshKey }: { run: Run; refreshKey: string
                         </span>
                       </div>
                       <div className="flex shrink-0 items-center gap-2 text-xs">
-                        <Link to={source.view_url}>阅读正文</Link>
+                        <Link to={source.view_url} state={returnToRun}>阅读正文</Link>
                         {isSaved ? (
                           <span className="text-muted">已在材料库</span>
                         ) : (
@@ -300,7 +304,7 @@ export function TaskActivity({ run, refreshKey }: { run: Run; refreshKey: string
               {data.drafts.length > 0 && <div>
                 <h4 className="my-1 text-xs font-semibold text-control">知识草稿与变更</h4>
                 {data.drafts.map((draft) => <div key={draft.id} className="py-1 [overflow-wrap:anywhere]">
-                  <Link to={`/knowledge/reviews/${draft.id}`}>{draft.title || '查看知识变更'} →</Link>
+                  <Link to={`/knowledge/reviews/${draft.id}`} state={returnToRun}>{draft.title || '查看知识变更'} →</Link>
                 </div>)}
                 {data.drafts_truncated && <Link to="/knowledge/reviews">查看全部知识变更 →</Link>}
               </div>}

@@ -1,6 +1,6 @@
 import { Button } from '../../shared/ui/Button';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { FileText, ArrowDown, Check, Copy, FlaskConical, MessageSquare, X } from 'lucide-react';
 import {
   messageOf,
@@ -10,6 +10,7 @@ import {
 } from '../../shared/api/api';
 import type { CollectionPage } from '../../shared/api/api';
 import { Badge, Empty, ErrorBox, Loading, Markdown } from '../../shared/ui/components';
+import { returnLinkState } from '../../shared/ui/Workbench';
 import type {
   ChangeSet,
   Run,
@@ -33,16 +34,18 @@ import { RunOutcome } from '../runs/RunOutcome';
 import { useMessageHistory } from './useMessageHistory';
 import { ChatEvidencePane, useNarrowChatPane } from './ChatEvidencePane';
 import type { EvidenceTab } from './ChatEvidencePane';
-import { ResearchControls } from '../research/ResearchControls';
+import { ResearchDockLip } from '../research/ResearchDockLip';
 import { ResearchChatPane } from '../research/ResearchChatPane';
 import { ResearchTrialStarter, type TrialCatalog, type TrialPrompt } from './ResearchTrialStarter';
-import { isNewerResearchTask, researchStatuses } from '../research/api';
+import { isNewerResearchTask } from '../research/api';
 import type { ResearchTask } from '../research/api';
 
 type ConversationSettings = { permission_mode: string; reasoning_effort: string; revision: number };
 
 export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled?: boolean } = {}) {
   const { conversationId } = useParams();
+  const location = useLocation();
+  const returnToChat = returnLinkState(location, '返回对话');
   const [evidenceView, setEvidenceView] = useState<{
     conversation: string | undefined; tabs: EvidenceTab[]; active: string | null; narrowVisible: boolean;
   }>({ conversation: conversationId, tabs: [], active: null, narrowVisible: false });
@@ -614,7 +617,7 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
                 {(latestExecution.tool_calls > 0 || latestExecution.active_ms > 0) && <span>
                   {latestExecution.tool_calls} 步工具 · {(latestExecution.active_ms / 1000).toFixed(1)}s
                 </span>}
-                <Link to={`/runs/${latestExecution.id}`}>任务详情 →</Link>
+                <Link to={`/runs/${latestExecution.id}`} state={returnToChat}>任务详情 →</Link>
                 {latestExecution.stop_reason && <p>{latestExecution.stop_reason}</p>}
               </div>
             )}
@@ -622,6 +625,7 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
               <Link
                 className="draft-link my-3.5 flex items-center gap-[15px] rounded-lg border border-[#d8e1d0] bg-[#f8faf1] px-5 py-4.5 text-[#52673f] [&>span:nth-child(2)]:flex-1 [&_strong]:block [&_small]:mt-1 [&_small]:block [&_small]:text-[11px] [&_small]:text-[#879375] [&>span:last-child]:text-xs"
                 to={`/knowledge/reviews/${draft.id}`}
+                state={returnToChat}
                 key={draft.id}
               >
                 <FileText size={20} />
@@ -660,23 +664,15 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
           onLeave={() => edit('trialCase', undefined)} />}
         {conversationId && trialCatalog && <p className="my-2 text-xs text-control" role="status">试用资料 · {trialCatalog.title}</p>}
         {researchTask && (
-          <section aria-label="当前研发任务" className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-sidebar px-3 py-2">
-            <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
-              <FlaskConical size={16} className="shrink-0 text-brand" />
-              <p className="m-0 truncate font-medium" title={researchTask.title}>{researchTask.title}</p>
-            </div>
-            <span className="rounded-md bg-white px-2 py-1 text-xs text-brand" role="status">
-              {researchStatuses[researchTask.status] ?? researchTask.status}
-            </span>
-            <span className="text-xs text-control [overflow-wrap:anywhere]">
-              {researchTask.status === 'closed' ? '取消前写入' : '写入'} {researchTask.write_branch_name ?? 'main'}
-            </span>
-            {workingElsewhere && <span className="text-xs text-control [overflow-wrap:anywhere]">
-              存量运行 · {activeResearch?.branch_name ?? '原分支'}
-            </span>}
-            <Button type="button" ref={strip} className="button-secondary text-xs" onClick={() => selectResearchTab(true)}>查看研发简报</Button>
-            <ResearchControls key={researchTask.id} task={researchTask} onChanged={researchChanged} />
-          </section>
+          <ResearchDockLip
+            ref={strip}
+            key={researchTask.id}
+            task={researchTask}
+            isRunning={Boolean(active && active.status === 'running')}
+            workingElsewhereBranch={workingElsewhere ? (activeResearch?.branch_name ?? '原分支') : null}
+            onOpenPanel={() => selectResearchTab(true)}
+            onChanged={researchChanged}
+          />
         )}
         {(awayFromBottom || messages.newer) && (
           <Button
@@ -689,7 +685,7 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
           </Button>
         )}
         <form
-          className="composer relative m-0 w-full max-w-[840px] rounded-[18px] border border-line bg-white px-4.5 pt-4 pb-3 shadow-[0_4px_20px_rgba(15,23,42,0.06)] focus-within:border-[#cbd5e1] focus-within:shadow-[0_4px_24px_rgba(15,23,42,0.09)] max-md:px-2.5 max-md:pt-3 max-md:pb-2"
+          className="composer relative z-[2] m-0 w-full max-w-[840px] rounded-[20px] border border-line bg-white px-4.5 pt-4 pb-3 shadow-[0_4px_20px_rgba(15,23,42,0.06)] focus-within:border-[#cbd5e1] focus-within:shadow-[0_4px_24px_rgba(15,23,42,0.09)] max-md:px-2.5 max-md:pt-3 max-md:pb-2"
           onSubmit={(event) => {
             event.preventDefault();
             void submit();

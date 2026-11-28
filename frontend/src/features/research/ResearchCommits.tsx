@@ -320,86 +320,353 @@ export function ResearchCommits({ task, onChanged }: { task: ResearchTask; onCha
     setSelected('');
     setComparing(false);
   }
-  return <div className="grid gap-4">
-    <WorkbenchPanel title="版本历史">
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
-        <label className="grid min-w-0 gap-1 text-sm">查看分支<select value={viewBranch} onChange={(event) => switchBranch(event.target.value)}>
-          {items.length ? items.map((item) => <option key={item.id} value={item.id}>{item.name}{item.archived_at ? '（已归档）' : ''}</option>)
-            : <option value={viewBranch}>{task.write_branch_name ?? 'main'}</option>}
-        </select></label>
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" className="button-secondary" aria-pressed={comparing} disabled={!viewed?.latest_commit_id} onClick={() => { setComparing(!comparing); setSelected(''); }}>
-            <GitCompareArrows size={16} aria-hidden="true" /> 跨分支对比
+  return (
+    <div className="grid gap-4">
+      {/* 顶部圆润分支切换与提交工具条 */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-canvas px-4 py-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
+          <span className="text-muted">查看分支：</span>
+          {items.length ? (
+            items.map((item) => {
+              const active = item.id === viewBranch;
+              const isWriting = item.id === writingId;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => switchBranch(item.id)}
+                  className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                    active
+                      ? 'border-[#cde0d8] bg-[#eef5f2] text-brand'
+                      : 'border-line bg-white text-control hover:bg-white/80 hover:text-ink'
+                  }`}
+                >
+                  <GitBranch size={12} aria-hidden="true" />
+                  <span>{item.name}</span>
+                  {isWriting && (
+                    <span className="rounded-full bg-white/80 px-1.5 py-0.2 text-[10px] text-brand">
+                      {ended ? '原写入' : '写入中'}
+                    </span>
+                  )}
+                  {item.archived_at && <span className="text-[10px] text-muted">已归档</span>}
+                </button>
+              );
+            })
+          ) : (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#cde0d8] bg-[#eef5f2] px-3 py-1 font-medium text-brand">
+              <GitBranch size={12} aria-hidden="true" />
+              {task.write_branch_name ?? 'main'}
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            className="button-secondary rounded-full text-xs"
+            aria-pressed={comparing}
+            disabled={!viewed?.latest_commit_id}
+            onClick={() => {
+              setComparing(!comparing);
+              setSelected('');
+            }}
+          >
+            <GitCompareArrows size={14} aria-hidden="true" />
+            {comparing ? '返回提交视图' : '分支 A/B 对比'}
           </Button>
-          <Button type="button" className="button-primary" disabled={!viewed || Boolean(viewed.archived_at) || Boolean(selected) || comparing} onClick={() => setAction('save')}>
-            <GitCommitHorizontal size={16} aria-hidden="true" /> 预览提交
+          <Button
+            type="button"
+            className="rounded-full text-xs"
+            disabled={!viewed || Boolean(viewed.archived_at) || Boolean(selected) || comparing}
+            onClick={() => setAction('save')}
+          >
+            <GitCommitHorizontal size={14} aria-hidden="true" /> 预览并正式提交
           </Button>
         </div>
       </div>
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        {task.home_conversation_id && <p className="m-0 text-xs text-control">
-          {ended ? '结束前写入' : '当前会话写入'} {task.write_branch_name ?? 'main'}
-        </p>}
-        {viewed && !viewed.archived_at && viewed.id !== writingId && <div className="flex flex-wrap gap-2">
-          {task.home_conversation_id && task.status === 'open' &&
-            <Button type="button" className="button-secondary text-xs" onClick={() => setWriteTarget(viewed)}>将后续消息写入此分支</Button>}
-          {task.home_conversation_id && ended && viewed.fork_commit_id && viewed.head.number === 1 &&
-            <Button type="button" className="button-secondary text-xs" onClick={() => setLifecycle({ action: 'restart', branch: viewed })}>在此分支开始新一轮</Button>}
-          <Button type="button" className="button-secondary text-xs" onClick={() => setLifecycle({ action: 'archive', branch: viewed })}>归档此分支</Button>
-        </div>}
-        {viewed && viewed.archived_at && <div className="flex flex-wrap gap-2">
-          <Button type="button" className="button-secondary text-xs" onClick={() => setLifecycle({ action: 'unarchive', branch: viewed })}>恢复为活跃分支</Button>
-        </div>}
-      </div>
+
+      {/* 次级分支控制条（当查看非写入分支或归档分支时显示） */}
+      {viewed && (viewed.id !== writingId || viewed.archived_at) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-white px-4 py-2.5 text-xs">
+          <span className="text-muted">
+            当前正在浏览分支 <strong className="text-ink">{viewed.name}</strong>
+            {task.home_conversation_id
+              ? `（会话当前写入：${task.write_branch_name ?? 'main'}）`
+              : ''}
+          </span>
+          <div className="flex flex-wrap gap-2">
+            {!viewed.archived_at && task.home_conversation_id && task.status === 'open' && (
+              <Button
+                type="button"
+                className="button-secondary rounded-full text-xs"
+                onClick={() => setWriteTarget(viewed)}
+              >
+                将后续消息写入此分支
+              </Button>
+            )}
+            {!viewed.archived_at &&
+              task.home_conversation_id &&
+              ended &&
+              viewed.fork_commit_id &&
+              viewed.head.number === 1 && (
+                <Button
+                  type="button"
+                  className="button-secondary rounded-full text-xs"
+                  onClick={() => setLifecycle({ action: 'restart', branch: viewed })}
+                >
+                  在此分支开始新一轮
+                </Button>
+              )}
+            {!viewed.archived_at && viewed.id !== writingId && (
+              <Button
+                type="button"
+                className="button-secondary rounded-full text-xs"
+                onClick={() => setLifecycle({ action: 'archive', branch: viewed })}
+              >
+                归档此分支
+              </Button>
+            )}
+            {viewed.archived_at && (
+              <Button
+                type="button"
+                className="button-secondary rounded-full text-xs"
+                onClick={() => setLifecycle({ action: 'unarchive', branch: viewed })}
+              >
+                恢复为活跃分支
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+
       <ErrorBox message={branches.error || history.error || fixed.error || working.error} />
-      {notice && <p className="m-0 text-sm text-brand" role="status">{notice}</p>}
-      {(branches.loading || history.loading || fixed.loading || working.loading) && <Loading />}
-      {!history.loading && !history.error && !history.data?.items?.length && <p className="m-0 text-sm text-control">此分支还没有正式提交。</p>}
-      {Boolean(history.data?.items?.length) && <ul className="m-0 list-none divide-y divide-line p-0">
-        {history.data!.items.map((item) => <li key={item.id}>
-          <button type="button" aria-pressed={selected === item.id} onClick={() => { setSelected(item.id); setComparing(false); }}
-            className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-3 text-left text-sm hover:bg-canvas aria-pressed:bg-sidebar">
-            <span className="min-w-0 [overflow-wrap:anywhere]"><strong className="mr-2 text-xs text-brand">#{item.number}</strong>{item.message}</span>
-            <time dateTime={item.created_at} className="shrink-0 text-xs text-control">{new Date(item.created_at).toLocaleDateString('zh-CN')}</time>
-          </button>
-        </li>)}
-      </ul>}
-    </WorkbenchPanel>
-    {comparing && viewed && <CompareCommits key={viewBranch} base={base} branch={viewed} branches={items} taskTitle={task.title}
-      onAdopt={task.status === 'open' ? setAdoption : undefined} />}
-    {!selected && !comparing && working.data?.difference && <>
-      <h2 className="m-0 text-base font-semibold">当前进展与提交基线</h2>
-      <DiffView difference={working.data.difference} taskTitle={task.title} />
-    </>}
-    {fixed.data && <>
-      <WorkbenchPanel title={fixed.data.message} description="提交快照 · 只读">
-        <div className="mb-4 flex flex-wrap gap-2">
-          <Button type="button" className="button-secondary" onClick={() => setSelected('')}>返回当前进展</Button>
-          <Button type="button" className="button-secondary" onClick={() => setAction('fork')}>
-            <GitBranch size={16} aria-hidden="true" /> 从此提交创建分支
-          </Button>
+      {notice && (
+        <p className="m-0 rounded-xl bg-[#eef5f2] px-3.5 py-2 text-xs text-brand" role="status">
+          {notice}
+        </p>
+      )}
+
+      {comparing && viewed ? (
+        <WorkbenchPanel title="分支 A/B 对比">
+          <CompareCommits
+            key={viewBranch}
+            base={base}
+            branch={viewed}
+            branches={items}
+            taskTitle={task.title}
+            onAdopt={task.status === 'open' ? setAdoption : undefined}
+          />
+        </WorkbenchPanel>
+      ) : (
+        <div className="grid items-start gap-5 lg:grid-cols-[minmax(17rem,0.85fr)_minmax(0,1.65fr)]">
+          {/* 左列：正式提交时间线 */}
+          <WorkbenchPanel
+            title={`正式提交记录${history.data?.items?.length ? `（${history.data.items.length}）` : ''}`}
+            description={`分支 ${viewed?.name ?? task.write_branch_name ?? 'main'}`}
+          >
+            {(branches.loading || history.loading) && !history.data && <Loading />}
+            {!history.loading && !history.error && !history.data?.items?.length && (
+              <div className="rounded-xl border border-dashed border-line bg-canvas/60 px-4 py-6 text-center text-xs text-muted">
+                此分支还没有正式提交。完成阶段调研后点右上角「预览并正式提交」即可冻结里程碑快照。
+              </div>
+            )}
+            {Boolean(history.data?.items?.length) && (
+              <div className="grid gap-2">
+                {history.data!.items.map((item, idx) => {
+                  const isSel = selected === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      aria-pressed={isSel}
+                      onClick={() => {
+                        setSelected(item.id);
+                        setComparing(false);
+                      }}
+                      className={`grid w-full cursor-pointer gap-1 rounded-xl border px-3.5 py-2.5 text-left transition-colors ${
+                        isSel
+                          ? 'border-brand bg-[#eef5f2]'
+                          : 'border-line bg-white hover:border-[#c5d6cf] hover:bg-canvas/50'
+                      }`}
+                    >
+                      <span className="flex items-center justify-between gap-2 text-[11px]">
+                        <strong className="text-brand">
+                          #{item.number}
+                          {idx === 0 ? ' · 最新提交' : ''}
+                        </strong>
+                        <time dateTime={item.created_at} className="text-muted">
+                          {new Date(item.created_at).toLocaleDateString('zh-CN')}
+                        </time>
+                      </span>
+                      <span className="text-sm font-medium text-ink [overflow-wrap:anywhere]">
+                        {item.message}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </WorkbenchPanel>
+
+          {/* 右列：提交快照详情 或 当前进展差异 */}
+          <div className="grid gap-4">
+            {(fixed.loading || working.loading) && <Loading />}
+            {fixed.data ? (
+              <>
+                <section className="rounded-2xl border border-line bg-white p-5">
+                  <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <span className="text-xs font-semibold text-brand">
+                        固定提交 #{fixed.data.number} · {viewed?.name ?? task.write_branch_name ?? 'main'}
+                      </span>
+                      <h3 className="mt-0.5 mb-0 text-base font-semibold text-ink [overflow-wrap:anywhere]">
+                        {fixed.data.message}
+                      </h3>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        className="button-secondary rounded-full text-xs"
+                        onClick={() => setSelected('')}
+                      >
+                        返回当前进展
+                      </Button>
+                      <Button
+                        type="button"
+                        className="button-secondary rounded-full text-xs"
+                        onClick={() => setAction('fork')}
+                      >
+                        <GitBranch size={14} aria-hidden="true" /> 从此提交创建分支
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div className="mb-4 grid grid-cols-3 gap-2.5 max-sm:grid-cols-1">
+                    <div className="rounded-xl border border-[#eef0f2] bg-canvas px-3 py-2.5">
+                      <div className="text-[11px] text-muted">固定地图议题</div>
+                      <div className="mt-0.5 text-sm font-semibold text-ink">
+                        {fixed.data.snapshot.map.nodes.length} 个议题
+                      </div>
+                    </div>
+                    <div className="rounded-xl border border-[#eef0f2] bg-canvas px-3 py-2.5">
+                      <div className="text-[11px] text-muted">固定资料与知识</div>
+                      <div className="mt-0.5 text-sm font-semibold text-ink">
+                        {fixed.data.snapshot.material_refs.length} 份材料 ·{' '}
+                        {fixed.data.snapshot.knowledge_refs.length} 篇知识
+                      </div>
+                    </div>
+                    <div className="rounded-xl border border-[#eef0f2] bg-canvas px-3 py-2.5">
+                      <div className="text-[11px] text-muted">附带实验 / 成果</div>
+                      <div className="mt-0.5 text-sm font-semibold text-ink">
+                        {fixed.data.snapshot.experiments.length} 实验 ·{' '}
+                        {fixed.data.snapshot.deliveries.length} 成果
+                      </div>
+                    </div>
+                  </div>
+
+                  <FixedAssets snapshot={fixed.data.snapshot} />
+                </section>
+
+                <ResearchCommitMap
+                  key={fixed.data.id}
+                  map={fixed.data.snapshot.map}
+                  taskTitle={task.title}
+                  nodeActions={
+                    task.status === 'open'
+                      ? (_, node) =>
+                          node && (
+                            <div>
+                              <Button
+                                type="button"
+                                className="button-secondary rounded-full text-xs"
+                                onClick={() =>
+                                  setAdoption({
+                                    node,
+                                    commitId: fixed.data!.id,
+                                    revisionId: fixed.data!.snapshot.map.revision_id,
+                                  })
+                                }
+                              >
+                                从此提交采纳节点
+                              </Button>
+                            </div>
+                          )
+                      : undefined
+                  }
+                />
+              </>
+            ) : !selected && working.data?.difference ? (
+              <WorkbenchPanel title="当前进展与最近提交基线">
+                <DiffView difference={working.data.difference} taskTitle={task.title} />
+              </WorkbenchPanel>
+            ) : !selected && !working.loading ? (
+              <section className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-line bg-canvas/50 px-6 py-12 text-center">
+                <span className="mb-3 grid size-10 place-items-center rounded-full bg-white text-brand shadow-xs">
+                  <GitCommitHorizontal size={18} aria-hidden="true" />
+                </span>
+                <p className="m-0 text-sm font-semibold text-ink">
+                  {history.data?.items?.length
+                    ? '选择左侧提交查看固定快照'
+                    : '尚未建立正式里程碑提交'}
+                </p>
+                <p className="mt-1.5 mb-0 max-w-md text-xs leading-relaxed text-muted">
+                  正式提交会冻结当前简报、研究地图、资料版本、实验与成果，之后可以从任意提交分叉出独立分支并做 A/B 对比。
+                </p>
+              </section>
+            ) : null}
+          </div>
         </div>
-        <FixedAssets snapshot={fixed.data.snapshot} />
-      </WorkbenchPanel>
-      <ResearchCommitMap key={fixed.data.id} map={fixed.data.snapshot.map} taskTitle={task.title}
-        nodeActions={task.status === 'open' ? (_, node) => node && <div>
-          <Button type="button" className="button-secondary text-xs" onClick={() => setAdoption({
-            node, commitId: fixed.data!.id, revisionId: fixed.data!.snapshot.map.revision_id,
-          })}>从此提交采纳节点</Button>
-        </div> : undefined} />
-    </>}
-    {action && <VersionDialog taskTitle={task.title} base={action === 'fork' ? `${base}/branches` : branch} fromCommit={action === 'fork' ? fixed.data ?? undefined : undefined}
-      onClose={() => setAction(null)} onSaved={(commit) => { setAction(null); setSelected(commit.id); setRefresh((value) => value + 1); }}
-      onForked={(created) => { setAction(null); switchBranch(created.id); setRefresh((value) => value + 1); }} />}
-    {writeTarget && <WriteBranchDialog task={task} branch={writeTarget} onClose={() => setWriteTarget(null)} onChanged={onChanged} />}
-    {lifecycle && <BranchLifecycleDialog task={task} {...lifecycle} onChanged={onChanged}
-      onRefresh={() => setRefresh((value) => value + 1)} onClose={() => setLifecycle(null)} />}
-    {adoption && <ResearchCommitAdoption task={task} source={adoption} onClose={() => setAdoption(null)}
-      onSaved={(next, target) => {
-        setAdoption(null);
-        setNotice(`已写入「${target}」的当前进展。`);
-        setRefresh(value => value + 1);
-        onChanged(next);
-      }} />}
-  </div>;
+      )}
+
+      {action && (
+        <VersionDialog
+          taskTitle={task.title}
+          base={action === 'fork' ? `${base}/branches` : branch}
+          fromCommit={action === 'fork' ? fixed.data ?? undefined : undefined}
+          onClose={() => setAction(null)}
+          onSaved={(commit) => {
+            setAction(null);
+            setSelected(commit.id);
+            setRefresh((value) => value + 1);
+          }}
+          onForked={(created) => {
+            setAction(null);
+            switchBranch(created.id);
+            setRefresh((value) => value + 1);
+          }}
+        />
+      )}
+      {writeTarget && (
+        <WriteBranchDialog
+          task={task}
+          branch={writeTarget}
+          onClose={() => setWriteTarget(null)}
+          onChanged={onChanged}
+        />
+      )}
+      {lifecycle && (
+        <BranchLifecycleDialog
+          task={task}
+          {...lifecycle}
+          onChanged={onChanged}
+          onRefresh={() => setRefresh((value) => value + 1)}
+          onClose={() => setLifecycle(null)}
+        />
+      )}
+      {adoption && (
+        <ResearchCommitAdoption
+          task={task}
+          source={adoption}
+          onClose={() => setAdoption(null)}
+          onSaved={(next, target) => {
+            setAdoption(null);
+            setNotice(`已写入「${target}」的当前进展。`);
+            setRefresh((value) => value + 1);
+            onChanged(next);
+          }}
+        />
+      )}
+    </div>
+  );
 }

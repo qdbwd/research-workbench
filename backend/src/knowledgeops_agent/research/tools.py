@@ -236,16 +236,33 @@ def continue_research(
         return _save_receipt(session, key, request_hash, {"recorded": True, **intent})
 
 
+_ASSISTANT_BRIEF_FIELDS = (
+    "scope",
+    "constraints",
+    "acceptance_criteria",
+    "key_decisions",
+    "blockers",
+    "next_action",
+)
+
+
 @tool
 def set_research_focus(
     phase: ResearchPhase,
     capabilities: Annotated[list[ResearchCapability], Field(max_length=3)],
     reason: Annotated[str, Field(min_length=1, max_length=1000)],
     runtime: ToolRuntime[Any],
+    scope: Annotated[str | None, Field(max_length=4000)] = None,
+    constraints: Annotated[str | None, Field(max_length=4000)] = None,
+    acceptance_criteria: Annotated[str | None, Field(max_length=4000)] = None,
+    key_decisions: Annotated[str | None, Field(max_length=4000)] = None,
+    blockers: Annotated[str | None, Field(max_length=4000)] = None,
+    next_action: Annotated[str | None, Field(max_length=4000)] = None,
 ) -> dict:
-    """在探索、调研、验证或综合阶段之间调整焦点，加载下一步所需的专业方法。
+    """在探索、调研、验证或综合阶段之间调整焦点、匹配专业方法，并可顺带补全研发简报中空白字段。
 
-    只在阶段或方法实质改变时单独调用。不要与其他工具同批。不能覆盖用户固定的方法，
+    只在阶段、方法或简报实质变化时单独调用。不要与其他工具同批。不能覆盖用户固定的方法，
+    且简报字段默认只填充空白项，不会覆盖用户已手动填写的内容（亦不修改研发目标 goal）。
     不启动后台任务、不改变授权或预算。需要真人决定时先独立补问。
     """
     context = runtime.context
@@ -255,13 +272,25 @@ def set_research_focus(
     reason = reason.strip()
     if not reason:
         raise ValueError("请说明调整研究焦点的理由。")
+    proposed_brief = {
+        field: value.strip()
+        for field, value in (
+            ("scope", scope),
+            ("constraints", constraints),
+            ("acceptance_criteria", acceptance_criteria),
+            ("key_decisions", key_decisions),
+            ("blockers", blockers),
+            ("next_action", next_action),
+        )
+        if isinstance(value, str) and value.strip()
+    }
     key = "research:run-focus:" + fingerprint([context.run_id, runtime.tool_call_id])
-    request_hash = fingerprint([phase, active, reason])
+    request_hash = fingerprint([phase, active, reason, proposed_brief])
     with context.jobs.sessions.begin() as session:
         root, _ = context.jobs.execution_guard(session, context.run_id, context.worker_id)
         binding = root.input_data.get("research")
-        if not binding:
-            raise PermissionError("本运行未绑定研发任务。")
+        if not binding or binding.get("review_only"):
+            raise PermissionError("本运行未绑定可写入的研发任务。")
         prior = _read_receipt(session, key, request_hash)
         if prior is not None:
             return prior
@@ -270,12 +299,27 @@ def set_research_focus(
         override = head.state.get("capability_override")
         if override is not None and override != active:
             raise PermissionError("用户已固定专业方法，请保持当前选择。")
-        if head.state["phase"] != phase or head.state["active_capabilities"] != active:
+        current_brief = dict(head.state.get("brief") or {})
+        updated_brief = dict(current_brief)
+        filled_fields: list[str] = []
+        for field in _ASSISTANT_BRIEF_FIELDS:
+            if field in proposed_brief and not str(current_brief.get(field) or "").strip():
+                updated_brief[field] = proposed_brief[field]
+                filled_fields.append(field)
+        focus_changed = (
+            head.state["phase"] != phase
+            or head.state["active_capabilities"] != active
+            or bool(filled_fields)
+        )
+        if focus_changed:
             if unsettled_children(session, root.id):
                 raise ValueError("先收齐当前子任务或明确取消，再调整研究焦点。")
             head = _append(
                 session, branch, {
-                    **head.state, "phase": phase, "active_capabilities": active,
+                    **head.state,
+                    "brief": updated_brief,
+                    "phase": phase,
+                    "active_capabilities": active,
                     "capability_source": "user" if override is not None else "assistant",
                     "capability_reason": reason,
                 },
@@ -291,5 +335,8 @@ def set_research_focus(
 
             replace_asset_references(session, "run_input", root.id, reference_value(session, root))
         return _save_receipt(session, key, request_hash, {
-            "phase": phase, "capabilities": active, "revision_id": head.id,
+            "phase": phase,
+            "capabilities": active,
+            "filled_brief_fields": filled_fields,
+            "revision_id": head.id,
         })

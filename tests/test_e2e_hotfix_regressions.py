@@ -1161,3 +1161,125 @@ def test_mounted_knowledge_instruction_allows_web_fallback_unless_knowledge_only
     execute_run(run_strict["id"], run_strict["generation"], services=services, checkpointer=InMemorySaver())
     assert '"web_allowed": false' in captured[-1]
     assert "开启仅使用已有知识库" in captured[-1]
+
+
+def test_research_focus_fills_blank_brief_fields_and_derives_short_title(client, services):
+    """长研发目标自动生成紧凑短标题；set_research_focus 顺带补全空白简报字段但不覆盖用户已手填内容。"""
+    from types import SimpleNamespace
+
+    from knowledgeops_agent.harness.runtime.state import RunContext
+    from knowledgeops_agent.research.contracts import (
+        BriefChange,
+        BriefPatch,
+        ReviseResearch,
+        StartResearch,
+    )
+    from knowledgeops_agent.research.service import ResearchService
+    from knowledgeops_agent.research.tools import set_research_focus
+
+    conv = services.jobs.create_conversation("研发短标题与简报补全测试")
+    long_goal = (
+        "面向 3 周后的双 11 大促（目标峰值 3500 QPS），综合评审当前支付网关在防雪崩与跨渠道防重扣款方面的真实隐患。"
+        "请基于 6 份专题资料完成配置冲突核对、定量容量核算与 RFC-A/B 取舍建议。"
+    )
+    research = ResearchService(services.sessions, services.jobs)
+    task = research.start_from_chat(
+        conv["id"],
+        StartResearch(operation_id="short-title-op-1", goal=long_goal, source_ids=[]),
+    )
+    assert len(task["title"]) <= 48
+    assert task["head"]["state"]["brief"]["goal"] == long_goal
+
+    # 人工预先填写 constraints 字段，后续助手调用不得覆盖它
+    revised = research.update_brief(
+        task["id"],
+        task["main_branch_id"],
+        ReviseResearch(
+            operation_id="user-fill-constraints-1",
+            expected_revision_id=task["head"]["id"],
+            expected_control_version=task["control_version"],
+            changes=BriefChange(brief=BriefPatch(constraints="用户硬约束：距离封网仅 3 周")),
+            reason="用户补充硬约束",
+        ),
+    )
+    run = client.post(
+        f"/api/conversations/{conv['id']}/messages",
+        json={"content": "先分析范围并匹配专业方法", "request_key": "focus-brief-run-1"},
+    ).json()
+    services.jobs.claim("focus-brief-worker", run_id=run["id"], generation=run["generation"])
+    context = RunContext(
+        run_id=run["id"],
+        root_id=run["id"],
+        worker_id="focus-brief-worker",
+        jobs=services.jobs,
+        knowledge=services.knowledge,
+        sources=services.sources,
+        gateway=services.gateway,
+    )
+    rt = SimpleNamespace(context=context, tool_call_id="call-focus-brief-1", state={})
+    res = set_research_focus.func(
+        phase="investigation",
+        capabilities=["technical_research"],
+        reason="结合 6 份支付资料进入技术调研并补全空白简报",
+        scope="6 份支付网关压测、配置与 RFC 专题材料",
+        constraints="助手试图覆盖的约束文本",
+        acceptance_criteria="全部结论锚定固定版本证据",
+        next_action="逐项核对生产 YAML 与 V2 规范冲突",
+        runtime=rt,
+    )
+    assert res["capabilities"] == ["technical_research"]
+    assert res["filled_brief_fields"] == ["scope", "acceptance_criteria", "next_action"]
+
+    # 幂等重放不重复写修订
+    replayed = set_research_focus.func(
+        phase="investigation",
+        capabilities=["technical_research"],
+        reason="结合 6 份支付资料进入技术调研并补全空白简报",
+        scope="6 份支付网关压测、配置与 RFC 专题材料",
+        constraints="助手试图覆盖的约束文本",
+        acceptance_criteria="全部结论锚定固定版本证据",
+        next_action="逐项核对生产 YAML 与 V2 规范冲突",
+        runtime=rt,
+    )
+    assert replayed == res
+
+    latest = research.get(task["id"])
+    brief = latest["head"]["state"]["brief"]
+    assert latest["head"]["id"] == res["revision_id"]
+    assert latest["head"]["number"] > revised["head"]["number"]
+    assert brief["goal"] == long_goal
+    assert brief["constraints"] == "用户硬约束：距离封网仅 3 周"
+    assert brief["scope"] == "6 份支付网关压测、配置与 RFC 专题材料"
+    assert brief["acceptance_criteria"] == "全部结论锚定固定版本证据"
+    assert brief["next_action"] == "逐项核对生产 YAML 与 V2 规范冲突"
+
+
+def test_set_research_focus_rejects_non_research_run(client, services):
+    """逆向：非研发会话中的运行调用 set_research_focus 必须拒绝。"""
+    from types import SimpleNamespace
+
+    from knowledgeops_agent.harness.runtime.state import RunContext
+    from knowledgeops_agent.research.tools import set_research_focus
+
+    plain_conv = services.jobs.create_conversation("普通对话")
+    plain_run = client.post(
+        f"/api/conversations/{plain_conv['id']}/messages",
+        json={"content": "普通提问", "request_key": "plain-focus-deny-1"},
+    ).json()
+    assert services.jobs.claim("plain-worker", run_id=plain_run["id"], generation=plain_run["generation"]) is not None
+    plain_ctx = RunContext(
+        run_id=plain_run["id"],
+        root_id=plain_run["id"],
+        worker_id="plain-worker",
+        jobs=services.jobs,
+        knowledge=services.knowledge,
+        sources=services.sources,
+        gateway=services.gateway,
+    )
+    with pytest.raises(PermissionError, match="未绑定"):
+        set_research_focus.func(
+            phase="investigation",
+            capabilities=["technical_research"],
+            reason="非研发尝试调用",
+            runtime=SimpleNamespace(context=plain_ctx, tool_call_id="deny-1", state={}),
+        )

@@ -74,14 +74,14 @@ export function KnowledgeMount({ scope, ids, groups, loading, error, trial, disa
   return <div ref={box} className="relative min-w-0">
     <button ref={trigger} type="button" aria-expanded={visible} aria-controls={visible ? menuId : undefined}
       title={trial ? '试用会话使用固定资料，无法挂载知识库。' : undefined} disabled={trial || disabled}
-      className={`inline-flex h-8 min-w-0 items-center gap-1 rounded-full border px-2 text-xs font-medium max-md:text-[11px]
-        ${scope !== 'auto' && !trial ? 'border-[#b9d8c0] bg-[#e3f1e8] text-brand' : 'border-line bg-white text-control'} disabled:opacity-50`}
+      className={`inline-flex h-8 min-w-0 cursor-pointer items-center gap-1.5 rounded-full border border-transparent px-2.5 text-xs font-medium transition-colors max-md:text-[11px]
+        ${scope !== 'auto' && !trial ? 'bg-[#eef5f2] text-brand hover:bg-[#e2efe9]' : 'bg-transparent text-control hover:bg-[#f3f4f6] hover:text-ink'} disabled:opacity-50`}
       onClick={() => { setExpand(scope === 'collections'); setOpen(!visible); }}>
       <BookOpen size={13} className="shrink-0" /><span>挂载知识库</span><ChevronDown size={12} className="shrink-0" />
     </button>
     {trial && <span className="sr-only">试用会话使用固定资料，无法挂载知识库。</span>}
     {visible && <div id={menuId} role="region" aria-label="知识库挂载范围"
-      className="absolute bottom-[calc(100%+8px)] left-0 z-20 grid max-h-[min(56dvh,375px)] w-[min(306px,calc(100vw-82px))] gap-1 overflow-y-auto rounded-xl border border-line bg-white p-2 shadow-xl">
+      className="absolute bottom-[calc(100%+10px)] left-0 z-20 grid max-h-[min(56dvh,375px)] w-[min(306px,calc(100vw-82px))] gap-1 overflow-y-auto rounded-2xl border border-[#e8eaed] bg-white p-2 shadow-[0_12px_34px_rgba(15,23,42,0.11)]">
       {([
         ['auto', '按需检索', '需要资料时由 Agent 决定'],
         ['all', '一键挂载全库', '优先检索已发布知识与材料'],

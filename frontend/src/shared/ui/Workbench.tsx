@@ -1,14 +1,50 @@
 import { useId, useState } from 'react';
 import type { ReactNode } from 'react';
 import { ArrowLeft, CircleHelp } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { Button } from './Button';
 import { Dialog } from './Dialog';
 
-export function BackLink({ to, children }: { to: string; children: ReactNode }) {
+export type ReturnNavState = {
+  returnTo?: string;
+  returnLabel?: string;
+};
+
+/** 构造安全的同站返回来源状态，供跨页跳转后 BackLink 精确回到真实来路。 */
+export function returnLinkState(
+  from: { pathname: string; search?: string } | string,
+  returnLabel: string,
+): ReturnNavState {
+  const returnTo = typeof from === 'string' ? from : `${from.pathname}${from.search ?? ''}`;
+  return { returnTo, returnLabel };
+}
+
+function safeReturnPath(candidate: unknown): string | null {
+  if (typeof candidate !== 'string') return null;
+  if (!candidate.startsWith('/') || candidate.startsWith('//')) return null;
+  return candidate;
+}
+
+export function BackLink({
+  to,
+  children,
+  useStateReturn = true,
+}: {
+  to: string;
+  children: ReactNode;
+  useStateReturn?: boolean;
+}) {
+  const { state } = useLocation();
+  const nav = (state && typeof state === 'object' ? state : null) as ReturnNavState | null;
+  const fromPath = useStateReturn ? safeReturnPath(nav?.returnTo) : null;
+  const target = fromPath ?? to;
+  const label =
+    fromPath && typeof nav?.returnLabel === 'string' && nav.returnLabel.trim()
+      ? nav.returnLabel
+      : children;
   return (
-    <Link to={to} className="button button-secondary mb-5">
-      <ArrowLeft size={16} aria-hidden="true" /> {children}
+    <Link to={target} className="button button-secondary mb-5 rounded-full">
+      <ArrowLeft size={16} aria-hidden="true" /> {label}
     </Link>
   );
 }

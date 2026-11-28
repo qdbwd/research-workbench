@@ -30,6 +30,8 @@ export type ResearchRevision = RevisionSummary & {
     brief: Brief;
     phase: ResearchPhase;
     active_capabilities?: ResearchCapability[];
+    capability_source?: 'user' | 'assistant' | null;
+    capability_reason?: string;
     capability_override?: ResearchCapability[] | null;
     material_refs?: { source_id: string; source_version_id: string; title: string }[];
   };
@@ -63,6 +65,17 @@ export function isNewerResearchTask(candidate: ResearchTask, current: ResearchTa
 export const researchStatuses: Record<string, string> = {
   open: '待推进', paused: '已暂停', closed: '已取消', awaiting_acceptance: '待验收', completed: '已完成',
 };
+
+/** 对历史长目标标题做前端展示收短，完整目标保留在研发目标正文与悬停提示中。 */
+export function displayResearchTitle(raw: string, maxLen = 40): string {
+  const clean = raw.replace(/\s+/g, ' ').trim();
+  if (clean.length <= maxLen) return clean;
+  for (const sep of ['。', '；', '？', '！', '. ', '; ']) {
+    const idx = clean.indexOf(sep);
+    if (idx >= 10 && idx <= maxLen + 6) return clean.slice(0, idx).trim();
+  }
+  return clean.slice(0, maxLen - 1).replace(/[，,、：:（(]+$/, '') + '…';
+}
 
 export const researchApi = (id: string) => `/api/research-tasks/${encodeURIComponent(id)}`;
 export const researchPath = (id: string) => `/research/${encodeURIComponent(id)}`;

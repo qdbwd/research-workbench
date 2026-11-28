@@ -38,9 +38,7 @@ import { SkillsPage } from '../features/skills/SkillsPage';
 import { ToolGroupsPage } from '../features/tools/ToolGroupsPage';
 import { SystemPage } from '../features/system/SystemPage';
 import { ResearchList, ResearchPage } from '../features/research/ResearchPage';
-import { ResearchMapPage } from '../features/research/ResearchMapPage';
 import { ResearchExcerptPage } from '../features/research/ResearchExcerptPage';
-import { ResearchExperimentsPage } from '../features/research/ResearchExperimentsPage';
 import { WorkbenchPreview } from '../features/research/WorkbenchPreview';
 import { ErrorBox } from '../shared/ui/components';
 import { Button } from '../shared/ui/Button';
@@ -189,8 +187,8 @@ export default function App() {
           <Route path="/chat/:conversationId/deletion" element={<Navigate to="/" replace />} />
           <Route path="/research" element={<ResearchList />} />
           <Route path="/research/:taskId" element={<ResearchPage />} />
-          <Route path="/research/:taskId/map" element={<ResearchMapPage />} />
-          <Route path="/research/:taskId/experiments" element={<ResearchExperimentsPage />} />
+          <Route path="/research/:taskId/map" element={<ResearchPage defaultTab="map" />} />
+          <Route path="/research/:taskId/experiments" element={<ResearchPage defaultTab="experiments" />} />
           <Route path="/research/:taskId/evidence/:evidenceId" element={<ResearchExcerptPage />} />
           <Route path="/research/:taskId/branches/:branchId/revisions/:revisionId" element={<ResearchPage />} />
           <Route path="/knowledge" element={<KnowledgePage />} />

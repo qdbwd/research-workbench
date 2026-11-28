@@ -84,3 +84,57 @@ it('launches autonomous research with intuitive preset and web toggle without ma
     },
   });
 });
+
+
+it('renders single-page 5-tab research workbench with explicit methods and return-aware back link', async () => {
+  const { Route, Routes } = await import('react-router-dom');
+  const { ResearchPage } = await import('./ResearchPage');
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      if (url === '/api/research-tasks/task-1') return Response.json(sampleTask);
+      if (url.includes('/revisions')) return Response.json({ items: [], next_before: null });
+      if (url.includes('/map')) {
+        return Response.json({ revision_id: 'rev-1', number: 1, nodes: [] });
+      }
+      if (url.includes('/experiments')) return Response.json({ enabled: false, items: [] });
+      if (url.includes('/deliveries')) return Response.json({ items: [] });
+      if (url.includes('/branches')) return Response.json({ items: [] });
+      return Response.json({ items: [] });
+    }),
+  );
+
+  const user = userEvent.setup();
+  render(
+    <MemoryRouter
+      initialEntries={[
+        {
+          pathname: '/research/task-1',
+          state: { returnTo: '/research', returnLabel: '返回研发工作台' },
+        },
+      ]}
+    >
+      <Routes>
+        <Route path="/research/:taskId" element={<ResearchPage />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+
+  // 显性展示阶段与已匹配专业方法，返回链接严格尊重来路（不误返回会话）
+  expect(await screen.findByRole('heading', { name: '排查检索重排问题' })).toBeVisible();
+  expect(screen.getByText(/专业方法：技术调研/)).toBeVisible();
+  const backLink = screen.getByRole('link', { name: '返回研发工作台' });
+  expect(backLink).toHaveAttribute('href', '/research');
+  expect(screen.getByRole('link', { name: '打开关联会话' })).toHaveAttribute('href', '/chat/conv-1');
+
+  // 同页 5-Tab 瞬时切换（无需页面跳转）
+  await user.click(screen.getByRole('tab', { name: '研究地图' }));
+  expect(screen.getByRole('tab', { name: '研究地图' })).toHaveAttribute('aria-selected', 'true');
+
+  await user.click(screen.getByRole('tab', { name: '独立实验' }));
+  expect(await screen.findByText('本任务尚无实验提案。')).toBeVisible();
+
+  await user.click(screen.getByRole('tab', { name: '研发成果' }));
+  expect(await screen.findByText(/本任务尚未提交阶段成果/)).toBeVisible();
+});

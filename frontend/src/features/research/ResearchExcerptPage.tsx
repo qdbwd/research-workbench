@@ -29,7 +29,7 @@ export function ResearchExcerptPage() {
     ? (excerpt.role === 'human' ? '用户原话' : excerpt.role === 'ai' ? '助手原话' : '会话活动')
     : excerpt?.kind === 'file' ? '固定文件片段' : excerpt?.kind === 'experiment' ? '独立实验结果' : '固定运行结果';
   return <div className="mx-auto max-w-4xl">
-    <BackLink to={researchPath(taskId) + '/map'}>返回研究地图</BackLink>
+    <BackLink to={researchPath(taskId) + '?tab=map'}>返回研究地图</BackLink>
     <WorkbenchHeading eyebrow="研究证据" title={excerpt?.title ?? '固定读取摘录'} />
     <ErrorBox message={evidence.error} />
     {evidence.loading && <p role="status">正在读取证据…</p>}
