@@ -3,7 +3,7 @@
 import json
 from urllib.parse import quote
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 
 from knowledgeops_agent.app.lifecycle.access import require_readable_run
 from knowledgeops_agent.harness.tools.catalog import tool_options
@@ -28,24 +28,23 @@ _MAX_REASONING_CHARS = 80_000
 
 
 def _extract_error_summary(raw_content: str | None) -> str | None:
-    """从 tool_finished 的脱敏 content 中提取简短可读报错摘要（≤280 字符）。"""
+    """仅从结构化 JSON 错误载荷中提取简短可读报错摘要（≤280 字符），不向摘要泄露原始工具正文。"""
     if not raw_content or not isinstance(raw_content, str):
         return None
     text = raw_content.strip()
-    if not text:
+    if not text or not text.startswith("{"):
         return None
-    if text.startswith("{"):
-        try:
-            parsed = json.loads(text)
-            if isinstance(parsed, dict):
-                err = parsed.get("error") or parsed.get("message") or parsed.get("detail")
-                if isinstance(err, str) and err.strip():
-                    err_type = parsed.get("type")
-                    prefix = f"{err_type}: " if isinstance(err_type, str) and err_type.strip() else ""
-                    return (prefix + err.strip())[:280]
-        except ValueError:
-            pass
-    return text[:280]
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        return None
+    if isinstance(parsed, dict):
+        err = parsed.get("error") or parsed.get("message") or parsed.get("detail")
+        if isinstance(err, str) and err.strip():
+            err_type = parsed.get("type")
+            prefix = f"{err_type}: " if isinstance(err_type, str) and err_type.strip() else ""
+            return (prefix + err.strip())[:280]
+    return None
 
 
 def _captured_sources(session, run: Run) -> list[dict]:
@@ -125,7 +124,13 @@ def task_details(sessions, run_id: str) -> dict:
         if active:
             call_id = RunEvent.data["tool_call_id"].astext
             summary = func.nullif(func.left(RunEvent.data["summary"].astext, 140), "")
-            error_content = func.nullif(func.left(RunEvent.data["content"].astext, 400), "")
+            error_content = case(
+                (
+                    RunEvent.data["status"].astext == "error",
+                    func.nullif(func.left(RunEvent.data["content"].astext, 1024), ""),
+                ),
+                else_=None,
+            )
             # 每个动作取最后一个已观测事件，数据库不向应用传输大结果正文；仅出错时截断回传简短报错摘要。
             latest = select(
                 call_id.label("call_id"), RunEvent.sequence, RunEvent.kind,

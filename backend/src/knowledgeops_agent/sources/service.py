@@ -598,7 +598,9 @@ class SourceService:
                 version = session.get(SourceVersion, segment.source_version_id)
                 source = session.get(Source, version.source_id)
                 workspace_path = (
-                    f"uploads/originals/{version.storage_key}" if version.storage_key else None
+                    f"uploads/originals/{version.storage_key}"
+                    if source.kind != "web" and version.storage_key
+                    else None
                 )
                 result.update(
                     {
