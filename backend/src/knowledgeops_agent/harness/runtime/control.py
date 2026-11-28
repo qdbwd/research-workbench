@@ -466,10 +466,24 @@ class RuntimeControlMiddleware(AgentMiddleware):
 
             with context.jobs.sessions() as session:
                 names = collection_names(session, root["input"].get("collection_ids", []))
+            knowledge_only = bool(root["input"].get("knowledge_only"))
+            if knowledge_only:
+                mount_instruction = (
+                    "用户已显式挂载知识库并开启仅使用已有知识库。回答事实性或资料相关问题前优先调用 "
+                    "search_references 执行混合检索并附带固定版本引用；若检索无结果须明确说明资料不足，不得编造。"
+                )
+            else:
+                mount_instruction = (
+                    "用户已显式挂载知识库。回答事实性或专题问题前优先调用 search_references 检索挂载知识库"
+                    "并附带固定版本引用；若挂载知识库未覆盖、信息需更新或需要外部佐证，可继续调用已启用的联网搜索"
+                    "或浏览器取证工具补充，并在回答中明确区分「挂载知识库依据」与「外部检索依据」；"
+                    "若本地与外部均未查到，须如实说明资料不足。"
+                )
             controls["mounted_knowledge"] = {
-                "mode": mount_mode, "collections": names,
-                "instruction": "用户已显式挂载知识库。回答事实性或资料相关问题前优先调用 search_references "
-                               "执行混合检索并附带固定版本引用；若检索无结果须明确说明资料不足。",
+                "mode": mount_mode,
+                "collections": names,
+                "web_allowed": not knowledge_only,
+                "instruction": mount_instruction,
             }
         if root["input"].get("trial_case"):
             controls["trial_scope"] = "本会话使用运维试点模拟资料的独立副本。资料问答优先联合检索，并引用实际读到的固定版本。研究结论写入所属研发任务。"

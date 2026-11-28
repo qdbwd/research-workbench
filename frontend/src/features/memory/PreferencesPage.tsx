@@ -1,9 +1,10 @@
 import { Button } from '../../shared/ui/Button';
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api, messageOf, send, useResource } from '../../shared/api/api';
 import { Empty, ErrorBox, Loading, PageTitle } from '../../shared/ui/components';
 import { useWorkspace } from '../../shared/state/workspace';
+import { CuratorPanel } from '../evolution/CuratorPanel';
 import {
   EvolutionSettingsDialog,
   ManualReviewDialog,
@@ -459,8 +460,34 @@ function PreferenceCard({
 
 export function PreferencesPage() {
   const { version, refresh } = useWorkspace();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [tick, setTick] = useState(0);
-  const [tab, setTab] = useState<'memory' | 'journey'>('memory');
+  const rawTab = searchParams.get('tab');
+  const initialTab: 'memory' | 'review' | 'curator' =
+    rawTab === 'review' || rawTab === 'journey'
+      ? 'review'
+      : rawTab === 'curator'
+        ? 'curator'
+        : 'memory';
+  const rawKind = searchParams.get('kind');
+  const initialKind: 'all' | 'memory' | 'skill' =
+    rawKind === 'memory' || rawKind === 'skill' ? rawKind : 'all';
+  const [tab, setTab] = useState<'memory' | 'review' | 'curator'>(initialTab);
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
+  function chooseTab(next: 'memory' | 'review' | 'curator') {
+    setTab(next);
+    const params = new URLSearchParams(searchParams);
+    if (next === 'memory') {
+      params.delete('tab');
+      params.delete('kind');
+    } else {
+      params.set('tab', next);
+      if (next !== 'review') params.delete('kind');
+    }
+    setSearchParams(params, { replace: true });
+  }
   const [slot, setSlot] = useState<MemorySlot | 'all'>('all');
   const [newSlot, setNewSlot] = useState<MemorySlot>('user');
   const [showDeleted, setShowDeleted] = useState(false);
@@ -498,20 +525,20 @@ export function PreferencesPage() {
   function selectSlot(value: MemorySlot | 'all') {
     setSlot(value);
     setSelected({});
-    setTab('memory');
+    chooseTab('memory');
     if (value !== 'all') setNewSlot(value);
   }
   const [dialog, setDialog] = useState<'settings' | 'review' | null>(null);
   const settings = useResource<EvolutionSettings>('/api/evolution/settings', revision);
   const pendingChanges = useResource<Change[]>(
-    '/api/evolution/changes?target_kind=memory&review_state=pending_review',
+    '/api/evolution/changes?review_state=pending_review',
     revision,
   );
   const pendingCount =
     pendingChanges.data?.filter((item) => item.review_state === 'pending_review').length ?? 0;
   return (
     <>
-      <PageTitle title="长期记忆">
+      <PageTitle title="记忆与进化">
         <Button type="button" className="button-secondary" onClick={() => setDialog('review')}>
           立即复盘
         </Button>
@@ -552,7 +579,8 @@ export function PreferencesPage() {
           {settings.data?.slots && (
             <span>
               自动后台复盘 {settings.data.auto_review_enabled ? '已开启' : '已关闭'} · 记忆自动写入{' '}
-              {settings.data.memory_auto_write ? '已开启' : '已关闭'} · 今日复盘{' '}
+              {settings.data.memory_auto_write ? '已开启' : '已关闭'} · 技能自动发布{' '}
+              {settings.data.skill_auto_write ? '已开启' : '已关闭'} · 今日复盘{' '}
               {settings.data.daily_used} / {settings.data.daily_budget_requests} 次，剩余{' '}
               {settings.data.daily_remaining} 次
             </span>
@@ -577,32 +605,47 @@ export function PreferencesPage() {
           onClose={() => setDialog(null)}
           onQueued={() => {
             setDialog(null);
-            setTab('journey');
+            chooseTab('review');
             changed();
           }}
         />
       )}
-      <nav aria-label="长期记忆视图" className="mb-5 flex flex-wrap gap-1 border-b border-line">
+      <nav aria-label="记忆与进化视图" className="mb-5 flex flex-wrap gap-1 border-b border-line">
         <button
           type="button"
           className={evolutionTabClass}
           aria-pressed={tab === 'memory'}
-          onClick={() => setTab('memory')}
+          onClick={() => chooseTab('memory')}
         >
           记忆清单
         </button>
         <button
           type="button"
           className={evolutionTabClass}
-          aria-pressed={tab === 'journey'}
-          onClick={() => setTab('journey')}
+          aria-pressed={tab === 'review'}
+          onClick={() => chooseTab('review')}
         >
-          复盘记录
+          复盘中心
           <PendingCount count={pendingCount} />
         </button>
+        <button
+          type="button"
+          className={evolutionTabClass}
+          aria-pressed={tab === 'curator'}
+          onClick={() => chooseTab('curator')}
+        >
+          周期整理
+        </button>
       </nav>
-      {tab === 'journey' ? (
-        <LearningJourneyList targetKind="memory" version={revision} refreshed={changed} />
+      {tab === 'review' ? (
+        <LearningJourneyList
+          allowKindFilter
+          initialKind={initialKind}
+          version={revision}
+          refreshed={changed}
+        />
+      ) : tab === 'curator' ? (
+        <CuratorPanel version={revision} refresh={changed} />
       ) : (
         <>
           <ErrorBox message={error || rows.error || categories.error} />

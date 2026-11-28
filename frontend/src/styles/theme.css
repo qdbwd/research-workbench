@@ -1,14 +1,14 @@
-/* 沿用原来的绿色视觉、字号和 760/1100px 布局边界。 */
+/* 方案 A：纯白主画布 + 浅中性灰侧栏 + 中性灰边框，保留深墨绿品牌点缀与 760/1100px 布局边界。 */
 @theme {
   --font-sans: Inter, 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif;
   --font-mono: ui-monospace, 'Microsoft YaHei', monospace;
   --color-brand: #225d4d;
-  --color-canvas: #f6f7f3;
-  --color-ink: #24332f;
-  --color-sidebar: #edf1ea;
-  --color-line: #dfe5dd;
-  --color-muted: #748078;
-  --color-control: #506c60;
+  --color-canvas: #f8f9fa;
+  --color-ink: #1f2937;
+  --color-sidebar: #f6f7f8;
+  --color-line: #e5e7eb;
+  --color-muted: #6b7280;
+  --color-control: #4b5563;
   --color-danger: #a03e36;
   --breakpoint-*: initial;
   --breakpoint-md: 760px;

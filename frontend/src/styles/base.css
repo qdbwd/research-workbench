@@ -1,10 +1,10 @@
 /* 原生滚动条保留拖动能力，透明轨道和淡色滑块降低长聊天的视觉干扰。 */
 @utility scrollbar-subtle {
   scrollbar-width: thin;
-  scrollbar-color: rgb(55 65 60 / 18%) transparent;
+  scrollbar-color: rgb(31 41 55 / 16%) transparent;
 
   &:hover {
-    scrollbar-color: rgb(55 65 60 / 30%) transparent;
+    scrollbar-color: rgb(31 41 55 / 28%) transparent;
   }
 
   &::-webkit-scrollbar {
@@ -17,11 +17,11 @@
 
   &::-webkit-scrollbar-thumb {
     border-radius: 999px;
-    background: rgb(55 65 60 / 18%);
+    background: rgb(31 41 55 / 16%);
   }
 
   &::-webkit-scrollbar-thumb:hover {
-    background: rgb(55 65 60 / 30%);
+    background: rgb(31 41 55 / 28%);
   }
 
   &::-webkit-scrollbar-button {
@@ -32,7 +32,7 @@
 /* Preflight 之后显式定义应用基础排版；utilities 层可在组件内覆盖。 */
 @layer base {
   :root {
-    @apply bg-canvas font-sans text-ink leading-[1.6];
+    @apply bg-white font-sans text-ink leading-[1.6];
     font-synthesis: none;
   }
   a {
@@ -41,15 +41,15 @@
   button,
   a,
   summary {
-    @apply focus-visible:outline-[3px] focus-visible:outline-offset-3 focus-visible:outline-[#b5cdb4];
+    @apply focus-visible:outline-[3px] focus-visible:outline-offset-3 focus-visible:outline-[#b7d4c9];
   }
   input,
   textarea,
   select {
-    @apply max-w-full rounded-[7px] border border-[#d7dfd7] bg-white px-3 py-2.5 text-[#26382f];
+    @apply max-w-full rounded-[7px] border border-[#d1d5db] bg-white px-3 py-2.5 text-[#1f2937];
     font: inherit;
     &:focus {
-      @apply border-[#729d83] outline-2 outline-[#c4d9cc];
+      @apply border-brand outline-2 outline-[#d7e8e2];
     }
   }
   input:not([type='checkbox']):not([type='file']),
@@ -114,7 +114,7 @@
     font-size: 80%;
   }
   summary {
-    @apply cursor-pointer text-xs text-[#738767];
+    @apply cursor-pointer text-xs text-control;
   }
   fieldset {
     margin-inline: 2px;
@@ -129,6 +129,6 @@
     border-top: 1px solid var(--color-line);
   }
   pre {
-    @apply my-[1em] overflow-x-auto rounded-[7px] bg-[#f5f7f2] p-[17px] font-mono text-xs leading-[1.7] whitespace-pre-wrap [overflow-wrap:anywhere];
+    @apply my-[1em] overflow-x-auto rounded-[7px] bg-canvas p-[17px] font-mono text-xs leading-[1.7] whitespace-pre-wrap [overflow-wrap:anywhere];
   }
 }

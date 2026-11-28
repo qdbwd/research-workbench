@@ -90,11 +90,12 @@ it('never duplicates task activity after repeated diagnostics or leaves it in th
   );
   renderRun();
   await screen.findByRole('region', { name: '任务产出与活动' });
+  expect(screen.queryByRole('link', { name: '诊断' })).not.toBeInTheDocument();
   for (let cycle = 0; cycle < 3; cycle++) {
-    await userEvent.click(screen.getByRole('link', { name: '诊断' }));
+    await userEvent.click(screen.getByRole('tab', { name: '深度诊断' }));
     await screen.findByRole('heading', { name: '模型调用 4 次' });
     expect(screen.queryByRole('region', { name: '任务产出与活动' })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('link', { name: '返回任务详情' }));
+    await userEvent.click(screen.getByRole('tab', { name: '概览与产出' }));
     await screen.findByRole('region', { name: '任务产出与活动' });
     expect(screen.getAllByRole('region', { name: '任务产出与活动' })).toHaveLength(1);
   }
@@ -163,11 +164,11 @@ it('waits for explicit diagnostic opening even when the initial run status arriv
   await screen.findByRole('heading', { name: '任务详情' });
   expect(recordReads).toBe(0);
   expect(screen.queryByText('运行标识与检查点')).not.toBeInTheDocument();
-  await userEvent.click(screen.getByRole('link', { name: '诊断' }));
+  await userEvent.click(screen.getByRole('tab', { name: '深度诊断' }));
   expect(await screen.findByRole('heading', { name: '模型调用 4 次' })).toBeInTheDocument();
   expect(screen.getByText(/事件 29–29 \/ 29/)).toBeInTheDocument();
   expect(recordReads).toBe(1);
-  await userEvent.click(screen.getByRole('link', { name: '返回任务详情' }));
+  await userEvent.click(screen.getByRole('tab', { name: '概览与产出' }));
   expect(screen.queryByRole('region', { name: '任务诊断' })).not.toBeInTheDocument();
 });
 
@@ -189,12 +190,12 @@ it('does not present loading diagnostics as zero calls and aborts the request wh
   renderRun();
   await screen.findByText('本次问答已经完成');
   expect(signal).toBeUndefined();
-  await userEvent.click(screen.getByRole('link', { name: '诊断' }));
+  await userEvent.click(screen.getByRole('tab', { name: '深度诊断' }));
   expect(await screen.findByRole('heading', { name: /模型调用/ })).toHaveTextContent('加载中');
   expect(screen.queryByText(/此运行尚未冻结资源/)).not.toBeInTheDocument();
   expect(screen.queryByText(/事件 0–0 \/ 0/)).not.toBeInTheDocument();
   expect(signal?.aborted).toBe(false);
-  await userEvent.click(screen.getByRole('link', { name: '回到对话' }));
+  await userEvent.click(screen.getByRole('link', { name: /回到对话/ }));
   expect(signal?.aborted).toBe(true);
   expect(screen.queryByRole('region', { name: '任务诊断' })).not.toBeInTheDocument();
 });
@@ -215,15 +216,14 @@ it('keeps task results available when diagnostics fail and supports an explicit 
     }),
   );
   renderRun();
-  await userEvent.click(await screen.findByRole('link', { name: '诊断' }));
+  await userEvent.click(await screen.findByRole('tab', { name: '深度诊断' }));
   await screen.findByText('诊断读取暂时失败');
-  expect(screen.getByRole('link', { name: '返回任务详情' })).toHaveAttribute('href', '/runs/root');
   await userEvent.click(screen.getByRole('button', { name: '重试加载诊断' }));
   await waitFor(() =>
     expect(screen.getByRole('heading', { name: '模型调用 4 次' })).toBeInTheDocument(),
   );
   expect(reads).toBe(2);
-  await userEvent.click(screen.getByRole('link', { name: '返回任务详情' }));
+  await userEvent.click(screen.getByRole('tab', { name: '概览与产出' }));
   expect(await screen.findByText('本次问答已经完成')).toBeInTheDocument();
 });
 
@@ -344,4 +344,154 @@ it('filters only the displayed event page and leaves diagnostics export intact',
   expect(screen.getByRole('button', { name: '下一页事件' })).toBeEnabled();
   expect(screen.getByRole('link', { name: '导出诊断记录' })).toHaveAttribute('href', '/api/runs/root/export');
   expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it('expands tool error details in place, saves captured sources, previews screenshots, and switches diagnostics tab', async () => {
+  const savedCalls: string[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, options?: RequestInit) => {
+      if (url === '/api/runs/root') return Response.json(completedRun);
+      if (url.endsWith('/summary')) {
+        return Response.json({
+          ...emptySummary,
+          captured_sources: [
+            {
+              id: 'src-web-1',
+              title: 'Python 3.12 官方文档',
+              kind: 'web',
+              origin: 'https://docs.python.org/3/whatsnew/3.12.html',
+              independently_saved: false,
+              view_url: '/sources/src-web-1?conversation_id=conversation',
+            },
+          ],
+          screenshots: [{ id: 'shot-1', created_at: completedRun.created_at }],
+          tools: [
+            {
+              id: 'call-err-6',
+              sequence: 43,
+              name: 'read_source',
+              display_name: '读取材料正文',
+              status: 'error',
+              arg_summary: '085805e9-seg',
+              error: 'PermissionError: 该材料片段已在知识库中排除检索，不可读取。',
+              duration_ms: 30,
+              created_at: completedRun.created_at,
+            },
+          ],
+        });
+      }
+      if (url === '/api/runs/root/tools/call-err-6') {
+        return Response.json({
+          run_id: 'root',
+          tool_call_id: 'call-err-6',
+          status: 'error',
+          duration_ms: 30,
+          args: { segment_id: '085805e9-seg' },
+          output: '{"error":"该材料片段已在知识库中排除检索，不可读取。","type":"PermissionError"}',
+          events: [],
+        });
+      }
+      if (url === '/api/sources/src-web-1/save' && options?.method === 'POST') {
+        savedCalls.push(url);
+        return Response.json({ id: 'src-web-1' });
+      }
+      if (url.endsWith('/approvals')) return Response.json({ actions: [], commands: [], mcp: [] });
+      if (url.includes('/records')) return Response.json(finalRecords);
+      return Response.json([]);
+    }),
+  );
+  const user = userEvent.setup();
+  renderRun();
+  expect(await screen.findByRole('link', { name: 'Python 3.12 官方文档' })).toHaveAttribute(
+    'href',
+    '/sources/src-web-1?conversation_id=conversation',
+  );
+  expect(screen.getByRole('button', { name: '查看取证截图 (PNG)' })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: '保存到材料库' }));
+  await waitFor(() => expect(savedCalls).toEqual(['/api/sources/src-web-1/save']));
+  expect(await screen.findByText('已在材料库')).toBeVisible();
+
+  // 点击出错工具行原地展开完整入参与返回输出
+  await user.click(screen.getByRole('button', { name: /#1.*读取材料正文/ }));
+  expect(await screen.findByText('调用入参（read_source）')).toBeVisible();
+  expect(screen.getByText(/"segment_id": "085805e9-seg"/)).toBeVisible();
+  expect(screen.getByText(/错误原因：PermissionError: 该材料片段已在知识库中排除检索，不可读取。/)).toBeVisible();
+
+  // 同页切换至「深度诊断」标签无需跳页，再切回「概览与产出」卸载诊断
+  await user.click(screen.getByRole('tab', { name: '深度诊断' }));
+  expect(await screen.findByRole('heading', { name: '模型调用 4 次' })).toBeVisible();
+  expect(screen.queryByRole('region', { name: '任务产出与活动' })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('tab', { name: '概览与产出' }));
+  expect(await screen.findByRole('region', { name: '任务产出与活动' })).toBeVisible();
+});
+
+it('deduplicates evolution_review badge and renders inline review diff with rollback control', async () => {
+  const evoRun = {
+    ...completedRun,
+    id: 'evo-run',
+    root_id: 'evo-run',
+    kind: 'evolution_review',
+    task: '后台复盘技能',
+    tool_calls: 0,
+    outcome: { kind: 'evolution_review' },
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      if (url === '/api/runs/evo-run') return Response.json(evoRun);
+      if (url.endsWith('/summary')) {
+        return Response.json({
+          ...emptySummary,
+          evolution_review: {
+            job: {
+              id: 'job-1',
+              run_id: 'evo-run',
+              job_type: 'skill_review',
+              conversation_id: 'conversation',
+              status: 'completed',
+              error_message: null,
+            },
+            counts: {
+              applied: 1,
+              pending_review: 0,
+              approved: 0,
+              rejected: 0,
+              rolled_back: 0,
+              skipped_conflict: 0,
+            },
+            changes: [
+              {
+                id: 'chg-skill-2',
+                target_kind: 'skill',
+                target_id: 'deep-research',
+                action: 'patch',
+                review_state: 'applied',
+                conversation_id: 'conversation',
+                created_at: '2026-11-28T06:59:31Z',
+                diff_summary: {
+                  reason_code: 'automatic_write',
+                  reason: '补充不可读片段标注规则',
+                  unified_diff: '--- SKILL.md\n+++ SKILL.md\n+明确标注不可读片段',
+                },
+              },
+            ],
+          },
+        });
+      }
+      if (url.endsWith('/approvals')) return Response.json({ actions: [], commands: [], mcp: [] });
+      return Response.json([]);
+    }),
+  );
+  renderRun('/runs/evo-run');
+  const reviewRegion = await screen.findByRole('region', { name: '本次复盘结果' });
+  expect(screen.getAllByText('后台复盘')).toHaveLength(1);
+  expect(screen.queryByRole('link', { name: '诊断' })).not.toBeInTheDocument();
+  expect(within(reviewRegion).getByText('已应用 1')).toBeVisible();
+  expect(within(reviewRegion).getByText('+明确标注不可读片段')).toBeVisible();
+  expect(within(reviewRegion).getByRole('button', { name: '单项回滚' })).toBeVisible();
+  expect(within(reviewRegion).getByRole('link', { name: '前往记忆与进化中心 →' })).toHaveAttribute(
+    'href',
+    '/memories?tab=review&kind=skill',
+  );
 });

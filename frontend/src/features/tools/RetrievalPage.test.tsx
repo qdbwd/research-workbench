@@ -214,5 +214,21 @@ describe('RetrievalPage', () => {
     expect(link.getAttribute('href')).toBe('/sources/source-1');
   });
 
-
+  it('distinguishes ephemeral conversation failed jobs from library failed count', async () => {
+    const statusWithEphemeral = {
+      ...makeStatus(),
+      index_queue: { pending: 0, indexing: 0, ready: 6, failed: 0, ephemeral_failed: 1 },
+    };
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const path = new URL(String(input), 'http://localhost').pathname;
+      if (path === '/api/retrieval/status') return Response.json(statusWithEphemeral);
+      if (path === '/api/retrieval/collections') return Response.json([]);
+      if (path === '/api/retrieval/assets') return Response.json({ items: [], total: 0 });
+      return new Response('missing', { status: 404 });
+    });
+    render(<MemoryRouter initialEntries={['/retrieval']}><RetrievalPage /></MemoryRouter>);
+    expect(await screen.findByText('0 待索引 · 0 索引中 · 0 失败')).toBeTruthy();
+    expect(screen.getByText('另含 1 项未入库会话临时材料失败')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '重试失败 (1)' })).toBeTruthy();
+  });
 });

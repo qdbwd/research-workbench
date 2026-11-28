@@ -18,6 +18,7 @@ from knowledgeops_agent.app.runs.control import lock_control
 from knowledgeops_agent.persistence.files import FileStore
 from knowledgeops_agent.persistence.models import (
     Evidence,
+    KnowledgeDocument,
     KnowledgeVersion,
     Source,
     SourceSearchChunk,
@@ -596,6 +597,9 @@ class SourceService:
                 segment = session.get(SourceSegment, evidence.source_segment_id)
                 version = session.get(SourceVersion, segment.source_version_id)
                 source = session.get(Source, version.source_id)
+                workspace_path = (
+                    f"uploads/originals/{version.storage_key}" if version.storage_key else None
+                )
                 result.update(
                     {
                         "title": source.title,
@@ -604,16 +608,26 @@ class SourceService:
                         "segment_id": segment.id,
                         "page": segment.page,
                         "origin": source.origin,
+                        "workspace_path": workspace_path,
                     }
                 )
             else:
                 version = session.get(KnowledgeVersion, evidence.knowledge_version_id)
+                document = session.get(KnowledgeDocument, version.document_id)
+                workspace_path = (
+                    document.workspace_path
+                    if document
+                    and document.current_version_id == version.id
+                    and document.workspace_path
+                    else version.body_storage_key
+                )
                 result.update(
                     {
                         "title": version.title,
                         "document_id": version.document_id,
                         "knowledge_version_id": version.id,
                         "version": version.number,
+                        "workspace_path": workspace_path,
                     }
                 )
             label = result["title"].replace("[", "（").replace("]", "）")

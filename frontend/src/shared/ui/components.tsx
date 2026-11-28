@@ -8,7 +8,7 @@ import { Link } from 'react-router-dom';
 import { AlertCircle, ArrowRight, FileText, LoaderCircle } from 'lucide-react';
 import { messageOf, statusText } from '../api/api';
 import type { Change, ChangeSet, Knowledge } from '../types/types';
-import { EvidenceLink } from './EvidenceLink';
+import { ChatCitationLink, EvidenceLink } from './EvidenceLink';
 import { Dialog } from './Dialog';
 
 type OpenEvidence = (id: string, label: string, trigger: HTMLAnchorElement) => void;
@@ -31,11 +31,7 @@ const MarkdownAnchor: NonNullable<Components['a']> = ({ href, children }) => {
       <FileText size={14} aria-hidden="true" />{children}
     </a>;
     if (onOpenEvidence) {
-      return <a className="chat-citation" href={`/evidence/${id}`} onClick={(event) => {
-        if (event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
-        event.preventDefault();
-        onOpenEvidence(id, event.currentTarget.textContent?.trim() || '引用资料', event.currentTarget);
-      }}><FileText size={14} aria-hidden="true" />{children}</a>;
+      return <ChatCitationLink id={id} onOpenEvidence={onOpenEvidence}>{children}</ChatCitationLink>;
     }
     return <EvidenceLink id={id}>{children}</EvidenceLink>;
   }
@@ -111,7 +107,7 @@ export function ErrorBox({ message }: { message?: string }) {
 export function Loading() {
   return (
     <div
-      className="loading flex items-center justify-center gap-2.5 px-5 py-10 text-sm text-[#7c8c7e]"
+      className="loading flex items-center justify-center gap-2.5 px-5 py-10 text-sm text-muted"
       role="status"
     >
       <LoaderCircle
@@ -124,7 +120,7 @@ export function Loading() {
 }
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {
   return (
-    <div className="empty my-5 rounded-[10px] border border-dashed border-[#ced9ce] px-[25px] py-[55px] text-center text-[#809080] [&>h3]:text-base [&>h3]:text-[#516354] [&>p]:mb-0 [&>p]:text-[13px]">
+    <div className="empty my-5 rounded-[10px] border border-dashed border-[#d1d5db] px-[25px] py-[55px] text-center text-muted [&>h3]:text-base [&>h3]:text-[#374151] [&>p]:mb-0 [&>p]:text-[13px]">
       <h3>{title}</h3>
       {children && <p>{children}</p>}
     </div>
@@ -133,12 +129,12 @@ export function Empty({ title, children }: { title: string; children?: ReactNode
 export function Badge({ status }: { status: string }) {
   // 完整的静态类名供 Tailwind 构建扫描；不根据服务端状态拼接颜色类。
   const tone = ['running', 'published', 'answered'].includes(status)
-    ? 'bg-[#e7f1e8] text-[#347044]'
+    ? 'bg-[#eaf5ee] text-[#216342]'
     : ['failed', 'rejected'].includes(status)
       ? 'bg-[#f8e9e4] text-[#a44b40]'
       : ['interrupted', 'budget_exhausted', 'draft', 'draft_ready'].includes(status)
         ? 'bg-[#f5eedc] text-[#96772d]'
-        : 'bg-[#edf1eb] text-[#5f7765]';
+        : 'bg-[#f3f4f6] text-[#4b5563]';
   return (
     <span
       className={`badge inline-flex items-center rounded-[5px] px-[9px] py-[3px] text-[11px] leading-[1.6] whitespace-nowrap status-${status} ${tone}`}

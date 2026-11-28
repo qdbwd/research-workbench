@@ -1,29 +1,39 @@
 # Research Workbench 项目上下文
 
-更新：2026-11-27。开发对象：本 Git 仓库。历史批次交付流水已无损归档至 [历史上下文归档](docs/history/project-context-archive-20261124.md)，本文只维护当前接续状态与核心基线。
+更新：2026-11-28。开发对象：本 Git 仓库。历史批次交付流水已无损归档至 [历史上下文归档](docs/history/project-context-archive-20261124.md)，本文只维护当前接续状态与核心基线。
 
 ## 一、当前接续状态
 
-- **最新迁移与数据库基线（2026-11-27）**：代码迁移与开发部署的正式业务库 `knowledgeops` 均保持在 `0065`（冲刺包 1 提交 `3eb1fd7` + CI 修复 `4cdddb3` 已推至 `origin/main`；冲刺包 2 阶段 1 为 0 数据库迁移）。
+- **最新迁移、Git 与工作树基线（2026-11-28）**：
+  - 数据库迁移与正式业务库 `knowledgeops` 保持在 `0065`。
+  - `origin/main` 已推送至 **`583f219`**（含冲刺包 1 `3eb1fd7`、冲刺包 2 阶段 1 `09fef9c` 及联调前热修批次 1&2 + 两轮独立代码审查修补，共 33 文件、0 DB 迁移）。
+  - **本批合并交付（43 文件：38 修改 + 2 新增 + 3 删除，0 DB 迁移）**：
+    - 试用热修（14 文件）：① `compose.embedding.yaml` 修复 TEI `--max-concurrent-requests`（32/64）根治长文档 429；② `retrieval/vector.py` + `RetrievalPage` 对齐 `index_queue` 与 `library_only=True` 口径并拆出 `ephemeral_failed`；③ `app/runs/details.py` + `TaskActivity.tsx` 在任务详情页内联呈现 `captured_sources`（直达阅读 + 一键保存到材料库）、`screenshots`（PNG 预览）与 `?conversation_id=` 入口；④ `app/routes/runs.py` + `details.py` + `TaskActivity.tsx` + `RunsPage.tsx` 实现单步工具手风琴按需展开（`GET /api/runs/{id}/tools/{call_id}`）与页内 `概览与产出 / 深度诊断` 切换；⑤ `EvidenceLink.tsx` + `components.tsx` 实现引用悬停 200ms 防抖预览浮卡（200 条缓存，零首屏请求）。
+    - 前端统一交互与白底改造：⑥ 全站统一切换为配色方案 A（纯白主画布 `#ffffff` + 浅中性灰侧栏 `#f6f7f8` + 中性灰边框 `#e5e7eb` + 深墨绿 `#225d4d` 主色）；⑦ 新增 `GET /api/runs/{id}/process` 与 `RunProcessTrace.tsx`，在已完成助手消息上方提供编程智能体风格的嵌套折叠思考/工具时间线（默认收起、首屏零请求、展开后按 `sequence` 交替展示可折叠思考段落与内层可再折叠工具组，支持单步入参输出展开）；⑧ 将原割裂的记忆复盘与技能进化弹窗统一为「记忆与进化」三标签中心（`记忆清单` 默认落地 / `复盘中心` 支持全部·长期记忆·技能补丁筛选 / `周期整理` 平级集成 `CuratorPanel`），技能页改轻入口跳 `/memories?tab=review&kind=skill` 并下线旧二层弹窗及前端「方法改进提案」组件与测试；⑨ `RunPage` 移除右上角重复 `诊断` 按钮、去重 `后台复盘` 徽章，并在 `/summary` 内联展示 `evolution_review` 复盘结果与 Diff/回滚控制。
+    - 真机试用即时精修（6 项）：⑩ `sources/service.py` + `EvidenceLink.tsx` 引用浮卡对本地材料/知识展示工作区路径、网页来源保留原始链接；⑪ `harness/runtime/control.py` 挂载知识集按 `knowledge_only` 分流提示词（默认允许联网检索补充并区分本地/网页证据）；⑫ `harness/browser/transport.py` + `capture.py` + `sources/web.py` 将浏览器抓取升级为可见 DOM HTML → `trafilatura` 结构化 Markdown，并新增 `normalize_trafilatura_markdown()` 修复 `trafilatura` 行尾粘连 ```` ``` ```` 围栏翻转与截断闭合问题；⑬ `AssetDeletion.tsx` 隐藏已完成删除历史，仅保留进行中/失败项的删除重试入口；⑭ `ContextUsage.tsx` 重构为底栏环形+百分比直显、多段彩条与紧凑分项表；⑮ `ChatPage.tsx` 重构用户消息为右对齐自适应圆角气泡并附外置时间戳与一键复制按钮。
+    - 全量串行离线验收全绿：后端 Ruff 0 告警、回归与浏览器抓取 Pytest 全绿；前端 `tsc --noEmit`、`eslint`、全量单 worker Vitest、`vite build` 全绿。
 - **阶段收口已完成项**：
   - 通用辅助模型工具 `call_model` 与 `auxiliary` 工具组已彻底下线（迁移 `0057`，见 [决策 0032](docs/decisions/0032-retire-auxiliary-call-model.md)），应用内部单次调用及历史兼容保留。
   - 工程治理与 CI（2026-11-24）：新增 [数据库总览与核心状态机](docs/database-and-state-machines.md)（7 大表群、5 条 DB 红线、五轨状态机）；[AGENTS.md](AGENTS.md) 将 OpenAI Codex 列入长期参考对象；已新增离线零付费 GitHub CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)），CD 镜像发布暂缓。
 - **研发助手主线进展**：
   - 按 [团队研发功能 PRD V0.4](docs/product/团队研发功能PRD.md)、[研发工作台技术设计 V0.6](docs/technical/研发工作台技术设计.md) 与 [产品设计进度](docs/product-design-progress.md) 沿 `main` 推进（先个人研发工作台，再两账号协作试用）。
-  - 个人研发闭环已完成隔离验收（简报与方法版本绑定、显式授权自主运行、固定地图与证据回查、同主线对比与采纳、审批实验与固定成果验收）。
-  - 已完成三阶段体验与可靠性加固（2026-11-24）：① DSML 协议泄漏有界原地纠偏（最多 1 次，不重放中毒检查点，在原 `ResearchPermit` 剩余额度下干净续跑）与 `submit_research_delivery` 平铺参数加固；② 实时可观测性升级（后端脱敏流式 `reasoning_delta`、会话与研发标签共用 `LiveRunPanel` 可折叠思考过程与持久化工具步骤时间线、自主推进弹窗三档预设＋联网开关＋折叠安全上限）；③ 研发分支归档恢复（`unarchive` 仅清空 `archived_at`，不复活旧许可/旧实验、不自动切写入分支）与离线零付费 GitHub CI。
-  - 已接入联合 BM25、模型请求证据、聊天内资料侧栏、三条空白会话试用题、正式提交预览/只读快照、从提交创建分支与后续写入分支选择（写入分支迁移 `0058`、归档迁移 `0059`）。
-  - 空白会话可打开「查看已完成案例」。固定记录来自同一个运维问答试点的联合问答、两个研发分支、真实隔离实验和固定成果验收。模拟资料与确定性模型替身的范围已在界面标明。
-  - 已取消或已验收的任务均可从固定提交分叉，显式确认后在原任务和会话开启新一轮。旧许可和历史验收保留，下一次运行由真人发消息或重新授予自主许可。
-  - 先前的独立 Milvus 对照仅是历史验证。当前应用已接入 PostgreSQL pgvector、联合 BM25 的 RRF 融合以及可选重排。开发部署的业务库已现场核对为 `0061`，混合检索已启用，Harrier 640 维索引档案处于 `ready`。管理入口为「智能体设置 → 检索与向量」。隔离环境已验证真实嵌入、混合命中和 DeepSeek 基于证据作答，完整工具循环由离线回归覆盖。[检索实现](docs/architecture.md#联合词法与向量检索) · [验收](docs/progress.md#2026-11-25应用-rag-接入验收)
-  - 已实现会话项目归类。支持项目内新建、重命名、置顶、拖动或菜单移动会话，以及移除项目后将会话退回未分组。[0060 验收](docs/progress.md#2026-11-25会话项目归类及恢复验证)已在隔离环境通过。
-  - 智能体设置的技能页可从已验收运维案例生成带证据的方法提案。人工查看差异后可发布或驳回，实际发布沿用原 Skill 管理和运行冻结。隔离环境已验收；正式技能包尚无此发布。[方法提案验收](docs/progress.md#2026-11-25从已验收运维试点形成技能提案)
-  - **主线 A（Hermes 完整在线自进化体系，`0062`–`0063`，已通过隔离验收与独立代码审查）**：已落地在线六大支柱（双槽记忆与硬容量上限、工具白名单隔离后台复盘与高信号/阈值/验收合并触发、会话级 Prompt Cache 冻结快照与 `revocation_epoch` 撤回穿透、确定性安全扫描与 `Pin/Lock` 保护、Skill 不可变快照回滚 + 持久遥测 + 零付费 Curator 整理与安全归档、Learning Journey 统一时间线与单项回滚），前台意图 `v6` 已剥离旧自动记忆提取（兼容 `v5` 历史冻结）；前端沉淀 5 个共用组件并打通长期记忆页、智能体设置→技能页与聊天「本次任务设置」快照刷新，通过桌面与 390px Chromium 截图验收。[0062 复核](artifacts/verification/hermes-evolution-0062-review/summary.md) · [0063 验收](artifacts/verification/hermes-evolution-0063/summary.md)
-  - **主线 B（Playwright MCP 动态浏览器取证，`0064`，已通过隔离验收与独立代码审查）**：参考 DeepSeek Harness（DSH）浏览器子系统设计，预装锁版本 `@playwright/mcp@0.0.86` 于容器内；落地正常聊天与研发模式共用的 7 个只读内建工具（`browser` 工具组，子 Agent 暂不开放）、容器 HTTP/CONNECT 出站代理与公网 DNS/SSRF 校验、`launch`（容器无头隔离，默认）+ `attach`（本机可见浏览器 CDP，默认关闭、PG advisory lock 跨 worker 独占、退出不关窗）双模式、不可变 `SourceVersion(playwright-mcp-rendered-v1)` 与内容寻址 PNG `FileStore`/`RunArtifact` 归档及受控预览接口、Windows 专用调试窗口启动脚本 `scripts/start-local-browser.ps1`；前端接入工具页配置弹窗、聊天「本次任务设置」模式选择与运行截图预览，通过桌面与 390px 真实截图验收。[0064 交付](artifacts/verification/playwright-mcp-0064/summary.md) · [0064 复核](artifacts/verification/playwright-mcp-0064-review/summary.md)
-  - **冲刺包 1（RAG 向量知识库自动化与管理 UI，`0065`，✅ 已封板推送 `3eb1fd7` + CI 修复 `4cdddb3` 且正式库升级至 `0065`）**：复用现有 `pgvector` 与单一正文真相源，借鉴 Dify / RAGFlow 落地入库自动 Celery 异步向量化（`rag_index_jobs` 事务外盒、按版本/代次防过期回写、重启等待人工恢复、批量/单篇重试统一提供方门禁）、轻量逻辑知识集（`rag_collections` / `rag_collection_items`）、只读 Chunk 分块预览 + RAGFlow 式单块启停开关（`enabled`）、只读在线召回测试 Hit Testing（BM25 名次交错 / 向量 / RRF / 重排防呆与分阶段耗时）、以及聊天底栏一键挂载「全库 / 知识集」（`rag_scope` / `collection_ids` 同步收敛检索与证据复核，默认保持旧幂等指纹兼容）；并清理了过时根目录 `demo/` 与 `scripts/seed_demo.py`。[0065 交付](artifacts/verification/rag-workbench-0065/summary.md) · [0065 复核](artifacts/verification/rag-workbench-0065-review/summary.md)
-  - **冲刺包 2 · 阶段 1（聊天流式体验与任务/诊断页重构，0 迁移，✅ 已通过独立审查并封板 `09fef9c`）**：普通聊天改为无边框流式 Markdown + 思考过程自动收折（尊重用户手动切换）+ 可展开脱敏工具/命令步骤与耗时；研发与后台任务保留结构化状态卡；任务详情消除空交付噪音，长结果改为清晰内滚+一键展开全高，工具活动支持正/倒序、仅出错筛选与脱敏目标/耗时展示；诊断页扁平化四格 KPI 速跳、统一不定长列表限高内滚并默认隐藏流式 `delta` 碎片（不影响分页与全量导出）。[验收与 10 张截图](artifacts/verification/chat-runs-ux/summary.md)
-  - **冲刺包 2 · 联调前热修与生命周期收敛（0 迁移，✅ 已验证封板）**：修复输入框草稿保存闪烁并切换 `Enter` 发送/`Shift+Enter` 换行；统一 `ResourceService.ensure` 与 `MCPCalls.decide` 的控制锁顺序（先 `lock_control` 再 `runs FOR UPDATE`）根治暂停/取消 500 PG AB-BA 死锁；补齐 `RunQuestion` 终态白名单 `declined` 并落地**路线 A2**（删除会话解耦全库引用图，秒级解绑 `SourceUse`，无主临时材料与已删会话临时草稿交由后台 `AssetCleaner.reconcile()` 精准回收）；修复聊天 `waiting_input` 重复任务卡、浏览器未启用提示与系统维护页空闲心跳误报；改用 `sessionmaker` 实例级幂等标记修复 SQLAlchemy 2.1 `event.contains` 地址复用导致的 CI 偶发引用追踪失效。
-  - **下一步接续重点（2026-11-27 生产收口与面试对齐期）**：按 [roadmap-2026-11.md](docs/plans/roadmap-2026-11.md) 推进：**② 冲刺包 2 · 阶段 2（下一立即启动）**：重启开发容器使 `0061`–`0065` + 新 UI 生效，用真实 DeepSeek 跑通研发全流程（含 Windows 本机 Chrome CDP 实测）并产出 30–50 题 RAG 对比评测报告与 5 类故障注入可靠性报告 → **③ 冲刺包 3**：最小 JWT 鉴权/资源越权隔离/Redis 限流 + `ModelGateway` 429 重试/Fallback + Dependabot 高危清理 → **④ 冲刺包 4**：重写 `README.md` + 图文 `SHOWCASE.md` 后正式封箱转入面试。
+  - **主线 A（Hermes 完整在线自进化体系，`0062`–`0063`，✅ 已推 `origin/main`）**：双槽记忆、隔离后台复盘、会话级 Prompt Cache 冻结快照、安全扫描与 `Pin/Lock`、Skill 不可变快照回滚 + 持久遥测 + Curator 整理、Learning Journey 时间线。2026-11-28 实测 Stage 0（14 步工具）后已自动触发 `skill_review` 并成功给 `deep-research/SKILL.md` 应用修订 2 补丁。[0062 复核](artifacts/verification/hermes-evolution-0062-review/summary.md) · [0063 验收](artifacts/verification/hermes-evolution-0063/summary.md)
+  - **主线 B（Playwright MCP 动态浏览器取证，`0064`，✅ 已推 `origin/main`）**：容器无头 `launch` + Windows 本机可见浏览器 `attach`（CDP）、7 个只读工具、不可变网页快照与 PNG 截图归档。[0064 交付](artifacts/verification/playwright-mcp-0064/summary.md) · [0064 复核](artifacts/verification/playwright-mcp-0064-review/summary.md)
+  - **冲刺包 1（RAG 向量知识库自动化与管理 UI，`0065`，✅ 已推 `origin/main` 且正式库升级至 `0065`）**：入库自动 Celery 异步向量化（`rag_index_jobs` 事务外盒）、逻辑知识集、只读 Chunk 预览与单块启停开关、在线 Hit Testing、聊天底栏挂载知识集。[0065 交付](artifacts/verification/rag-workbench-0065/summary.md) · [0065 复核](artifacts/verification/rag-workbench-0065-review/summary.md)
+  - **冲刺包 2 · 阶段 1 + 联调热修（0 迁移，✅ 已推 `583f219`）**：聊天无边框流式 Markdown + 可折叠思考/工具步骤、任务详情与诊断页重构、路线 A2 会话删除与无主临时材料/草稿回收、控制锁顺序统一防 AB-BA 死锁、联调热修 1&2（含两轮独立代码审查修补）。[阶段 1 验收](artifacts/verification/chat-runs-ux/summary.md)
+  - **冲刺包 2 · 阶段 2（进行中 ~65%）**：
+    - 正式库 `knowledgeops` 已备好干净的 6 份支付网关压测/配置/复盘/RFC 专题材料包（知识集 `[联调] 支付网关高可用专题` `80aa6e96`，6 篇 14/14 分块全部向量就绪；集合外对照文档 `746d6346` 前端灰度规范），并产出完整人工试用手册 [research-workbench-trial-sop.md](artifacts/verification/sprint2-e2e/research-workbench-trial-sop.md)（含 F1–F10 事实清单与 Stage 0–6）。
+    - 用户已完成 Stage 0 实测（`712ac409`，14 步工具、0 泄露、自动触发技能复盘），随后完成 5 项试用热修、全站白底与前端交互统一改造以及 6 项真机试用精修（含浏览器可见 DOM Markdown 提取与围栏翻转修复），均已通过离线串行验收并实机确认恢复，准备进入 Stages 1–6 全链路试用与 3 份收口报告。
+    - 中长期架构演进池已沉淀至 [research-and-concurrency-backlog.md](docs/plans/research-and-concurrency-backlog.md)（其中分层并发配额与舱壁隔离合入 Sprint 3；子树实验锁与通用 `python-sandbox-v1` 留待封箱后 v2）。
+- **下一步接续重点（按 [roadmap-2026-11.md](docs/plans/roadmap-2026-11.md) 优先级）**：
+  1. **本地提交当前 43 个已验证文件**（待用户确认推送时机再执行 `git push`），随后继续人工试用 SOP。
+  2. **完成用户人工试用 SOP（Stages 1–6）与 Sprint 2 阶段 2 三大交付物**：
+     - 主交付：研发工作台全链路实证报告 + 同 6 份资料下普通单轮聊天 vs 6 阶段研发工作台 F1–F10 客观对照 + 真实账本耗时/成本 + 截图与演示 SOP（`artifacts/verification/sprint2-e2e/`）。
+     - 核心后端交付：5 类离线零付费故障注入可靠性报告（停 TEI，在 `knowledgeops_test` + Redis DB 15：杀 worker 不自动续跑、重复投递幂等、SSE `Last-Event-ID` 断线续传、工具超时/未知回执防重发、预算熔断，`artifacts/verification/sprint2-fault-injection/`）。
+     - 轻量辅助交付：25–30 题零付费纯检索 RAG 消融表（`BM25` vs `pgvector` vs `Hybrid RRF` vs `+ bge-reranker-v2-m3`，6 篇核心 + 10–12 篇同域干扰项，仅看 Hit@1/Recall@3/5/MRR@5/延迟/禁用块零泄露 + 2–3 个真实 Bad Case，不花钱跑 LLM Judge，`artifacts/verification/sprint2-rag-ablation/`）。
+     - 收尾清理临时 `[联调]` 演示数据（保留用户原 3 个 LangGraph 会话与资产）。
+  3. **Sprint 3**：最小 JWT 鉴权 + `owner_id` IDOR 隔离 + Redis 限流 + 分层并发配额（`MAX_ACTIVE_ROOTS=3`、`MAX_ACTIVE_RESEARCH=1`、Celery 6 线程）+ `ModelGateway` 429/5xx 重试与 Fallback + Dependabot 清理。
+  4. **Sprint 4**：重写 `README.md` + 图文 `SHOWCASE.md` + 简历数字对齐后封箱。
 - **既有未闭环工程项**：2026-10-31 APP-02～APP-05 独立验收仍有未通过项，记录在 [复核报告](docs/delivery/app02-app05-acceptance-20261031.md) 与 `docs/development-issues.md`（`DEV-121`），APP-01/06/07 继续暂缓。
 
 ## 二、当前技术栈与运行基线

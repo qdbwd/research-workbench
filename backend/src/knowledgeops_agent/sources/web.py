@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import ipaddress
+import re
 import socket
 from dataclasses import dataclass
 from time import monotonic
@@ -22,6 +23,43 @@ from knowledgeops_agent.sources.search_config import (
     load_web_search_config,
 )
 from knowledgeops_agent.sources.service import SourceService
+
+_FENCE_ONLY_RE = re.compile(r"^```[A-Za-z0-9_+-]*$")
+_TRAILING_OPEN_FENCE_RE = re.compile(r"^(.+?\S)[ \t]*(```[A-Za-z0-9_+-]*)[ \t]*$")
+_TRAILING_CLOSE_FENCE_RE = re.compile(r"^(.+?)[ \t]*(```)[ \t]*$")
+
+
+def normalize_trafilatura_markdown(text: str) -> str:
+    """修正 trafilatura 把 ``` 粘在列表/段落行尾导致后续全文代码围栏翻转的问题，并保证截断后围栏闭合。"""
+    cleaned = text.replace("\x00", "").replace("\r\n", "\n").replace("\r", "\n")
+    out: list[str] = []
+    in_fence = False
+    for line in cleaned.splitlines():
+        stripped = line.strip()
+        if _FENCE_ONLY_RE.match(stripped):
+            in_fence = not in_fence
+            out.append(stripped)
+            continue
+        if not in_fence:
+            matched = _TRAILING_OPEN_FENCE_RE.match(line)
+            if matched and line.count("```") % 2 == 1:
+                out.append(matched.group(1))
+                out.append("")
+                out.append(matched.group(2))
+                in_fence = True
+                continue
+        else:
+            matched = _TRAILING_CLOSE_FENCE_RE.match(line)
+            if matched and line.count("```") % 2 == 1:
+                out.append(matched.group(1))
+                out.append("```")
+                out.append("")
+                in_fence = False
+                continue
+        out.append(line)
+    if in_fence:
+        out.append("```")
+    return "\n".join(out).strip()
 
 
 def public_url(value: str) -> httpx.URL:
@@ -257,6 +295,7 @@ class WebResearchService:
             )
             if not body:
                 raise ValueError("could not extract readable page content")
+            body = normalize_trafilatura_markdown(body)
             metadata = trafilatura.extract_metadata(trafilatura.load_html(snapshot.data), default_url=snapshot.url)
             title = (metadata.title if metadata else None) or snapshot.url
             body_format = "markdown"

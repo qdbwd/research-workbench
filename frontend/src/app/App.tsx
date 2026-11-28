@@ -49,7 +49,7 @@ import { WorkspaceContext } from '../shared/state/workspace';
 import type { Conversation } from '../shared/types/types';
 
 const navigationStyle =
-  'flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm text-ink hover:bg-[#e2ebe2] hover:no-underline [&.active]:bg-[#dceadf] [&.active]:text-brand max-md:gap-1.5 max-md:px-2 max-md:text-xs [&>svg]:shrink-0';
+  'flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm text-ink hover:bg-[#eceef0] hover:no-underline [&.active]:bg-[#e6f0ec] [&.active]:font-medium [&.active]:text-brand max-md:gap-1.5 max-md:px-2 max-md:text-xs [&>svg]:shrink-0';
 
 function WorkspaceLayout() {
   const { pathname } = useLocation();
@@ -115,7 +115,7 @@ function WorkspaceLayout() {
                 aria-current={viewingMemories ? 'page' : undefined}
               >
                 <Brain size={18} aria-hidden="true" />
-                长期记忆
+                记忆与进化
               </Link>
               <NavLink className={navigationStyle} to="/learning">
                 <GraduationCap size={18} />

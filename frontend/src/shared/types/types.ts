@@ -167,6 +167,7 @@ export type Evidence = {
   version?: number;
   page?: number;
   origin?: string;
+  workspace_path?: string | null;
   citation: string;
 };
 export type ModelRecord = {

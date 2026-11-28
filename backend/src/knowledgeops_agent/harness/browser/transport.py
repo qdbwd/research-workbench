@@ -18,11 +18,40 @@ from knowledgeops_agent.harness.browser.settings import (
 from knowledgeops_agent.harness.mcp.transport import MCPConnectionConfig, connected_adapter
 
 # 函数参数完全由代码产生。读取受模型及页面控制的数据时不求值其内容。
-PAGE_FUNCTION = """() => ({
-  url: location.href, title: document.title.slice(0, 500),
-  documentId: performance.timeOrigin,
-  text: (document.querySelector('main, [role="main"], article') || document.body)?.innerText.slice(0, LIMIT) || ""
-})"""
+# 捕获正文时基于克隆节点按实时计算样式剥离隐藏元素（如未选中标签页）与脚本/样式，再提取可见 HTML 供 trafilatura 转标准 Markdown。
+PAGE_FUNCTION = """() => {
+  const root = document.querySelector('main, [role="main"], article') || document.body;
+  const textLimit = __TEXT_LIMIT__;
+  const htmlLimit = __HTML_LIMIT__;
+  let html = "";
+  if (root && htmlLimit > 0) {
+    const clone = root.cloneNode(true);
+    const srcNodes = [root, ...root.querySelectorAll('*')];
+    const dstNodes = [clone, ...clone.querySelectorAll('*')];
+    for (let i = srcNodes.length - 1; i >= 1; i--) {
+      const src = srcNodes[i];
+      const dst = dstNodes[i];
+      if (!dst) continue;
+      const tag = src.tagName;
+      if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'TEMPLATE' || tag === 'SVG') {
+        dst.remove();
+        continue;
+      }
+      const style = getComputedStyle(src);
+      if (src.hidden || style.display === 'none' || style.visibility === 'hidden' || src.getAttribute('aria-hidden') === 'true') {
+        dst.remove();
+      }
+    }
+    html = (clone.outerHTML || "").slice(0, htmlLimit);
+  }
+  return {
+    url: location.href,
+    title: document.title.slice(0, 500),
+    documentId: performance.timeOrigin,
+    text: textLimit > 0 ? (root?.innerText.slice(0, textLimit) || "") : "",
+    html
+  };
+}"""
 CLICK_CHECK = """element => {
   const anchor = element.closest('a');
   const type = (element.getAttribute('type') || '').toLowerCase();
@@ -97,7 +126,9 @@ class BrowserAdapter:
         return result
 
     async def page(self, limit):
-        return evaluated(await self.call("browser_evaluate", {"function": PAGE_FUNCTION.replace("LIMIT", str(limit))}))
+        html_limit = min(limit * 6, 400_000) if limit > 0 else 0
+        fn = PAGE_FUNCTION.replace("__TEXT_LIMIT__", str(limit)).replace("__HTML_LIMIT__", str(html_limit))
+        return evaluated(await self.call("browser_evaluate", {"function": fn}))
 
     async def click_check(self, ref):
         return evaluated(await self.call("browser_evaluate", {"function": CLICK_CHECK, "target": ref}))

@@ -213,11 +213,43 @@ class VectorRetrievalService:
 
     def status(self) -> dict:
         """返回 pgvector 扩展、分块覆盖率、档案列表、Provider 状态与当前实际检索模式。"""
+        from sqlalchemy import literal, union_all
+
+        from knowledgeops_agent.retrieval.collections import live_asset_query
+
         with self.sessions() as session:
-            index_queue = dict.fromkeys(("pending", "indexing", "ready", "failed"), 0)
-            index_queue.update(session.execute(select(
-                RagIndexJob.status, func.count(),
-            ).group_by(RagIndexJob.status)).all())
+            # 顶栏异步向量化队列计数严格对齐下方「全部可索引资产」（已发布知识 + 已入库材料），
+            # 避免未保存的会话临时材料在顶栏计为失败却在下方列表中不可见；临时材料失败另记于 ephemeral_failed。
+            library_assets = union_all(
+                live_asset_query("knowledge", library_only=True).with_only_columns(
+                    literal("knowledge").label("asset_kind"),
+                    KnowledgeDocument.id.label("asset_id"),
+                    KnowledgeVersion.id.label("version_id"),
+                ),
+                live_asset_query("source", library_only=True).with_only_columns(
+                    literal("source").label("asset_kind"),
+                    Source.id.label("asset_id"),
+                    SourceVersion.id.label("version_id"),
+                ),
+            ).subquery()
+            index_queue = dict.fromkeys(("pending", "indexing", "ready", "failed", "ephemeral_failed"), 0)
+            index_queue.update(session.execute(
+                select(RagIndexJob.status, func.count())
+                .join(
+                    library_assets,
+                    (RagIndexJob.asset_kind == library_assets.c.asset_kind)
+                    & (RagIndexJob.asset_id == library_assets.c.asset_id)
+                    & (RagIndexJob.version_id == library_assets.c.version_id),
+                )
+                .group_by(RagIndexJob.status)
+            ).all())
+            all_failed = int(
+                session.scalar(
+                    select(func.count()).select_from(RagIndexJob).where(RagIndexJob.status == "failed")
+                )
+                or 0
+            )
+            index_queue["ephemeral_failed"] = max(0, all_failed - index_queue["failed"])
             collections_count = session.scalar(select(func.count(RagCollection.id)))
             ext_version = session.scalar(
                 text("SELECT extversion FROM pg_extension WHERE extname = 'vector'")

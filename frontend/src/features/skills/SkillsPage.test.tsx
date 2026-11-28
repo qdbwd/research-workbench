@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -83,48 +83,20 @@ it('shows telemetry and honors lock and archive controls', async () => {
   ]);
 });
 
-it('reviews a colored diff, reports rollback conflict, and queues zero-model Curator', async () => {
-  let reviewState = 'pending_review';
-  const curatorWrites: unknown[] = [];
+it('links directly to the unified skill review center with pending count and removes legacy modals', async () => {
   const change = {
     id: 'change-a',
     action: 'patch',
     conversation_id: 'source',
     target_id: skill.name,
+    review_state: 'pending_review',
     created_at: '2026-11-25T05:00:00Z',
     diff_summary: { unified_diff: '--- SKILL.md\n+++ SKILL.md\n-原方法\n+新的方法' },
   };
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (url: string, options?: RequestInit) => {
-      if (url.endsWith('/approve')) {
-        reviewState = 'approved';
-        return Response.json({});
-      }
-      if (url.endsWith('/rollback'))
-        return Response.json({ detail: '技能修订已变化，请刷新后再操作' }, { status: 409 });
-      if (url === '/api/evolution/curator/preview')
-        return Response.json({
-          items: [
-            {
-              target_kind: 'skill',
-              target_id: 'example',
-              label: '可复查方法',
-              action: 'archive',
-              reason_code: 'skill_stale',
-              telemetry: skill.telemetry,
-            },
-          ],
-          due: true,
-        });
-      if (url === '/api/evolution/curator') {
-        curatorWrites.push(JSON.parse(String(options?.body)));
-        return Response.json({ id: 'curator-job', status: 'pending' }, { status: 202 });
-      }
-      if (url.includes('/api/evolution/jobs'))
-        return Response.json([{ id: 'curator-job', status: 'completed' }]);
-      if (url.includes('/api/evolution/changes'))
-        return Response.json([{ ...change, review_state: reviewState }]);
+    vi.fn(async (url: string) => {
+      if (url.includes('/api/evolution/changes')) return Response.json([change]);
       return Response.json(url.startsWith('/api/skills') ? [skill] : []);
     }),
   );
@@ -133,21 +105,9 @@ it('reviews a colored diff, reports rollback conflict, and queues zero-model Cur
       <SkillsPage />
     </MemoryRouter>,
   );
-  expect(await screen.findByRole('button', { name: '技能进化与整理' })).toBeVisible();
+  const reviewLink = await screen.findByRole('link', { name: /查看技能复盘/ });
+  expect(reviewLink).toHaveAttribute('href', '/memories?tab=review&kind=skill');
+  expect(reviewLink).toHaveTextContent('1');
+  expect(screen.queryByRole('button', { name: '技能进化与整理' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '方法改进提案' })).not.toBeInTheDocument();
-  await userEvent.click(screen.getByRole('button', { name: '技能进化与整理' }));
-  const dialog = await screen.findByRole('dialog', { name: '技能进化与整理' });
-  const review = within(dialog);
-  expect(review.getByRole('button', { name: '方法改进提案' })).toBeVisible();
-  expect(await review.findByText('+新的方法')).toHaveClass('bg-[#e3f1e8]');
-  expect(review.getByText('-原方法')).toHaveClass('bg-[#fbeae8]');
-  await userEvent.click(review.getByRole('button', { name: '批准' }));
-  await userEvent.click(await review.findByRole('button', { name: '单项回滚' }));
-  expect(await review.findByText(/技能修订已变化/)).toBeInTheDocument();
-  await userEvent.click(review.getByRole('button', { name: 'Curator 周期整理' }));
-  expect(await review.findByText(/长期未使用且有整理依据/)).toBeInTheDocument();
-  expect(review.getByRole('checkbox', { name: /启用模型生成语义合并草稿/ })).not.toBeChecked();
-  await userEvent.click(review.getByRole('button', { name: '运行整理扫描' }));
-  expect(await review.findByText(/整理完成/)).toBeVisible();
-  expect(curatorWrites).toEqual([{ request_key: expect.any(String), use_model_merge: false }]);
 });

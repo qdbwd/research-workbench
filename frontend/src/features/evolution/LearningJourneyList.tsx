@@ -16,10 +16,13 @@ export type Job = {
 export type Change = {
   id: string;
   job_id?: string | null;
+  target_kind?: 'memory' | 'skill';
   target_id?: string | null;
   conversation_id: string | null;
   action: string;
   review_state: string;
+  base_revision?: number | null;
+  applied_revision?: number | null;
   created_at: string;
   diff_summary?: EvolutionDiff | null;
   evidence_refs?: {
@@ -28,6 +31,13 @@ export type Change = {
     telemetry?: { load_count?: number; failed_run_count?: number; correction_count?: number };
   } | null;
   security_scan_result?: { reasons?: string[] } | null;
+};
+
+const jobTypeLabels: Record<string, string> = {
+  memory_review: '记忆复盘',
+  skill_review: '技能复盘',
+  combined_review: '联合复盘',
+  curator: '周期整理',
 };
 
 const panel = 'card mb-5.5 rounded-[11px] border border-line bg-white p-6.5 max-md:p-4.5';
@@ -91,7 +101,7 @@ export function PendingCount({ count }: { count: number }) {
   ) : null;
 }
 
-function ChangeCard({ change, refreshed }: { change: Change; refreshed: () => void }) {
+export function ChangeCard({ change, refreshed }: { change: Change; refreshed: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   async function resolve(action: 'approve' | 'reject' | 'rollback') {
@@ -195,13 +205,17 @@ export function LearningJourneyList({
   version,
   refreshed,
   targetKind,
+  initialKind = 'all',
+  allowKindFilter = false,
   jobId,
   showJobs = true,
   pendingOnly = false,
 }: {
   version: string;
   refreshed: () => void;
-  targetKind?: 'memory' | 'skill';
+  targetKind?: 'all' | 'memory' | 'skill';
+  initialKind?: 'all' | 'memory' | 'skill';
+  allowKindFilter?: boolean;
   jobId?: string;
   showJobs?: boolean;
   pendingOnly?: boolean;
@@ -210,15 +224,23 @@ export function LearningJourneyList({
   const [error, setError] = useState('');
   const [cancelId, setCancelId] = useState('');
   const [filter, setFilter] = useState(pendingOnly ? 'pending_review' : 'all');
-  const key = `${version}:${tick}`;
-  const query = targetKind ? '?target_kind=' + targetKind : '';
-  const changes = useResource<Change[]>('/api/evolution/changes' + query, key);
-  const jobs = useResource<Job[]>(showJobs ? '/api/evolution/jobs?limit=10' : null, key);
-  const shownJobs = jobs.data?.filter((job) =>
-    targetKind === 'skill'
-      ? job.job_type === 'skill_review' || job.job_type === 'combined_review'
-      : !job.job_type || job.job_type === 'memory_review' || job.job_type === 'combined_review',
+  const [kindFilter, setKindFilter] = useState<'all' | 'memory' | 'skill'>(
+    targetKind ?? initialKind,
   );
+  useEffect(() => {
+    if (allowKindFilter && !targetKind) setKindFilter(initialKind);
+  }, [allowKindFilter, initialKind, targetKind]);
+  const effectiveKind = targetKind ?? (allowKindFilter ? kindFilter : 'all');
+  const key = `${version}:${tick}`;
+  const query = effectiveKind && effectiveKind !== 'all' ? '?target_kind=' + effectiveKind : '';
+  const changes = useResource<Change[]>('/api/evolution/changes' + query, key);
+  const jobs = useResource<Job[]>(showJobs ? '/api/evolution/jobs?limit=15' : null, key);
+  const shownJobs = jobs.data?.filter((job) => {
+    if (effectiveKind === 'all') return true;
+    if (effectiveKind === 'skill')
+      return job.job_type === 'skill_review' || job.job_type === 'combined_review';
+    return !job.job_type || job.job_type === 'memory_review' || job.job_type === 'combined_review';
+  });
   const active = shownJobs?.some((job) => ['pending', 'running'].includes(job.status)) ?? false;
   const shown = changes.data?.filter(
     (item) =>
@@ -249,38 +271,84 @@ export function LearningJourneyList({
 
   return (
     <section className={panel + ' min-w-0'} aria-label="复盘记录">
-      <Button
-        type="button"
-        className="button-secondary"
-        onClick={() => setTick((value) => value + 1)}
-      >
-        刷新记录
-      </Button>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {allowKindFilter ? (
+          <div
+            role="group"
+            aria-label="复盘对象类型"
+            className="inline-flex rounded-lg border border-line bg-canvas p-0.5 text-xs font-medium"
+          >
+            {(
+              [
+                ['all', '全部对象'],
+                ['memory', '长期记忆'],
+                ['skill', '技能补丁'],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={effectiveKind === id}
+                onClick={() => setKindFilter(id)}
+                className={`cursor-pointer rounded-md px-2.5 py-1 ${
+                  effectiveKind === id
+                    ? 'bg-brand text-white'
+                    : 'text-control hover:text-ink'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <span />
+        )}
+        <Button
+          type="button"
+          className="button-secondary"
+          onClick={() => setTick((value) => value + 1)}
+        >
+          刷新记录
+        </Button>
+      </div>
       <ErrorBox message={error || changes.error || jobs.error} />
       {shownJobs && shownJobs.length > 0 && (
         <details
           className="my-3 rounded-lg border border-line bg-canvas px-3 py-2"
-          open={targetKind !== 'skill' || active}
+          open={effectiveKind !== 'skill' || active}
         >
           <summary className="cursor-pointer text-sm font-medium">近期复盘任务</summary>
-          <ul className="my-3 space-y-2">
+          <ul className="my-3 space-y-2 list-none pl-0">
             {shownJobs.map((job) => (
-              <li key={job.id} className="flex flex-wrap items-center gap-2">
-                {job.conversation_id && <Link to={`/chat/${job.conversation_id}`}>复盘会话</Link>}
-                <span>{jobLabels[job.status]}</span>
-                {job.error_message && (
-                  <span className="text-sm text-muted">{job.error_message}</span>
-                )}
-                {['pending', 'running', 'interrupted'].includes(job.status) && (
-                  <Button
-                    type="button"
-                    className="button-quiet"
-                    disabled={Boolean(cancelId)}
-                    onClick={() => void cancel(job)}
-                  >
-                    取消复盘
-                  </Button>
-                )}
+              <li
+                key={job.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-white px-3 py-2 text-xs"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  {job.job_type && (
+                    <span className="rounded bg-canvas px-1.5 py-0.5 font-medium text-brand">
+                      {jobTypeLabels[job.job_type] ?? job.job_type}
+                    </span>
+                  )}
+                  <span className="font-medium text-ink">{jobLabels[job.status]}</span>
+                  {job.error_message && (
+                    <span className="text-muted">{job.error_message}</span>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-3">
+                  {job.run_id && <Link to={`/runs/${job.run_id}`}>任务详情 →</Link>}
+                  {job.conversation_id && <Link to={`/chat/${job.conversation_id}`}>复盘会话</Link>}
+                  {['pending', 'running', 'interrupted'].includes(job.status) && (
+                    <Button
+                      type="button"
+                      className="button-quiet"
+                      disabled={Boolean(cancelId)}
+                      onClick={() => void cancel(job)}
+                    >
+                      取消复盘
+                    </Button>
+                  )}
+                </div>
               </li>
             ))}
           </ul>
@@ -299,7 +367,9 @@ export function LearningJourneyList({
           <Button
             key={id}
             type="button"
-            className="button-quiet rounded-full"
+            className={`button-quiet rounded-full text-xs ${
+              filter === id ? 'bg-brand text-white hover:bg-brand hover:text-white' : ''
+            }`}
             aria-pressed={filter === id}
             onClick={() => setFilter(id)}
           >
@@ -308,7 +378,7 @@ export function LearningJourneyList({
         ))}
       </nav>
       {changes.loading && !changes.data && <Loading />}
-      {shown?.length === 0 && <Empty title="还没有记忆变更记录" />}
+      {shown?.length === 0 && <Empty title="当前筛选下还没有变更记录" />}
       {shown?.map((change) => (
         <ChangeCard key={change.id} change={change} refreshed={refreshed} />
       ))}

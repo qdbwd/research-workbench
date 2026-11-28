@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Activity, BookOpen, Download, Search, Sparkles, Upload } from 'lucide-react';
 import { messageOf, send, useResource } from '../../shared/api/api';
 import { useWorkspace } from '../../shared/state/workspace';
@@ -14,7 +15,6 @@ import {
 import { PendingCount, type Change } from '../evolution/LearningJourneyList';
 import { AgentSettingsTabs } from '../tools/AgentSettingsTabs';
 import { CapabilityDetails } from '../tools/CapabilityDetails';
-import { SkillEvolutionDialog } from './SkillEvolutionDialog';
 import { SkillImportDialog } from './SkillImportDialog';
 import type { SkillEntry } from './types';
 
@@ -22,7 +22,6 @@ export function SkillsPage() {
   const { version, refresh } = useWorkspace();
   const [local, setLocal] = useState(0);
   const [includeArchived, setIncludeArchived] = useState(false);
-  const [evolutionOpen, setEvolutionOpen] = useState(false);
   const viewVersion = String(version) + ':' + String(local);
   const catalog = useResource<SkillEntry[]>(
     includeArchived ? '/api/skills?include_archived=true' : '/api/skills',
@@ -181,11 +180,14 @@ export function SkillsPage() {
           </label>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button className="button-secondary" onClick={() => setEvolutionOpen(true)}>
+          <Link
+            className="button button-secondary"
+            to="/memories?tab=review&kind=skill"
+          >
             <Sparkles size={16} aria-hidden="true" />
-            技能进化与整理
+            查看技能复盘
             <PendingCount count={pendingCount} />
-          </Button>
+          </Link>
           <Button
             disabled={busy}
             onClick={() => {
@@ -198,13 +200,6 @@ export function SkillsPage() {
           </Button>
         </div>
       </div>
-      {evolutionOpen && (
-        <SkillEvolutionDialog
-          onClose={() => setEvolutionOpen(false)}
-          onChanged={reload}
-          version={viewVersion}
-        />
-      )}
       {!confirm && <ErrorBox message={error} />}
       <ErrorBox message={catalog.error} />
       {(busy || notice) && (

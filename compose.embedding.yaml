@@ -28,7 +28,7 @@ services:
       - --tokenization-workers
       - ${TEI_TOKENIZATION_WORKERS:-2}
       - --max-concurrent-requests
-      - ${TEI_MAX_CONCURRENT_REQUESTS:-8}
+      - ${TEI_EMBEDDING_MAX_CONCURRENT_REQUESTS:-32}
       - --max-client-batch-size
       - ${TEI_EMBEDDING_MAX_CLIENT_BATCH_SIZE:-16}
       - --max-batch-tokens
@@ -65,7 +65,7 @@ services:
       - --tokenization-workers
       - ${TEI_TOKENIZATION_WORKERS:-2}
       - --max-concurrent-requests
-      - ${TEI_MAX_CONCURRENT_REQUESTS:-8}
+      - ${TEI_RERANKER_MAX_CONCURRENT_REQUESTS:-64}
       - --max-client-batch-size
       - ${TEI_RERANKER_MAX_CLIENT_BATCH_SIZE:-32}
       - --max-batch-tokens

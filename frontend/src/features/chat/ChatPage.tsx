@@ -1,7 +1,7 @@
 import { Button } from '../../shared/ui/Button';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { FileText, ArrowDown, FlaskConical, MessageSquare, X } from 'lucide-react';
+import { FileText, ArrowDown, Check, Copy, FlaskConical, MessageSquare, X } from 'lucide-react';
 import {
   messageOf,
   send,
@@ -25,6 +25,7 @@ import { useComposerDraft } from './useComposerDraft';
 import { ComposerRecovery } from './ComposerRecovery';
 import type { DraftData } from './drafts/store';
 import { LiveRunPanel } from '../runs/LiveRunPanel';
+import { RunProcessTrace } from './RunProcessTrace';
 import { RunPauseControl } from '../runs/RunPauseControl';
 import { RunQuestions } from '../runs/RunQuestions';
 import { RunChildren } from '../runs/RunChildren';
@@ -208,6 +209,16 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
   );
   const historyArea = useRef<HTMLDivElement>(null);
   const [awayFromBottom, setAwayFromBottom] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  async function copyMessage(id: string, text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      window.setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1500);
+    } catch {
+      // 忽略剪贴板不可用环境
+    }
+  }
   const toBottom = useCallback(() => {
     const area = scrollArea.current;
     if (area) area.scrollTop = area.scrollHeight;
@@ -338,6 +349,10 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
   // 分别查询 running/waiting 时，任务可能正处于两次响应之间的 queued 阶段。
   // 过滤后台 evolution_review 复盘运行，避免覆盖主回答的工具时间线与失败状态。
   const userRuns = runs.data.filter((run) => run.kind !== 'evolution_review');
+  const runsById = useMemo(
+    () => new Map(userRuns.map((item) => [item.id, item])),
+    [userRuns],
+  );
   const active =
     running.data?.items?.find((run) => run.kind !== 'evolution_review') ??
     waitingChildren.data?.items?.find((run) => run.kind !== 'evolution_review') ??
@@ -422,25 +437,62 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
             {conversationId && messages.data?.length === 0 && (
               <Empty title="这段对话还没有消息">在下方写下问题，或关联材料开始整理。</Empty>
             )}
-            {messages.data?.map((message) => (
-              <article
-                className={`message mt-[15px] mb-6.5 [&_.markdown]:text-sm ${message.role} ${message.role === 'user' ? 'ml-[12%] rounded-[10px] bg-[#eaf0e6] px-5.5 py-4.5 max-md:ml-[5%]' : 'py-3'}`}
-                key={message.id}
-                data-message-id={message.id}
-                aria-label={anchor === message.id ? '搜索命中的消息' : undefined}
-              >
-                <div className="message-label mb-3 flex justify-between text-xs font-semibold text-[#45644a] [&>span]:text-[10px] [&>span]:font-normal [&>span]:text-[#a3aca0]">
-                  {message.role !== 'user' && '研发助手'}
-                  <span className="ml-auto">
-                    {new Date(message.created_at).toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
-                  </span>
-                </div>
-                <Markdown text={message.content} onOpenEvidence={openEvidence} />
-              </article>
-            ))}
+            {messages.data?.map((message) =>
+              message.role === 'user' ? (
+                <article
+                  className="message user mt-4 mb-5 flex flex-col items-end"
+                  key={message.id}
+                  data-message-id={message.id}
+                  aria-label={anchor === message.id ? '搜索命中的消息' : undefined}
+                >
+                  <div className="max-w-[82%] rounded-[20px] border border-line bg-[#fafafa] px-4 py-2.5 text-sm leading-relaxed text-ink shadow-[0_1px_2px_rgba(15,23,42,0.04)] max-md:max-w-[92%] [&_.markdown]:text-sm [&_.markdown]:leading-[1.7] [&_.markdown_p:last-child]:mb-0">
+                    <Markdown text={message.content} onOpenEvidence={openEvidence} />
+                  </div>
+                  <div className="message-label mt-1.5 mr-1 flex items-center gap-2 text-[11px] text-muted">
+                    <span>
+                      {new Date(message.created_at).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="复制消息"
+                      title="复制消息"
+                      onClick={() => void copyMessage(message.id, message.content)}
+                      className="inline-flex cursor-pointer items-center rounded p-0.5 text-muted hover:bg-[#f3f4f6] hover:text-ink"
+                    >
+                      {copiedId === message.id ? (
+                        <Check size={13} className="text-brand" aria-hidden="true" />
+                      ) : (
+                        <Copy size={13} aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
+                </article>
+              ) : (
+                <article
+                  className="message assistant mt-[15px] mb-6.5 py-3 [&_.markdown]:text-sm"
+                  key={message.id}
+                  data-message-id={message.id}
+                  aria-label={anchor === message.id ? '搜索命中的消息' : undefined}
+                >
+                  <div className="message-label mb-2.5 flex justify-between text-xs font-semibold text-brand [&>span]:text-[10px] [&>span]:font-normal [&>span]:text-muted">
+                    研发助手
+                    <span className="ml-auto">
+                      {new Date(message.created_at).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
+                  </div>
+                  {message.run_id && active?.id !== message.run_id && (
+                    <RunProcessTrace runId={message.run_id} run={runsById.get(message.run_id)} />
+                  )}
+                  <Markdown text={message.content} onOpenEvidence={openEvidence} />
+                </article>
+              ),
+            )}
             {messages.newer && <div className="my-4 text-center"><Button className="button-quiet text-xs" disabled={messages.loading}
               onClick={() => void messages.loadNewer()}>加载更新的消息</Button></div>}
             {active && <LiveRunPanel key={active.id} initial={active} onChanged={onChanged}
@@ -629,7 +681,7 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
         {(awayFromBottom || messages.newer) && (
           <Button
             type="button"
-            className="scroll-to-bottom absolute top-[-39px] left-[calc(50%_-_18px)] z-[4] size-9 rounded-full p-0 shadow-[0_3px_12px_#254b3518] secondary button-secondary"
+            className="scroll-to-bottom absolute top-[-39px] left-[calc(50%_-_18px)] z-[4] size-9 rounded-full p-0 shadow-[0_3px_12px_rgba(15,23,42,0.1)] secondary button-secondary"
             aria-label="回到最新消息"
             onClick={() => { if (messages.newer) void messages.latest(); else toBottom(); }}
           >
@@ -637,7 +689,7 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
           </Button>
         )}
         <form
-          className="composer relative m-0 w-full max-w-[840px] rounded-[18px] border border-[#cddaca] bg-white px-4.5 pt-4 pb-3 shadow-[0_7px_22px_#2a4f3810] focus-within:border-[#789985] focus-within:shadow-[0_0_0_3px_#78998520] max-md:px-2.5 max-md:pt-3 max-md:pb-2"
+          className="composer relative m-0 w-full max-w-[840px] rounded-[18px] border border-line bg-white px-4.5 pt-4 pb-3 shadow-[0_4px_20px_rgba(15,23,42,0.06)] focus-within:border-[#cbd5e1] focus-within:shadow-[0_4px_24px_rgba(15,23,42,0.09)] max-md:px-2.5 max-md:pt-3 max-md:pb-2"
           onSubmit={(event) => {
             event.preventDefault();
             void submit();
@@ -650,7 +702,7 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
           <textarea
             ref={messageInput}
             id="message"
-            className="min-h-16 max-h-[min(260px,30dvh)] resize-y border-0 p-0 text-[15px] placeholder:text-[#9aa69a] focus:outline-none"
+            className="min-h-16 max-h-[min(260px,30dvh)] resize-y border-0 p-0 text-[15px] placeholder:text-[#9ca3af] focus:outline-none"
             placeholder={researchMode ? '写下研发目标、范围或要验证的问题…' : '提出问题，或描述你想研究的目标…'}
             rows={3}
             disabled={!composerState.ready || composerState.record?.deleted}

@@ -164,7 +164,7 @@ export function AssetDeletionDialog({
   );
 }
 
-/** 刷新浏览器后仍能找到未结束/失败的删除；只有存在运行作业时才轮询。 */
+/** 仅展示正在进行或失败可重试的后台删除作业；已完成的删除不再堆积占用界面。 */
 export function AssetDeletionHistory({ kind }: { kind?: 'knowledge' | 'run' } = {}) {
   const [params, setParams] = useSearchParams();
   const selected = params.get('deletion');
@@ -179,15 +179,17 @@ export function AssetDeletionHistory({ kind }: { kind?: 'knowledge' | 'run' } = 
   );
   const selection = useResource<Job>(selected ? `/api/asset-deletions/${encodeURIComponent(selected)}` : null, `${version}:${tick}`);
   const selectedJob = selection.data && (kind ? selection.data.target_kind === kind : ['source', 'delivery', 'draft'].includes(selection.data.target_kind)) ? selection.data : null;
-  const jobs = selectedJob ? [selectedJob, ...(result.data ?? []).filter((row) => row.id !== selectedJob.id)] : result.data;
-  const pending = jobs?.some((row) => ['pending', 'running'].includes(row.status));
+  const actionable = (result.data ?? []).filter((row) => row.status !== 'completed');
+  const jobs = selectedJob ? [selectedJob, ...actionable.filter((row) => row.id !== selectedJob.id)] : actionable;
+  const pending = jobs.some((row) => ['pending', 'running'].includes(row.status));
+  const hasFailed = jobs.some((row) => row.status === 'failed');
   useEffect(() => {
     if (!pending) return;
     const timer = setInterval(() => { if (document.visibilityState !== 'hidden') setTick((value) => value + 1); }, 1500);
     return () => clearInterval(timer);
   }, [pending]);
-  if (!jobs?.length && !result.error && !selected) return null;
-  const title = kind ? '删除管理' : '最近的删除';
+  if (!jobs.length && !result.error && !selected) return null;
+  const title = hasFailed ? '删除重试' : pending ? '后台清理中' : '清理状态';
   function close() {
     setOpen(false);
     if (selected) setParams((previous) => {

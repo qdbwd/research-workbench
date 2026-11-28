@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from knowledgeops_agent.app.dependencies import svc
 from knowledgeops_agent.app.runs.children import ChildRuns
-from knowledgeops_agent.app.runs.details import task_details
+from knowledgeops_agent.app.runs.details import run_process, task_details, tool_call_details
 from knowledgeops_agent.app.runs.events import iter_run_events
 from knowledgeops_agent.app.runs.questions import QuestionAnswer, RunQuestions
 from knowledgeops_agent.app.runs.service import Budgets
@@ -133,6 +133,21 @@ def run_records(run_id: str, request: Request, after: Annotated[int, Query(ge=0)
 @router.get("/api/runs/{run_id}/summary")
 def run_summary(run_id: str, request: Request):
     return task_details(svc(request).sessions, run_id)
+
+
+@router.get("/api/runs/{run_id}/process")
+def run_process_view(run_id: str, request: Request):
+    return run_process(svc(request).sessions, run_id)
+
+
+@router.get("/api/runs/{run_id}/tools/{tool_call_id}")
+def run_tool_detail(run_id: str, tool_call_id: str, request: Request):
+    try:
+        return tool_call_details(svc(request).sessions, run_id, tool_call_id)
+    except PermissionError as exc:
+        raise HTTPException(410, str(exc)) from None
+    except KeyError:
+        raise HTTPException(404, "tool call not found") from None
 
 
 @router.get("/api/runs/{run_id}/artifacts/{artifact_id}")

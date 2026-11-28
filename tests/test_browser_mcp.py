@@ -690,3 +690,98 @@ def test_worker_finally_releases_root_browser_when_graph_stops(services, tmp_pat
     finally:
         manager.close()
 
+
+
+def test_browser_capture_extracts_structured_markdown_and_preserves_paragraph_fallback():
+    """浏览器捕获优先用 trafilatura 输出结构化 Markdown，无 HTML 时用双换行分段避免粘成文字墙。"""
+    import asyncio
+
+    from knowledgeops_agent.harness.browser.capture import page_capture
+
+    settings = SimpleNamespace(browser_max_capture_chars=60_000, browser_max_screenshot_bytes=1024)
+    html_body = """
+    <main>
+      <h1>What's New In Python 3.12</h1>
+      <p>Python 3.12 was released on October 2, 2023. This article explains the major changes in the language and standard library.</p>
+      <h2>Summary – Release highlights</h2>
+      <ul>
+        <li>PEP 695: Type parameter syntax and the type statement.</li>
+        <li>PEP 701: Syntactic formalization of f-strings.</li>
+      </ul>
+      <pre><code>type Point = tuple[float, float]</code></pre>
+    </main>
+    """
+    plain_text = (
+        "What's New In Python 3.12\n"
+        "Python 3.12 was released on October 2, 2023. This article explains the major changes in the language and standard library.\n"
+        "Summary – Release highlights\n"
+        "PEP 695: Type parameter syntax and the type statement.\n"
+        "PEP 701: Syntactic formalization of f-strings.\n"
+        "type Point = tuple[float, float]"
+    )
+
+    async def read_rich(limit=0):
+        return {
+            "url": "https://docs.python.org/3/whatsnew/3.12.html",
+            "title": "What's New In Python 3.12",
+            "documentId": 1.0,
+            "text": plain_text[:limit] if limit else "",
+            "html": html_body if limit else "",
+        }
+
+    captured = asyncio.run(
+        page_capture(
+            SimpleNamespace(),
+            {"include_screenshot": False, "location_hint": "Release highlights"},
+            settings,
+            read_rich,
+        )
+    )
+    assert "\n\n" in captured.text
+    assert "#" in captured.text
+    assert "PEP 695" in captured.text and "PEP 701" in captured.text
+    assert "type Point = tuple[float, float]" in captured.text
+
+    async def read_plain_only(limit=0):
+        return {
+            "url": "https://example.org/plain",
+            "title": "Plain App",
+            "documentId": 2.0,
+            "text": "第一段说明内容足够长以通过校验。\n第二段列出关键指标与核对结果。"[:limit] if limit else "",
+        }
+
+    fallback = asyncio.run(
+        page_capture(
+            SimpleNamespace(),
+            {"include_screenshot": False, "location_hint": ""},
+            settings,
+            read_plain_only,
+        )
+    )
+    assert fallback.text == "第一段说明内容足够长以通过校验。\n\n第二段列出关键指标与核对结果。"
+
+
+def test_normalize_trafilatura_markdown_fixes_trailing_inline_fence_and_unclosed_truncation():
+    """修正 trafilatura 列表行尾粘连 ``` 导致的全文围栏翻转，并自动闭合截断后的未闭合围栏。"""
+    from knowledgeops_agent.sources.web import normalize_trafilatura_markdown
+
+    broken = (
+        "- Multi-line expressions and comments: add inline comments: ```\n"
+        ">>> songs = ['a', 'b']\n"
+        "```\n\n"
+        "### PEP 684: A Per-Interpreter GIL\n\n"
+        "```\n"
+        "PyInterpreterConfig config = { .gil = 1 };\n"
+        "```"
+    )
+    fixed = normalize_trafilatura_markdown(broken)
+    lines = fixed.splitlines()
+    # 行尾粘连的 ``` 必须拆到独立行，全文围栏数量为偶数（4 条独立围栏线）
+    assert lines.count("```") == 4
+    assert not any(line.endswith("```") and line.strip() != "```" for line in lines)
+    assert "### PEP 684: A Per-Interpreter GIL" in lines
+
+    # 截断落在代码块内部时自动补齐闭合围栏
+    truncated = "说明文字\n\n```python\nx = 1\ny = 2"
+    closed = normalize_trafilatura_markdown(truncated)
+    assert closed.endswith("\n```")

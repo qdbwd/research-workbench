@@ -1,23 +1,132 @@
-"""用户任务详情的有界投影；不读取模型请求、原始事件正文或内部产物文件。"""
+"""用户任务详情的有界投影；支持单步工具按需展开及运行关联来源/截图直达。"""
+
+import json
+from urllib.parse import quote
 
 from sqlalchemy import func, select
 
 from knowledgeops_agent.app.lifecycle.access import require_readable_run
 from knowledgeops_agent.harness.tools.catalog import tool_options
-from knowledgeops_agent.persistence.models import ChangeSet, DeliveredFile, Run, RunEvent
+from knowledgeops_agent.persistence.models import (
+    ChangeSet,
+    DeliveredFile,
+    Evidence,
+    EvolutionChange,
+    EvolutionJob,
+    Run,
+    RunArtifact,
+    RunEvent,
+    Source,
+    SourceSegment,
+    SourceUse,
+    SourceVersion,
+)
 from knowledgeops_agent.sources.deliveries import file_view
+
+_MAX_PROCESS_EVENTS = 6000
+_MAX_REASONING_CHARS = 80_000
+
+
+def _extract_error_summary(raw_content: str | None) -> str | None:
+    """从 tool_finished 的脱敏 content 中提取简短可读报错摘要（≤280 字符）。"""
+    if not raw_content or not isinstance(raw_content, str):
+        return None
+    text = raw_content.strip()
+    if not text:
+        return None
+    if text.startswith("{"):
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, dict):
+                err = parsed.get("error") or parsed.get("message") or parsed.get("detail")
+                if isinstance(err, str) and err.strip():
+                    err_type = parsed.get("type")
+                    prefix = f"{err_type}: " if isinstance(err_type, str) and err_type.strip() else ""
+                    return (prefix + err.strip())[:280]
+        except ValueError:
+            pass
+    return text[:280]
+
+
+def _captured_sources(session, run: Run) -> list[dict]:
+    """收集本次运行抓取或读取到的未删除来源材料，便于在任务详情页在线阅读与一键保存到材料库。"""
+    target_root = run.id if run.parent_id is None else run.root_id
+    source_ids: list[str] = []
+    seen: set[str] = set()
+
+    def _add(sid: str | None) -> None:
+        if sid and sid not in seen:
+            seen.add(sid)
+            source_ids.append(sid)
+
+    _add(run.outcome.get("source_id") if isinstance(run.outcome, dict) else None)
+    for sid in session.scalars(
+        select(SourceVersion.source_id)
+        .join(RunArtifact, RunArtifact.promoted_version_id == SourceVersion.id)
+        .where(RunArtifact.run_id == run.id)
+        .order_by(RunArtifact.created_at.desc())
+        .limit(20)
+    ):
+        _add(sid)
+    for sid in session.scalars(
+        select(SourceVersion.source_id)
+        .join(SourceSegment, SourceSegment.source_version_id == SourceVersion.id)
+        .join(Evidence, Evidence.source_segment_id == SourceSegment.id)
+        .where(Evidence.root_id == target_root)
+        .order_by(Evidence.created_at.desc())
+        .limit(30)
+    ):
+        _add(sid)
+    for sid in session.scalars(
+        select(SourceUse.source_id)
+        .where(SourceUse.owner_kind == "run", SourceUse.owner_id == target_root)
+        .limit(20)
+    ):
+        _add(sid)
+    if not source_ids:
+        return []
+    rows = session.scalars(
+        select(Source)
+        .where(Source.id.in_(source_ids[:20]), Source.deleted_at.is_(None))
+    ).all()
+    by_id = {row.id: row for row in rows}
+    library_ids = set(
+        session.scalars(
+            select(SourceUse.source_id).where(
+                SourceUse.source_id.in_(list(by_id.keys())),
+                SourceUse.owner_kind == "library",
+            )
+        )
+    )
+    suffix = f"?conversation_id={quote(run.conversation_id)}" if run.conversation_id else ""
+    items = []
+    for sid in source_ids:
+        src = by_id.get(sid)
+        if src is None:
+            continue
+        items.append({
+            "id": src.id,
+            "title": src.title,
+            "kind": src.kind,
+            "origin": src.origin,
+            "independently_saved": sid in library_ids or not src.ownership_known,
+            "view_url": f"/sources/{src.id}{suffix}",
+        })
+    return items[:20]
 
 
 def task_details(sessions, run_id: str) -> dict:
-    """资产独立于诊断期限；工具活动只投影必要字段，完整轨迹沿诊断入口读取。"""
+    """资产独立于诊断期限；工具活动只投影必要字段，单步详情按需展开或沿诊断标签查看。"""
     with sessions() as session:
         run = require_readable_run(session, session.get(Run, run_id))
         active = run.lifecycle_state == "active"
         tools = []
+        screenshots = []
         if active:
             call_id = RunEvent.data["tool_call_id"].astext
             summary = func.nullif(func.left(RunEvent.data["summary"].astext, 140), "")
-            # 每个动作取最后一个已观测事件，数据库不向应用传输结果大字段。
+            error_content = func.nullif(func.left(RunEvent.data["content"].astext, 400), "")
+            # 每个动作取最后一个已观测事件，数据库不向应用传输大结果正文；仅出错时截断回传简短报错摘要。
             latest = select(
                 call_id.label("call_id"), RunEvent.sequence, RunEvent.kind,
                 RunEvent.data["name"].astext.label("name"),
@@ -25,6 +134,7 @@ def task_details(sessions, run_id: str) -> dict:
                 func.first_value(summary).over(
                     partition_by=call_id, order_by=(summary.is_(None), RunEvent.sequence.desc()),
                 ).label("arg_summary"),
+                error_content.label("raw_content"),
                 func.left(RunEvent.data["duration_ms"].astext, 24).label("duration_ms"),
                 func.min(RunEvent.created_at).filter(RunEvent.kind == "tool_started").over(
                     partition_by=call_id,
@@ -51,10 +161,30 @@ def task_details(sessions, run_id: str) -> dict:
                         duration = int(recorded)
                     elif event["started_at"] is not None:
                         duration = max(0, int((event["created_at"] - event["started_at"]).total_seconds() * 1000))
-                tools.append({"id": event["call_id"], "name": event["name"],
-                              "display_name": names.get(event["name"], "外部工具"), "status": status,
-                              "arg_summary": event["arg_summary"], "duration_ms": duration,
-                              "created_at": event["created_at"].isoformat()})
+                tools.append({
+                    "id": event["call_id"],
+                    "sequence": int(event["sequence"]),
+                    "name": event["name"],
+                    "display_name": names.get(event["name"], "外部工具"),
+                    "status": status,
+                    "arg_summary": event["arg_summary"],
+                    "error": _extract_error_summary(event["raw_content"]) if status == "error" else None,
+                    "duration_ms": duration,
+                    "created_at": event["created_at"].isoformat(),
+                })
+            screenshots = [
+                {"id": row.id, "created_at": row.created_at.isoformat()}
+                for row in session.scalars(
+                    select(RunArtifact)
+                    .where(
+                        RunArtifact.run_id == run.id,
+                        RunArtifact.kind == "browser_screenshot",
+                        RunArtifact.expired_at.is_(None),
+                    )
+                    .order_by(RunArtifact.created_at.desc(), RunArtifact.id)
+                    .limit(20)
+                )
+            ]
         draft_rows = session.execute(select(
             ChangeSet.id, ChangeSet.operations[0]["title"].astext.label("title"), ChangeSet.status,
         ).where(ChangeSet.id.in_(run.outcome.get("draft_ids", [])))
@@ -63,9 +193,242 @@ def task_details(sessions, run_id: str) -> dict:
             DeliveredFile.root_id == run.id if run.parent_id is None else DeliveredFile.run_id == run.id,
             DeliveredFile.deleted_at.is_(None),
         ).order_by(DeliveredFile.created_at.desc(), DeliveredFile.id).limit(51))]
+        captured_sources = _captured_sources(session, run)
+        evolution_review = _evolution_review_summary(session, run)
         return {
             "run_id": run.id, "details_available": active,
             "tools": tools[:50], "tools_truncated": len(tools) > 50,
             "drafts": [dict(row) for row in draft_rows[:50]], "drafts_truncated": len(draft_rows) > 50,
             "deliveries": deliveries[:50], "deliveries_truncated": len(deliveries) > 50,
+            "captured_sources": captured_sources,
+            "screenshots": screenshots,
+            "evolution_review": evolution_review,
+        }
+
+
+def _evolution_review_summary(session, run: Run) -> dict | None:
+    """为后台复盘 Run 内联投影复盘任务状态、变更计数与差异明细，供任务详情页直接审阅/回滚。"""
+    if run.kind != "evolution_review":
+        return None
+    from knowledgeops_agent.evolution.service import change_view, job_view
+
+    job = session.scalar(select(EvolutionJob).where(EvolutionJob.run_id == run.id))
+    if job is None:
+        return None
+    rows = session.scalars(
+        select(EvolutionChange)
+        .where(EvolutionChange.job_id == job.id)
+        .order_by(EvolutionChange.created_at.asc(), EvolutionChange.id.asc())
+        .limit(30)
+    ).all()
+    counts = {
+        "applied": 0,
+        "pending_review": 0,
+        "approved": 0,
+        "rejected": 0,
+        "rolled_back": 0,
+        "skipped_conflict": 0,
+    }
+    for row in rows:
+        if row.review_state in counts:
+            counts[row.review_state] += 1
+    return {
+        "job": job_view(job),
+        "changes": [change_view(row) for row in rows],
+        "counts": counts,
+    }
+
+
+def run_process(sessions, run_id: str) -> dict:
+    """按事件递增序号还原思考过程与工具步骤组的真实交替时间线，供聊天页懒加载展开。"""
+    with sessions() as session:
+        run = require_readable_run(session, session.get(Run, run_id))
+        if run.lifecycle_state != "active":
+            return {
+                "run_id": run.id,
+                "details_available": False,
+                "segments": [],
+                "tool_count": 0,
+                "reasoning_chars": 0,
+                "truncated": False,
+            }
+        rows = session.scalars(
+            select(RunEvent)
+            .where(
+                RunEvent.run_id == run.id,
+                RunEvent.sequence <= run.event_sequence,
+                RunEvent.kind.in_(["reasoning_delta", "tool_started", "tool_finished", "tool_replayed"]),
+            )
+            .order_by(RunEvent.sequence.asc())
+            .limit(_MAX_PROCESS_EVENTS + 1)
+        ).all()
+        truncated = len(rows) > _MAX_PROCESS_EVENTS
+        if truncated:
+            rows = rows[:_MAX_PROCESS_EVENTS]
+        names = {item["name"]: item["display_name"] for item in tool_options()}
+        segments: list[dict] = []
+        reasoning_buf: list[str] = []
+        reasoning_chars = 0
+        reasoning_round = 0
+        current_group: list[dict] = []
+        tools_by_call_id: dict[str, dict] = {}
+        started_at_by_call_id: dict[str, object] = {}
+
+        def _flush_reasoning() -> None:
+            nonlocal reasoning_round
+            if not reasoning_buf:
+                return
+            text = "".join(reasoning_buf).strip()
+            reasoning_buf.clear()
+            if not text:
+                return
+            reasoning_round += 1
+            segments.append({
+                "kind": "reasoning",
+                "round": reasoning_round,
+                "text": text,
+                "char_count": len(text),
+            })
+
+        def _flush_tools() -> None:
+            if not current_group:
+                return
+            segments.append({
+                "kind": "tool_group",
+                "items": list(current_group),
+            })
+            current_group.clear()
+
+        for row in rows:
+            data = row.data if isinstance(row.data, dict) else {}
+            if row.kind == "reasoning_delta":
+                piece = data.get("text")
+                if not isinstance(piece, str) or not piece:
+                    continue
+                _flush_tools()
+                remaining = _MAX_REASONING_CHARS - reasoning_chars
+                if remaining <= 0:
+                    truncated = True
+                    continue
+                if len(piece) > remaining:
+                    piece = piece[:remaining]
+                    truncated = True
+                reasoning_buf.append(piece)
+                reasoning_chars += len(piece)
+                continue
+
+            call_id = data.get("tool_call_id")
+            if not isinstance(call_id, str) or not call_id:
+                continue
+            _flush_reasoning()
+            summary = data.get("summary")
+            summary_str = summary[:140] if isinstance(summary, str) and summary.strip() else None
+            existing = tools_by_call_id.get(call_id)
+            if existing is None:
+                name = data.get("name") if isinstance(data.get("name"), str) else ""
+                item = {
+                    "id": call_id,
+                    "sequence": int(row.sequence),
+                    "name": name,
+                    "display_name": names.get(name, "外部工具"),
+                    "status": "started",
+                    "arg_summary": summary_str,
+                    "error": None,
+                    "duration_ms": None,
+                    "created_at": row.created_at.isoformat(),
+                }
+                tools_by_call_id[call_id] = item
+                current_group.append(item)
+                if row.kind == "tool_started":
+                    started_at_by_call_id[call_id] = row.created_at
+                existing = item
+            else:
+                if summary_str and not existing["arg_summary"]:
+                    existing["arg_summary"] = summary_str
+                if row.kind == "tool_started" and call_id not in started_at_by_call_id:
+                    started_at_by_call_id[call_id] = row.created_at
+
+            if row.kind in {"tool_finished", "tool_replayed"}:
+                if row.kind == "tool_replayed":
+                    existing["status"] = "replayed"
+                elif data.get("status") == "error":
+                    existing["status"] = "error"
+                    existing["error"] = _extract_error_summary(data.get("content"))
+                else:
+                    existing["status"] = "returned"
+                recorded = data.get("duration_ms")
+                if isinstance(recorded, (int, float)):
+                    existing["duration_ms"] = int(recorded)
+                elif isinstance(recorded, str) and recorded.isascii() and recorded.isdecimal():
+                    existing["duration_ms"] = int(recorded)
+                elif call_id in started_at_by_call_id:
+                    started_at = started_at_by_call_id[call_id]
+                    existing["duration_ms"] = max(0, int((row.created_at - started_at).total_seconds() * 1000))
+
+        _flush_reasoning()
+        _flush_tools()
+
+        for item in tools_by_call_id.values():
+            if item["status"] == "started" and run.status != "running":
+                item["status"] = "unsettled"
+
+        return {
+            "run_id": run.id,
+            "details_available": True,
+            "segments": segments,
+            "tool_count": len(tools_by_call_id),
+            "reasoning_chars": reasoning_chars,
+            "truncated": truncated,
+        }
+
+
+def tool_call_details(sessions, run_id: str, tool_call_id: str) -> dict:
+    """按需读取单步工具调用的脱敏起止事件（入参、结果或报错），不在列表接口传输大字段。"""
+    with sessions() as session:
+        run = require_readable_run(session, session.get(Run, run_id))
+        if run.lifecycle_state != "active":
+            raise PermissionError("完整执行详情已过期或正在清理，无法查看单步工具详情。")
+        rows = session.scalars(
+            select(RunEvent)
+            .where(
+                RunEvent.run_id == run.id,
+                RunEvent.sequence <= run.event_sequence,
+                RunEvent.kind.in_(["tool_started", "tool_finished", "tool_replayed"]),
+                RunEvent.data["tool_call_id"].astext == tool_call_id,
+            )
+            .order_by(RunEvent.sequence.asc())
+            .limit(10)
+        ).all()
+        if not rows:
+            raise KeyError("tool call not found")
+        events = [
+            {
+                "sequence": int(row.sequence),
+                "kind": row.kind,
+                "data": row.data,
+                "created_at": row.created_at.isoformat(),
+            }
+            for row in rows
+        ]
+        args = None
+        output = None
+        status = "started"
+        duration_ms = None
+        for item in events:
+            data = item["data"] if isinstance(item["data"], dict) else {}
+            if item["kind"] == "tool_started" and "args" in data:
+                args = data["args"]
+            if item["kind"] in {"tool_finished", "tool_replayed"}:
+                output = data.get("content")
+                status = "replayed" if item["kind"] == "tool_replayed" else (data.get("status") or "returned")
+                if isinstance(data.get("duration_ms"), (int, float)):
+                    duration_ms = int(data["duration_ms"])
+        return {
+            "run_id": run.id,
+            "tool_call_id": tool_call_id,
+            "status": status,
+            "duration_ms": duration_ms,
+            "args": args,
+            "output": output,
+            "events": events,
         }

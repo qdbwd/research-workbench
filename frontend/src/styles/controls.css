@@ -10,9 +10,15 @@
     }
   }
   .button-secondary {
-    @apply border-line bg-white text-[#365046];
+    @apply border-line bg-white text-[#374151];
+    &:hover {
+      @apply bg-[#f9fafb];
+    }
   }
   .button-quiet {
-    @apply border-transparent bg-transparent px-[9px] py-[5px] text-[#54695f];
+    @apply border-transparent bg-transparent px-[9px] py-[5px] text-[#4b5563];
+    &:hover {
+      @apply bg-[#f3f4f6] text-ink;
+    }
   }
 }

@@ -436,7 +436,7 @@ it('approves, rejects and rolls back individual Journey changes and renders a co
         );
         return Response.json({});
       }
-      return Response.json(url.startsWith('/api/evolution/changes?') ? changes : []);
+      return Response.json(url.startsWith('/api/evolution/changes') ? changes : []);
     }),
   );
   render(
@@ -444,7 +444,7 @@ it('approves, rejects and rolls back individual Journey changes and renders a co
       <PreferencesPage />
     </MemoryRouter>,
   );
-  await userEvent.click(screen.getByRole('button', { name: '复盘记录' }));
+  await userEvent.click(screen.getByRole('button', { name: /复盘中心/ }));
   const approved = within((await screen.findByText('修改后 先举例')).closest('article')!);
   const rejected = within(screen.getByText('修改后 不接受的草稿').closest('article')!);
   const conflict = within(screen.getByText('修改后 已经再次编辑').closest('article')!);
@@ -521,7 +521,7 @@ it('keeps Journey cards and actions usable when audit metadata is empty or missi
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) =>
-      Response.json(url.startsWith('/api/evolution/changes?') ? changes : []),
+      Response.json(url.startsWith('/api/evolution/changes') ? changes : []),
     ),
   );
   render(
@@ -529,10 +529,114 @@ it('keeps Journey cards and actions usable when audit metadata is empty or missi
       <PreferencesPage />
     </MemoryRouter>,
   );
-  await userEvent.click(screen.getByRole('button', { name: '复盘记录' }));
+  await userEvent.click(screen.getByRole('button', { name: /复盘中心/ }));
   const cards = await screen.findAllByRole('article');
   expect(cards).toHaveLength(3);
   for (const card of cards) expect(within(card).getByText('待审核')).toBeInTheDocument();
   expect(screen.getAllByRole('button', { name: '批准' })).toHaveLength(3);
   expect(screen.queryByText(/^修改前 /)).not.toBeInTheDocument();
+});
+
+it('defaults to memory list, deep-links to skill review, and runs zero-model Curator in the unified center', async () => {
+  let reviewState = 'pending_review';
+  const curatorWrites: unknown[] = [];
+  const requestedUrls: string[] = [];
+  const skillChange = {
+    id: 'skill-change-1',
+    target_kind: 'skill',
+    target_id: 'deep-research',
+    action: 'patch',
+    conversation_id: 'source-chat',
+    created_at: '2026-11-28T05:00:00Z',
+    diff_summary: { unified_diff: '--- SKILL.md\n+++ SKILL.md\n-原方法\n+新的方法' },
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, options?: RequestInit) => {
+      requestedUrls.push(url);
+      if (url === '/api/evolution/settings') return Response.json(evolutionSettings);
+      if (url.endsWith('/approve')) {
+        reviewState = 'approved';
+        return Response.json({});
+      }
+      if (url.endsWith('/rollback'))
+        return Response.json({ detail: '技能修订已变化，请刷新后再操作' }, { status: 409 });
+      if (url === '/api/evolution/curator/preview')
+        return Response.json({
+          items: [
+            {
+              target_kind: 'skill',
+              target_id: 'example',
+              label: '可复查方法',
+              action: 'archive',
+              reason_code: 'skill_stale',
+              telemetry: {
+                load_count: 5,
+                success_run_count: 4,
+                failed_run_count: 1,
+                correction_count: 1,
+                last_used_at: '2026-11-24T12:00:00Z',
+              },
+            },
+          ],
+          due: true,
+        });
+      if (url === '/api/evolution/curator') {
+        curatorWrites.push(JSON.parse(String(options?.body)));
+        return Response.json({ id: 'curator-job', status: 'pending' }, { status: 202 });
+      }
+      if (url.includes('/api/evolution/jobs'))
+        return Response.json([
+          {
+            id: 'curator-job',
+            run_id: 'run-curator',
+            job_type: 'skill_review',
+            conversation_id: 'source-chat',
+            status: 'completed',
+          },
+        ]);
+      if (url.startsWith('/api/evolution/changes'))
+        return Response.json([{ ...skillChange, review_state: reviewState }]);
+      return Response.json([]);
+    }),
+  );
+
+  // 默认进入记忆清单
+  const { unmount } = render(
+    <MemoryRouter initialEntries={['/memories']}>
+      <PreferencesPage />
+    </MemoryRouter>,
+  );
+  expect(screen.getByRole('button', { name: '记忆清单' })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByLabelText('新增长期记忆')).toBeVisible();
+  unmount();
+
+  // 从技能页轻入口直达 ?tab=review&kind=skill
+  render(
+    <MemoryRouter initialEntries={['/memories?tab=review&kind=skill']}>
+      <PreferencesPage />
+    </MemoryRouter>,
+  );
+  expect(screen.getByRole('button', { name: /复盘中心/ })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('button', { name: '技能补丁' })).toHaveAttribute('aria-pressed', 'true');
+  expect(await screen.findByText('+新的方法')).toHaveClass('bg-[#e3f1e8]');
+  expect(screen.getByText('-原方法')).toHaveClass('bg-[#fbeae8]');
+  expect(screen.getByRole('link', { name: '任务详情 →' })).toHaveAttribute(
+    'href',
+    '/runs/run-curator',
+  );
+  await userEvent.click(screen.getByRole('button', { name: '批准' }));
+  await userEvent.click(await screen.findByRole('button', { name: '单项回滚' }));
+  expect(await screen.findByText(/技能修订已变化/)).toBeInTheDocument();
+
+  // 切换到平级「周期整理」Tab
+  await userEvent.click(screen.getByRole('button', { name: '周期整理' }));
+  expect(await screen.findByText(/长期未使用且有整理依据/)).toBeInTheDocument();
+  expect(screen.getByRole('checkbox', { name: /启用模型生成语义合并草稿/ })).not.toBeChecked();
+  await userEvent.click(screen.getByRole('button', { name: '运行整理扫描' }));
+  expect(await screen.findByText(/整理完成/)).toBeVisible();
+  expect(curatorWrites).toEqual([{ request_key: expect.any(String), use_model_merge: false }]);
+  expect(requestedUrls.some((url) => url === '/api/evolution/changes?target_kind=skill')).toBe(
+    true,
+  );
 });

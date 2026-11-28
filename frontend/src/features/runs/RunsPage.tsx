@@ -11,6 +11,7 @@ import { ExecutionApprovals } from '../permissions/ExecutionApprovals';
 import { RunQuestions } from './RunQuestions';
 import { RunChildren } from './RunChildren';
 import { TaskActivity } from './TaskActivity';
+import { RunDiagnostics } from './RunDiagnostics';
 import { useRunDetails } from './useRunDetails';
 import { RunOutcome } from './RunOutcome';
 import { DeleteRunButton, RemovedRun } from './DeleteRun';
@@ -118,6 +119,10 @@ export function RunPage() {
   const { runId } = useParams();
   const { result, refresh, key, detailsKey } = useRunDetails(runId);
   const [error, setError] = useState('');
+  const [viewTab, setViewTab] = useState<'overview' | 'diagnostics'>('overview');
+  useEffect(() => {
+    setViewTab('overview');
+  }, [runId]);
   if (result.loading && result.data?.id !== runId) return <Loading />;
   if (!result.data) return <ErrorBox message={result.error} />;
   const run = result.data;
@@ -168,9 +173,6 @@ export function RunPage() {
           <Button className="secondary button-secondary" onClick={refresh}>
             刷新
           </Button>
-          <Link className="button secondary button-secondary" to={`/runs/${run.id}/diagnostics`}>
-            诊断
-          </Link>
         </div>
       </PageTitle>
       <ErrorBox message={error || result.error} />
@@ -179,7 +181,11 @@ export function RunPage() {
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex flex-wrap items-center gap-2">
             <Badge status={run.status} />
-            <RunOutcome run={run} refreshKey={detailsKey} />
+            {run.outcome.kind &&
+              run.outcome.kind !== run.kind &&
+              run.outcome.kind !== run.status && (
+                <RunOutcome run={run} refreshKey={detailsKey} />
+              )}
             <span className="rounded bg-canvas px-2 py-1 text-control">{runKindLabels[run.kind]}</span>
             <time dateTime={run.created_at} className="text-muted">{new Date(run.created_at).toLocaleString()}</time>
           </div>
@@ -244,17 +250,43 @@ export function RunPage() {
           </Button>
         )}
       </section>
-      <ExecutionApprovals run={run} refreshKey={key} onChanged={refresh} />
-      <RunQuestions run={run} refreshKey={key} onChanged={refresh} />
-      <RunChildren run={run} refreshKey={key} onChanged={refresh} />
-      {terminal(run.status) &&
-        run.status !== 'completed' &&
-        !run.parent_id &&
-        !['waiting_approval', 'execution_unknown'].includes(run.outcome.kind ?? '') && (
-          <ResumeControls key={`${run.id}:${run.generation}`} run={run} onChanged={refresh} />
-        )}
-      {run.outcome.answer && <RunResult key={run.id} answer={run.outcome.answer} />}
-      <TaskActivity key={`activity:${run.id}`} run={run} refreshKey={detailsKey} />
+      <div className="mb-4 inline-flex max-w-full flex-wrap rounded-xl border border-line bg-white p-1 text-xs font-medium" role="tablist" aria-label="任务视图">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={viewTab === 'overview'}
+          className={`rounded-lg px-3 py-1.5 ${viewTab === 'overview' ? 'bg-brand text-white' : 'text-control hover:bg-canvas'}`}
+          onClick={() => setViewTab('overview')}
+        >
+          概览与产出
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={viewTab === 'diagnostics'}
+          className={`rounded-lg px-3 py-1.5 ${viewTab === 'diagnostics' ? 'bg-brand text-white' : 'text-control hover:bg-canvas'}`}
+          onClick={() => setViewTab('diagnostics')}
+        >
+          深度诊断
+        </button>
+      </div>
+      {viewTab === 'diagnostics' ? (
+        <RunDiagnostics key={`inline-diagnostics:${run.id}`} run={run} refreshKey={detailsKey} />
+      ) : (
+        <>
+          <ExecutionApprovals run={run} refreshKey={key} onChanged={refresh} />
+          <RunQuestions run={run} refreshKey={key} onChanged={refresh} />
+          <RunChildren run={run} refreshKey={key} onChanged={refresh} />
+          {terminal(run.status) &&
+            run.status !== 'completed' &&
+            !run.parent_id &&
+            !['waiting_approval', 'execution_unknown'].includes(run.outcome.kind ?? '') && (
+              <ResumeControls key={`${run.id}:${run.generation}`} run={run} onChanged={refresh} />
+            )}
+          {run.outcome.answer && <RunResult key={run.id} answer={run.outcome.answer} />}
+          <TaskActivity key={`activity:${run.id}`} run={run} refreshKey={detailsKey} />
+        </>
+      )}
     </>
   );
 }

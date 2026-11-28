@@ -776,3 +776,388 @@ def test_research_manual_knowledge_only_blocks_materials_and_runs_page_excludes_
     assert len(page_filtered["items"]) == 1
     assert page_filtered["items"][0]["id"] == manual_run["id"]
     assert page_filtered["items"][0]["kind"] != "evolution_review"
+
+
+def test_run_summary_captured_sources_screenshots_and_tool_call_details(client, services):
+    """任务详情返回抓取来源、截图预览及出错工具摘要；单步工具详情按需拉取，过期运行返回 410。"""
+    from knowledgeops_agent.persistence.models import Run, RunArtifact, Source, utcnow
+
+    conv = services.jobs.create_conversation("浏览器抓取与工具展开回归")
+    src = services.sources.import_text(
+        "Python 3.12 官方文档",
+        "Python 3.12 新增功能摘要。",
+        kind="web",
+        origin="https://docs.python.org/3/whatsnew/3.12.html",
+        conversation_id=conv["id"],
+    )
+    run = client.post(
+        f"/api/conversations/{conv['id']}/messages",
+        json={"content": "核对浏览器抓取与工具报错", "request_key": "run-detail-ux-1"},
+    ).json()
+    services.jobs.claim("detail-ux-worker", run_id=run["id"], generation=run["generation"])
+    # 登记读取证据，使来源关联到本运行
+    detail = services.sources.get_source(src["id"], root_id=run["id"])
+    services.sources.read_segment(detail["segments"][0]["id"], root_id=run["id"])
+    # 登记截图产物与一条失败工具调用事件
+    with services.sessions.begin() as session:
+        shot = RunArtifact(
+            run_id=run["id"],
+            kind="browser_screenshot",
+            content_hash="a" * 64,
+            content="",
+            content_storage_key="dummy-shot.png",
+        )
+        session.add(shot)
+        session.flush()
+        shot_id = shot.id
+    services.jobs.append_event(
+        run["id"],
+        "tool_started",
+        {
+            "tool_call_id": "call-err-1",
+            "name": "read_source",
+            "summary": "seg-123",
+            "args": {"segment_id": "seg-123"},
+        },
+    )
+    services.jobs.append_event(
+        run["id"],
+        "tool_finished",
+        {
+            "tool_call_id": "call-err-1",
+            "name": "read_source",
+            "status": "error",
+            "summary": "seg-123",
+            "duration_ms": 28,
+            "content": json.dumps(
+                {"error": "该材料片段已在知识库中排除检索，不可读取。", "type": "PermissionError"},
+                ensure_ascii=False,
+            ),
+        },
+    )
+
+    summary = client.get(f"/api/runs/{run['id']}/summary")
+    assert summary.status_code == 200, summary.text
+    body = summary.json()
+    assert len(body["captured_sources"]) == 1
+    cap = body["captured_sources"][0]
+    assert cap["id"] == src["id"]
+    assert cap["independently_saved"] is False
+    assert f"conversation_id={conv['id']}" in cap["view_url"]
+    assert [s["id"] for s in body["screenshots"]] == [shot_id]
+    assert body["tools"][0]["status"] == "error"
+    assert "PermissionError: 该材料片段已在知识库中排除检索，不可读取。" in (body["tools"][0]["error"] or "")
+
+    # 单步详情按需拉取返回完整入参与脱敏输出
+    step = client.get(f"/api/runs/{run['id']}/tools/call-err-1")
+    assert step.status_code == 200, step.text
+    assert step.json()["args"] == {"segment_id": "seg-123"}
+    assert "排除检索" in step.json()["output"]
+    assert client.get(f"/api/runs/{run['id']}/tools/non-existent-call").status_code == 404
+
+    # 保存到材料库后 independently_saved 变为 True；软删后不再出现在 captured_sources
+    assert client.post(f"/api/sources/{src['id']}/save").status_code == 200
+    assert client.get(f"/api/runs/{run['id']}/summary").json()["captured_sources"][0]["independently_saved"] is True
+    with services.sessions.begin() as session:
+        session.get(Source, src["id"]).deleted_at = utcnow()
+    assert client.get(f"/api/runs/{run['id']}/summary").json()["captured_sources"] == []
+
+    # 详情过期运行拒绝单步详情读取（410）
+    with services.sessions.begin() as session:
+        session.get(Run, run["id"]).lifecycle_state = "expired"
+    assert client.get(f"/api/runs/{run['id']}/tools/call-err-1").status_code == 410
+
+
+def test_rag_status_index_queue_aligns_with_library_assets_and_separates_ephemeral(client, services):
+    """检索页顶栏队列 KPI 仅统计已入库资产，与下方资产列表一致；未入库会话临时材料失败单列 ephemeral_failed。"""
+    from knowledgeops_agent.persistence.models import RagIndexJob
+
+    conv = services.jobs.create_conversation("队列口径回归")
+    ephemeral = services.sources.import_text("未入库临时网页", "仅挂在会话里的临时正文。", conversation_id=conv["id"])
+    saved = services.sources.import_text("已入库正式材料", "已保存到材料库的正文。")
+    assert client.post(f"/api/sources/{saved['id']}/save").status_code == 200
+
+    with services.sessions.begin() as session:
+        session.add(
+            RagIndexJob(
+                asset_kind="source",
+                asset_id=ephemeral["id"],
+                version_id=ephemeral["version_id"],
+                status="failed",
+                attempts=3,
+                last_error="嵌入请求暂时失败",
+            )
+        )
+        session.add(
+            RagIndexJob(
+                asset_kind="source",
+                asset_id=saved["id"],
+                version_id=saved["version_id"],
+                status="ready",
+                attempts=1,
+            )
+        )
+
+    status = client.get("/api/retrieval/status").json()
+    failed_assets = client.get("/api/retrieval/assets?status=failed").json()
+    assert failed_assets["total"] == 0
+    assert status["index_queue"]["failed"] == 0
+    assert status["index_queue"]["ready"] == 1
+    assert status["index_queue"]["ephemeral_failed"] == 1
+
+
+def test_run_process_returns_chronological_segments_and_guards_boundaries(client, services):
+    """GET /api/runs/{id}/process 按事件序号还原交替思考与工具组，并处理截断、无思考、404 与过期边界。"""
+    from knowledgeops_agent.persistence.models import Run
+
+    conv = services.jobs.create_conversation("思考与工具时间线回归")
+    run = client.post(
+        f"/api/conversations/{conv['id']}/messages",
+        json={"content": "核对多轮思考与工具分组", "request_key": "run-process-1"},
+    ).json()
+    services.jobs.claim("process-worker", run_id=run["id"], generation=run["generation"])
+    # 交替写入：思考1 -> 工具组1(两步，其中一步出错) -> 思考2 -> 工具组2(一步未结束)
+    services.jobs.append_event(run["id"], "reasoning_delta", {"text": "第一轮先检索"})
+    services.jobs.append_event(run["id"], "reasoning_delta", {"text": "渠道 B 故障资料。"})
+    services.jobs.append_event(
+        run["id"],
+        "tool_started",
+        {"tool_call_id": "c1", "name": "search_references", "summary": "渠道 B 超时"},
+    )
+    services.jobs.append_event(
+        run["id"],
+        "tool_started",
+        {"tool_call_id": "c2", "name": "read_source", "summary": "seg-4"},
+    )
+    services.jobs.append_event(
+        run["id"],
+        "tool_finished",
+        {"tool_call_id": "c1", "name": "search_references", "status": "ok", "duration_ms": 120},
+    )
+    services.jobs.append_event(
+        run["id"],
+        "tool_finished",
+        {
+            "tool_call_id": "c2",
+            "name": "read_source",
+            "status": "error",
+            "duration_ms": 35,
+            "content": json.dumps({"type": "PermissionError", "error": "该分块已排除检索"}, ensure_ascii=False),
+        },
+    )
+    services.jobs.append_event(run["id"], "reasoning_delta", {"text": "第二轮确认不可读分块，不再猜测。"})
+    services.jobs.append_event(
+        run["id"],
+        "tool_started",
+        {"tool_call_id": "c3", "name": "read_knowledge", "summary": "doc-1"},
+    )
+    with services.sessions.begin() as session:
+        session.get(Run, run["id"]).status = "completed"
+
+    res = client.get(f"/api/runs/{run['id']}/process")
+    assert res.status_code == 200, res.text
+    payload = res.json()
+    assert payload["details_available"] is True
+    assert payload["tool_count"] == 3
+    assert payload["truncated"] is False
+    segs = payload["segments"]
+    assert [s["kind"] for s in segs] == ["reasoning", "tool_group", "reasoning", "tool_group"]
+    assert segs[0]["round"] == 1 and segs[0]["text"] == "第一轮先检索渠道 B 故障资料。"
+    assert [item["id"] for item in segs[1]["items"]] == ["c1", "c2"]
+    assert segs[1]["items"][0]["status"] == "returned" and segs[1]["items"][0]["duration_ms"] == 120
+    assert segs[1]["items"][1]["status"] == "error"
+    assert "PermissionError: 该分块已排除检索" in (segs[1]["items"][1]["error"] or "")
+    assert segs[2]["round"] == 2 and "不再猜测" in segs[2]["text"]
+    assert segs[3]["items"][0]["status"] == "unsettled"
+
+    # 逆向 1：不存在的 run_id 返回 404
+    assert client.get("/api/runs/non-existent-run-id/process").status_code == 404
+
+    # 逆向 2：海量思考字符触发上限截断
+    big_run = client.post(
+        f"/api/conversations/{conv['id']}/messages",
+        json={"content": "超长思考截断测试", "request_key": "run-process-big"},
+    ).json()
+    services.jobs.append_event(big_run["id"], "reasoning_delta", {"text": "思" * 90000})
+    big_payload = client.get(f"/api/runs/{big_run['id']}/process").json()
+    assert big_payload["truncated"] is True
+    assert big_payload["reasoning_chars"] == 80000
+
+    # 逆向 3：历史旧运行无思考事件，仅返回工具分组
+    tool_only = client.post(
+        f"/api/conversations/{conv['id']}/messages",
+        json={"content": "仅工具运行", "request_key": "run-process-tool-only"},
+    ).json()
+    services.jobs.append_event(
+        tool_only["id"],
+        "tool_started",
+        {"tool_call_id": "t-only", "name": "read_file", "summary": "a.md"},
+    )
+    services.jobs.append_event(
+        tool_only["id"],
+        "tool_finished",
+        {"tool_call_id": "t-only", "name": "read_file", "status": "ok", "duration_ms": 12},
+    )
+    only_payload = client.get(f"/api/runs/{tool_only['id']}/process").json()
+    assert [s["kind"] for s in only_payload["segments"]] == ["tool_group"]
+    assert only_payload["reasoning_chars"] == 0
+
+    # 逆向 4：详情过期运行返回 details_available=False 且不泄露旧事件
+    with services.sessions.begin() as session:
+        session.get(Run, run["id"]).lifecycle_state = "expired"
+    expired_payload = client.get(f"/api/runs/{run['id']}/process").json()
+    assert expired_payload["details_available"] is False
+    assert expired_payload["segments"] == []
+
+
+def test_run_summary_includes_evolution_review_changes_inline(client, services):
+    """evolution_review 类型的 Run 在 /summary 中内联返回复盘任务状态、计数与变更明细。"""
+    from knowledgeops_agent.persistence.models import EvolutionChange, EvolutionJob, Run, new_id
+
+    conv = services.jobs.create_conversation("复盘结果内联回归")
+    run_id = new_id()
+    job_id = new_id()
+    with services.sessions.begin() as session:
+        session.add(
+            Run(
+                id=run_id,
+                root_id=run_id,
+                conversation_id=conv["id"],
+                checkpoint_id=run_id,
+                origin="system",
+                kind="evolution_review",
+                task="后台复盘技能",
+                input_data={"job_type": "skill_review"},
+                budgets={"model_requests": 3, "tool_calls": 6, "searches": 0, "active_seconds": 180},
+                status="completed",
+                outcome={"kind": "evolution_review"},
+            )
+        )
+        session.flush()
+        session.add(
+            EvolutionJob(
+                id=job_id,
+                run_id=run_id,
+                conversation_id=conv["id"],
+                job_type="skill_review",
+                trigger_kind="auto_threshold",
+                status="completed",
+                cursor_from={},
+                result_summary={"applied": 1},
+            )
+        )
+        session.flush()
+        session.add(
+            EvolutionChange(
+                id=new_id(),
+                job_id=job_id,
+                conversation_id=conv["id"],
+                target_kind="skill",
+                target_id="deep-research",
+                action="patch",
+                review_state="applied",
+                base_revision=1,
+                applied_revision=2,
+                diff_summary={"reason_code": "automatic_write", "reason": "补充不可读片段标注规则"},
+                evidence_refs={},
+                security_scan_result={"passed": True, "reasons": []},
+                idempotency_key="evo-change-inline-test-1",
+            )
+        )
+
+    res = client.get(f"/api/runs/{run_id}/summary")
+    assert res.status_code == 200, res.text
+    evo = res.json()["evolution_review"]
+    assert evo is not None
+    assert evo["job"]["id"] == job_id
+    assert evo["job"]["job_type"] == "skill_review"
+    assert evo["counts"]["applied"] == 1
+    assert len(evo["changes"]) == 1
+    assert evo["changes"][0]["target_id"] == "deep-research"
+    assert evo["changes"][0]["applied_revision"] == 2
+
+
+def test_evidence_api_exposes_workspace_path_for_local_source_and_knowledge(client, services):
+    """GET /api/evidence/{id} 为本地导入材料与知识库文章返回工作区实际文件路径。"""
+    from sqlalchemy import update
+
+    from knowledgeops_agent.persistence.models import KnowledgeDocument, KnowledgeVersion
+
+    conv = services.jobs.create_conversation("引用工作区路径回归")
+    src = services.sources.import_text("本地故障复盘", "触发原因为渠道 B TLS 抖动。", conversation_id=conv["id"])
+    doc = _publish_doc(services, title="支付规范文档", body="必须设置显式 read_timeout。")
+    with services.sessions.begin() as session:
+        session.get(KnowledgeDocument, doc["id"]).workspace_path = f"knowledge/documents/{doc['id']}.md"
+
+    run = client.post(
+        f"/api/conversations/{conv['id']}/messages",
+        json={"content": "读取引用路径", "request_key": "evidence-path-1"},
+    ).json()
+    services.jobs.claim("evidence-path-worker", run_id=run["id"], generation=run["generation"])
+
+    detail = services.sources.get_source(src["id"], root_id=run["id"])
+    src_ev = services.sources.read_segment(detail["segments"][0]["id"], root_id=run["id"])
+    src_ev_resp = client.get(f"/api/evidence/{src_ev['evidence_id']}")
+    assert src_ev_resp.status_code == 200, src_ev_resp.text
+    assert (src_ev_resp.json().get("workspace_path") or "").startswith("uploads/originals/")
+
+    kb_read = services.knowledge.read_document(doc["id"], root_id=run["id"])
+    kb_ev_resp = client.get(f"/api/evidence/{kb_read['evidence_id']}")
+    assert kb_ev_resp.status_code == 200, kb_ev_resp.text
+    assert kb_ev_resp.json().get("workspace_path") == f"knowledge/documents/{doc['id']}.md"
+
+    # 若工作区可编辑路径为空，则回退到不可变版本文件路径
+    with services.sessions.begin() as session:
+        session.get(KnowledgeDocument, doc["id"]).workspace_path = None
+        session.execute(
+            update(KnowledgeVersion)
+            .where(KnowledgeVersion.id == doc["version_id"])
+            .values(body_storage_key=f"knowledge/versions/{doc['version_id']}.md")
+        )
+    fallback_resp = client.get(f"/api/evidence/{kb_read['evidence_id']}")
+    assert fallback_resp.status_code == 200
+    assert fallback_resp.json().get("workspace_path") == f"knowledge/versions/{doc['version_id']}.md"
+
+
+def test_mounted_knowledge_instruction_allows_web_fallback_unless_knowledge_only(client, services):
+    """挂载知识库且未勾选仅使用已有知识库时，明确允许联网补充并区分来源；勾选 knowledge_only 时禁止外推。"""
+    conv = services.jobs.create_conversation("挂载知识库联网分流回归")
+    col = client.post("/api/retrieval/collections", json={"name": "专题集", "description": ""}).json()
+    captured: list[str] = []
+
+    class CaptureProvider(BriefReader):
+        def stream(self, messages, **kwargs):
+            captured.append(str(messages[0].content))
+            yield AIMessageChunk("收到。")
+
+    services.gateway.enabled, services.gateway.client = True, CaptureProvider()
+
+    # 1. 默认 knowledge_only=False：允许知识库 + 联网补充
+    run_open = client.post(
+        f"/api/conversations/{conv['id']}/messages",
+        json={
+            "content": "查一下专题与最新行业方案",
+            "request_key": "mount-web-allowed",
+            "rag_scope": "collections",
+            "collection_ids": [col["id"]],
+            "knowledge_only": False,
+        },
+    ).json()
+    execute_run(run_open["id"], run_open["generation"], services=services, checkpointer=InMemorySaver())
+    assert '"web_allowed": true' in captured[-1]
+    assert "可继续调用已启用的联网搜索或浏览器取证工具补充" in captured[-1]
+
+    # 2. 显式 knowledge_only=True：仅用已有知识库
+    run_strict = client.post(
+        f"/api/conversations/{conv['id']}/messages",
+        json={
+            "content": "仅用知识库核对",
+            "request_key": "mount-web-strict",
+            "rag_scope": "collections",
+            "collection_ids": [col["id"]],
+            "knowledge_only": True,
+        },
+    ).json()
+    execute_run(run_strict["id"], run_strict["generation"], services=services, checkpointer=InMemorySaver())
+    assert '"web_allowed": false' in captured[-1]
+    assert "开启仅使用已有知识库" in captured[-1]

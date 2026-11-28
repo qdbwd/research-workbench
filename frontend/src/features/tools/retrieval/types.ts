@@ -58,7 +58,9 @@ export type RetrievalStatus = {
     ratio: number;
   };
   profiles: EmbeddingProfileItem[];
-  index_queue: Record<'pending' | 'indexing' | 'ready' | 'failed', number>;
+  index_queue: Record<'pending' | 'indexing' | 'ready' | 'failed', number> & {
+    ephemeral_failed?: number;
+  };
   collections_count: number;
 };
 

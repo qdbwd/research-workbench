@@ -8,11 +8,13 @@ import hashlib
 import json
 from dataclasses import dataclass
 
+import trafilatura
 from sqlalchemy import select
 
 from knowledgeops_agent.app.lifecycle.access import require_readable_run
 from knowledgeops_agent.harness.browser.errors import BrowserToolError
 from knowledgeops_agent.persistence.models import Run, RunArtifact
+from knowledgeops_agent.sources.web import normalize_trafilatura_markdown
 
 PNG = b"\x89PNG\r\n\x1a\n"
 SCREENSHOT_KIND = "browser_screenshot"
@@ -27,9 +29,53 @@ class CapturedPage:
     png: bytes | None
 
 
+def _normalize_plain_paragraphs(raw_text: str) -> str:
+    """将纯文本按行整理并用双换行分段，避免 Markdown 渲染器把单换行压成一整坨文字墙。"""
+    cleaned = raw_text.replace("\x00", "").replace("\r\n", "\n").replace("\r", "\n")
+    paragraphs = [
+        cleaned_line
+        for line in cleaned.splitlines()
+        if (cleaned_line := " ".join(line.split()))
+    ]
+    return "\n\n".join(paragraphs)
+
+
+def _extract_markdown(raw: dict, max_chars: int) -> str:
+    """优先用 trafilatura 将渲染后可见 HTML 提取为结构化 Markdown，提取不足时回退到分段纯文本。"""
+    plain = _normalize_plain_paragraphs(raw.get("text") or "")
+    raw_html = raw.get("html")
+    if isinstance(raw_html, str) and raw_html.strip():
+        cleaned_html = raw_html.replace("\x00", "")
+        html_doc = (
+            cleaned_html
+            if "<html" in cleaned_html[:200].lower()
+            else f"<!doctype html><html><body>{cleaned_html}</body></html>"
+        )
+        extracted = trafilatura.extract(
+            html_doc,
+            url=raw.get("url") or None,
+            include_comments=False,
+            include_links=True,
+            include_formatting=True,
+            include_tables=True,
+            output_format="markdown",
+            with_metadata=False,
+        )
+        if extracted:
+            extracted_clean = extracted.replace("\x00", "").strip()
+            extracted_non_ws = len("".join(extracted_clean.split()))
+            plain_non_ws = len("".join(plain.split()))
+            # 若 trafilatura 保留了主体正文，采用结构化 Markdown；先截断再闭合围栏，防止截断在代码块中间。
+            if extracted_non_ws >= 20 and (
+                plain_non_ws == 0 or extracted_non_ws >= int(plain_non_ws * 0.35)
+            ):
+                return normalize_trafilatura_markdown(extracted_clean[:max_chars])
+    return plain[:max_chars]
+
+
 async def page_capture(entry, args, settings, read_page) -> CapturedPage:
     raw = await read_page(settings.browser_max_capture_chars)
-    text = "\n".join(line for line in (" ".join(line.split()) for line in raw["text"].replace("\x00", "").splitlines()) if line)
+    text = _extract_markdown(raw, settings.browser_max_capture_chars)
     if len("".join(text.split())) < 20:
         raise BrowserToolError("browser_empty_content")
     image = None

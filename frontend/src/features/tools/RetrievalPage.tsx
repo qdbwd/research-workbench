@@ -89,11 +89,19 @@ export function RetrievalPage() {
       <div className={statClass}>
         <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-muted">
           <span>异步向量化队列</span>
-          {!!queue?.failed && <button className="rounded bg-[#fbeae8] px-1.5 py-0.5 text-[11px] text-danger disabled:opacity-50"
-            disabled={busy || !canEmbed} onClick={() => void retryFailed()}>重试失败 ({queue.failed})</button>}
+          {((queue?.failed ?? 0) + (queue?.ephemeral_failed ?? 0)) > 0 && (
+            <button className="rounded bg-[#fbeae8] px-1.5 py-0.5 text-[11px] text-danger disabled:opacity-50"
+              disabled={busy || !canEmbed} onClick={() => void retryFailed()}>
+              重试失败 ({(queue?.failed ?? 0) + (queue?.ephemeral_failed ?? 0)})
+            </button>
+          )}
         </div>
         <div className="mt-1.5 text-xs font-semibold">{queue?.pending ?? 0} 待索引 · {queue?.indexing ?? 0} 索引中 · {queue?.failed ?? 0} 失败</div>
-        <div className="mt-0.5 text-[11px] text-muted">Celery 事务外盒 · 重启等待手动重试</div>
+        <div className="mt-0.5 text-[11px] text-muted">
+          {queue?.ephemeral_failed
+            ? `另含 ${queue.ephemeral_failed} 项未入库会话临时材料失败`
+            : 'Celery 事务外盒 · 重启等待手动重试'}
+        </div>
       </div>
     </section>}
     <div className="mb-4 flex flex-wrap items-center justify-between gap-2">

@@ -14,7 +14,7 @@
     & h2 {
       font-size: 21px;
       margin: 1.6em 0 0.8em;
-      border-bottom: 1px solid #e7ece2;
+      border-bottom: 1px solid #e5e7eb;
       padding-bottom: 0.45em;
     }
     & h3 {
@@ -45,14 +45,14 @@
       }
     }
     & blockquote {
-      border-left: 3px solid #aac3a0;
+      border-left: 3px solid #9cb8ae;
       margin: 20px 0;
       padding: 8px 20px;
-      color: #6f8368;
-      background: #f5f8f1;
+      color: #4b5563;
+      background: #f8f9fa;
     }
     & code {
-      background: #f1f4ed;
+      background: #f3f4f6;
       border-radius: 3px;
       padding: 2px 4px;
       font-size: 0.85em;
@@ -68,7 +68,7 @@
     }
     & th,
     & td {
-      border: 1px solid #d9e1d2;
+      border: 1px solid #e5e7eb;
       padding: 9px 14px;
     }
   }
@@ -95,10 +95,10 @@
       14px/1.95 'Noto Sans SC',
       'Microsoft YaHei',
       sans-serif;
-    color: #445442;
+    color: #374151;
     padding: 22px;
-    border-left: 3px solid #ccdcbc;
-    background: #f7f9f3;
+    border-left: 3px solid #d1d5db;
+    background: #f8f9fa;
     @media (width < 760px) {
       padding: 13px;
     }
@@ -107,7 +107,7 @@
   .document-code {
     padding: 12px 0;
     margin: 0;
-    background: #f8faf6;
+    background: #f8f9fa;
     overflow-x: auto;
     font-size: 13px;
     line-height: 1.8;
@@ -119,14 +119,14 @@
     }
     & .line-number {
       user-select: none;
-      color: #89968c;
+      color: #9ca3af;
       text-align: right;
       min-width: 4em;
       padding: 0 1em 0 0.5em;
       flex-shrink: 0;
     }
     & .focused-line {
-      background: #e8efd9;
+      background: #e6f0ec;
     }
   }
 }

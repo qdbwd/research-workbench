@@ -394,9 +394,12 @@ it('shows model-input context percentage and explains its measurement basis', as
     </MemoryRouter>,
   );
   expect(await screen.findByText('上下文 50%')).toBeInTheDocument();
+  expect(screen.getByText('50%')).toBeVisible();
+  expect(screen.getByText('131.1k / 262.1k')).toBeInTheDocument();
+  await userEvent.click(screen.getByText('上下文 50%'));
+  await userEvent.click(screen.getByRole('button', { name: /最近一次模型输入（供应商用量）/ }));
   const detail = screen.getByText(/131,072/);
   expect(detail).toHaveTextContent('262,144');
-  expect(detail).toHaveTextContent('最近一次模型输入');
   expect(detail).toHaveTextContent('供应商用量');
 });
 
@@ -552,4 +555,134 @@ it('shows deleted mounted collection as removable stale chip so users can clear 
   expect(await screen.findByText('已失效知识集')).toBeVisible();
   await user.click(screen.getByRole('button', { name: '移除挂载 已失效知识集' }));
   await waitFor(() => expect(screen.queryByText('已失效知识集')).not.toBeInTheDocument());
+});
+
+it('lazy-loads nested thinking and tool groups on completed assistant messages with zero initial fetch', async () => {
+  let processReads = 0;
+  let toolDetailReads = 0;
+  configureFetch(async (url) => {
+    if (url.includes('/messages/page')) {
+      return Response.json({
+        items: [
+          {
+            id: 'msg-1',
+            run_id: 'run-proc-1',
+            role: 'assistant',
+            content: '渠道 B 超时由连接池打满引起。',
+            created_at: '2026-11-28T06:59:00Z',
+          },
+        ],
+        revision: 1,
+        total: 1,
+        start: 0,
+        older_cursor: null,
+        newer_cursor: null,
+      });
+    }
+    if (url.includes('/runs/page') && !url.includes('status=')) {
+      return Response.json({
+        items: [
+          {
+            id: 'run-proc-1',
+            kind: 'agent',
+            status: 'completed',
+            task: '排查渠道 B 故障',
+            tool_calls: 2,
+            active_ms: 25300,
+            outcome: { kind: 'answered' },
+            input: {},
+          },
+        ],
+        next_cursor: null,
+      });
+    }
+    if (url === '/api/runs/run-proc-1/process') {
+      processReads += 1;
+      return Response.json({
+        run_id: 'run-proc-1',
+        details_available: true,
+        tool_count: 2,
+        reasoning_chars: 28,
+        truncated: false,
+        segments: [
+          { kind: 'reasoning', round: 1, text: '先联合检索渠道 B 复盘报告并核对分块权限。', char_count: 20 },
+          {
+            kind: 'tool_group',
+            items: [
+              {
+                id: 'call-1',
+                sequence: 3,
+                name: 'search_references',
+                display_name: '联合检索资料',
+                status: 'returned',
+                arg_summary: '渠道 B 超时',
+                error: null,
+                duration_ms: 1450,
+                created_at: '2026-11-28T06:58:40Z',
+              },
+              {
+                id: 'call-2',
+                sequence: 4,
+                name: 'read_source',
+                display_name: '读取材料正文',
+                status: 'error',
+                arg_summary: '第 4 分块',
+                error: 'PermissionError: 该分块已排除检索',
+                duration_ms: 30,
+                created_at: '2026-11-28T06:58:42Z',
+              },
+            ],
+          },
+        ],
+      });
+    }
+    if (url === '/api/runs/run-proc-1/tools/call-2') {
+      toolDetailReads += 1;
+      return Response.json({
+        run_id: 'run-proc-1',
+        tool_call_id: 'call-2',
+        status: 'error',
+        duration_ms: 30,
+        args: { segment_id: 'seg-4' },
+        output: '{"error":"该分块已排除检索"}',
+      });
+    }
+    if (url.endsWith('/runtime-settings')) {
+      return Response.json({ permission_mode: 'ask', reasoning_effort: 'default', revision: 0 });
+    }
+    return Response.json(url.includes('/page') ? { items: [], next_cursor: null } : []);
+  });
+
+  const user = userEvent.setup();
+  render(
+    <MemoryRouter initialEntries={['/chat/chat-proc']}>
+      <Routes>
+        <Route path="/chat/:conversationId" element={<ChatPage />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+
+  // 首屏折叠，零 /process 请求
+  const toggle = await screen.findByRole('button', { name: /用时 25\.3 秒 · 2 步工具/ });
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  expect(processReads).toBe(0);
+
+  // 点击展开外层：按需拉取一次 /process，展示思考内容和内层折叠工具组
+  await user.click(toggle);
+  expect(await screen.findByText(/先联合检索渠道 B 复盘报告并核对分块权限/)).toBeVisible();
+  expect(processReads).toBe(1);
+  const groupBtn = screen.getByRole('button', { name: /联合检索资料、读取材料正文（2 步）/ });
+  expect(groupBtn).toHaveAttribute('aria-expanded', 'false');
+
+  // 展开内层工具组，并点击出错步骤拉取单步详情
+  await user.click(groupBtn);
+  const errStepBtn = await screen.findByRole('button', { name: /#2.*读取材料正文/ });
+  await user.click(errStepBtn);
+  expect(await screen.findByText('调用入参（read_source）')).toBeVisible();
+  expect(toolDetailReads).toBe(1);
+
+  // 收起再展开外层：命中本地状态缓存，不重复请求 /process
+  await user.click(toggle);
+  await user.click(toggle);
+  expect(processReads).toBe(1);
 });
