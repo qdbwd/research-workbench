@@ -191,20 +191,12 @@ it('keeps the draft while switching, creating and clearing projects and submits 
   ]));
 });
 
-it('moves an existing conversation using its current project revision and keeps the composer draft', async () => {
+it('hides the composer project picker on existing conversations while keeping the composer draft', async () => {
   const first = { id: 'project-1', name: '原项目', pinned: false };
-  const second = { id: 'project-2', name: '另一个项目', pinned: false };
-  let conversation = { id: 'conversation', title: '会话', project_id: first.id, project_revision: 7 };
-  const moves: Record<string, unknown>[] = [];
-  configureFetch(async (url, options) => {
-    if (url === '/api/conversation-projects') return Response.json({ items: [first, second] });
+  const conversation = { id: 'conversation', title: '会话', project_id: first.id, project_revision: 7 };
+  configureFetch(async (url) => {
+    if (url === '/api/conversation-projects') return Response.json({ items: [first] });
     if (url === '/api/conversations?include_archived=true') return Response.json([conversation]);
-    if (url.endsWith('/project') && options?.method === 'PATCH') {
-      const body = JSON.parse(String(options.body));
-      moves.push(body);
-      conversation = { ...conversation, project_id: body.project_id, project_revision: conversation.project_revision + 1 };
-      return Response.json(conversation);
-    }
     return Response.json(url.includes('/page') ? { items: [], next_cursor: null } : []);
   });
   const user = userEvent.setup();
@@ -214,16 +206,8 @@ it('moves an existing conversation using its current project revision and keeps 
   const input = await screen.findByRole('textbox', { name: '发送给研发助手的消息' });
   await waitFor(() => expect(input).toBeEnabled());
   await user.type(input, '不丢失的会话草稿');
-  await user.click(await screen.findByRole('button', { name: '项目归属 · 原项目' }));
-  await user.click(screen.getByRole('button', { name: '另一个项目' }));
-  await user.click(await screen.findByRole('button', { name: '项目归属 · 另一个项目' }));
-  await user.click(screen.getByRole('button', { name: '不关联项目' }));
-  expect(await screen.findByRole('button', { name: '项目归属 · 不关联项目' })).toBeEnabled();
+  expect(screen.queryByRole('button', { name: /项目归属/ })).not.toBeInTheDocument();
   expect(input).toHaveValue('不丢失的会话草稿');
-  expect(moves).toEqual([
-    { project_id: second.id, expected_revision: 7 },
-    { project_id: null, expected_revision: 8 },
-  ]);
 });
 
 it('opens an archived conversation read-only and restores the composer', async () => {

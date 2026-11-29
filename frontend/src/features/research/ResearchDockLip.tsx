@@ -116,7 +116,7 @@ export const ResearchDockLip = forwardRef<
   return (
     <section
       aria-label="当前研发任务"
-      className="relative flex min-w-0 flex-1 basis-[250px] flex-wrap items-center justify-between gap-1.5 border-l border-[#d4d4d8] pl-2.5 text-xs text-control"
+      className="relative flex min-w-0 flex-1 flex-wrap items-center justify-between gap-1.5 text-xs text-control"
     >
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <span className={`size-2 shrink-0 rounded-full ${dotClass}`} aria-hidden="true" />

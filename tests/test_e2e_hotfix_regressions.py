@@ -250,23 +250,16 @@ def test_mounted_collection_and_disabled_chunks_enforced_across_all_tools(client
     with pytest.raises(PermissionError, match="知识集范围"):
         knowledge_history.func(document_id=out_doc["id"], runtime=rt)
 
-    # 3. 集内启用正文可读，且被禁用的噪声块绝不泄露
+    # 3. 排除检索的分块在 RAG 检索入口零泄露，但已授权的集内直读原文（read_source）可连贯读取且不报 PermissionError
+    from knowledgeops_agent.retrieval.tools import search_references
+
+    ref_noise = search_references.func(query="美式咖啡", scope="material", runtime=rt)
+    assert all("美式咖啡" not in (ev.get("text", "") + ev.get("quote", "")) for ev in ref_noise["evidence"])
     in_detail = inspect_material.func(source_id=in_src["id"], runtime=rt)
-    visible_texts = []
-    excluded_raised = False
-    for seg in in_detail["segments"]:
-        try:
-            read = read_source.func(segment_id=seg["id"], runtime=rt)
-            visible_texts.append(read["text"])
-        except PermissionError as exc:
-            if "排除检索" in str(exc):
-                excluded_raised = True
-            else:
-                raise
+    visible_texts = [read_source.func(segment_id=seg["id"], runtime=rt)["text"] for seg in in_detail["segments"]]
     combined = "\n".join(visible_texts)
     assert "read_timeout" in combined
-    assert "美式咖啡" not in combined
-    assert excluded_raised or "已排除检索的分块内容" in combined
+    assert "美式咖啡" in combined
 
 
 def test_research_search_references_allows_materials_when_web_disabled(client, services):
@@ -570,39 +563,33 @@ def test_disabled_chunk_no_evidence_leak_and_overlap_masking(client, services):
     )
     rt = SimpleNamespace(context=context, tool_call_id="ev-call-1", state={})
 
-    # 读取材料 -> 验证 API /api/evidence/{id} 与 list_evidence 均不泄露“美式咖啡”
-    detail = inspect_material.func(source_id=src["id"], runtime=rt)
-    evidence_ids: list[str] = []
-    for seg in detail["segments"]:
-        try:
-            read = read_source.func(segment_id=seg["id"], runtime=rt)
-            evidence_ids.append(read["evidence_id"])
-            assert "美式咖啡" not in read["text"]
-        except PermissionError:
-            pass
-    assert evidence_ids
-    for ev_id in evidence_ids:
-        ev_resp = client.get(f"/api/evidence/{ev_id}")
-        assert ev_resp.status_code == 200
-        assert "美式咖啡" not in ev_resp.json()["text"]
-    with services.sessions() as session:
-        quotes = list(session.scalars(select(Evidence.quote).where(Evidence.id.in_(evidence_ids))))
-    assert quotes and all("美式咖啡" not in q for q in quotes)
+    # 1. RAG 检索（search_references）绝不召回被排除的噪声块，也不将其写入 Evidence.quote
+    ref_noise = search_references.func(query="美式咖啡", scope="material", runtime=rt)
+    assert all("美式咖啡" not in (ev.get("text", "") + ev.get("quote", "")) for ev in ref_noise["evidence"])
     matched = list_evidence.func(query="美式咖啡", runtime=rt)
     assert "美式咖啡" not in json.dumps(matched, ensure_ascii=False)
 
-    # 全禁用知识文档：先计 Evidence 总数，调用 read_knowledge 报错后总数必须不变
+    # 2. 全禁用知识文档：RAG 检索（search_references / search_knowledge）零召回该文档且零写入该文档 Evidence；
+    #    但已授权的直接读正文工具（read_source / read_knowledge）不受检索排除限制，不再抛 PermissionError。
+    from knowledgeops_agent.knowledge.tools import search_knowledge
+
     with services.sessions() as session:
         before_count = session.scalar(select(func.count()).select_from(Evidence).where(Evidence.root_id == run["id"]))
-    with pytest.raises(PermissionError, match="排除检索"):
-        read_knowledge.func(document_id=full_disabled_doc["id"], runtime=rt)
+    ref_full_disabled = search_references.func(query="ONLY_DISABLED", scope="knowledge", runtime=rt)
+    assert ref_full_disabled["evidence"] == []
+    kw_full_disabled = search_knowledge.func(query="ONLY_DISABLED", runtime=rt)
+    assert kw_full_disabled == []
     with services.sessions() as session:
         after_count = session.scalar(select(func.count()).select_from(Evidence).where(Evidence.root_id == run["id"]))
     assert after_count == before_count
 
-    # 重叠区间：search_references 与 search_knowledge 命中相邻启用块时，返回片段与落库 quote 均不可包含已禁用块的“重叠机密口令_XYZ_999”
-    from knowledgeops_agent.knowledge.tools import search_knowledge
+    detail = inspect_material.func(source_id=src["id"], runtime=rt)
+    direct_src_text = "\n".join(read_source.func(segment_id=seg["id"], runtime=rt)["text"] for seg in detail["segments"])
+    assert "美式咖啡" in direct_src_text
+    direct_doc = read_knowledge.func(document_id=full_disabled_doc["id"], runtime=rt)
+    assert "绝密单块内容_ONLY_DISABLED" in direct_doc["text"]
 
+    # 3. 重叠区间：search_references 与 search_knowledge 命中相邻启用块时，返回片段与落库 quote 均不可包含已禁用块的“重叠机密口令_XYZ_999”
     ref_res = search_references.func(query="核心检索定位词_OVERLAP_TEST", scope="knowledge", runtime=rt)
     assert ref_res["evidence"]
     for ev in ref_res["evidence"]:

@@ -25,7 +25,7 @@ import { ContextUsage } from './ContextUsage';
 import { ComposerControls } from './ComposerControls';
 import { ComposerProjectPicker } from './ComposerProjectPicker';
 import { DeleteConversationDialog } from './DeleteConversationDialog';
-import { conversationProjectsPath, forkConversation, moveConversation, patchConversation } from './conversationApi';
+import { conversationProjectsPath, forkConversation, patchConversation } from './conversationApi';
 import { MountedKnowledgeChips, type MountProps } from './KnowledgeMount';
 import { basePath as retrievalPath, type Collection } from '../tools/retrieval/types';
 import { useComposerDraft } from './useComposerDraft';
@@ -97,7 +97,8 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
   const archived = Boolean(currentConversation?.archived_at);
   const checkingArchive = Boolean(conversationId && !currentConversation && (summaries.loading || summaries.error));
   const [deletingConversation, setDeletingConversation] = useState<string>();
-  const projectDirectory = useResource<{ items: ConversationProject[] }>(conversationProjectsPath, version);
+  // 仅新建会话需要在输入框上方选择项目；老会话改归属走侧栏菜单或拖拽，避免多余顶栏占位。
+  const projectDirectory = useResource<{ items: ConversationProject[] }>(!conversationId ? conversationProjectsPath : null, version);
   const [createdProject, setCreatedProject] = useState<{ value: ConversationProject; observed: typeof projectDirectory.data }>();
   const projects = projectDirectory.data?.items ?? [];
   const [searchParams, setSearchParams] = useSearchParams();
@@ -326,19 +327,13 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
   const onChanged = useCallback(() => refresh(), [refresh]);
 
   async function chooseProject(id: string | null) {
-    if (busy || archived || id === projectId) return;
+    if (conversationId || busy || archived || id === projectId) return;
     setBusy(true);
     setError('');
     try {
-      if (conversationId) {
-        if (!currentConversation) return;
-        const moved = await moveConversation(currentConversation, id);
-        setEditedConversation({ observed: listedConversation, value: { ...currentConversation, ...moved } });
-        refresh();
-      } else await composerSession.setProject(id);
+      await composerSession.setProject(id);
     } catch (failure) {
       setError(messageOf(failure));
-      if (conversationId) refresh();
     } finally {
       setBusy(false);
     }
@@ -796,29 +791,40 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
           <Button type="button" className="button-quiet text-xs" disabled={busy || Boolean(composerState.record?.pending)}
             onClick={() => edit('trialCase', undefined)}>退出试用</Button>
         </div>}
-        <div className="rounded-[22px] border border-line bg-[#f4f5f6] p-1.5">
-          <ErrorBox message={projectDirectory.error || summaries.error} />
-          <div className="flex flex-wrap items-center gap-2 px-2.5 py-1.5 max-md:px-1">
-            <ComposerProjectPicker key={conversationId ?? composerState.record?.scope ?? 'new'} projectId={projectId} projects={projectOptions}
-              disabled={busy || projectDirectory.loading || (conversationId ? !currentConversation : !composerState.ready
-                || !composerState.record || Boolean(composerState.record.pending || composerState.record.deleted))}
-              onSelect={(id) => void chooseProject(id)} onCreated={(project) => {
-                setCreatedProject({ value: project, observed: projectDirectory.data });
-                refresh();
-                void chooseProject(project.id);
-              }} />
-            {!checkingArchive && researchTask && <ResearchDockLip ref={strip} key={researchTask.id} task={researchTask}
-              isRunning={Boolean(active && active.status === 'running')}
-              workingElsewhereBranch={workingElsewhere ? (activeResearch?.branch_name ?? '原分支') : null}
-              onOpenPanel={() => selectResearchTab(true)} onChanged={researchChanged} />}
-          </div>
-        <form
-          className="composer relative m-0 w-full rounded-[16px] border border-line bg-white px-4 pt-3.5 pb-2.5 shadow-[0_1px_4px_rgba(15,23,42,0.03)] focus-within:border-[#cbd5e1] max-md:px-2.5 max-md:pt-3 max-md:pb-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void submit();
-          }}
-        >
+        {(() => {
+          const showProjectPicker = !conversationId;
+          const showResearchLip = Boolean(!checkingArchive && researchTask);
+          const hasComposerTray = showProjectPicker || showResearchLip;
+          return (
+            <div className={hasComposerTray ? 'rounded-[22px] border border-line bg-[#f4f5f6] p-1.5' : ''}>
+              <ErrorBox message={(showProjectPicker ? projectDirectory.error : '') || summaries.error} />
+              {hasComposerTray && (
+                <div className="flex flex-wrap items-center gap-2 px-2.5 py-1.5 max-md:px-1">
+                  {showProjectPicker && <ComposerProjectPicker key={composerState.record?.scope ?? 'new'} projectId={projectId} projects={projectOptions}
+                    disabled={busy || projectDirectory.loading || !composerState.ready
+                      || !composerState.record || Boolean(composerState.record.pending || composerState.record.deleted)}
+                    onSelect={(id) => void chooseProject(id)} onCreated={(project) => {
+                      setCreatedProject({ value: project, observed: projectDirectory.data });
+                      refresh();
+                      void chooseProject(project.id);
+                    }} />}
+                  {showResearchLip && researchTask && <ResearchDockLip ref={strip} key={researchTask.id} task={researchTask}
+                    isRunning={Boolean(active && active.status === 'running')}
+                    workingElsewhereBranch={workingElsewhere ? (activeResearch?.branch_name ?? '原分支') : null}
+                    onOpenPanel={() => selectResearchTab(true)} onChanged={researchChanged} />}
+                </div>
+              )}
+              <form
+                className={`composer relative m-0 w-full border border-line bg-white px-4 pt-3.5 pb-2.5 focus-within:border-[#cbd5e1] max-md:px-2.5 max-md:pt-3 max-md:pb-2 ${
+                  hasComposerTray
+                    ? 'rounded-[16px] shadow-[0_1px_4px_rgba(15,23,42,0.03)]'
+                    : 'rounded-[20px] shadow-[0_2px_12px_rgba(15,23,42,0.04)]'
+                }`}
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void submit();
+                }}
+              >
           {!checkingArchive && !researchMode && <MountedKnowledgeChips {...knowledgeMount} />}
           <label className="sr-only" htmlFor="message">
             发送给研发助手的消息
@@ -895,7 +901,9 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
             }
           />}
         </form>
-        </div>
+            </div>
+          );
+        })()}
         </>}
       </div>
     </div>
