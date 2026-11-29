@@ -105,6 +105,9 @@ test('knowledge owns review navigation and old review links still work', async (
   await expect(page).toHaveURL(`/knowledge/reviews/${draft.id}`);
   await expect(
     page.getByRole('navigation', { name: '管理' }).getByRole('link', { name: '运行记录' }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole('navigation', { name: '管理' }).getByRole('link', { name: '系统与维护' }),
   ).toBeVisible();
   await expect(
     page.getByRole('navigation', { name: '主要功能' }).getByRole('link', { name: '变更与运行' }),

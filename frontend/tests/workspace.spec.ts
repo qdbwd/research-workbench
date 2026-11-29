@@ -236,7 +236,7 @@ test('queued chat survives refresh and can be cancelled and explicitly resumed',
   await expect(page.locator('.message.user')).toHaveCount(1);
   await page.getByRole('button', { name: '取消排队', exact: true }).click();
   await expect(page.getByText('已取消', { exact: true })).toBeVisible();
-  await page.getByRole('link', { name: '任务详情 →' }).click();
+  await page.getByRole('link', { name: '任务详情', exact: true }).click();
   await page.getByRole('button', { name: '确认恢复任务' }).click();
   await expect(page.getByText('排队中', { exact: true })).toBeVisible();
   await expect(page.getByText('确认恢复任务', { exact: true })).toHaveCount(0);

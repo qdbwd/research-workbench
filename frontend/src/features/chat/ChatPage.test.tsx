@@ -763,9 +763,10 @@ it('lazy-loads nested thinking and tool groups on completed assistant messages w
   expect(toggle).toHaveAttribute('aria-expanded', 'false');
   expect(processReads).toBe(0);
 
-  // 点击展开外层：按需拉取一次 /process，展示思考内容和内层折叠工具组
+  // 点击展开外层：按需拉取一次 /process，展示思考内容和内层折叠工具组，且不再重复渲染底部任务详情链接
   await user.click(toggle);
   expect(await screen.findByText(/先联合检索渠道 B 复盘报告并核对分块权限/)).toBeVisible();
+  expect(screen.queryByRole('link', { name: /查看完整任务详情/ })).not.toBeInTheDocument();
   expect(processReads).toBe(1);
   const groupBtn = screen.getByRole('button', { name: /联合检索资料、读取材料正文（2 步）/ });
   expect(groupBtn).toHaveAttribute('aria-expanded', 'false');
@@ -781,4 +782,139 @@ it('lazy-loads nested thinking and tool groups on completed assistant messages w
   await user.click(toggle);
   await user.click(toggle);
   expect(processReads).toBe(1);
+});
+
+it('auto-clears unread state once upon opening an active conversation and shows arrowless task detail link', async () => {
+  const patches: Record<string, unknown>[] = [];
+  const conv = { id: 'unread-chat', title: '未读会话', manual_unread: true, archived_at: null };
+  const finishedRun = {
+    id: 'run-done-1',
+    root_id: 'run-done-1',
+    parent_id: null,
+    conversation_id: 'unread-chat',
+    kind: 'agent',
+    status: 'completed',
+    generation: 1,
+    task: '查询结果',
+    input: {},
+    outcome: { kind: 'answered' },
+    tool_calls: 2,
+    active_ms: 4200,
+    created_at: '2026-11-29T10:00:00Z',
+  };
+  configureFetch(async (url, options) => {
+    if (url === '/api/conversations?include_archived=true') return Response.json([conv]);
+    if (url === '/api/conversations/unread-chat' && options?.method === 'PATCH') {
+      const body = JSON.parse(String(options.body));
+      patches.push(body);
+      return Response.json({ ...conv, ...body });
+    }
+    if (url.startsWith('/api/runs/page?conversation_id=unread-chat&roots_only=true&exclude_kind=evolution_review')) {
+      return Response.json({ items: [finishedRun], next_cursor: null });
+    }
+    if (url.includes('/messages/page')) return Response.json({ items: [], total: 0, revision: 1, start: 0, older_cursor: null, newer_cursor: null });
+    return Response.json(url.includes('/page') ? { items: [], next_cursor: null } : []);
+  });
+
+  render(
+    <MemoryRouter initialEntries={['/chat/unread-chat']}>
+      <Routes>
+        <Route path="/chat/:conversationId" element={<ChatPage />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+
+  await waitFor(() => expect(patches).toEqual([{ manual_unread: false }]));
+  const detailLink = await screen.findByRole('link', { name: '任务详情' });
+  expect(detailLink).toHaveAttribute('href', '/runs/run-done-1');
+  expect(screen.queryByRole('link', { name: '任务详情 →' })).not.toBeInTheDocument();
+});
+
+it('waits for ApplicationActivity snapshot before locking auto-read', async () => {
+  const { ApplicationActivity } = await import('../activity/ApplicationActivity');
+  const patches: string[] = [];
+  let resolveActivity!: (value: Response) => void;
+  const activityResponse = new Promise<Response>((resolve) => { resolveActivity = resolve; });
+  const conv = { id: 'run-unread-chat', title: '运行未读会话', manual_unread: false, archived_at: null };
+  configureFetch(async (url, options) => {
+    if (url === '/api/conversations?include_archived=true') return Response.json([conv]);
+    if (url.startsWith('/api/activity?conversation_ids=')) {
+      if (url.includes('run-unread-chat')) return activityResponse;
+      return Response.json({ revision: 1, counts: { all: 0, attention: 0, active: 0, unread: 0 }, conversations: {}, management: { attention: 0, items: [], truncated: false }, checked_at: '2026-11-29T10:00:00Z' });
+    }
+    if (url === '/api/conversations/run-unread-chat' && options?.method === 'PATCH') {
+      patches.push(String(options.body));
+      return Response.json(conv);
+    }
+    if (url.includes('/messages/page')) return Response.json({ items: [], total: 0, revision: 1, start: 0, older_cursor: null, newer_cursor: null });
+    return Response.json(url.includes('/page') ? { items: [], next_cursor: null } : []);
+  });
+
+  render(
+    <ApplicationActivity version={1}>
+      <MemoryRouter initialEntries={['/chat/run-unread-chat']}>
+        <Routes>
+          <Route path="/chat/:conversationId" element={<ChatPage />} />
+        </Routes>
+      </MemoryRouter>
+    </ApplicationActivity>,
+  );
+
+  // /api/conversations 先于 /api/activity 返回时，不应提前落锁漏清 Run 未读。
+  await screen.findByRole('textbox', { name: '发送给研发助手的消息' });
+  expect(patches).toEqual([]);
+
+  resolveActivity(Response.json({
+    revision: 2,
+    counts: { all: 1, attention: 0, active: 0, unread: 1 },
+    conversations: { 'run-unread-chat': { attention: false, active: false, unread: true } },
+    management: { attention: 0, items: [], truncated: false },
+    checked_at: '2026-11-29T10:00:01Z',
+  }));
+  await waitFor(() => expect(patches).toEqual([JSON.stringify({ manual_unread: false })]));
+});
+
+it('skips auto-clearing unread state when opening an archived conversation', async () => {
+  const { ApplicationActivity } = await import('../activity/ApplicationActivity');
+  const patches: string[] = [];
+  const archivedConv = {
+    id: 'archived-chat',
+    title: '已归档会话',
+    manual_unread: true,
+    archived_at: '2026-11-29T01:00:00Z',
+  };
+  let activityFetched = false;
+  configureFetch(async (url, options) => {
+    if (url === '/api/conversations?include_archived=true') return Response.json([archivedConv]);
+    if (url.startsWith('/api/activity?conversation_ids=')) {
+      if (url.includes('archived-chat')) activityFetched = true;
+      return Response.json({
+        revision: 3,
+        counts: { all: 0, attention: 0, active: 0, unread: 0 },
+        conversations: { 'archived-chat': { attention: false, active: false, unread: true } },
+        management: { attention: 0, items: [], truncated: false },
+        checked_at: '2026-11-29T10:00:02Z',
+      });
+    }
+    if (url === '/api/conversations/archived-chat' && options?.method === 'PATCH') {
+      patches.push(String(options.body));
+      return Response.json(archivedConv);
+    }
+    if (url.includes('/messages/page')) return Response.json({ items: [], total: 0, revision: 1, start: 0, older_cursor: null, newer_cursor: null });
+    return Response.json(url.includes('/page') ? { items: [], next_cursor: null } : []);
+  });
+
+  render(
+    <ApplicationActivity version={1}>
+      <MemoryRouter initialEntries={['/chat/archived-chat']}>
+        <Routes>
+          <Route path="/chat/:conversationId" element={<ChatPage />} />
+        </Routes>
+      </MemoryRouter>
+    </ApplicationActivity>,
+  );
+
+  await screen.findByText(/该会话已归档/);
+  await waitFor(() => expect(activityFetched).toBe(true));
+  expect(patches).toEqual([]);
 });

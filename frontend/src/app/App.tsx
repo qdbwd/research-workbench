@@ -12,7 +12,7 @@ import {
   useOutletContext,
   useParams,
 } from 'react-router-dom';
-import { Activity, BookOpen, Brain, Compass, Files, FlaskConical, GraduationCap, List, Plus, Settings, SlidersHorizontal } from 'lucide-react';
+import { BookOpen, Brain, Compass, Files, FlaskConical, GraduationCap, List, Plus, Settings, SlidersHorizontal } from 'lucide-react';
 import { useResource } from '../shared/api/api';
 import { ChatPage } from '../features/chat/ChatPage';
 import { BackgroundDeletions } from '../features/chat/BackgroundDeletions';
@@ -33,7 +33,7 @@ import { SubagentsPage } from '../features/subagents/SubagentsPage';
 import { SubagentEditorPage } from '../features/subagents/SubagentEditorPage';
 import { ToolsPage } from '../features/tools/ToolsPage';
 import { RetrievalPage } from '../features/tools/RetrievalPage';
-import { ApplicationActivity, ActivityIndicator } from '../features/activity/ApplicationActivity';
+import { ApplicationActivity } from '../features/activity/ApplicationActivity';
 import { SkillsPage } from '../features/skills/SkillsPage';
 import { ToolGroupsPage } from '../features/tools/ToolGroupsPage';
 import { SystemPage } from '../features/system/SystemPage';
@@ -120,11 +120,6 @@ function WorkspaceLayout() {
               <ConversationDirectory />
             </section>
             <nav className="mt-auto grid gap-0.5 border-t border-line pt-2 max-md:col-span-2 max-md:grid-cols-[repeat(2,minmax(0,1fr))] max-md:pt-1" aria-label="管理">
-              <NavLink className={navigationStyle} to="/runs">
-                <Activity size={18} />
-                运行记录
-                <ActivityIndicator />
-              </NavLink>
               <Link className={navigationStyle + (configuringAgent ? ' active' : '')} to="/tools"
                 aria-current={configuringAgent ? 'true' : undefined}>
                 <SlidersHorizontal size={18} /> 智能体设置

@@ -341,7 +341,9 @@ def main():
                 """
                 from datetime import UTC, datetime
 
+                from knowledgeops_agent.app.conversations import touch_messages
                 from knowledgeops_agent.persistence.models import (
+                    ChatMessage,
                     CleanupJob,
                     Conversation,
                     ExtensionOperation,
@@ -384,10 +386,13 @@ def main():
                     new_run(new_conversation('活动-未知'), 'unknown', 'interrupted',
                         outcome={'kind': 'execution_unknown'}, result_version=1)
 
-                    # 2) 进行中：根运行加一个运行中的子任务，用于侧栏"进行中"和子任务摘要。
+                    # 2) 进行中：根运行加一个运行中的子任务，并落一条用户消息使会话在侧栏目录可见。
                     active_conversation = new_conversation('活动-进行')
                     active = new_run(active_conversation, 'active', 'running')
                     new_run(active_conversation, 'active_child', 'running', sequence=2, parent=active)
+                    session.add(ChatMessage(conversation_id=active_conversation.id, run_id=active,
+                        role='user', content=f'active-{token}'))
+                    touch_messages(session, active_conversation.id, activity_at=now)
 
                     # 3) 新结果：结果版本 3、回执停在 1；标为已读只推进回执，不动任务状态。
                     unread = new_run(new_conversation('活动-未读'), 'unread', 'completed',

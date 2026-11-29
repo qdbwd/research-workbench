@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
 import { ChevronDown, ChevronRight, Wrench } from 'lucide-react';
 import { api, messageOf } from '../../shared/api/api';
 import type { Run } from '../../shared/types/types';
@@ -346,11 +345,6 @@ export function RunProcessTrace({ runId, run }: { runId: string; run?: Run }) {
               思考或步骤内容较长已按上限截断，完整记录可在任务详情中查看。
             </p>
           )}
-          <div className="pt-0.5">
-            <Link to={`/runs/${runId}`} className="text-[11px] text-brand hover:underline">
-              查看完整任务详情 →
-            </Link>
-          </div>
         </div>
       )}
     </div>

@@ -82,7 +82,7 @@ test('diagnostic navigation never duplicates task activity or leaks it into chat
   const taskPath = `/runs/${seeded.run_id}`;
   const diagnosticPath = `${taskPath}/diagnostics`;
   await page.goto(chatPath);
-  await page.getByRole('link', { name: '任务详情 →', exact: true }).click();
+  await page.getByRole('link', { name: '任务详情', exact: true }).click();
   for (let cycle = 0; cycle < 3; cycle++) {
     await expect(activity).toHaveCount(1);
     await page.getByRole('link', { name: '诊断', exact: true }).click();
@@ -98,7 +98,7 @@ test('diagnostic navigation never duplicates task activity or leaks it into chat
   await expect(page).toHaveURL(chatPath);
   await expect(activity).toHaveCount(0);
   await expect(diagnostics).toHaveCount(0);
-  await page.getByRole('link', { name: '任务详情 →', exact: true }).click();
+  await page.getByRole('link', { name: '任务详情', exact: true }).click();
   await page.getByRole('link', { name: '诊断', exact: true }).click();
   await expect(page.getByRole('heading', { name: '模型调用 1 次' })).toBeVisible();
   await page.goBack();

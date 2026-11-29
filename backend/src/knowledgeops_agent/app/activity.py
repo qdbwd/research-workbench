@@ -77,14 +77,16 @@ class ApplicationActivity:
         flags = select(
             member.root_id.label("root_id"),
             func.bool_or(member.status.in_(["paused", "waiting_input", "failed", "budget_exhausted", "interrupted"])).label("attention"),
+            func.bool_or(member.status.in_(["paused", "waiting_input", "interrupted"])).label("blocking"),
             func.bool_or(member.status.in_(["queued", "running", "waiting_children"])).label("active"),
         ).group_by(member.root_id).subquery()
         attention = and_(Run.lifecycle_state == "active", Run.status.not_in(["completed", "cancelled"]), flags.c.attention.is_(True))
+        blocking = and_(Run.lifecycle_state == "active", Run.status.not_in(["completed", "cancelled"]), flags.c.blocking.is_(True))
         active = and_(Run.lifecycle_state == "active", Run.status.not_in(["completed", "cancelled"]), flags.c.active.is_(True))
         unread = Run.result_version > func.coalesce(RunReadReceipt.version, 0)
         query = visible_runs(select(Run).join(flags, flags.c.root_id == Run.id).outerjoin(RunReadReceipt, RunReadReceipt.run_id == Run.id)).where(
             Run.parent_id.is_(None), Run.user_deleted_at.is_(None))
-        return query, {"attention": attention, "active": active, "unread": unread}
+        return query, {"attention": attention, "active": active, "unread": unread}, blocking
 
     @staticmethod
     def _bounded(session):
@@ -96,7 +98,7 @@ class ApplicationActivity:
     def _counts(session, query, flags):
         return dict(session.execute(query.with_only_columns(
             func.count(Run.id).label("all"),
-            *(func.count(Run.id).filter(condition).label(name) for name, condition in flags.items()),
+            *(func.count(Run.id).filter(flags[name]).label(name) for name in ("attention", "active", "unread")),
         )).mappings().one())
 
     def summary(self, conversation_ids=()):
@@ -105,15 +107,45 @@ class ApplicationActivity:
             raise ValueError("活动查询最多包含40个会话身份")
         with self.sessions() as session:
             self._bounded(session)
-            query, flags = self._query()
+            query, flags, blocking = self._query()
             counts = self._counts(session, query, flags)
             conversations = {}
             if ids:
-                rows = session.execute(query.where(Run.conversation_id.in_(ids)).with_only_columns(
-                    Run.conversation_id,
-                    *(func.bool_or(condition).label(name) for name, condition in flags.items()),
-                ).group_by(Run.conversation_id)).mappings()
-                conversations = {row["conversation_id"]: {name: row[name] for name in flags} for row in rows}
+                # 会话级橙点只反映「真正等待人工介入的阻塞」或「尚未被查看且未被更新成功运行覆盖的失败/预算耗尽」，
+                # 复用 _query() 中的 blocking 聚合列避免二次全表 GROUP BY，且不改写历史已读回执事实。
+                newer_completed = aliased(Run)
+                superseded_by_success = select(newer_completed.id).where(
+                    newer_completed.conversation_id == Run.conversation_id,
+                    newer_completed.parent_id.is_(None),
+                    newer_completed.lifecycle_state == "active",
+                    newer_completed.user_deleted_at.is_(None),
+                    newer_completed.status == "completed",
+                    or_(
+                        newer_completed.created_at > Run.created_at,
+                        and_(newer_completed.created_at == Run.created_at, newer_completed.id > Run.id),
+                    ),
+                ).exists()
+                conv_unread_failure = and_(
+                    Run.lifecycle_state == "active",
+                    Run.status.in_(["failed", "budget_exhausted"]),
+                    flags["unread"],
+                    ~superseded_by_success,
+                )
+                conv_attention = or_(blocking, conv_unread_failure)
+                rows = session.execute(
+                    query.where(Run.conversation_id.in_(ids))
+                    .with_only_columns(
+                        Run.conversation_id,
+                        func.bool_or(conv_attention).label("attention"),
+                        func.bool_or(flags["active"]).label("active"),
+                        func.bool_or(flags["unread"]).label("unread"),
+                    )
+                    .group_by(Run.conversation_id)
+                ).mappings()
+                conversations = {
+                    row["conversation_id"]: {name: row[name] for name in ("attention", "active", "unread")}
+                    for row in rows
+                }
                 # 手动未读属于会话，即使还没有任何 Run，侧栏也应收到同一状态；已归档会话不再计入未读。
                 for identity in session.scalars(select(Conversation.id).where(
                     Conversation.id.in_(ids),
@@ -130,7 +162,7 @@ class ApplicationActivity:
     def page(self, *, view="attention", cursor=None, limit=20):
         with self.sessions() as session:
             self._bounded(session)
-            query, flags = self._query()
+            query, flags, _ = self._query()
             if view not in {"all", *flags}:
                 raise ValueError("未知活动视图")
             if view != "all":
@@ -189,7 +221,7 @@ class ApplicationActivity:
         with self.sessions.begin() as session:
             # 与删除/执行写入沿用相同锁顺序；只推进回执，不改Run状态/权限/预算。
             lock_control(session)
-            query, _ = self._query()
+            query, _, _ = self._query()
             root = session.scalar(query.where(Run.id == root_id))
             if root is None:
                 raise KeyError("run not found or removed")

@@ -20,6 +20,7 @@ import type {
   Source,
 } from '../../shared/types/types';
 import { useWorkspace } from '../../shared/state/workspace';
+import { useActivityDirectoryIds, useApplicationActivity } from '../activity/ApplicationActivity';
 import { ExecutionApprovals } from '../permissions/ExecutionApprovals';
 import { ContextUsage } from './ContextUsage';
 import { ComposerControls } from './ComposerControls';
@@ -96,6 +97,45 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
     ? editedConversation?.value : listedConversation;
   const archived = Boolean(currentConversation?.archived_at);
   const checkingArchive = Boolean(conversationId && !currentConversation && (summaries.loading || summaries.error));
+  // 主动向全局活动观察者注册当前会话，确保直达折叠项目内或长列表末尾的会话也能拿到最新未读状态。
+  useActivityDirectoryIds(useMemo(
+    () => (conversationId && !archived ? [conversationId] : []),
+    [conversationId, archived],
+  ));
+  const { data: activityData, mounted: activityMounted, observedIds, refresh: refreshActivity } = useApplicationActivity();
+  const autoReadConversation = useRef<string | undefined>(undefined);
+  const listedConversationRef = useRef(listedConversation);
+  useEffect(() => {
+    listedConversationRef.current = listedConversation;
+  }, [listedConversation]);
+  const currentActivity = conversationId ? activityData?.conversations[conversationId] : undefined;
+  const hasUnread = Boolean(currentActivity?.unread || currentConversation?.manual_unread);
+  // 挂载在真实 ApplicationActivity 下必须等到包含当前会话的活动快照就绪，防止 /conversations 先返回时提前落锁漏清 Run 未读。
+  const activityReady = activityMounted
+    ? Boolean(conversationId && activityData !== null && observedIds.split(',').includes(conversationId))
+    : currentConversation !== undefined;
+  useEffect(() => {
+    if (!conversationId) {
+      autoReadConversation.current = undefined;
+      return;
+    }
+    if (archived || checkingArchive || !activityReady) return;
+    if (autoReadConversation.current === conversationId) return;
+    autoReadConversation.current = conversationId;
+    if (!hasUnread) return;
+    // 用 activeConversation ref 守卫跨会话乱序，不因 5 秒活动轮询的 cleanup 误杀同会话在途 PATCH 回调。
+    void patchConversation(conversationId, { manual_unread: false })
+      .then((updated) => {
+        if (activeConversation.current !== conversationId) return;
+        setEditedConversation({ observed: listedConversationRef.current, value: updated });
+        refreshActivity();
+      })
+      .catch(() => {
+        if (autoReadConversation.current === conversationId) {
+          autoReadConversation.current = undefined;
+        }
+      });
+  }, [conversationId, archived, checkingArchive, activityReady, hasUnread, refreshActivity]);
   const [deletingConversation, setDeletingConversation] = useState<string>();
   // 仅新建会话需要在输入框上方选择项目；老会话改归属走侧栏菜单或拖拽，避免多余顶栏占位。
   const projectDirectory = useResource<{ items: ConversationProject[] }>(!conversationId ? conversationProjectsPath : null, version);
@@ -711,7 +751,13 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
                 {(latestExecution.tool_calls > 0 || latestExecution.active_ms > 0) && <span>
                   {latestExecution.tool_calls} 步工具 · {(latestExecution.active_ms / 1000).toFixed(1)}s
                 </span>}
-                <Link to={`/runs/${latestExecution.id}`} state={returnToChat}>任务详情 →</Link>
+                <Link
+                  to={`/runs/${latestExecution.id}`}
+                  state={returnToChat}
+                  className="inline-flex items-center rounded-full border border-line bg-white px-2.5 py-0.5 text-[11px] font-medium text-control transition-colors hover:bg-canvas hover:text-ink hover:no-underline"
+                >
+                  任务详情
+                </Link>
                 {latestExecution.stop_reason && <p>{latestExecution.stop_reason}</p>}
               </div>
             )}

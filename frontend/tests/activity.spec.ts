@@ -74,15 +74,13 @@ test('late read confirmation cannot clear a newer result and marking read leaves
 test('sidebar activity changes without navigation while another page stays open', async ({ page, request }, info) => {
   const seed = await seedActivity(request);
   await page.goto('/knowledge');
-  const indicator = page.locator('[aria-label*="项待处理"]');
-  await expect(indicator).toBeVisible();
-  const before = await indicator.getAttribute('aria-label');
+  const activeRow = page.getByRole('link', { name: `活动-进行-${seed.token}` }).locator('..');
+  await expect(activeRow.getByRole('img', { name: '进行中' })).toBeVisible();
 
-  // 只推进后台任务状态：页面不跳转，5 秒有界轮询应自行更新计数。
+  // 只推进后台任务状态：页面不跳转，5 秒有界轮询应自行把侧栏圆点从进行中更新为有新结果。
   const completed = await request.post(`/api/__offline/application-activity-complete/${seed.active}`);
   expect(completed.ok()).toBe(true);
-  await expect(indicator).not.toHaveAttribute('aria-label', before!, { timeout: 15000 });
-  await expect(indicator).toHaveAttribute('aria-label', /项新结果/);
+  await expect(activeRow.getByRole('img', { name: '有新结果' })).toBeVisible({ timeout: 15000 });
   await page.screenshot({ path: info.outputPath('activity-sidebar-desktop.png') });
 });
 

@@ -14,8 +14,22 @@ export type ActivitySummary = {
   management: { attention: number; items: ManagementNotice[]; truncated: boolean };
   checked_at: string;
 };
-type State = { data: ActivitySummary | null; error: string; change: number; refresh: () => void };
-const ActivityContext = createContext<State>({ data: null, error: '', change: 0, refresh: () => {} });
+type State = {
+  data: ActivitySummary | null;
+  error: string;
+  change: number;
+  mounted: boolean;
+  observedIds: string;
+  refresh: () => void;
+};
+const ActivityContext = createContext<State>({
+  data: null,
+  error: '',
+  change: 0,
+  mounted: false,
+  observedIds: '',
+  refresh: () => {},
+});
 const ActivityDirectoryContext = createContext<(ids: string) => () => void>(() => () => {});
 export const useApplicationActivity = () => useContext(ActivityContext);
 const foreground = () => document.visibilityState !== 'hidden';
@@ -53,10 +67,11 @@ export function ApplicationActivity({ conversationIds = [], version, children }:
       return next;
     });
   }, []);
-  const ids = [...new Set([...conversationIds, ...Object.keys(sections).flatMap(section => section.split(','))])]
+  // 后挂载的当前会话注册优先进入 40 条观察窗口，避免从折叠项目或长列表直达时被截断。
+  const ids = [...new Set([...Object.keys(sections).reverse().flatMap(section => section.split(',')), ...conversationIds])]
     .slice(0, 40).sort().join(',');
   const [tick, setTick] = useState(0);
-  const [state, setState] = useState<Omit<State, 'refresh'>>({ data: null, error: '', change: 0 });
+  const [state, setState] = useState<Omit<State, 'refresh' | 'mounted'>>({ data: null, error: '', change: 0, observedIds: '' });
   const refresh = useCallback(() => setTick((value) => value + 1), []);
   useEffect(() => {
     let alive = true;
@@ -74,7 +89,7 @@ export function ApplicationActivity({ conversationIds = [], version, children }:
         if (alive && !controller.signal.aborted) setState((previous) => {
           const before = previous.data ? { ...previous.data, checked_at: '' } : null;
           const changed = JSON.stringify(before) !== JSON.stringify({ ...data, checked_at: '' });
-          return { data, error: '', change: previous.change + (changed ? 1 : 0) };
+          return { data, error: '', change: previous.change + (changed ? 1 : 0), observedIds: ids };
         });
       } catch (failure) {
         if (alive && (!controller.signal.aborted || controller.signal.reason === 'timeout'))
@@ -106,7 +121,7 @@ export function ApplicationActivity({ conversationIds = [], version, children }:
       window.removeEventListener('focus', visibility); window.removeEventListener('online', visibility);
     };
   }, [ids, version, tick]);
-  const value = useMemo(() => ({ ...state, refresh }), [state, refresh]);
+  const value = useMemo(() => ({ ...state, mounted: true, refresh }), [state, refresh]);
   return <ActivityDirectoryContext.Provider value={register}>
     <ActivityContext.Provider value={value}>{children}</ActivityContext.Provider>
   </ActivityDirectoryContext.Provider>;

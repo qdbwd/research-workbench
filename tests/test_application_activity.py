@@ -140,3 +140,48 @@ def test_management_overflow_is_reachable_and_cleanup_links_target_the_existing_
             break
     assert len({item["id"] for item in found}) == len(found) == 23
     assert all(item["href"] == f"/conversations?deletion={item['target_id']}" for item in found)
+
+
+def test_conversation_attention_clears_after_reading_historical_failure_but_keeps_active_blocker(client, services):
+    """历史失败 Run 被用户查看或续发新消息后，会话侧栏橙点应消失；真正阻塞（含子任务）仍保持橙点且不破坏全局 APP-02 合同。"""
+    chat, failed_run = queued(client, "历史失败会话")
+    finish(services.jobs, failed_run, status="failed", outcome={"answer": "首次执行超时"})
+    before_payload = client.get("/api/activity", params={"conversation_ids": chat["id"]}).json()
+    before = before_payload["conversations"][chat["id"]]
+    assert before["attention"] is True and before["unread"] is True
+    assert before_payload["counts"]["attention"] == 1
+
+    # 模拟点进会话自动消未读：历史失败查看后，会话级橙点与绿点消退，但全局 Run 级 APP-02 计数合同维持不变。
+    ack = client.patch(f"/api/conversations/{chat['id']}", json={"manual_unread": False})
+    assert ack.status_code == 200
+    after_read_payload = client.get("/api/activity", params={"conversation_ids": chat["id"]}).json()
+    after_read = after_read_payload["conversations"][chat["id"]]
+    assert after_read["attention"] is False and after_read["unread"] is False
+    assert after_read_payload["counts"]["attention"] == 1
+
+    # 原地续发新消息：即使旧失败未单独标记已读，新轮次成功完成后旧失败橙点也被覆盖消退（不篡改既有已读回执）。
+    followup_chat, old_failed = queued(client, "续发新消息会话")
+    finish(services.jobs, old_failed, status="failed", outcome={"answer": "旧轮次失败"})
+    assert client.get("/api/activity", params={"conversation_ids": followup_chat["id"]}).json()["conversations"][followup_chat["id"]]["attention"] is True
+    next_run = client.post(
+        f"/api/conversations/{followup_chat['id']}/messages",
+        json={"content": "继续下一步", "request_key": db.new_id()},
+    )
+    assert next_run.status_code == 202
+    finish(services.jobs, next_run.json(), status="completed", outcome={"answer": "新轮次成功"})
+    after_followup = client.get("/api/activity", params={"conversation_ids": followup_chat["id"]}).json()["conversations"][followup_chat["id"]]
+    assert after_followup["attention"] is False and after_followup["unread"] is True
+
+    # 公开 /api/activity/runs 契约不暴露内部 blocking 视图与字段。
+    assert client.get("/api/activity/runs", params={"view": "blocking"}).status_code in (400, 409, 422)
+    run_items = client.get("/api/activity/runs", params={"view": "all"}).json()["items"]
+    assert run_items and all("blocking" not in item for item in run_items)
+
+    # 逆向：若会话存在真正等待人工恢复的 interrupted 阻塞（含子任务阻塞），即使标记已读，会话级橙点仍须保留。
+    blocker_chat, blocker_run = queued(client, "真正阻塞会话")
+    assert services.jobs.claim("activity-worker", run_id=blocker_run["id"], generation=blocker_run["generation"])
+    child = services.jobs.start_child(blocker_run["id"], "子任务等待核对")
+    finish(services.jobs, child, status="interrupted", outcome={"kind": "execution_unknown"})
+    assert client.patch(f"/api/conversations/{blocker_chat['id']}", json={"manual_unread": False}).status_code == 200
+    blocker_state = client.get("/api/activity", params={"conversation_ids": blocker_chat["id"]}).json()["conversations"][blocker_chat["id"]]
+    assert blocker_state["attention"] is True and blocker_state["unread"] is False
