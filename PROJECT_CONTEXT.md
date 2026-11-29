@@ -6,13 +6,8 @@
 
 - **最新迁移、Git 与工作树基线（2026-11-29）**：
   - 数据库迁移与正式业务库 `knowledgeops` 保持在 `0065`。
-  - `origin/main` 已先后推送 **`3a30c35`**（43 文件：5 项试用热修 + 方案 A 白底统一 + 嵌套思考折叠条 + 统一「记忆与进化」三标签中心 + 6 项真机精修，0 DB 迁移）与 **`520c194`**（2 文件 CI 修补：`/summary` 不泄露非结构化工具正文、网页来源不返回本地 `uploads/originals/` 路径）。
-  - **本批研发工作台与输入框体验重构（30 文件：27 修改 + 3 新增，0 DB 迁移，同步提交推送）**：
-    - 后端：① 扩展已启用的 `set_research_focus` 支持按需补全研发简报空白字段（`scope / constraints / acceptance_criteria / key_decisions / blockers / next_action`，不覆写用户已手填内容且不改 `goal`）；② `start_from_chat` 自动从长目标提取紧凑短标题，完整目标留在 `brief.goal`。
-    - 全站体验统一：③ `base.css` 全局 `accent-color` 统一深墨绿 `#225d4d`，消除浏览器默认蓝色打勾冲突；④ `Workbench.tsx::BackLink` 升级为安全同站 `returnLinkState` 来路追溯，修复工作台/任务详情/材料/草稿审阅/复盘中心等跨页返回错位。
-    - 聊天输入与贴合式研发顶檐：⑤ 新增 `ResearchDockLip.tsx` 做成贴合在白色输入框圆角后方的浅灰顶檐；⑥ 保留原底栏布局并全面圆润去硬框，将 `执行权限` 改为圆角自定义浮层、`+` 菜单改为 Codex 极简单色细线图标；⑦ 新增 `MaterialPickerDialog.tsx` 支持小弹窗内就地导入本地文件/粘贴文本/公开网页并自动勾选、不跳离当前会话；⑧ 新增 `ModelEffortControl.tsx` 合并模型显示名（如 `DeepSeek Flash`）与按后端 `capabilities.levels` 动态生成的 Codex 风格推理强度滑条及模型切换卡。
-    - 研发工作台重构：⑨ `ResearchPage.tsx` 目录卡片化、单任务页重构为同页 5-Tab（`简报与方法` / `研究地图` / `独立实验` / `分支与提交` / `研发成果`，旧 `/map` `/experiments` 路由自动映射兼容），页头与侧卡显性展示当前阶段与已匹配专业方法，空简报提供「让助手草拟简报」快捷入口；⑩ `ResearchCommitMap.tsx` 升级为层级可折叠卡片树；⑪ `ResearchCommits.tsx` / `ResearchExperimentsPage.tsx` / `ResearchDeliveries.tsx` 对齐双栏卡片与空态布局；⑫ `ResearchChatPane.tsx` 收束为 4 格进度条 + 进展概览/地图快览轻量面板。
-    - 全量串行离线验收全绿（`MODEL_CALLS_ENABLED=false`）：后端 Ruff 0 告警、`test_research_execution.py` + `test_e2e_hotfix_regressions.py` 25/25 通过；前端 `tsc`、`eslint`、全量 33 文件 166 用例单 worker Vitest、`vite build` 全绿。
+  - `origin/main` 已先后推送 **`3a30c35`**（43 文件：5 项试用热修 + 方案 A 白底统一 + 嵌套思考折叠条 + 统一「记忆与进化」三标签中心 + 6 项真机精修，0 DB 迁移）、**`520c194`**（2 文件 CI 修补）与 **`a98e84a`**（30 文件：研发工作台同页 5-Tab 重构、Codex 风格输入框与就地弹窗导入材料、动态推理强度滑条、全站深墨绿 `accent-color` 与 `returnLinkState` 来路追溯，0 DB 迁移；后端扩展 `set_research_focus` 补空白简报并在 `start_from_chat` 生成紧凑短标题，真机试新后端前须重启 `python scripts/dev.py` 刷新 Celery worker）。
+  - **本批工程治理与文档规范升级（0 代码改动、0 DB 迁移）**：将 D1–D6 活文档分工、Plan 前置四审（含后端接口契约先行）、封板 8 项硬核对单（`V1` 验收对账 + `V2` 分层独立代码审查 + `D1–D6`）、详细中文 Git Commit、跨 AGY/Codex 统一发号表（`docs/history/session-registry.md`）与固定 5 步换班口令（`按交接规范准备换班`）内化写入 `AGENTS.md`；清理归档过时 `docs/implementation-plan.md` 与 `docs/increment-migration-and-validation.md`，总体计划更名为 [plan-01-2026-11-closeout.md](docs/plans/plan-01-2026-11-closeout.md)，补齐 `DEV-123`～`DEV-127` 与 ADR `0033`–`0035`。
 - **阶段收口已完成项**：
   - 通用辅助模型工具 `call_model` 与 `auxiliary` 工具组已彻底下线（迁移 `0057`，见 [决策 0032](docs/decisions/0032-retire-auxiliary-call-model.md)），应用内部单次调用及历史兼容保留。
   - 工程治理与 CI（2026-11-24）：新增 [数据库总览与核心状态机](docs/database-and-state-machines.md)（7 大表群、5 条 DB 红线、五轨状态机）；[AGENTS.md](AGENTS.md) 将 OpenAI Codex 列入长期参考对象；已新增离线零付费 GitHub CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)），CD 镜像发布暂缓。
@@ -26,14 +21,14 @@
     - 正式库 `knowledgeops` 已备好干净的 6 份支付网关压测/配置/复盘/RFC 专题材料包（知识集 `[联调] 支付网关高可用专题` `80aa6e96`，6 篇 14/14 分块全部向量就绪；集合外对照文档 `746d6346` 前端灰度规范），并产出完整人工试用手册 [research-workbench-trial-sop.md](artifacts/verification/sprint2-e2e/research-workbench-trial-sop.md)（含 F1–F10 事实清单与 Stage 0–6）。
     - 已完成 Stage 0 实测（`712ac409`）、全部前端体验统一/白底改造/研发工作台同页 5-Tab 重构与浏览器捕获修复，并全绿合入 `origin/main`；接下来集中推进 Stages 1–6 全链路试用与 3 份收口报告。
     - 中长期架构演进池已沉淀至 [research-and-concurrency-backlog.md](docs/plans/research-and-concurrency-backlog.md)（其中分层并发配额与舱壁隔离合入 Sprint 3；子树实验锁与通用 `python-sandbox-v1` 留待封箱后 v2）。
-- **下一步接续重点（按 [roadmap-2026-11.md](docs/plans/roadmap-2026-11.md) 优先级）**：
+- **下一步接续重点（按 [plan-01-2026-11-closeout.md](docs/plans/plan-01-2026-11-closeout.md) 优先级）**：
   1. **完成用户人工试用 SOP（Stages 1–6）与 Sprint 2 阶段 2 三大交付物**：
      - 主交付：研发工作台全链路实证报告 + 同 6 份资料下普通单轮聊天 vs 6 阶段研发工作台 F1–F10 客观对照 + 真实账本耗时/成本 + 截图与演示 SOP（`artifacts/verification/sprint2-e2e/`）。
      - 核心后端交付：5 类离线零付费故障注入可靠性报告（停 TEI，在 `knowledgeops_test` + Redis DB 15：杀 worker 不自动续跑、重复投递幂等、SSE `Last-Event-ID` 断线续传、工具超时/未知回执防重发、预算熔断，`artifacts/verification/sprint2-fault-injection/`）。
      - 轻量辅助交付：25–30 题零付费纯检索 RAG 消融表（`BM25` vs `pgvector` vs `Hybrid RRF` vs `+ bge-reranker-v2-m3`，6 篇核心 + 10–12 篇同域干扰项，仅看 Hit@1/Recall@3/5/MRR@5/延迟/禁用块零泄露 + 2–3 个真实 Bad Case，不花钱跑 LLM Judge，`artifacts/verification/sprint2-rag-ablation/`）。
      - 收尾清理临时 `[联调]` 演示数据（保留用户原 3 个 LangGraph 会话与资产）。
-  3. **Sprint 3**：最小 JWT 鉴权 + `owner_id` IDOR 隔离 + Redis 限流 + 分层并发配额（`MAX_ACTIVE_ROOTS=3`、`MAX_ACTIVE_RESEARCH=1`、Celery 6 线程）+ `ModelGateway` 429/5xx 重试与 Fallback + Dependabot 清理。
-  4. **Sprint 4**：重写 `README.md` + 图文 `SHOWCASE.md` + 简历数字对齐后封箱。
+  2. **Sprint 3**：最小 JWT 鉴权 + `owner_id` IDOR 隔离 + Redis 限流 + 分层并发配额（`MAX_ACTIVE_ROOTS=3`、`MAX_ACTIVE_RESEARCH=1`、Celery 6 线程）+ `ModelGateway` 429/5xx 重试与 Fallback + Dependabot 清理。
+  3. **Sprint 4**：重写 `README.md` + 精简重写 `docs/architecture.md` + 图文 `SHOWCASE.md` 后封箱归档 `plan-01`。
 - **既有未闭环工程项**：2026-10-31 APP-02～APP-05 独立验收仍有未通过项，记录在 [复核报告](docs/delivery/app02-app05-acceptance-20261031.md) 与 `docs/development-issues.md`（`DEV-121`），APP-01/06/07 继续暂缓。
 
 ## 二、当前技术栈与运行基线
