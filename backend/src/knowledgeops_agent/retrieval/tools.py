@@ -63,16 +63,14 @@ def search_references(
                 row = context.knowledge.read_document(
                     hit["asset_id"], root_id=context.root_id, version_id=hit["version_id"],
                     start=hit["start"], length=hit["end"] - hit["start"], current_only=True,
-                    mask_disabled=True,
                 )
             else:
                 row = context.sources.read_search_hit(
                     hit["segment_id"], root_id=context.root_id, version_id=hit["version_id"],
                     start=hit["start"], end=hit["end"], source_ids=source_ids,
-                    mask_disabled=True,
                 )
         except (KeyError, ValueError, PermissionError):
-            # 候选可能在查询与读取之间被撤回或排除检索；其余来源仍可提供证据。
+            # 锁内用 ValueError 丢弃失效或已排除的候选；文件权限故障也只跳过该条证据。
             continue
         evidence.append({
             "kind": hit["kind"], "asset_id": hit["asset_id"], "version_id": hit["version_id"],

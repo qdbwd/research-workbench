@@ -148,17 +148,6 @@ export function ResearchChatPane({
             </button>
           ))}
         </div>
-        <div className="flex flex-wrap items-center gap-3 text-xs text-muted">
-          <Link to={`${researchPath(task.id)}?tab=experiments`} state={returnToChat}>
-            独立实验 →
-          </Link>
-          <Link to={`${researchPath(task.id)}?tab=commits`} state={returnToChat}>
-            分支与提交 →
-          </Link>
-          <Link to={`${researchPath(task.id)}?tab=deliveries`} state={returnToChat}>
-            研发成果 →
-          </Link>
-        </div>
       </nav>
 
       {activeRun && onRunChanged && (

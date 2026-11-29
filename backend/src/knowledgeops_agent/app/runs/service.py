@@ -20,10 +20,12 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import object_session
 
 from knowledgeops_agent.app.conversations import (
+    conversation_summary,
+    directory_order,
     fingerprint,
+    has_visible_history,
     message_view,
     ordered_messages,
-    touch_directory,
     touch_messages,
 )
 from knowledgeops_agent.app.lifecycle.access import (
@@ -288,9 +290,12 @@ class RunService:
     def lookup_submission(self, conversation_id: str, request_key: str, *, body: dict | None = None) -> dict | None:
         """只读接受事实。已接单重试不能受后来材料撤回、模型档位或设置变化影响。"""
         with self.sessions() as session:
-            require_conversation(session, conversation_id)
+            conversation = require_conversation(session, conversation_id)
             prior = session.scalar(select(Run).where(Run.request_key == request_key))
             if prior is None:
+                # 仅在确认属于新消息写入（非既有 request_key 重试）时拒绝已归档会话。
+                if body is not None and conversation.archived_at is not None:
+                    raise ValueError("会话已归档，请先恢复后再继续对话")
                 return None
             if prior.conversation_id != conversation_id:
                 raise ValueError("idempotency key belongs to a different conversation")
@@ -323,44 +328,20 @@ class RunService:
                     raise ValueError("idempotency key belongs to a different request")
             return self._view(prior)
 
-    def conversations(self, *, include_trials: bool = True) -> list[dict]:
+    def conversations(self, *, include_trials: bool = True, include_archived: bool = False) -> list[dict]:
         with self.sessions() as session:
-            query = select(Conversation).where(
-                Conversation.deletion_state == "active",
-                # 材料需要归属ID；导入回执不等于用户已开始聊天。
-                select(ChatMessage.id).where(
-                    ChatMessage.conversation_id == Conversation.id,
-                    ChatMessage.role == "user",
-                ).exists(),
-            )
+            query = select(Conversation).where(Conversation.deletion_state == "active")
+            # 默认目录隐藏待提交空壳。直达会话时可显式加载管理信息，包括准备中的会话。
+            if not include_archived:
+                query = query.where(Conversation.archived_at.is_(None), has_visible_history())
             if not include_trials:
                 query = query.where(Conversation.trial_case.is_(None))
-            rows = session.scalars(query.order_by(
-                Conversation.activity_at.desc().nullslast(), Conversation.created_at.desc(),
-                Conversation.id.desc(),
-            ))
+            rows = session.scalars(query.order_by(*directory_order()))
             return [
-                {"id": row.id, "title": row.title,
+                {**conversation_summary(row),
                  "selected_learning_task_id": row.selected_learning_task_id}
                 for row in rows
             ]
-
-    def rename_conversation(self, conversation_id: str, title: str) -> dict:
-        """与提交/删除共用锁顺序，只改显示标题，不触碰消息和运行事实。"""
-        from knowledgeops_agent.app.runs.control import lock_control
-
-        title = title.strip()
-        if not title or len(title) > 300:
-            raise ValueError("会话名称需为1至300个字符")
-        with self.sessions.begin() as session:
-            lock_control(session)
-            row = session.scalar(select(Conversation).where(Conversation.id == conversation_id).with_for_update())
-            if row is None or row.deletion_state != "active":
-                raise KeyError("conversation not found")
-            if row.title != title:
-                row.title = title
-                touch_directory(session)
-            return {"id": row.id, "title": row.title}
 
     def messages(self, conversation_id: str) -> list[dict]:
         with self.sessions() as session:
@@ -504,6 +485,9 @@ class RunService:
                 ):
                     raise ValueError("idempotency key belongs to a different request")
                 return self._view(prior)
+            # 确认属于新消息写入后，再在与归档共用的控制锁内校验是否已归档。
+            if conversation.archived_at is not None:
+                raise ValueError("会话已归档，请先恢复后再继续对话")
             if (
                 expected_runtime_revision is not None
                 and conversation.runtime_revision != expected_runtime_revision

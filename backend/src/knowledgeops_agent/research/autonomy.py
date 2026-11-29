@@ -273,6 +273,7 @@ def control(sessions, jobs, task_id, body):
             permit.status, permit.reason = "active", None
             run = session.get(Run, permit.latest_run_id) if permit.latest_run_id else None
             from knowledgeops_agent.harness.models.validation import (
+                LEGACY_OUTPUT_LIMIT_FAILURE,
                 OUTPUT_LIMIT_FAILURE,
                 PROTOCOL_FAILURE,
             )
@@ -282,7 +283,7 @@ def control(sessions, jobs, task_id, body):
             poisoned_output = (
                 run is not None
                 and run.status == "failed"
-                and run.stop_reason in {PROTOCOL_FAILURE, OUTPUT_LIMIT_FAILURE}
+                and run.stop_reason in {PROTOCOL_FAILURE, OUTPUT_LIMIT_FAILURE, LEGACY_OUTPUT_LIMIT_FAILURE}
             )
             if (run and run.lifecycle_state == "active" and run.status in {"interrupted", "failed"}
                     and not poisoned_output

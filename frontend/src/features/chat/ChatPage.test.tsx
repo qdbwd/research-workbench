@@ -2,7 +2,7 @@
 import '@testing-library/jest-dom/vitest';
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { ChatPage } from './ChatPage';
@@ -142,8 +142,11 @@ it('ignores background evolution_review runs in chat footer and keeps mounted co
   expect(bodies[1]).toMatchObject({ rag_scope: 'collections', collection_ids: ['col-pay'] });
 });
 
-it('prefills a trial draft without creating a conversation until submission', async () => {
+it('keeps the draft while switching, creating and clearing projects and submits the selected project', async () => {
   const mutations: { url: string; body: Record<string, unknown> }[] = [];
+  const alpha = { id: '00000000-0000-4000-8000-000000000001', name: '项目甲', pinned: false };
+  const beta = { id: '00000000-0000-4000-8000-000000000002', name: '项目乙', pinned: false };
+  const created = { id: '00000000-0000-4000-8000-000000000003', name: '新项目', pinned: false };
   configureFetch(async (url, options) => {
     if (url === '/api/research-trial') return Response.json({
       key: 'operations-pilot-v1', title: '运维试点', notice: '模拟资料',
@@ -152,29 +155,135 @@ it('prefills a trial draft without creating a conversation until submission', as
     });
     if (options?.method === 'POST') {
       mutations.push({ url, body: JSON.parse(String(options.body)) });
-      return Response.json({ id: url === '/api/conversations' ? 'trial-conversation' : 'trial-run' });
+      if (url === '/api/conversation-projects') return Response.json(created);
+      return Response.json({ id: url === '/api/conversations' ? 'project-conversation' : 'project-run' });
     }
+    if (url === '/api/conversation-projects') return Response.json({ items: [alpha, beta] });
     if (url.endsWith('/runtime-settings')) return Response.json({ permission_mode: 'ask', reasoning_effort: 'default', revision: 0 });
     return Response.json(url.includes('/page') ? { items: [], next_cursor: null } : []);
   });
   const user = userEvent.setup();
-  render(<MemoryRouter><Routes>
+  render(<MemoryRouter initialEntries={[`/?draft=new&project=${alpha.id}`]}><Routes>
     <Route path="/" element={<ChatPage />} />
     <Route path="/chat/:conversationId" element={<ChatPage />} />
   </Routes></MemoryRouter>);
-  const trial = await screen.findByRole('button', { name: '试用带引用的问答' });
-  await waitFor(() => expect(trial).toBeEnabled());
-  await user.click(trial);
-  expect(screen.getByText('变更规程')).toBeVisible();
+  const picker = await screen.findByRole('button', { name: '项目归属 · 项目甲' });
+  await waitFor(() => expect(picker).toBeEnabled());
+  expect(screen.queryByRole('button', { name: '试用带引用的问答' })).not.toBeInTheDocument();
   const input = screen.getByRole('textbox', { name: '发送给研发助手的消息' });
-  expect(input).toHaveValue('谁需要批准紧急变更？');
+  await user.type(input, '保留这份草稿');
+  await user.click(picker);
+  await user.click(screen.getByRole('button', { name: '项目乙' }));
+  await user.click(await screen.findByRole('button', { name: '项目归属 · 项目乙' }));
+  await user.click(screen.getByRole('button', { name: '不关联项目' }));
+  await user.click(await screen.findByRole('button', { name: '项目归属 · 不关联项目' }));
   expect(mutations).toHaveLength(0);
-  await user.type(input, '也请引用手册。');
+  await user.click(screen.getByRole('button', { name: '新建项目' }));
+  await user.type(screen.getByRole('textbox', { name: '项目名称' }), created.name);
+  await user.click(screen.getByRole('button', { name: '创建项目' }));
+  await screen.findByRole('button', { name: '项目归属 · 新项目' });
+  expect(input).toHaveValue('保留这份草稿');
   await sendMessage(user);
   await waitFor(() => expect(mutations).toEqual([
-    { url: '/api/conversations', body: expect.objectContaining({ trial_case: 'operations-pilot-v1' }) },
-    { url: '/api/conversations/trial-conversation/messages', body: expect.objectContaining({ content: '谁需要批准紧急变更？也请引用手册。' }) },
+    { url: '/api/conversation-projects', body: expect.objectContaining({ name: created.name }) },
+    { url: '/api/conversations', body: expect.objectContaining({ project_id: created.id }) },
+    { url: '/api/conversations/project-conversation/messages', body: expect.objectContaining({ content: '保留这份草稿' }) },
   ]));
+});
+
+it('moves an existing conversation using its current project revision and keeps the composer draft', async () => {
+  const first = { id: 'project-1', name: '原项目', pinned: false };
+  const second = { id: 'project-2', name: '另一个项目', pinned: false };
+  let conversation = { id: 'conversation', title: '会话', project_id: first.id, project_revision: 7 };
+  const moves: Record<string, unknown>[] = [];
+  configureFetch(async (url, options) => {
+    if (url === '/api/conversation-projects') return Response.json({ items: [first, second] });
+    if (url === '/api/conversations?include_archived=true') return Response.json([conversation]);
+    if (url.endsWith('/project') && options?.method === 'PATCH') {
+      const body = JSON.parse(String(options.body));
+      moves.push(body);
+      conversation = { ...conversation, project_id: body.project_id, project_revision: conversation.project_revision + 1 };
+      return Response.json(conversation);
+    }
+    return Response.json(url.includes('/page') ? { items: [], next_cursor: null } : []);
+  });
+  const user = userEvent.setup();
+  render(<MemoryRouter initialEntries={['/chat/conversation']}><Routes>
+    <Route path="/chat/:conversationId" element={<ChatPage />} />
+  </Routes></MemoryRouter>);
+  const input = await screen.findByRole('textbox', { name: '发送给研发助手的消息' });
+  await waitFor(() => expect(input).toBeEnabled());
+  await user.type(input, '不丢失的会话草稿');
+  await user.click(await screen.findByRole('button', { name: '项目归属 · 原项目' }));
+  await user.click(screen.getByRole('button', { name: '另一个项目' }));
+  await user.click(await screen.findByRole('button', { name: '项目归属 · 另一个项目' }));
+  await user.click(screen.getByRole('button', { name: '不关联项目' }));
+  expect(await screen.findByRole('button', { name: '项目归属 · 不关联项目' })).toBeEnabled();
+  expect(input).toHaveValue('不丢失的会话草稿');
+  expect(moves).toEqual([
+    { project_id: second.id, expected_revision: 7 },
+    { project_id: null, expected_revision: 8 },
+  ]);
+});
+
+it('opens an archived conversation read-only and restores the composer', async () => {
+  const archived = { id: 'archived', title: '旧会话', archived_at: '2026-11-29T01:00:00Z' };
+  const restores: unknown[] = [];
+  let resolveSummary!: (response: Response) => void;
+  const summary = new Promise<Response>((resolve) => { resolveSummary = resolve; });
+  configureFetch(async (url, options) => {
+    if (url === '/api/conversations?include_archived=true') return summary;
+    if (url === '/api/conversations/archived' && options?.method === 'PATCH') {
+      restores.push(JSON.parse(String(options.body)));
+      return Response.json({ ...archived, archived_at: null });
+    }
+    return Response.json(url.includes('/page') ? { items: [], next_cursor: null } : []);
+  });
+  const user = userEvent.setup();
+  render(<MemoryRouter initialEntries={['/chat/archived']}><Routes>
+    <Route path="/chat/:conversationId" element={<ChatPage />} />
+  </Routes></MemoryRouter>);
+  expect(screen.getByRole('textbox', { name: '发送给研发助手的消息' })).toBeDisabled();
+  expect(screen.queryByRole('button', { name: '更多设置与材料' })).not.toBeInTheDocument();
+  await act(async () => { resolveSummary(Response.json([archived])); });
+  expect(await screen.findByText('该会话已归档，当前仅支持只读浏览')).toBeVisible();
+  expect(screen.queryByRole('textbox', { name: '发送给研发助手的消息' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '永久删除' })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: '恢复会话' }));
+  expect(await screen.findByRole('textbox', { name: '发送给研发助手的消息' })).toBeVisible();
+  expect(restores).toEqual([{ archived: false }]);
+});
+
+it('retries an assistant-message fork with the same key and opens the new conversation', async () => {
+  const requests: Record<string, unknown>[] = [];
+  configureFetch(async (url, options) => {
+    if (url === '/api/conversations?include_archived=true') return Response.json([
+      { id: 'original', title: '旧会话', archived_at: '2026-11-29T01:00:00Z' },
+    ]);
+    if (url === '/api/conversations/original/fork' && options?.method === 'POST') {
+      requests.push(JSON.parse(String(options.body)));
+      if (requests.length === 1) throw new Error('连接已断开');
+      return Response.json({ id: 'forked' }, { status: 201 });
+    }
+    if (url.includes('/messages/page')) return Response.json({
+      items: [{ id: 'reply-1', role: 'assistant', content: '分支起点', created_at: '2026-11-29T01:00:00Z' }],
+      revision: 1, total: 1, start: 0, older_cursor: null, newer_cursor: null,
+    });
+    return Response.json(url.includes('/page') ? { items: [], next_cursor: null } : []);
+  });
+  const user = userEvent.setup();
+  render(<MemoryRouter initialEntries={['/chat/original']}><Routes>
+    <Route path="/chat/:conversationId" element={<ChatPage />} />
+    <Route path="/chat/forked" element={<p>新分支会话</p>} />
+  </Routes></MemoryRouter>);
+  await user.click(await screen.findByRole('button', { name: '分支到新聊天' }));
+  await screen.findByText('连接已断开');
+  await user.click(screen.getByRole('button', { name: '分支到新聊天' }));
+  expect(await screen.findByText('新分支会话')).toBeVisible();
+  expect(requests).toEqual([
+    { up_to_message_id: 'reply-1', request_key: expect.any(String) },
+    { ...requests[0] },
+  ]);
 });
 
 it('opens a fixed citation alongside chat and returns focus without losing the draft', async () => {
@@ -240,6 +349,8 @@ it('reviews the research brief and map in a closable tab without leaving the con
   await user.click(await screen.findByRole('button', { name: '查看研发简报' }));
   expect(screen.getByRole('tab', { name: '研发任务' })).toHaveAttribute('aria-selected', 'true');
   expect(screen.getByText('核对问答失败的原因')).toBeVisible();
+  expect(screen.getByRole('link', { name: '进入完整工作台' })).toHaveAttribute('href', '/research/pilot');
+  expect(screen.queryByRole('link', { name: /独立实验|分支与提交|研发成果/ })).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: '研发地图' }));
   expect(await screen.findByText('研究地图还没有主题。')).toBeVisible();
   await user.click(screen.getByRole('button', { name: '关闭研发任务标签' }));
@@ -306,7 +417,7 @@ it.each([true, false])('binds learning-task creation to the current conversation
   );
   expect(screen.queryByRole('heading', { name: '对话' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '删除会话' })).not.toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: '更多设置与材料' }));
+  await user.click(await screen.findByRole('button', { name: '更多设置与材料' }));
   await user.click(screen.getByRole('link', { name: '建立学习任务' }));
   await screen.findByRole('option', { name: listed ? '当前研究会话' : '当前会话' });
   expect(screen.getByRole('combobox', { name: '会话' })).toHaveValue('conversation');
@@ -462,7 +573,7 @@ it('keeps the original request frozen while changed options remain in the next d
       </Routes>
     </MemoryRouter>,
   );
-  await user.click(screen.getByRole('button', { name: '更多设置与材料' }));
+  await user.click(await screen.findByRole('button', { name: '更多设置与材料' }));
   await user.click(screen.getByRole('button', { name: '本次任务设置' }));
   expect(screen.queryByRole('checkbox', { name: '允许辅助模型' })).not.toBeInTheDocument();
   let option = screen.getByRole('checkbox', { name: '仅使用知识库' });
@@ -508,7 +619,7 @@ it('lets the user turn subagent delegation off without forcing it back on', asyn
       </Routes>
     </MemoryRouter>,
   );
-  await user.click(screen.getByRole('button', { name: '更多设置与材料' }));
+  await user.click(await screen.findByRole('button', { name: '更多设置与材料' }));
   await user.click(screen.getByRole('button', { name: '本次任务设置' }));
   const option = screen.getByRole('checkbox', { name: '允许子Agent分工' });
   if ((option as HTMLInputElement).checked) await user.click(option);
@@ -543,7 +654,7 @@ it('shows deleted mounted collection as removable stale chip so users can clear 
     </MemoryRouter>
   );
   const { rerender } = render(view(0));
-  const mount = screen.getByRole('button', { name: '挂载知识库' });
+  const mount = await screen.findByRole('button', { name: '挂载知识库' });
   await waitFor(() => expect(mount).toBeEnabled());
   await user.click(mount);
   await user.click(screen.getByRole('button', { name: '按知识集多选' }));

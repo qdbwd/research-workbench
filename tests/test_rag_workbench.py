@@ -440,3 +440,81 @@ def test_new_knowledge_version_supersedes_inflight_vectors(services, business_se
         assert current.generation == job.generation + 1 and current.status == "pending"
         assert current.version_id != previous
         assert not list(session.scalars(select(KnowledgeChunkEmbedding)))
+
+
+def test_disabled_chunks_are_hidden_from_rag_but_direct_tools_can_read_originals(
+    client, services, runtime_services,
+):
+    from langchain.tools import ToolRuntime
+    from test_runtime import setup_run
+
+    from knowledgeops_agent.knowledge.tools import read_knowledge
+    from knowledgeops_agent.sources.tools import read_source
+
+    body = "稳态回滚要求先核对值班人及上一个有效部署。"
+    article = _publish_doc(services, title="稳态回滚", body=body)
+    source = services.sources.import_text("稳态回滚材料", body)
+    vector = VectorRetrievalService(services.sessions, embedding_provider=FakeEmbeddingProvider())
+    services.vector = vector
+    vector.update_settings(expected_revision=0, hybrid_enabled=True)
+    vector.rebuild_embeddings()
+
+    segment_id = source["segments"][0]["id"]
+    for kind, asset_id in (("knowledge", article["id"]), ("source", source["id"])):
+        path = f"/api/retrieval/assets/{kind}/{asset_id}/chunks"
+        chunks = client.get(path).json()
+        assert len(chunks["items"]) == 1
+        toggle = {
+            "version_id": chunks["version_id"],
+            "chunk_index": chunks["items"][0]["chunk_index"],
+            "enabled": False,
+        }
+        if kind == "source":
+            toggle["segment_id"] = segment_id
+        assert client.patch(path + "/status", json=toggle).status_code == 200
+
+    for mode in ("bm25", "vector", "hybrid"):
+        result = client.post("/api/retrieval/hit-test", json={
+            "query": "稳态回滚", "mode": mode, "min_vector_similarity": 0.0,
+        }).json()
+        assert result["effective_mode"] == mode
+        assert result["hits"] == []
+
+    _, context, _ = setup_run(runtime_services)
+    runtime = ToolRuntime(
+        state={}, context=context, config={}, stream_writer=lambda _: None,
+        tool_call_id="read-original", store=None,
+    )
+    assert read_knowledge.func(article["id"], runtime)["text"] == body
+    assert read_source.func(segment_id, runtime)["text"] == body
+
+
+def test_rag_hit_testing_excludes_overlapping_disabled_text(client, services):
+    body = "甲" * 1060 + "overlapmarker" + "乙" * 300
+    article = _publish_doc(services, title="重叠检索验证", body=body)
+    source = services.sources.import_text("重叠材料验证", body)
+    vector = VectorRetrievalService(services.sessions, embedding_provider=FakeEmbeddingProvider())
+    services.vector = vector
+    vector.update_settings(expected_revision=0, hybrid_enabled=True)
+    vector.rebuild_embeddings()
+
+    for kind, asset in (("knowledge", article), ("source", source)):
+        path = f"/api/retrieval/assets/{kind}/{asset['id']}/chunks"
+        chunks = client.get(path).json()
+        first, second = chunks["items"]
+        assert second["start"] <= 1060 < first["end"]
+        payload = {
+            "version_id": chunks["version_id"], "chunk_index": first["chunk_index"], "enabled": False,
+        }
+        if kind == "source":
+            payload["segment_id"] = first["segment_id"]
+        assert client.patch(path + "/status", json=payload).status_code == 200
+
+    for mode in ("bm25", "vector", "hybrid"):
+        result = client.post("/api/retrieval/hit-test", json={
+            "query": "overlapmarker", "mode": mode, "min_vector_similarity": 0.0,
+        }).json()
+        assert result["effective_mode"] == mode
+        assert all("overlapmarker" not in hit["snippet"] and hit["start"] >= 1200 for hit in result["hits"])
+        if mode != "bm25":
+            assert len(result["hits"]) == 2

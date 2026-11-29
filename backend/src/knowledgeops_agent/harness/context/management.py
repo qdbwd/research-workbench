@@ -250,6 +250,7 @@ class ContextMiddleware(AgentMiddleware):
         settings = dict(request.model_settings)
         from knowledgeops_agent.harness.models.reasoning import run_reasoning_parameters
 
+        # 预估也传入与主/子 Agent 发包一致的冻结思考参数，输出上限由网关统一解析。
         settings.update(run_reasoning_parameters(context))
         if request.tool_choice is not None:
             settings["tool_choice"] = request.tool_choice

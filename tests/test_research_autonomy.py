@@ -15,6 +15,7 @@ from test_research_execution import services as research_services
 from knowledgeops_agent.app.runs.queue import TASK_NAME, OutboxPublisher, create_queue
 from knowledgeops_agent.app.runs.worker import execute_run, open_checkpointer
 from knowledgeops_agent.harness.models.gateway import ModelBudgetExceeded
+from knowledgeops_agent.harness.models.validation import OUTPUT_LIMIT_FAILURE, PROTOCOL_FAILURE
 from knowledgeops_agent.harness.tools.policy import ToolPolicyService
 from knowledgeops_agent.learning.budget import reserve_model
 
@@ -189,9 +190,17 @@ def test_paused_exhausted_autonomy_can_continue_in_manual_research(client, servi
     assert submit(client, chat, "manual-without-permit")["input"]["research"].get("permit_id") is None
 
 
-def test_autonomy_resume_after_protocol_failure_schedules_clean_run(client, services):
-    """协议泄漏失败后手动恢复不应重放已污染的旧检查点，而应在同一 Permit 下排新续跑。"""
-    from knowledgeops_agent.harness.models.validation import PROTOCOL_FAILURE
+@pytest.mark.parametrize("reason", [
+    pytest.param(PROTOCOL_FAILURE, id="protocol"),
+    pytest.param(OUTPUT_LIMIT_FAILURE, id="output-limit"),
+    pytest.param(
+        "模型达到输出上限，回复未完整生成；当前响应不作完成依据，也不继续执行其中的工具指令。"
+        "已完成结果保留，可缩小输出要求后发送新任务继续。",
+        id="legacy-output-limit",
+    ),
+])
+def test_autonomy_resume_after_invalid_output_schedules_clean_run(client, services, reason):
+    """协议失败和当前/历史截断停因均在同一 Permit 下排新续跑。"""
 
     _, task = create_task(client)
     base = f"/api/research-tasks/{task['id']}"
@@ -206,7 +215,7 @@ def test_autonomy_resume_after_protocol_failure_schedules_clean_run(client, serv
         "dsml-fail-worker",
         status="failed",
         outcome={"kind": "partial", "answer": ""},
-        reason=PROTOCOL_FAILURE,
+        reason=reason,
     )
 
     recovering = client.get(base + "/autonomy").json()

@@ -44,7 +44,6 @@ import { ErrorBox } from '../shared/ui/components';
 import { Button } from '../shared/ui/Button';
 import { Dialog } from '../shared/ui/Dialog';
 import { WorkspaceContext } from '../shared/state/workspace';
-import type { Conversation } from '../shared/types/types';
 
 const navigationStyle =
   'flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm text-ink hover:bg-[#eceef0] hover:no-underline [&.active]:bg-[#e6f0ec] [&.active]:font-medium [&.active]:text-brand max-md:gap-1.5 max-md:px-2 max-md:text-xs [&>svg]:shrink-0';
@@ -57,19 +56,16 @@ function WorkspaceLayout() {
   const [version, setVersion] = useState(0);
   const refresh = useCallback(() => setVersion((value) => value + 1), []);
   const workspace = useMemo(() => ({ version, refresh }), [version, refresh]);
-  const conversations = useResource<{ items: Conversation[] }>('/api/conversations/page?limit=12', version);
-  // 目录响应异常时外壳仍要能渲染：缺 items 只表示最近列表为空，不整页崩溃。
-  const recent = conversations.data?.items ?? [];
   const settings = useResource<{ model: string; model_calls_enabled: boolean }>(
     '/api/settings',
     version,
   );
   return (
     <WorkspaceContext.Provider value={workspace}>
-      <ApplicationActivity conversationIds={recent.map((item) => item.id)} version={version}>
+      <ApplicationActivity version={version}>
       <BackgroundDeletions>
         <div className="app-shell flex min-h-screen max-md:block has-[.chat-page]:h-dvh has-[.chat-page]:overflow-hidden max-md:has-[.chat-page]:flex max-md:has-[.chat-page]:flex-col">
-          <aside className="sidebar fixed inset-y-0 left-0 flex w-[214px] shrink-0 flex-col gap-4 overflow-y-auto border-r border-line bg-sidebar px-3 pt-5 pb-4 text-ink max-md:static max-md:grid max-md:w-auto max-md:grid-cols-[1fr_auto] max-md:items-center max-md:gap-2 max-md:border-r-0 max-md:border-b max-md:p-2.5">
+          <aside className="sidebar fixed inset-y-0 left-0 flex w-[clamp(214px,25vw,296px)] shrink-0 flex-col gap-4 overflow-y-auto border-r border-line bg-sidebar px-3 pt-5 pb-4 text-ink max-md:static max-md:grid max-md:w-auto max-md:grid-cols-[1fr_auto] max-md:items-center max-md:gap-2 max-md:border-r-0 max-md:border-b max-md:p-2.5">
             <Link
               className="brand mx-1 flex min-w-0 items-center gap-2.5 text-lg font-semibold text-ink hover:no-underline"
               to="/"
@@ -121,10 +117,6 @@ function WorkspaceLayout() {
               </NavLink>
             </nav>
             <section className="recent min-w-0 shrink-0 border-t border-line pt-2 max-md:hidden" aria-label="最近对话">
-              <div className="flex items-center justify-between px-2.5 text-xs text-control">
-                最近对话
-                <Link to="/conversations" className="button button-quiet p-1" aria-label="查看全部会话" title="查看全部会话"><List size={17} aria-hidden="true" /></Link>
-              </div>
               <ConversationDirectory />
             </section>
             <nav className="mt-auto grid gap-0.5 border-t border-line pt-2 max-md:col-span-2 max-md:grid-cols-[repeat(2,minmax(0,1fr))] max-md:pt-1" aria-label="管理">
@@ -151,9 +143,9 @@ function WorkspaceLayout() {
               </div>
             </Dialog>}
           </aside>
-          <main className="main ml-[214px] min-w-0 flex-1 px-11 pt-[35px] pb-[42px] max-lg:p-7 max-md:ml-0 max-md:px-4 max-md:py-6 has-[.chat-page]:flex has-[.chat-page]:min-h-0 has-[.chat-page]:flex-col has-[.chat-page]:px-0 has-[.chat-page]:pt-0 has-[.chat-page]:pb-4 max-md:has-[.chat-page]:pb-[max(10px,env(safe-area-inset-bottom))]">
+          <main className="main ml-[clamp(214px,25vw,296px)] min-w-0 flex-1 px-11 pt-[35px] pb-[42px] max-lg:p-7 max-md:ml-0 max-md:px-4 max-md:py-6 has-[.chat-page]:flex has-[.chat-page]:min-h-0 has-[.chat-page]:flex-col has-[.chat-page]:px-0 has-[.chat-page]:pt-0 has-[.chat-page]:pb-4 max-md:has-[.chat-page]:pb-[max(10px,env(safe-area-inset-bottom))]">
             <div className="main-content mx-auto w-full max-w-[1160px] has-[.chat-page]:flex has-[.chat-page]:min-h-0 has-[.chat-page]:max-w-none has-[.chat-page]:flex-1 has-[.chat-page]:flex-col">
-              <ErrorBox message={settings.error || conversations.error} />
+              <ErrorBox message={settings.error} />
               <Outlet context={settings.data} />
             </div>
           </main>

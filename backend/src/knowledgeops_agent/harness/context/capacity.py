@@ -26,7 +26,7 @@ class ModelCapacity(BaseModel):
     context_window: int = Field(default=1048576, gt=0)
     max_output_tokens: int = Field(default=393216, gt=0)
     working_window: int = Field(default=262144, gt=0)
-    output_reserve: int = Field(default=8192, gt=0)
+    output_reserve: int = Field(default=16384, gt=0)
     framing_reserve: int = Field(default=4096, ge=0)
     summary_fraction: float = Field(default=0.9, gt=0, lt=1)
     summary_trigger_basis: Literal["input_tokens", "total_tokens"] = "input_tokens"

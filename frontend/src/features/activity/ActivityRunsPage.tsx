@@ -17,7 +17,7 @@ type ActivityRun = {
 };
 const views: [View, string][] = [['attention', '待处理'], ['active', '进行中'], ['unread', '新结果'], ['all', '全部']];
 const reasons: Record<string, string> = { approval: '等待批准', input: '等待回答', unknown: '执行结果待核对', paused: '已暂停', recovery: '需要核对或恢复' };
-const kinds: Record<string, string> = { agent: '智能体任务', material: '材料解析', context_compaction: '上下文压缩', memory_classification: '记忆分类', research_start: '研发任务登记' };
+const kinds: Record<string, string> = { agent: '智能体任务', material: '材料解析', context_compaction: '上下文压缩', memory_classification: '记忆分类', research_start: '研发任务登记', conversation_fork: '会话分支' };
 
 function RunList({ view }: { view: View }) {
   const activity = useApplicationActivity();

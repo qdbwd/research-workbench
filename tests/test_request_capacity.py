@@ -89,6 +89,7 @@ def test_profile_is_bound_to_the_verified_endpoint():
     verified = load_model_capacity("deepseek-flash", "https://api.deepseek.com/v1")
     assert verified.context_window == 1048576
     assert verified.working_window == 262144
+    assert verified.output_reserve == 16384
     assert verified.summary_fraction == 0.9
     assert verified.max_output_tokens == 393216
     with pytest.raises(ValueError, match="profile"):
@@ -111,15 +112,80 @@ def test_official_tokenizer_counts_model_prompt_instead_of_utf8_bytes():
     assert measured["input_tokens"] == 39
     assert measured["method"] == "deepseek_v41_tokenizer_v1"
     assert measured["estimated"] is True
-    assert measured["total_tokens"] == 39 + 8192 + 4096
+    assert measured["total_tokens"] == 39 + 16384 + 4096
 
 
 def test_frozen_old_capacity_retains_original_counter():
     from knowledgeops_agent.harness.context.capacity import ModelCapacity
 
-    original = profile().model_dump(exclude={"token_counter"})
+    old_profile = ModelCapacity(working_window=32768, output_reserve=8192)
+    original = old_profile.model_dump(exclude={"token_counter"})
+    before = dict(original)
     restored = ModelCapacity.from_snapshot(original)
-    assert restored.working_window == 4096
+    assert restored.working_window == 32768
+    assert restored.output_reserve == 8192
+    assert original == before
+    gateway = ModelGateway(None, enabled=False, client=Provider(), capacity=restored)
+    assert gateway.measure([HumanMessage("恢复旧运行")])["output_tokens"] == 8192
     assert restored.measure({"messages": []})["method"] == "utf8_bytes_plus_framing_v1"
     new_profile = ModelCapacity.from_snapshot(ModelCapacity().model_dump())
     assert new_profile.token_counter == "deepseek_v41_tokenizer_v1"
+
+
+@pytest.mark.parametrize(("parameters", "expected"), [
+    ({"extra_body": {"thinking": {"type": "disabled"}}}, 16384),
+    ({"reasoning_effort": "none"}, 16384),
+    ({"reasoning_effort": "low", "extra_body": {"thinking": {"type": "enabled"}}}, 32768),
+    ({"reasoning_effort": "medium"}, 32768),
+    ({"reasoning_effort": "minimal"}, 32768),
+    ({"reasoning_effort": "high"}, 65536),
+    ({"reasoning_effort": "xhigh"}, 65536),
+    ({"reasoning_effort": "max"}, 65536),
+    ({"extra_body": {"thinking": {"type": "enabled"}}}, 65536),
+    ({"reasoning_effort": "high", "max_tokens": 2400}, 2400),
+    ({"extra_body": {"thinking": {"type": "disabled"}}, "max_tokens": 500}, 500),
+    ({"reasoning_effort": "high", "max_tokens": 4500}, 4500),
+    ({}, 16384),
+])
+def test_output_limit_matches_measurement_validation_and_provider(ledger, parameters, expected):
+    seen = []
+
+    class CapturingProvider(Provider):
+        def invoke(self, messages, **kwargs):
+            seen.append(kwargs["max_tokens"])
+            return super().invoke(messages, **kwargs)
+
+    gateway = ModelGateway(ledger, enabled=True, client=CapturingProvider())
+    messages = [HumanMessage("核对本次输出上限")]
+    assert gateway.measure(messages, **parameters)["output_tokens"] == expected
+    assert gateway.measure_components(messages, **parameters)["output_reserve"] == expected
+    gateway.invoke(messages, root_id="root", run_id="run", **parameters)
+    request = ledger.records()[0]["request"]
+    assert seen == [expected]
+    assert request["parameters"]["max_tokens"] == request["capacity"]["output_tokens"] == expected
+
+
+def test_default_output_limit_clamps_to_provider_and_working_window():
+    from knowledgeops_agent.harness.context.capacity import ModelCapacity
+
+    capacity = ModelCapacity(max_output_tokens=30000, working_window=262144)
+    gateway = ModelGateway(None, enabled=False, client=Provider(), capacity=capacity)
+    assert gateway.request_parameters({"reasoning_effort": "high"})["max_tokens"] == 30000
+
+    # 小工作窗口必须防挤压：默认输出预留不超过 working_window // 4，避免挤爆上下文。
+    small = ModelCapacity().model_copy(update={"working_window": 32768})
+    gateway.capacity = small
+    for params in (
+        {},
+        {"extra_body": {"thinking": {"type": "disabled"}}},
+        {"reasoning_effort": "low"},
+        {"reasoning_effort": "high"},
+    ):
+        assert gateway.request_parameters(params)["max_tokens"] == 8192
+
+    gateway.capacity = ModelCapacity(working_window=24000)
+    assert gateway.request_parameters({"reasoning_effort": "high"})["max_tokens"] == 6000
+
+    # 协议余量很大时，仍需保留至少 1024 token 输入空间。
+    gateway.capacity = ModelCapacity(working_window=32768, framing_reserve=28000, output_reserve=1024)
+    assert gateway.request_parameters({"reasoning_effort": "high"})["max_tokens"] == 3744

@@ -14,6 +14,9 @@ export function Dialog({
   busy = false,
   placement = 'center',
   scrollBody = true,
+  size,
+  subtitle,
+  icon,
 }: {
   title: string;
   children: ReactNode;
@@ -22,6 +25,9 @@ export function Dialog({
   busy?: boolean;
   placement?: 'center' | 'side';
   scrollBody?: boolean;
+  size?: 'small' | 'compact';
+  subtitle?: string;
+  icon?: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -47,6 +53,7 @@ export function Dialog({
     <dialog
       ref={ref}
       aria-labelledby={titleId}
+      aria-describedby={subtitle ? `${titleId}-description` : undefined}
       onCancel={(event) => {
         // React 会把嵌套 dialog 的 cancel 冒泡给外层；Escape 每次只关闭当前层。
         event.stopPropagation();
@@ -87,13 +94,19 @@ export function Dialog({
       className={`fixed max-w-none border border-line bg-white p-0 text-ink shadow-xl backdrop:bg-[#102e27]/35 open:flex open:flex-col ${
         placement === 'side'
           ? 'inset-y-0 right-0 left-auto m-0 h-dvh max-h-none w-[min(520px,100%)] rounded-l-2xl max-md:rounded-none'
-          : 'inset-0 m-auto max-h-[90dvh] w-[min(800px,calc(100%_-_32px))] rounded-2xl max-md:max-h-[94dvh] max-md:w-[calc(100%_-_20px)]'
+          : `inset-0 m-auto max-h-[90dvh] rounded-2xl max-md:max-h-[94dvh] ${size === 'small'
+            ? 'w-[min(384px,calc(100%_-_20px))]' : size === 'compact'
+              ? 'w-[min(576px,calc(100%_-_20px))]' : 'w-[min(800px,calc(100%_-_32px))] max-md:w-[calc(100%_-_20px)]'}`
       }`}
     >
-      <header className="flex shrink-0 items-center justify-between gap-4 border-b border-line px-6 py-4 max-md:px-4">
-        <h2 id={titleId} className="m-0 min-w-0 break-words text-lg font-semibold">
-          {title}
-        </h2>
+      <header className={`flex shrink-0 items-center justify-between gap-4 border-b border-line max-md:px-4 ${size ? 'px-5 py-3.5' : 'px-6 py-4'}`}>
+        <div className="flex min-w-0 items-center gap-2.5">
+          {icon && <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-[#eef5f2] text-brand" aria-hidden="true">{icon}</span>}
+          <div className="min-w-0">
+            <h2 id={titleId} className={`m-0 break-words font-semibold ${size ? 'text-sm' : 'text-lg'}`}>{title}</h2>
+            {subtitle && <p id={`${titleId}-description`} className="m-0 mt-0.5 text-[11px] text-muted">{subtitle}</p>}
+          </div>
+        </div>
         <button
           type="button"
           aria-label={`关闭${title}`}
@@ -101,16 +114,16 @@ export function Dialog({
           onClick={onClose}
           className="rounded-lg p-2 text-muted hover:bg-canvas focus-visible:outline-2 focus-visible:outline-brand"
         >
-          <X size={20} />
+          <X size={size ? 15 : 20} strokeWidth={1.75} aria-hidden="true" />
         </button>
       </header>
       <div className={scrollBody
-        ? `min-h-0 overflow-y-auto overscroll-contain px-6 py-5 max-md:px-4 ${placement === 'side' ? 'grow' : ''}`
+        ? `min-h-0 overflow-y-auto overscroll-contain max-md:px-4 ${size ? 'px-5 py-4' : 'px-6 py-5'} ${placement === 'side' ? 'grow' : ''}`
         : 'flex min-h-0 flex-1 flex-col overflow-hidden'}>
         {children}
       </div>
       {footer && (
-        <footer className="flex shrink-0 flex-wrap items-center justify-end gap-3 border-t border-line bg-white px-6 py-4 max-md:px-4">
+        <footer className={`flex shrink-0 flex-wrap items-center justify-end border-t border-line max-md:px-4 ${size ? 'gap-2 bg-[#fafafa] px-5 py-3' : 'gap-3 bg-white px-6 py-4'}`}>
           {footer}
         </footer>
       )}

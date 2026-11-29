@@ -21,8 +21,26 @@ class ConversationInput(InputModel):
     project_id: str | None = Field(default=None, min_length=1, max_length=36)
 
 
-class ConversationRenameInput(InputModel):
-    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
+ConversationTitle = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
+
+
+class ConversationUpdateInput(InputModel):
+    title: ConversationTitle | None = None
+    pinned: bool | None = None
+    archived: bool | None = None
+    manual_unread: bool | None = None
+
+    @model_validator(mode="after")
+    def validate_changes(self):
+        if not self.model_fields_set or any(getattr(self, field) is None for field in self.model_fields_set):
+            raise ValueError("请至少提供一项有效的会话更新。")
+        return self
+
+
+class ConversationForkInput(InputModel):
+    up_to_message_id: str | None = Field(default=None, min_length=1, max_length=36)
+    title: ConversationTitle | None = None
+    request_key: str = Field(min_length=1, max_length=200)
 
 
 class GuidanceInput(InputModel):

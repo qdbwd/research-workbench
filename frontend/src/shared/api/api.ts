@@ -87,11 +87,11 @@ export const messageOf = (error: unknown) => {
   return error instanceof Error ? error.message : String(error);
 };
 
-export type CollectionPage<T> = { items: T[]; next_cursor: string | null };
+export type CollectionPage<T> = { items: T[]; next_cursor: string | null; total?: number };
 
 /** 服务端游标分页；切换筛选/刷新时废弃旧请求，补页失败仍保留已加载内容。 */
 export function usePagedResource<T extends { id: string }>(path: string | null, key = 0, retainOnRefresh = false) {
-  const [resource, setResource] = useState<{ path: string | null; data: T[] }>({ path, data: [] });
+  const [resource, setResource] = useState<{ path: string | null; data: T[]; total?: number }>({ path, data: [] });
   const [next, setNext] = useState<string | null>(null);
   const [loading, setLoading] = useState(Boolean(path));
   const [error, setError] = useState('');
@@ -106,7 +106,7 @@ export function usePagedResource<T extends { id: string }>(path: string | null, 
     pendingControllers.add(controller);
     // 运行列表中的补问卡片有尚未提交的输入，刷新同一地址时可保留组件身份。
     // 跨会话/筛选仍清空，慢响应不能把旧任务恢复到新地址。
-    setResource((previous) => ({ path, data: retainOnRefresh && previous.path === path ? previous.data : [] }));
+    setResource((previous) => retainOnRefresh && previous.path === path ? previous : { path, data: [] });
     setNext(null);
     setError('');
     setLoading(Boolean(path));
@@ -114,7 +114,7 @@ export function usePagedResource<T extends { id: string }>(path: string | null, 
       api<CollectionPage<T>>(path, { signal: controller.signal })
         .then((page) => {
           if (generation.current === current && !controller.signal.aborted) {
-            setResource({ path, data: Array.isArray(page?.items) ? page.items : [] });
+            setResource({ path, data: Array.isArray(page?.items) ? page.items : [], total: page?.total });
             setNext(page?.next_cursor ?? null);
           }
         })
@@ -145,7 +145,7 @@ export function usePagedResource<T extends { id: string }>(path: string | null, 
       );
       if (generation.current === current && !controller.signal.aborted) {
         const items = Array.isArray(page?.items) ? page.items : [];
-        setResource((previous) => ({ path,
+        setResource((previous) => ({ path, total: page?.total ?? previous.total,
           data: Array.from(new Map([...(previous.path === path ? previous.data : []), ...items]
             .map((item) => [item.id, item])).values()),
         }));
@@ -163,7 +163,8 @@ export function usePagedResource<T extends { id: string }>(path: string | null, 
       if (generation.current === current && !controller.signal.aborted) setLoading(false);
     }
   }
-  return { data: resource.path === path ? resource.data : [], next, loading, error, notice, loadMore };
+  return { data: resource.path === path ? resource.data : [], total: resource.path === path ? resource.total : undefined,
+    next, loading, error, notice, loadMore };
 }
 export const terminal = (status: string) =>
   ['completed', 'failed', 'cancelled', 'interrupted', 'budget_exhausted'].includes(status);

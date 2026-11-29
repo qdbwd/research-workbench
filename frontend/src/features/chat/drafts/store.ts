@@ -169,6 +169,18 @@ export class DraftStore {
 
   read(scope: string) { return transaction('readonly', (rows) => this.load(rows, scope)); }
 
+  setProject(scope: string, projectId: string | null) {
+    return transaction('readwrite', async (rows) => {
+      const row = await this.load(rows, scope);
+      this.writable(row);
+      // 创建请求一旦冻结项目归属，重试必须继续使用同一组参数和请求键。
+      if (row.conversationId || row.pending) throw new Error('请先核对上一次提交，再更改项目。');
+      if (row.projectId === (projectId ?? undefined)) return row;
+      row.projectId = projectId ?? undefined;
+      return this.put(rows, row);
+    });
+  }
+
   save(scope: string, expected: number, data: DraftData, writer: string) {
     const snapshot = structuredClone(data);
     return transaction('readwrite', async (rows) => {

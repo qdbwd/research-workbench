@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Play } from 'lucide-react';
+import { ChevronDown, Play } from 'lucide-react';
 import { ApiError, api, messageOf, send, useResource } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
 import { Dialog } from '../../shared/ui/Dialog';
@@ -20,19 +20,19 @@ const presets = [
   {
     id: 'short',
     label: '短程探索',
-    hint: '约 5 分钟 · 适合快速核对线索',
+    minutes: 5,
     budgets: { model_requests: 15, tool_calls: 40, active_seconds: 300 },
   },
   {
     id: 'standard',
     label: '标准研发',
-    hint: '约 15 分钟 · 推荐，适合常规专题研究',
+    minutes: 15,
     budgets: { model_requests: 40, tool_calls: 120, active_seconds: 900 },
   },
   {
     id: 'deep',
     label: '深度推进',
-    hint: '约 40 分钟 · 适合多资料交叉验证',
+    minutes: 40,
     budgets: { model_requests: 100, tool_calls: 300, active_seconds: 2400 },
   },
 ] as const;
@@ -62,6 +62,7 @@ export function ResearchAutonomy({ task, onChanged }: {
 }) {
   const formId = useId();
   const [open, setOpen] = useState(false);
+  const [goalExpanded, setGoalExpanded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState(0);
@@ -146,24 +147,36 @@ export function ResearchAutonomy({ task, onChanged }: {
   const showAction = editable && !permit.error && (!permit.loading || permit.data) && (canGrant || canResume);
   return (
     <>
-      {editable && <Button type="button" className="button-secondary text-xs" onClick={() => {
+      {editable && <Button type="button" className="button-secondary h-7 rounded-full px-2.5 text-xs text-brand" onClick={() => {
         setError('');
+        setGoalExpanded(false);
         setOpen(true);
-      }}><Play size={13} aria-hidden="true" /> 自主推进</Button>}
-      {open && <Dialog title="自主推进" busy={busy} onClose={() => setOpen(false)}
+      }}><Play size={13} strokeWidth={1.75} aria-hidden="true" /> 自主推进</Button>}
+      {open && <Dialog title="自主推进" size="compact" icon={<Play size={14} strokeWidth={1.75} />}
+        subtitle={`基于简报 V${task.head.number} 与已关联材料，在安全上限内自动推进并记录证据`}
+        busy={busy} onClose={() => setOpen(false)}
         footer={<>
-          <Button type="button" className="button-secondary" disabled={busy} onClick={() => setOpen(false)}>关闭</Button>
-          {showAction && <Button type="submit" form={formId} disabled={busy}>
-            {busy ? '正在提交…' : canResume ? '按原额度恢复' : '确认范围和额度，开始执行'}
+          <Button type="button" className="button-secondary rounded-full px-4 py-1.5 text-xs" disabled={busy}
+            onClick={() => setOpen(false)}>{showAction ? '取消' : '关闭'}</Button>
+          {showAction && <Button type="submit" form={formId} className="rounded-full px-4 py-1.5 text-xs" disabled={busy}>
+            {busy ? '正在提交…' : canResume ? '按原额度恢复' : '开始自主推进'}
           </Button>}
         </>}>
         <form id={formId} onSubmit={event => { event.preventDefault(); void confirm(); }} className="grid gap-4">
-          <div className="grid gap-1 rounded-lg border border-line bg-sidebar p-3 text-sm">
-            <strong>{brief.goal}</strong>
-            {brief.scope && <span>范围 · {brief.scope}</span>}
-            {brief.constraints && <span>约束 · {brief.constraints}</span>}
-            {brief.acceptance_criteria && <span>验收 · {brief.acceptance_criteria}</span>}
-            <span className="text-control">基于当前简报 V{task.head.number} 和已关联材料。允许按范围调查并整理研究记录。</span>
+          <div className="rounded-xl border border-line bg-sidebar px-3.5 py-2.5">
+            <div className="flex items-center justify-between gap-2 text-[11px] font-medium">
+              <span className="text-muted">当前目标范围 · 简报 V{task.head.number}</span>
+              <button type="button" className="cursor-pointer text-brand hover:underline" aria-expanded={goalExpanded}
+                aria-controls={`${formId}-goal`} onClick={() => setGoalExpanded((value) => !value)}>
+                {goalExpanded ? '收起' : '展开全文'}
+              </button>
+            </div>
+            <div id={`${formId}-goal`} className={`mt-1 text-xs leading-relaxed [overflow-wrap:anywhere] ${goalExpanded ? '' : 'line-clamp-2'}`}>
+              <span className="block font-medium">{brief.goal}</span>
+              {brief.scope && <span className="block">范围 · {brief.scope}</span>}
+              {brief.constraints && <span className="block">约束 · {brief.constraints}</span>}
+              {brief.acceptance_criteria && <span className="block">验收 · {brief.acceptance_criteria}</span>}
+            </div>
           </div>
           {permit.loading && !permit.data && <p role="status">正在读取授权状态…</p>}
           {authorization && <div className="grid gap-1 text-sm">
@@ -175,52 +188,58 @@ export function ResearchAutonomy({ task, onChanged }: {
             {authorization.run_id && <Link to={`/runs/${encodeURIComponent(authorization.run_id)}`}>查看最近一次运行</Link>}
           </div>}
           {showAction && canGrant && <div className="grid gap-3">
-            <fieldset className="grid gap-2 border-0 p-0">
-              <legend className="mb-1 text-sm font-semibold">{state ? '选择新一段推进档位' : '选择推进档位（防失控安全上限）'}</legend>
-              <div className="grid gap-2 sm:grid-cols-3">
+            <fieldset disabled={busy} className="m-0 grid gap-2 border-0 p-0">
+              <legend className="mb-2 px-0 text-xs font-semibold">{state ? '选择新一段推进档位' : '选择推进档位'}</legend>
+              <div className="grid grid-cols-3 gap-2.5">
                 {presets.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    aria-pressed={preset === item.id}
-                    onClick={() => selectPreset(item.id)}
-                    className={`rounded-lg border px-3 py-2 text-left text-xs transition ${
-                      preset === item.id
-                        ? 'border-brand bg-sidebar font-medium text-brand'
-                        : 'border-line bg-white text-control hover:border-brand/50'
-                    }`}
-                  >
-                    <div className="text-sm font-semibold">{item.label}</div>
-                    <div className="mt-0.5 text-[11px] opacity-85">{item.hint}</div>
-                  </button>
+                  <label key={item.id} className="m-0 min-w-0 cursor-pointer gap-0">
+                    <input type="radio" name="autonomy-preset" className="peer sr-only" checked={preset === item.id}
+                      onChange={() => selectPreset(item.id)} />
+                    <span className="flex h-full flex-col gap-1 rounded-xl border border-line px-2.5 py-2.5 text-xs font-normal transition-colors hover:border-brand/50 peer-checked:border-brand peer-checked:bg-[#f4faf7] peer-checked:text-brand peer-checked:ring-1 peer-checked:ring-brand/20 peer-focus-visible:outline-2 peer-focus-visible:outline-brand">
+                      <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs font-semibold">
+                        {item.label}
+                        {item.id === 'standard' && <span className="rounded-full bg-[#eef5f2] px-1.5 text-[10px] text-brand">推荐</span>}
+                      </span>
+                      <span className="mt-auto text-[11px] text-ink">约 {item.minutes} 分钟</span>
+                      <span className="text-[10px] text-muted">模型 {item.budgets.model_requests} 次 · 工具 {item.budgets.tool_calls} 次</span>
+                    </span>
+                  </label>
                 ))}
               </div>
             </fieldset>
 
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={allowWeb}
-                onChange={(event) => toggleWeb(event.target.checked)}
-              />
-              <span>允许联网搜索（关闭则仅使用当前材料与知识库）</span>
-            </label>
+            <div className="flex items-center justify-between gap-4 rounded-xl border border-line px-3.5 py-2.5">
+              <div className="min-w-0">
+                <div id={`${formId}-web`} className="text-xs font-semibold">允许联网搜索</div>
+                <div id={`${formId}-web-hint`} className="mt-0.5 text-[11px] text-muted">关闭后仅使用已关联材料与知识库</div>
+              </div>
+              <button type="button" role="switch" aria-checked={allowWeb} aria-labelledby={`${formId}-web`}
+                aria-describedby={`${formId}-web-hint`} disabled={busy} onClick={() => toggleWeb(!allowWeb)}
+                className={`inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full p-0.5 transition-colors ${allowWeb ? 'bg-brand' : 'bg-[#d1d5db]'}`}>
+                <span className={`size-4 rounded-full bg-white shadow-sm transition-transform ${allowWeb ? 'translate-x-4' : ''}`} aria-hidden="true" />
+              </button>
+            </div>
 
-            <details className="rounded-lg border border-line bg-white px-3 py-2 text-xs">
-              <summary className="cursor-pointer font-medium text-control">
-                查看或调整安全上限（模型 {budgets.model_requests} 次 · 工具 {budgets.tool_calls} 次 · 搜索 {budgets.searches} 次 · {budgets.active_seconds < 60 ? `${budgets.active_seconds} 秒` : `${Math.round(budgets.active_seconds / 60)} 分钟`}）
+            <details className="group rounded-xl border border-line bg-[#fafafa] px-3.5 py-2.5 text-xs">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-medium text-control">
+                <span>查看或调整安全上限 <span className="block text-[11px] font-normal text-muted">
+                  模型 {budgets.model_requests} 次 · 工具 {budgets.tool_calls} 次 · 搜索 {budgets.searches} 次 · {budgets.active_seconds < 60 ? `${budgets.active_seconds} 秒` : `${Math.round(budgets.active_seconds / 60)} 分钟`}
+                </span></span>
+                <ChevronDown size={14} strokeWidth={1.75} className="shrink-0 text-brand transition-transform group-open:rotate-180" aria-hidden="true" />
               </summary>
-              <div className="mt-3 grid grid-cols-2 gap-3">
+              <div className="mt-3 grid grid-cols-2 gap-2.5 border-t border-line pt-3">
                 {budgetFields.map(({ key, label, min, max }) => (
-                  <label key={key} className="grid gap-1 text-xs">
+                  <label key={key} className="m-0 gap-0.5 rounded-lg border border-line bg-white px-2.5 py-1.5 text-[11px] font-normal text-muted">
                     {label}
                     <input
                       name={key}
                       type="number"
                       required
+                      disabled={busy}
                       min={min}
                       max={max}
                       value={budgets[key]}
+                      className="rounded border-0 p-0 text-xs font-semibold text-ink"
                       onChange={(event) => {
                         const nextValue = Number(event.target.value);
                         setBudgets((prev) => ({ ...prev, [key]: nextValue }));

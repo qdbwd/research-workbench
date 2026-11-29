@@ -1,6 +1,7 @@
 """逻辑分组、全局资产资格和原文分块视图。"""
 
 from collections import defaultdict
+from collections.abc import Collection
 from typing import Literal
 
 from sqlalchemy import and_, case, delete, func, literal, or_, select, union_all
@@ -128,36 +129,44 @@ def disabled_chunk_ranges(
     version_id: str,
     segment_id: str | None = None,
 ) -> list[tuple[int, int]]:
-    """查询当前资产版本中被用户手动排除检索的分块区间（不改底层不可变正文与坐标）。"""
-    if kind == "knowledge":
-        rows = session.execute(
-            select(db.KnowledgeSearchChunk.start, db.KnowledgeSearchChunk.end)
-            .where(
-                db.KnowledgeSearchChunk.version_id == version_id,
-                db.KnowledgeSearchChunk.enabled.is_(False),
-            )
-            .order_by(db.KnowledgeSearchChunk.start, db.KnowledgeSearchChunk.end)
-        ).all()
-    else:
-        if not segment_id:
-            return []
-        rows = session.execute(
-            select(db.SourceSearchChunk.start, db.SourceSearchChunk.end)
-            .where(
-                db.SourceSearchChunk.segment_id == segment_id,
-                db.SourceSearchChunk.enabled.is_(False),
-            )
-            .order_by(db.SourceSearchChunk.start, db.SourceSearchChunk.end)
-        ).all()
-    merged: list[tuple[int, int]] = []
-    for start, end in rows:
+    """查询单个版本或材料片段被手动排除检索的字符区间。"""
+    identity = version_id if kind == "knowledge" else segment_id
+    return disabled_chunk_ranges_by_identity(session, kind, [identity]).get(identity, []) if identity else []
+
+
+def disabled_chunk_ranges_by_identity(
+    session, kind: AssetKind, identities: Collection[str],
+) -> dict[str, list[tuple[int, int]]]:
+    """按知识版本或材料片段批量查询并合并排除区间，每个召回通道最多补查一次。"""
+    if not identities:
+        return {}
+    model, identity = (
+        (db.KnowledgeSearchChunk, db.KnowledgeSearchChunk.version_id)
+        if kind == "knowledge"
+        else (db.SourceSearchChunk, db.SourceSearchChunk.segment_id)
+    )
+    rows = session.execute(
+        select(identity, model.start, model.end)
+        .where(identity.in_(identities), model.enabled.is_(False))
+        .order_by(identity, model.start, model.end)
+    )
+    ranges: dict[str, list[tuple[int, int]]] = defaultdict(list)
+    for identity_value, start, end in rows:
         if end <= start:
             continue
+        merged = ranges[identity_value]
         if merged and start <= merged[-1][1]:
             merged[-1] = (merged[-1][0], max(merged[-1][1], end))
         else:
-            merged.append((int(start), int(end)))
-    return merged
+            merged.append((start, end))
+    return ranges
+
+
+def require_search_range(session, kind: AssetKind, *, version_id, start, end, segment_id=None):
+    """在证据登记事务中复查候选范围，过滤查询后刚被排除的分块。"""
+    disabled = disabled_chunk_ranges(session, kind, version_id=version_id, segment_id=segment_id)
+    if any(left < end and right > start for left, right in disabled):
+        raise ValueError("候选已排除检索，请重新检索")
 
 
 def mask_disabled_text(

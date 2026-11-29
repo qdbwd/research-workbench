@@ -53,7 +53,7 @@ def test_usage_uses_latest_root_agent_input_excluding_other_work(client, service
     assert result["method"] == "provider_usage"
     assert result["basis"] == "last_model_input"
     assert result["run_id"] == run["id"]
-    assert result["output_reserve"] == 8192
+    assert result["output_reserve"] == 16384
     assert result["working_window"] == 262144
     assert result["model_window"] == 1048576
     assert result["summary_trigger_tokens"] == 235929

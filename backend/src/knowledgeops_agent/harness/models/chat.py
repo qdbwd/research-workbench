@@ -69,7 +69,7 @@ class LedgerChatModel(BaseChatModel):
         context.jobs.append_event(context.run_id, "model_started", {})
         from knowledgeops_agent.harness.models.reasoning import run_reasoning_parameters
 
-        # 每个根运行固定请求参数，不能由模型或恢复时的新配置覆盖。
+        # 以根运行的冻结思考参数解析输出上限，已绑定的模型步骤仍使用原请求。
         kwargs.update(run_reasoning_parameters(context))
         from knowledgeops_agent.harness.models.steps import bind_step_request
 

@@ -9,4 +9,5 @@ export const runKindLabels = {
   memory_classification: '记忆分类',
   evolution_review: '后台复盘',
   research_start: '研发任务登记',
+  conversation_fork: '会话分支',
 };

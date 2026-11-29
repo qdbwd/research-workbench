@@ -24,7 +24,7 @@ type ControlRequest = {
   operation_id: string;
 };
 
-/** 贴合在聊天输入框圆角后方的极简研发顶檐（参考 Codex / 桌面端挂接条风格）。 */
+/** 输入框托盘顶行的研发状态和快捷操作，窄屏允许随可用空间换行。 */
 export const ResearchDockLip = forwardRef<
   HTMLButtonElement,
   {
@@ -116,17 +116,17 @@ export const ResearchDockLip = forwardRef<
   return (
     <section
       aria-label="当前研发任务"
-      className="relative z-[1] mx-3.5 -mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-t-[14px] border border-b-0 border-line bg-[#f3f4f6] px-3.5 pt-2 pb-4.5 text-xs text-control max-md:mx-1.5 max-md:px-2.5"
+      className="relative flex min-w-0 flex-1 basis-[250px] flex-wrap items-center justify-between gap-1.5 border-l border-[#d4d4d8] pl-2.5 text-xs text-control"
     >
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <span className={`size-2 shrink-0 rounded-full ${dotClass}`} aria-hidden="true" />
-        <p className="m-0 max-w-[280px] truncate font-semibold text-ink max-md:max-w-[160px]" title={task.title}>
+        <p className="m-0 max-w-[190px] truncate font-medium text-ink" title={task.title}>
           {shortTitle}
         </p>
-        <span className="text-[#cbd5e1] max-sm:hidden" aria-hidden="true">
+        <span className="text-[#cbd5e1] max-md:hidden" aria-hidden="true">
           ·
         </span>
-        <span className="truncate text-muted max-sm:hidden" role="status">
+        <span className="truncate text-muted" role="status">
           {statusLabel} · {phaseLabel} · {task.status === 'closed' ? '取消前 ' : ''}
           {task.write_branch_name ?? 'main'}
           {workingElsewhereBranch ? ` · 存量 ${workingElsewhereBranch}` : ''}

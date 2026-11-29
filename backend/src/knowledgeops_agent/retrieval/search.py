@@ -8,6 +8,7 @@ BM25直接交给ParadeDB pg_search，不在Python里手写评分或另存SQLite�
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import jieba
@@ -156,3 +157,29 @@ def excerpt(text: str, start: int, end: int, query: LexicalQuery, width: int = 6
     left = min(max(start, start + anchor - 80), max(start, end - width))
     right = min(end, left + width)
     return Passage(left, right, text[left:right])
+
+
+def retrieval_excerpt(
+    text: str, start: int, end: int, query: LexicalQuery, *,
+    disabled_ranges: Sequence[tuple[int, int]], width: int = 600,
+) -> Passage | None:
+    """相邻分块可重叠，只返回最长的连续可检索区间并保持原文偏移。"""
+    if not disabled_ranges:
+        return excerpt(text, start, end, query, width=width)
+    ranges = []
+    cursor = start
+    for left, right in disabled_ranges:
+        if right <= cursor:
+            continue
+        if left >= end:
+            break
+        if cursor < left:
+            ranges.append((cursor, left))
+        cursor = right
+    if cursor < end:
+        ranges.append((cursor, end))
+    if not ranges:
+        return None
+    start, end = max(ranges, key=lambda bounds: bounds[1] - bounds[0])
+    return excerpt(text, start, end, query, width=width)
+

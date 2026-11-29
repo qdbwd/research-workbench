@@ -37,6 +37,7 @@ from knowledgeops_agent.persistence.models import (
     format_pgvector,
     utcnow,
 )
+from knowledgeops_agent.retrieval.collections import disabled_chunk_ranges_by_identity
 from knowledgeops_agent.retrieval.embeddings import (
     DisabledEmbeddingProvider,
     DisabledRerankerProvider,
@@ -47,7 +48,7 @@ from knowledgeops_agent.retrieval.embeddings import (
     build_contextual_text,
     embedding_content_hash,
 )
-from knowledgeops_agent.retrieval.search import LexicalQuery, excerpt
+from knowledgeops_agent.retrieval.search import LexicalQuery, retrieval_excerpt
 
 logger = logging.getLogger(__name__)
 
@@ -874,8 +875,16 @@ class VectorRetrievalService:
                 .limit(max(1, min(limit, 30)))
             )
             results: list[dict] = []
-            for version, dist, start, end, chunk_index in session.execute(statement):
-                passage = excerpt(version.body, start, end, parsed, width=700)
+            candidates = session.execute(statement).all()
+            disabled = disabled_chunk_ranges_by_identity(
+                session, "knowledge", {version.id for version, *_ in candidates},
+            )
+            for version, dist, start, end, chunk_index in candidates:
+                passage = retrieval_excerpt(
+                    version.body, start, end, parsed, disabled_ranges=disabled.get(version.id, ()), width=700,
+                )
+                if passage is None:
+                    continue
                 similarity = max(0.0, 1.0 - float(dist))
                 results.append(
                     {
@@ -942,8 +951,16 @@ class VectorRetrievalService:
                 .limit(min(max(1, limit), 50))
             )
             results: list[dict] = []
-            for row, segment, version, source, dist in session.execute(statement):
-                hit = excerpt(segment.text, row.start, row.end, parsed)
+            candidates = session.execute(statement).all()
+            disabled = disabled_chunk_ranges_by_identity(
+                session, "source", {segment.id for _, segment, *_ in candidates},
+            )
+            for row, segment, version, source, dist in candidates:
+                hit = retrieval_excerpt(
+                    segment.text, row.start, row.end, parsed, disabled_ranges=disabled.get(segment.id, ()),
+                )
+                if hit is None:
+                    continue
                 similarity = max(0.0, 1.0 - float(dist))
                 results.append(
                     {

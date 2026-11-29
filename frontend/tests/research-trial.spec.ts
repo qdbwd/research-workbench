@@ -1,27 +1,23 @@
 import { expect, test } from '@playwright/test';
 
-test('starts a trial from the empty chat and opens real cross-lane citations', async ({ page }) => {
+test('opens cross-lane citations from a conversation seeded by the retained trial API', async ({ page }) => {
   test.setTimeout(60_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/?draft=new');
   const libraryBefore = await (await page.request.get('/api/sources')).json();
   const knowledgeBefore = await (await page.request.get('/api/knowledge')).json();
-  const chatsBefore = await (await page.request.get('/api/conversations')).json();
-  const writes: string[] = [];
-  page.on('request', (request) => {
-    if (request.method() === 'POST') writes.push(new URL(request.url()).pathname);
+  await expect(page.getByRole('region', { name: '研发试用' })).toHaveCount(0);
+  const catalog = await (await page.request.get('/api/research-trial')).json();
+  const created = await page.request.post('/api/conversations', {
+    data: { title: '试用问答', request_key: 'browser-trial-answer', trial_case: catalog.key },
   });
-  const trial = page.getByRole('region', { name: '研发试用' });
-  await expect(trial.getByRole('button', { name: /试用带引用的问答|诊断一条错误回答|评估能否进入内部试点/ })).toHaveCount(3);
-  await trial.getByRole('button', { name: '试用带引用的问答' }).click();
-  await expect(trial.getByText('生产紧急变更规程')).toBeVisible();
-  await expect(trial.getByText('试点问答失败记录')).toBeVisible();
+  expect(created.status()).toBe(201);
+  const { id } = await created.json();
+  await page.goto(`/chat/${id}`);
+  await expect(page.getByText(`试用资料 · ${catalog.title}`)).toBeVisible();
   const input = page.getByRole('textbox', { name: '发送给研发助手的消息' });
-  await expect(input).toHaveValue(/按最新规程/);
-  await input.press('End');
-  await input.pressSequentially('请核对版本。');
-  expect(writes).toEqual([]);
-  expect(await (await page.request.get('/api/conversations')).json()).toEqual(chatsBefore);
+  const prompt = catalog.prompts.find((item: { id: string }) => item.id === 'answer');
+  await input.fill(`${prompt.text}\n请核对版本。`);
   await page.screenshot({ path: '../artifacts/verification/trial-question-desktop.png' });
 
   const queued = page.waitForResponse((response) => response.request().method() === 'POST'
@@ -31,7 +27,6 @@ test('starts a trial from the empty chat and opens real cross-lane citations', a
   expect(accepted.status()).toBe(202);
   const run = await accepted.json();
   await expect(page).toHaveURL(`/chat/${run.conversation_id}`);
-  await expect(trial).toHaveCount(0);
   expect(await (await page.request.get('/api/sources')).json()).toEqual(libraryBefore);
   expect(await (await page.request.get('/api/knowledge')).json()).toEqual(knowledgeBefore);
 
@@ -50,10 +45,17 @@ test('starts a trial from the empty chat and opens real cross-lane citations', a
 
 test('starts research on a fresh copy and fixes the trial materials in its brief', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/?draft=new');
-  const trial = page.getByRole('region', { name: '研发试用' });
-  await trial.getByRole('button', { name: '评估能否进入内部试点' }).click();
-  await expect(page.getByRole('textbox', { name: '发送给研发助手的消息' })).toHaveValue(/开放研发运维问答助手/);
+  const catalog = await (await page.request.get('/api/research-trial')).json();
+  const created = await page.request.post('/api/conversations', {
+    data: { title: '试用研发', request_key: 'browser-trial-research', trial_case: catalog.key },
+  });
+  expect(created.status()).toBe(201);
+  const { id } = await created.json();
+  await page.goto(`/chat/${id}`);
+  await page.getByRole('button', { name: '更多设置与材料' }).click();
+  await page.getByRole('button', { name: '研发模式', exact: true }).click();
+  const prompt = catalog.prompts.find((item: { mode: string }) => item.mode === 'research');
+  await page.getByRole('textbox', { name: '发送给研发助手的消息' }).fill(prompt.text);
   await page.screenshot({ path: '../artifacts/verification/trial-start-narrow.png' });
   const started = page.waitForResponse((response) => response.request().method() === 'POST'
     && /\/api\/conversations\/[^/]+\/research-task$/.test(response.url()));

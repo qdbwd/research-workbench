@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ApplicationActivity, useApplicationActivity } from './ApplicationActivity';
+import { ApplicationActivity, ConversationActivity, useApplicationActivity } from './ApplicationActivity';
 
 const summary = { revision: 1, counts: { all: 1, attention: 0, active: 0, unread: 1 },
   conversations: {}, management: { attention: 0, items: [], truncated: false }, checked_at: '2026-10-24T00:00:00Z' };
@@ -10,6 +10,25 @@ function State() {
   return <p>{error || (data ? `未读 ${data.counts.unread}` : '尚未核对')}</p>;
 }
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+it('shows a small accessible status dot with attention precedence and a manual unread fallback', async () => {
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ...summary, conversations: {
+    review: { attention: true, active: true, unread: true },
+    running: { attention: false, active: true, unread: false },
+    read: { attention: false, active: false, unread: false },
+  } })));
+  render(<ApplicationActivity conversationIds={['review', 'running', 'read']} version={0}>
+    <ConversationActivity id="review" />
+    <ConversationActivity id="running" />
+    <ConversationActivity id="read" manualUnread />
+    <ConversationActivity id="manual" manualUnread />
+  </ApplicationActivity>);
+  expect(await screen.findByTitle('待处理 · 未读')).toHaveClass('size-1.5');
+  expect(screen.getByTitle('进行中')).toHaveClass('motion-safe:animate-pulse');
+  expect(screen.getByTitle('有新结果')).toBeEmptyDOMElement();
+  expect(screen.queryByText('待处理')).not.toBeInTheDocument();
+});
 
 it('uses one foreground poll, stops while hidden, and refreshes immediately on return', async () => {
   vi.useFakeTimers();

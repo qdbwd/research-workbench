@@ -75,7 +75,8 @@ def test_graph_request_resume_and_child_use_original_reasoning(runtime_services)
         {"configurable": {"thread_id": run["id"]}},
         context=context,
     )
-    assert calls and all(call["reasoning_effort"] == "max" for call in calls)
+    assert calls and all(call["max_tokens"] == 65536 for call in calls)
+    assert all(call["reasoning_effort"] == "max" for call in calls)
     assert all(call["extra_body"] == {"thinking": {"type": "enabled"}} for call in calls)
     service = ResourceService(context.jobs.sessions)
     assert service.ensure(context)["model"]["reasoning"] == frozen

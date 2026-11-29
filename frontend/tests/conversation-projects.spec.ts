@@ -13,8 +13,10 @@ test('groups chats without moving their content or draft', async ({ page, reques
   await creation.getByRole('textbox', { name: '项目名称' }).fill('值班复盘');
   await creation.getByRole('button', { name: '创建项目' }).click();
 
-  await sidebar.getByRole('button', { name: '项目“值班复盘”的操作' }).click();
-  await page.getByRole('link', { name: '在项目中新建会话' }).click();
+  const projectRow = sidebar.getByRole('button', { name: '值班复盘', exact: true }).locator('..');
+  await projectRow.hover();
+  await projectRow.getByRole('link', { name: '在项目中新建会话' }).click();
+  await expect(page.getByRole('button', { name: '项目归属 · 值班复盘' })).toBeVisible();
   const draft = page.getByRole('textbox', { name: '发送给研发助手的消息' });
   await draft.fill('检查回滚规则');
   await expect(sidebar.getByRole('link', { name: '检查回滚规则' })).toHaveCount(0);
@@ -32,10 +34,8 @@ test('groups chats without moving their content or draft', async ({ page, reques
   await draft.fill('尚未发送的查看笔记');
   await chats.focus();
   await chats.press('Shift+F10');
-  await page.getByRole('menuitem', { name: '移动到项目' }).click();
-  const move = page.getByRole('dialog', { name: '移动会话' });
-  await move.getByLabel('目标项目').selectOption({ label: project });
-  await move.getByRole('button', { name: '移动', exact: true }).click();
+  await page.getByRole('menuitem', { name: '项目', exact: true }).click();
+  await page.getByRole('menu', { name: '项目', exact: true }).getByRole('menuitem', { name: project }).click();
   await expect(page.getByText('已移动会话')).toBeVisible();
   await expect(page).toHaveURL(url.pathname);
   await expect(draft).toHaveValue('尚未发送的查看笔记');
@@ -47,8 +47,7 @@ test('groups chats without moving their content or draft', async ({ page, reques
   await expect(sidebar.getByRole('region', { name: '值班复盘内的会话' }).getByRole('link', { name: '检查回滚规则' })).toBeVisible();
 
   await sidebar.getByRole('button', { name: '项目“值班复盘”的操作' }).click();
-  const management = page.getByRole('dialog', { name: '管理项目' });
-  await management.getByRole('button', { name: '移除项目', exact: true }).click();
+  await page.getByRole('menuitem', { name: '移除项目', exact: true }).click();
   await page.getByRole('dialog', { name: '移除项目' }).getByRole('button', { name: '确认移除' }).click();
   await expect(sidebar.getByRole('region', { name: '未分组' }).getByRole('link', { name: '检查回滚规则' })).toBeVisible();
   expect(await (await request.get('/api/conversations/' + url.pathname.split('/').pop() + '/messages')).json()).toEqual(originalMessages);

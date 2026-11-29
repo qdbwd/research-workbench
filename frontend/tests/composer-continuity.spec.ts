@@ -152,7 +152,7 @@ test('deleting a conversation clears the other tab and cannot resurrect its draf
   await expect(input(other)).toHaveValue('即将删除的未发送输入');
   await request.post('/api/__offline/assets-ready');
   await page.locator(`.recent a[href="/chat/${chat.id}"]`).click({ button: 'right' });
-  await page.getByRole('menuitem', { name: '删除会话', exact: true }).click();
+  await page.getByRole('menuitem', { name: '永久删除', exact: true }).click();
   await page.getByRole('button', { name: '确认删除会话', exact: true }).click();
   await expect(input(other)).toHaveValue('');
   await expect(input(other)).toBeDisabled();

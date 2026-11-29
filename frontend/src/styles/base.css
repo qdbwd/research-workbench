@@ -74,6 +74,10 @@
   label {
     @apply mb-3.5 flex flex-col gap-1.5 text-[13px] font-[550];
   }
+  /* 表单字段纵向排列，直接关联复选框的标签默认同行，组件仍可覆盖对齐。 */
+  label:has(> input[type='checkbox']) {
+    @apply flex-row items-center;
+  }
   h1 {
     @apply m-0 text-[28px] leading-[1.4] font-[650] tracking-[-0.65px] [overflow-wrap:anywhere] max-lg:text-[25px] max-md:text-[23px];
   }

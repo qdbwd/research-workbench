@@ -590,7 +590,7 @@ def test_length_capped_json_cannot_grant_publish_or_persist_preferences(context,
     result = ensure_publication_intent(context)
     assert result["mode"] == "ask"
     assert result["published_ids"] == []
-    assert "输出上限" in result["authorization_error"]
+    assert "输出 token 上限" in result["authorization_error"]
     assert context.knowledge.get_draft(draft["id"])["status"] == "draft"
     assert context.knowledge.list_documents() == []
     with context.jobs.sessions() as session:

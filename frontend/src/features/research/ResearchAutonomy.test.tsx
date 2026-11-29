@@ -67,11 +67,22 @@ it('launches autonomous research with intuitive preset and web toggle without ma
 
   await user.click(screen.getByRole('button', { name: '自主推进' }));
   await screen.findByText('定位旧版本规程被召回的原因');
+  const expand = screen.getByRole('button', { name: '展开全文' });
+  expect(expand).toHaveAttribute('aria-expanded', 'false');
+  await user.click(expand);
+  expect(screen.getByRole('button', { name: '收起' })).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByText(/试点失败记录与规程/)).toBeVisible();
+  expect(screen.getByRole('radio', { name: /标准研发/ })).toBeChecked();
 
   // 切换到“深度推进”并开启联网搜索，无需手填 4 个数字
-  await user.click(screen.getByRole('button', { name: /深度推进/ }));
-  await user.click(screen.getByRole('checkbox', { name: /允许联网搜索/ }));
-  await user.click(screen.getByRole('button', { name: '确认范围和额度，开始执行' }));
+  await user.click(screen.getByRole('radio', { name: /深度推进/ }));
+  const web = screen.getByRole('switch', { name: '允许联网搜索' });
+  expect(web).toHaveAttribute('aria-checked', 'false');
+  await user.click(web);
+  expect(web).toHaveAttribute('aria-checked', 'true');
+  await user.click(screen.getByText(/查看或调整安全上限/));
+  expect(screen.getAllByRole('spinbutton')).toHaveLength(4);
+  await user.click(screen.getByRole('button', { name: '开始自主推进' }));
 
   await waitFor(() => expect(submissions).toHaveLength(1));
   expect(submissions[0]).toMatchObject({

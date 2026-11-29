@@ -1,6 +1,7 @@
 // 与 HTTP 合同对应的业务类型；运行状态与业务结果分别表示，避免“结束=成功”。
 export type Conversation = { id: string; title: string; selected_learning_task_id?: string | null;
-  project_id?: string | null; project_revision?: number };
+  project_id?: string | null; project_revision?: number; pinned?: boolean; archived_at?: string | null;
+  manual_unread?: boolean; forked_from_conversation_id?: string | null; forked_from_message_id?: string | null };
 export type ConversationProject = { id: string; name: string; pinned: boolean };
 export type Message = {
   id: string;
@@ -24,7 +25,7 @@ export type Run = {
   root_id: string;
   parent_id: string | null;
   conversation_id: string | null;
-  kind: 'agent' | 'material' | 'context_compaction' | 'memory_classification' | 'evolution_review' | 'research_start';
+  kind: 'agent' | 'material' | 'context_compaction' | 'memory_classification' | 'evolution_review' | 'research_start' | 'conversation_fork';
   task: string;
   status: string;
   generation: number;

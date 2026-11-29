@@ -17,6 +17,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from knowledgeops_agent.core.resources import bundled_resource, resource_path
+from knowledgeops_agent.harness.context.capacity import ModelCapacity
 
 
 class ReasoningProfile(BaseModel):
@@ -91,6 +92,30 @@ def reasoning_parameters(profile: ReasoningProfile, selection: str) -> tuple[str
     if profile.provider == "deepseek":
         parameters["extra_body"] = {"thinking": {"type": "enabled"}}
     return level, parameters
+
+
+def default_output_tokens(parameters: dict, capacity: ModelCapacity) -> int:
+    """按冻结的供应商思考参数预留单次输出，并在小工作窗口下避免挤压输入空间。"""
+    extra_body = parameters.get("extra_body")
+    thinking = parameters.get("thinking")
+    if isinstance(extra_body, dict):
+        thinking = extra_body.get("thinking", thinking)
+    thinking_type = thinking.get("type") if isinstance(thinking, dict) else None
+    effort = parameters.get("reasoning_effort")
+    if thinking_type == "disabled" or effort == "none":
+        mapped = 16384
+    elif effort in ("low", "medium", "minimal"):
+        mapped = 32768
+    elif effort in ("high", "xhigh", "max") or thinking_type == "enabled":
+        mapped = 65536
+    else:
+        # 缺少可识别的思考参数时，沿用历史快照原来冻结的输出预留。
+        mapped = capacity.output_reserve
+    # 单次默认输出预留不超过工作窗口的 1/4，并至少为输入留出 1024 token（极小窗口按容量安全保底）。
+    window_cap = max(1, capacity.working_window // 4)
+    safe_floor = min(capacity.output_reserve, max(1, capacity.working_window - capacity.framing_reserve - 1))
+    available = max(safe_floor, capacity.working_window - capacity.framing_reserve - 1024)
+    return min(mapped, capacity.max_output_tokens, window_cap, available)
 
 
 class ReasoningService:

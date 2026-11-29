@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from knowledgeops_agent.app.conversation_management import ConversationManagement, EmptyConversation
 from knowledgeops_agent.app.conversation_projects import ConversationProjects
 from knowledgeops_agent.app.conversations import ConversationBrowser, fingerprint
 from knowledgeops_agent.app.dependencies import reasoning_service, svc
 from knowledgeops_agent.app.schemas import (
+    ConversationForkInput,
     ConversationInput,
-    ConversationRenameInput,
+    ConversationUpdateInput,
     InputModel,
     MessageInput,
 )
@@ -83,6 +85,11 @@ def remove_project(project_id: str, request: Request):
     return Response(status_code=204)
 
 
+@router.post("/api/conversation-projects/{project_id}/archive-conversations")
+def archive_project_conversations(project_id: str, request: Request):
+    return ConversationManagement(svc(request).sessions).archive_project(project_id)
+
+
 @router.patch("/api/conversations/{conversation_id}/project")
 def move_conversation(conversation_id: str, body: ProjectMove, request: Request):
     return ConversationProjects(svc(request).sessions).move(conversation_id, body.project_id, body.expected_revision)
@@ -138,15 +145,18 @@ def retry_deletion(conversation_id: str, request: Request):
 
 
 @router.get("/api/conversations")
-def conversations(request: Request, include_trials: bool = True):
-    return svc(request).jobs.conversations(include_trials=include_trials)
+def conversations(request: Request, include_trials: bool = True, include_archived: bool = False):
+    return svc(request).jobs.conversations(include_trials=include_trials, include_archived=include_archived)
 
 
 @router.get("/api/conversations/page")
 def conversation_page(request: Request, q: str = Query(default="", max_length=200),
                       cursor: str | None = Query(default=None, max_length=1024), limit: int = Query(default=20, ge=1, le=100),
-                      project: str | None = Query(default=None, max_length=36)):
-    return ConversationBrowser(svc(request).sessions).page(query=q, cursor=cursor, limit=limit, project=project)
+                      project: str | None = Query(default=None, max_length=36),
+                      archived: Literal["active", "only", "all"] = "active"):
+    return ConversationBrowser(svc(request).sessions).page(
+        query=q, cursor=cursor, limit=limit, project=project, archived=archived,
+    )
 
 
 @router.get("/api/conversations/creation-receipt")
@@ -216,8 +226,16 @@ def submission_receipt(conversation_id: str, request: Request, request_key: str 
 
 
 @router.patch("/api/conversations/{conversation_id}")
-def rename_conversation(conversation_id: str, body: ConversationRenameInput, request: Request):
-    return svc(request).jobs.rename_conversation(conversation_id, body.title)
+def update_conversation(conversation_id: str, body: ConversationUpdateInput, request: Request):
+    return ConversationManagement(svc(request).sessions).update(conversation_id, **body.model_dump(exclude_unset=True))
+
+
+@router.post("/api/conversations/{conversation_id}/fork", status_code=201)
+def fork_conversation(conversation_id: str, body: ConversationForkInput, request: Request):
+    try:
+        return ConversationManagement(svc(request).sessions).fork(conversation_id, **body.model_dump())
+    except EmptyConversation as error:
+        raise HTTPException(400, str(error)) from None
 
 
 @router.get("/api/conversations/{conversation_id}/context-usage")

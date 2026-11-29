@@ -42,6 +42,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import Engine
 
 from knowledgeops_agent.harness.context.capacity import ModelCapacity
+from knowledgeops_agent.harness.models.reasoning import default_output_tokens
 
 accounting_metadata = MetaData()
 ACCOUNTING_SCOPE = "knowledgeops-v1-2026-10-08"
@@ -940,9 +941,10 @@ class ModelGateway:
         return response
 
     def request_parameters(self, parameters: dict) -> dict:
-        """明确输出预留，防止供应商默认值与本地容量估计不一致。"""
+        """统一压缩预估、模型步骤冻结和实际请求的输出上限。"""
         result = dict(parameters)
-        result.setdefault("max_tokens", self.capacity.output_reserve)
+        if "max_tokens" not in result:
+            result["max_tokens"] = default_output_tokens(result, self.capacity)
         return result
 
     def request_packet(self, messages: Sequence[BaseMessage], *, tools=(), **kwargs) -> dict:
@@ -975,6 +977,6 @@ class ModelGateway:
         result = measure_components(
             messages, tools, lambda view, selected: self.measure(view, tools=selected, **kwargs)
         )
-        result["output_reserve"] = kwargs.get("max_tokens", self.capacity.output_reserve)
+        result["output_reserve"] = self.request_parameters(kwargs)["max_tokens"]
         result["framing_reserve"] = self.capacity.framing_reserve
         return result

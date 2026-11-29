@@ -33,8 +33,7 @@ test('materials stay out of recent chats until a message, and right-click rename
   const recent = page.locator('.recent');
   await expect(recent.getByRole('link', { name: title, exact: true })).toBeVisible();
   await recent.getByRole('link', { name: title, exact: true }).click({ button: 'right' });
-  await expect(page.getByRole('menuitem')).toHaveCount(2);
-  await expect(page.getByRole('menuitem', { name: '删除会话' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: '永久删除' })).toBeVisible();
   await page.getByRole('menuitem', { name: '重命名' }).click();
   await page.getByLabel('会话名称').fill('');
   await expect(page.getByRole('button', { name: '保存名称' })).toBeDisabled();
@@ -50,9 +49,41 @@ test('materials stay out of recent chats until a message, and right-click rename
     .getByRole('button', { name: '会话“手动命名的会话”的选项' })
     .click();
   await expect(page.getByRole('menuitem', { name: '重命名' })).toBeVisible();
-  await expect(page.getByRole('menuitem', { name: '删除会话' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: '永久删除' })).toBeVisible();
   await page.screenshot({ path: info.outputPath('rename-menu-mobile.png'), fullPage: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('forks a visible answer and restores the branch from the archived drawer', async ({ page, request }, info) => {
+  const seed = await request.post('/api/__offline/task-details-seed');
+  expect(seed.ok()).toBe(true);
+  const { conversation_id: source } = await seed.json();
+  const original = await (await request.get('/api/conversations/' + source + '/messages')).json();
+  const sourcePath = '/chat/' + source;
+  await page.goto(sourcePath);
+  await expect(page.getByText('笔记及草稿已经保存。')).toBeVisible();
+  await page.getByRole('button', { name: '分支到新聊天' }).click();
+  await expect(page).not.toHaveURL(sourcePath);
+  const branch = new URL(page.url()).pathname.split('/').pop();
+  const copied = await (await request.get('/api/conversations/' + branch + '/messages')).json();
+  expect(copied.map(({ role, content }: { role: string; content: string }) => [role, content])).toEqual(
+    original.map(({ role, content }: { role: string; content: string }) => [role, content]),
+  );
+  const sidebar = page.getByRole('region', { name: '最近对话' });
+  const title = '任务摘要与按需诊断（分支）';
+  const row = sidebar.getByRole('link', { name: title, exact: true }).locator('..');
+  await row.hover();
+  await row.getByRole('button', { name: '归档会话' }).click();
+  await expect(page.getByText('该会话已归档，当前仅支持只读浏览')).toBeVisible();
+  await expect(page.getByRole('textbox', { name: '发送给研发助手的消息' })).toHaveCount(0);
+  await sidebar.getByRole('button', { name: /^已归档/ }).click();
+  const archived = sidebar.getByRole('region', { name: '已归档会话' });
+  await expect(archived.getByRole('link', { name: title, exact: true })).toBeVisible();
+  await page.screenshot({ path: info.outputPath('archived-branch-desktop.png'), fullPage: true });
+  await archived.getByRole('link', { name: title, exact: true }).locator('..')
+    .getByRole('button', { name: '恢复', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: '发送给研发助手的消息' })).toBeEditable();
+  await expect(archived.getByRole('link', { name: title, exact: true })).toHaveCount(0);
 });
 
 test('knowledge owns review navigation and old review links still work', async ({

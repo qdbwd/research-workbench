@@ -139,6 +139,13 @@ export class ComposerSession {
   };
   stop = () => { this.generation += 1; this.detach(); };
 
+  setProject = (id: string | null) => this.serial(async () => {
+    if (!this.store || !this.state.record) throw new Error('浏览器草稿尚未就绪。');
+    const record = await this.store.setProject(this.state.record.scope, id);
+    this.apply(record, !this.state.persisted);
+    this.notify();
+  });
+
   edit = (patch: Partial<DraftData>) => {
     const data = { ...this.state.data, ...patch };
     const epoch = ++this.editEpoch;

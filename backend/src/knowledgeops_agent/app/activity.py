@@ -10,6 +10,7 @@ from knowledgeops_agent.core.pagination import page_rows
 from knowledgeops_agent.persistence.models import (
     ApplicationActivityState,
     CleanupJob,
+    Conversation,
     ExtensionOperation,
     Run,
     RunReadReceipt,
@@ -21,6 +22,37 @@ def _tick(session):
     statement = insert(ApplicationActivityState).values(id=1, revision=1)
     session.execute(statement.on_conflict_do_update(index_elements=[ApplicationActivityState.id],
         set_={"revision": ApplicationActivityState.revision + 1}))
+
+
+def _advance_receipt(session, run_id: str, version: int) -> bool:
+    statement = insert(RunReadReceipt).values(run_id=run_id, version=version, updated_at=utcnow())
+    statement = statement.on_conflict_do_update(index_elements=[RunReadReceipt.run_id],
+        set_={"version": statement.excluded.version, "updated_at": statement.excluded.updated_at},
+        where=RunReadReceipt.version < statement.excluded.version).returning(RunReadReceipt.version)
+    return session.execute(statement).scalar_one_or_none() is not None
+
+
+def update_conversation_unread(session, conversation: Conversation, unread: bool) -> None:
+    """调用方持有控制锁。标记已读或归档时推进该会话全部未读根运行回执，避免残留幽灵未读点。"""
+    changed = conversation.manual_unread != unread
+    conversation.manual_unread = unread
+    if not unread:
+        unread_roots = session.execute(
+            select(Run.id, Run.result_version)
+            .outerjoin(RunReadReceipt, RunReadReceipt.run_id == Run.id)
+            .where(
+                Run.conversation_id == conversation.id,
+                Run.parent_id.is_(None),
+                Run.lifecycle_state != "deleted",
+                Run.user_deleted_at.is_(None),
+                Run.result_version > func.coalesce(RunReadReceipt.version, 0),
+            )
+            .order_by(Run.finished_at.desc().nullslast(), Run.created_at.desc(), Run.id.desc())
+        ).all()
+        for run_id, result_version in unread_roots:
+            changed = _advance_receipt(session, run_id, result_version) or changed
+    if changed:
+        _tick(session)
 
 
 def record_result(session, run: Run, kind: str, now) -> None:
@@ -82,6 +114,15 @@ class ApplicationActivity:
                     *(func.bool_or(condition).label(name) for name, condition in flags.items()),
                 ).group_by(Run.conversation_id)).mappings()
                 conversations = {row["conversation_id"]: {name: row[name] for name in flags} for row in rows}
+                # 手动未读属于会话，即使还没有任何 Run，侧栏也应收到同一状态；已归档会话不再计入未读。
+                for identity in session.scalars(select(Conversation.id).where(
+                    Conversation.id.in_(ids),
+                    Conversation.deletion_state == "active",
+                    Conversation.archived_at.is_(None),
+                    Conversation.manual_unread.is_(True),
+                )):
+                    status = conversations.setdefault(identity, {"attention": False, "active": False, "unread": False})
+                    status["unread"] = True
             clock = session.get(ApplicationActivityState, 1)
             return {"revision": clock.revision if clock else 0, "counts": counts,
                     "conversations": conversations, "management": self._management(session), "checked_at": utcnow()}
@@ -154,11 +195,12 @@ class ApplicationActivity:
                 raise KeyError("run not found or removed")
             if version > root.result_version:
                 raise ValueError("结果版本不存在，请刷新后核对")
-            statement = insert(RunReadReceipt).values(run_id=root_id, version=version, updated_at=utcnow())
-            statement = statement.on_conflict_do_update(index_elements=[RunReadReceipt.run_id],
-                set_={"version": statement.excluded.version, "updated_at": statement.excluded.updated_at},
-                where=RunReadReceipt.version < statement.excluded.version).returning(RunReadReceipt.version)
-            if session.execute(statement).scalar_one_or_none() is not None:
+            changed = _advance_receipt(session, root_id, version)
+            conversation = session.get(Conversation, root.conversation_id) if root.conversation_id else None
+            if conversation is not None and conversation.manual_unread:
+                conversation.manual_unread = False
+                changed = True
+            if changed:
                 _tick(session)
             receipt = session.get(RunReadReceipt, root_id)
             return {"id": root_id, "read_version": receipt.version, "result_version": root.result_version,

@@ -12,7 +12,7 @@ import hashlib
 import json
 from datetime import datetime
 
-from sqlalchemy import func, select, true, update
+from sqlalchemy import case, func, or_, select, true, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import aliased, load_only
 
@@ -55,11 +55,33 @@ def message_view(row) -> dict:
             "user_sequence": row.user_sequence, "created_at": row.created_at.isoformat()}
 
 
+def conversation_summary(row: Conversation) -> dict:
+    return {
+        "id": row.id, "title": row.title, "project_id": row.project_id, "project_revision": row.project_revision,
+        "pinned": row.pinned, "archived_at": row.archived_at.isoformat() if row.archived_at else None,
+        "manual_unread": row.manual_unread,
+    }
+
+
+def has_visible_history():
+    # 草稿空壳仍隐藏；可见分支也可能只复制到一条助手回执。
+    return or_(Conversation.forked_from_conversation_id.is_not(None), select(ChatMessage.id).where(
+        ChatMessage.conversation_id == Conversation.id, ChatMessage.role == "user",
+    ).exists())
+
+
+def directory_order():
+    return (Conversation.pinned.desc(), Conversation.activity_at.desc().nullslast(),
+            Conversation.created_at.desc(), Conversation.id.desc())
+
+
 def ordered_messages(conversation_id: str):
     """排序合同唯一入口：自动轮次、排队真人消息及明确引导均保持原语义。"""
     target = aliased(Run)
+    # 分支的所有旧轮次共用种子 Run，以克隆顺序还原旧消息（包括相同 user_sequence）。
+    fork_order = case((Run.kind == "conversation_fork", ChatMessage.created_at))
     order = (func.coalesce(Run.execution_sequence, target.execution_sequence, 2147483647),
-             ChatMessage.user_sequence, ChatMessage.role.desc(), ChatMessage.created_at, ChatMessage.id)
+             fork_order, ChatMessage.user_sequence, ChatMessage.role.desc(), ChatMessage.created_at, ChatMessage.id)
     query = (select(ChatMessage).join(Run, Run.id == ChatMessage.run_id)
              .outerjoin(MessageDelivery, MessageDelivery.message_id == ChatMessage.id)
              .outerjoin(target, target.id == MessageDelivery.target_root_id)
@@ -94,18 +116,23 @@ class ConversationBrowser:
     def __init__(self, sessions):
         self.sessions = sessions
 
-    def page(self, *, query: str = "", cursor: str | None = None, limit: int = 20, project: str | None = None) -> dict:
+    def page(self, *, query: str = "", cursor: str | None = None, limit: int = 20,
+             project: str | None = None, archived: str = "active") -> dict:
         query = query.strip()
-        if not 1 <= limit <= 100 or len(query) > 200:
+        if not 1 <= limit <= 100 or len(query) > 200 or archived not in {"active", "only", "all"}:
             raise ValueError("invalid conversation page parameters")
-        scope = fingerprint(["directory-v1", query, limit] + ([project] if project is not None else []))
+        scope = fingerprint(["directory-v1", query, limit, project, archived])
         with self.sessions() as session:
             session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
             revision = session.scalar(select(ConversationIndexState.revision).where(ConversationIndexState.id == 1)) or 0
             start, size = _decode(cursor, scope, revision, limit) if cursor else (0, limit)
-            criteria = [Conversation.deletion_state == "active", select(ChatMessage.id).where(
-                ChatMessage.conversation_id == Conversation.id, ChatMessage.role == "user",
-            ).exists()]
+            criteria = [Conversation.deletion_state == "active"]
+            if archived == "active":
+                criteria.extend((Conversation.archived_at.is_(None), has_visible_history()))
+            elif archived == "only":
+                criteria.append(Conversation.archived_at.is_not(None))
+            else:
+                criteria.append(or_(Conversation.archived_at.is_not(None), has_visible_history()))
             if project is not None:
                 criteria.append(Conversation.project_id == (None if project == "unfiled" else project))
             pattern = _literal_pattern(query)
@@ -123,10 +150,10 @@ class ConversationBrowser:
                 hit = hit.where(ChatMessage.content.ilike(pattern, escape="\\"))
             match = hit.order_by(ChatMessage.created_at.desc(), ChatMessage.id.desc()).limit(1).lateral()
             rows = session.execute(select(Conversation, match.c.message_id, match.c.excerpt).outerjoin(match, true()).where(*criteria)
-                .order_by(Conversation.activity_at.desc().nullslast(), Conversation.created_at.desc(), Conversation.id.desc())
+                .order_by(*directory_order())
                 .offset(start).limit(size)).all()
-            return {"items": [{"id": row.id, "title": row.title, "selected_learning_task_id": row.selected_learning_task_id,
-                              "project_id": row.project_id, "project_revision": row.project_revision,
+            return {"items": [{**conversation_summary(row), "selected_learning_task_id": row.selected_learning_task_id,
+                              "forked_from_conversation_id": row.forked_from_conversation_id,
                               "activity_at": row.activity_at.isoformat() if row.activity_at else None,
                               "match_message_id": message_id if query else None, "excerpt": excerpt or ""}
                              for row, message_id, excerpt in rows],

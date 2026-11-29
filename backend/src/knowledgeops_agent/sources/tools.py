@@ -76,7 +76,8 @@ def read_source(segment_id: str, runtime: ToolRuntime[RunContext]) -> dict:
             version = session.get(SourceVersion, segment.source_version_id) if segment is not None else None
             if version is None or version.source_id not in allowed:
                 raise PermissionError("该材料不在当前挂载的知识集范围内，无法读取。")
-    return context.sources.read_segment(segment_id, root_id=context.root_id, mask_disabled=True)
+    # 排除检索只影响检索候选，已授权的直接读取得到完整原文。
+    return context.sources.read_segment(segment_id, root_id=context.root_id)
 
 
 def _web_service(context: RunContext) -> WebResearchService:

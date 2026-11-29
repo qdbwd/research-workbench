@@ -16,8 +16,16 @@ export type ActivitySummary = {
 };
 type State = { data: ActivitySummary | null; error: string; change: number; refresh: () => void };
 const ActivityContext = createContext<State>({ data: null, error: '', change: 0, refresh: () => {} });
+const ActivityDirectoryContext = createContext<(ids: string) => () => void>(() => () => {});
 export const useApplicationActivity = () => useContext(ActivityContext);
 const foreground = () => document.visibilityState !== 'hidden';
+
+/** 同一个观察者合并已展开分组，避免每条会话自行轮询活动。 */
+export function useActivityDirectoryIds(conversationIds: string[]) {
+  const register = useContext(ActivityDirectoryContext);
+  const ids = conversationIds.join(',');
+  useEffect(() => ids ? register(ids) : undefined, [register, ids]);
+}
 
 /** 旧后端或异常响应可能缺少新增字段；外壳按空活动展示，不能整页崩溃。 */
 function normalizeSummary(value: Partial<ActivitySummary> | null | undefined): ActivitySummary {
@@ -31,10 +39,22 @@ function normalizeSummary(value: Partial<ActivitySummary> | null | undefined): A
 }
 
 /** Layout 只挂一次观察者。页面隐藏立即中止请求，重新聚焦只读核对，不触发任务。 */
-export function ApplicationActivity({ conversationIds, version, children }: {
-  conversationIds: string[]; version: number; children: ReactNode;
+export function ApplicationActivity({ conversationIds = [], version, children }: {
+  conversationIds?: string[]; version: number; children: ReactNode;
 }) {
-  const ids = [...new Set(conversationIds)].slice(0, 40).sort().join(',');
+  const [sections, setSections] = useState<Record<string, number>>({});
+  const register = useCallback((section: string) => {
+    // 桌面与窄屏可能同时挂载相同分组，卸载一处不丢失另一处的活动观察。
+    setSections(previous => ({ ...previous, [section]: (previous[section] ?? 0) + 1 }));
+    return () => setSections(previous => {
+      const next = { ...previous };
+      if (next[section] > 1) next[section] -= 1;
+      else delete next[section];
+      return next;
+    });
+  }, []);
+  const ids = [...new Set([...conversationIds, ...Object.keys(sections).flatMap(section => section.split(','))])]
+    .slice(0, 40).sort().join(',');
   const [tick, setTick] = useState(0);
   const [state, setState] = useState<Omit<State, 'refresh'>>({ data: null, error: '', change: 0 });
   const refresh = useCallback(() => setTick((value) => value + 1), []);
@@ -87,7 +107,9 @@ export function ApplicationActivity({ conversationIds, version, children }: {
     };
   }, [ids, version, tick]);
   const value = useMemo(() => ({ ...state, refresh }), [state, refresh]);
-  return <ActivityContext.Provider value={value}>{children}</ActivityContext.Provider>;
+  return <ActivityDirectoryContext.Provider value={register}>
+    <ActivityContext.Provider value={value}>{children}</ActivityContext.Provider>
+  </ActivityDirectoryContext.Provider>;
 }
 
 export function ActivityIndicator() {
@@ -101,12 +123,16 @@ export function ActivityIndicator() {
   </span>;
 }
 
-export function ConversationActivity({ id }: { id: string }) {
+export function ConversationActivity({ id, manualUnread }: { id: string; manualUnread?: boolean }) {
   const { data } = useApplicationActivity();
   const item = data?.conversations[id];
-  if (!item) return null;
-  const label = item.attention ? '待处理' : item.active ? '进行中' : item.unread ? '有新结果' : '';
-  return label ? <span className="shrink-0 text-[10px] text-control" title={label}>{label}{item.unread && label !== '有新结果' ? ' · 新' : ''}</span> : null;
+  const unread = item?.unread ?? manualUnread;
+  const state = item?.attention ? { label: '待处理', color: 'bg-amber-600' }
+    : item?.active ? { label: '进行中', color: 'bg-green-600 motion-safe:animate-pulse' }
+      : unread ? { label: '有新结果', color: 'bg-brand' } : null;
+  if (!state) return null;
+  const label = state.label + (unread && state.label !== '有新结果' ? ' · 未读' : '');
+  return <span role="img" aria-label={label} title={label} className={`size-1.5 shrink-0 rounded-full ${state.color}`} />;
 }
 
 function ManagementList({ kind }: { kind: 'mcp' | 'deletion' }) {

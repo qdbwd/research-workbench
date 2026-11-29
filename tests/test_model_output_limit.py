@@ -78,7 +78,7 @@ def test_capped_worker_response_stops_without_tools_or_billable_retry(services, 
     assert result["status"] == "failed"
     assert result["outcome"]["kind"] == "partial"
     assert result["outcome"]["answer"] == ""
-    assert "输出上限" in result["stop_reason"]
+    assert "单次模型回复（含思考过程）达到输出 token 上限" in result["stop_reason"]
     records = services.gateway.ledger.records(root_id=run["id"])
     assert len(records) == 1
     assert records[0]["response"]["content"] == PARTIAL
@@ -101,7 +101,7 @@ def test_capped_worker_response_stops_without_tools_or_billable_retry(services, 
         checkpointer=saver,
     )
     assert second["status"] == "failed"
-    assert "输出上限" in second["stop_reason"]
+    assert "输出 token 上限" in second["stop_reason"]
     assert services.gateway.ledger.records(root_id=run["id"]) == records
     assert not any(event["kind"] == "tool_started" for event in services.jobs.events(run["id"]))
 
@@ -123,7 +123,7 @@ def test_capped_worker_response_stops_without_tools_or_billable_retry(services, 
         and (item.tool_calls or item.invalid_tool_calls or item.additional_kwargs.get("tool_calls"))
         for item in messages
     )
-    assert any("应用执行记录" in item.text and "输出上限" in item.text for item in messages)
+    assert any("应用执行记录" in item.text and "输出 token 上限" in item.text for item in messages)
 
 
 @pytest.mark.parametrize("finish_reason", ["stop", None])
@@ -160,7 +160,7 @@ def test_capped_child_returns_failure_instead_of_successful_report(runtime_servi
         lambda: delegate_one(context, definition, "核对材料", "capped-child"), identity="capped-child")
     assert result["status"] == "failed"
     assert result["answer"] == ""
-    assert "输出上限" in result["error"]
+    assert "输出 token 上限" in result["error"]
     records = context.gateway.ledger.records(root_id=root["id"])
     assert len(records) == 1
     assert records[0]["response"]["content"] == PARTIAL
@@ -192,7 +192,7 @@ def test_next_turn_receives_capped_text_with_explicit_application_notice(runtime
     messages = module.initial_messages(replace(context, run_id=follow["id"], root_id=follow["id"]))
     assert any(isinstance(item, AIMessage) and item.text == PARTIAL for item in messages)
     assert any(
-        isinstance(item, HumanMessage) and "应用执行记录" in item.text and "输出上限" in item.text
+        isinstance(item, HumanMessage) and "应用执行记录" in item.text and "输出 token 上限" in item.text
         for item in messages[:-1]
     )
     assert messages[-1].text == "请分段继续"
@@ -230,7 +230,7 @@ def test_completed_old_checkpoint_cannot_bypass_worker_output_check(services, mo
     )
     assert result["status"] == "failed"
     assert result["outcome"]["answer"] == ""
-    assert "输出上限" in result["stop_reason"]
+    assert "输出 token 上限" in result["stop_reason"]
     assert services.gateway.ledger.records() == []
 
 
@@ -263,5 +263,5 @@ def test_completed_old_child_checkpoint_cannot_return_truncated_report(
     assert result["run_id"] == child["id"]
     assert result["status"] == "failed"
     assert result["answer"] == ""
-    assert "输出上限" in result["error"]
+    assert "输出 token 上限" in result["error"]
     assert context.gateway.ledger.records() == []

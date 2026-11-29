@@ -8,7 +8,7 @@ test('删除预览说明临时资产与保留资产，完成后实际释放无�
   const seeded = await (await request.post('/api/__offline/lifecycle-seed?temporary=true')).json();
   await page.goto(`/chat/${seeded.id}`);
   await page.locator(`.recent a[href="/chat/${seeded.id}"]`).click({ button: 'right' });
-  await page.getByRole('menuitem', { name: '删除会话', exact: true }).click();
+  await page.getByRole('menuitem', { name: '永久删除', exact: true }).click();
   await expect(
     page.getByText('将回收：1 个材料版本、1 份临时草稿。', { exact: true }),
   ).toBeVisible();
@@ -43,7 +43,7 @@ test('chat deletion survives navigation and preserves independent source and dra
   const changes = await (await page.request.get('/api/changesets')).json();
   await page.goto(`/chat/${chat.id}`);
   await page.locator(`.recent a[href="/chat/${chat.id}"]`).click({ button: 'right' });
-  await page.getByRole('menuitem', { name: '删除会话', exact: true }).click();
+  await page.getByRole('menuitem', { name: '永久删除', exact: true }).click();
   await expect(page.getByText(/以下内容会保留/)).toBeVisible();
   await page.screenshot({ path: info.outputPath('deletion-preview.png'), fullPage: true });
   await page.getByRole('button', { name: '确认删除会话' }).click();
@@ -75,7 +75,7 @@ test('unfinished task blocks deletion without cancelling it', async ({ page }) =
   ).json();
   await page.goto(`/chat/${chat.id}`);
   await page.locator(`.recent a[href="/chat/${chat.id}"]`).click({ button: 'right' });
-  await page.getByRole('menuitem', { name: '删除会话', exact: true }).click();
+  await page.getByRole('menuitem', { name: '永久删除', exact: true }).click();
   await expect(page.getByText('当前不能删除', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: '确认删除会话' })).toBeDisabled();
   expect((await (await page.request.get(`/api/runs/${run.id}`)).json()).status).toBe('queued');

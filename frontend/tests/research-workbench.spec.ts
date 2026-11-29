@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test('autonomous research starts only after confirming the brief and cumulative limits', async ({ page }) => {
+test('autonomous research starts only after confirming the brief and cumulative limits', async ({ page }, info) => {
   const { id } = await (await page.request.post('/api/conversations', {
     data: { title: '自主研发授权验收' },
   })).json();
@@ -13,21 +13,35 @@ test('autonomous research starts only after confirming the brief and cumulative 
   await page.getByRole('button', { name: '自主推进', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '自主推进' });
   await expect(dialog.getByText('核对内部问答证据缺失位置')).toBeVisible();
+  const web = dialog.getByRole('switch', { name: '允许联网搜索' });
+  await expect(web).toHaveAttribute('aria-checked', 'false');
+  await page.screenshot({ path: info.outputPath('autonomy-desktop.png') });
+  const desktop = page.viewportSize()!;
+  await page.setViewportSize({ width: 390, height: 844 });
+  const [toggle, label] = await Promise.all([
+    web.boundingBox(), dialog.getByText('允许联网搜索', { exact: true }).boundingBox(),
+  ]);
+  expect(toggle && label && toggle.x >= label.x + label.width).toBeTruthy();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath('autonomy-narrow.png') });
+  await page.setViewportSize(desktop);
   await dialog.getByText(/查看或调整安全上限/).click();
   await dialog.getByRole('spinbutton', { name: '模型请求' }).fill('3');
   await dialog.getByRole('spinbutton', { name: '活跃执行秒数' }).fill('60');
   expect(await (await page.request.get(route)).json()).toBeNull();
   const accepted = page.waitForResponse(response => response.request().method() === 'POST'
     && response.url().endsWith(route));
-  await dialog.getByRole('button', { name: '确认范围和额度，开始执行' }).click();
+  await dialog.getByRole('button', { name: '开始自主推进' }).click();
   const result = await accepted;
   expect(result.ok()).toBeTruthy();
   const permit = (await result.json()).permit;
   expect(permit.budgets).toMatchObject({ model_requests: 3, active_seconds: 60 });
   await expect(dialog.getByRole('link', { name: '查看最近一次运行' })).toHaveAttribute('href', `/runs/${permit.run_id}`);
-  await dialog.getByRole('button', { name: '关闭', exact: true }).click();
-  await page.getByRole('button', { name: '暂停', exact: true }).click();
-  await expect(page.getByRole('region', { name: '当前研发任务' })).toContainText('已暂停');
+  await dialog.getByRole('button', { name: '关闭自主推进', exact: true }).click();
+  const dock = page.getByRole('region', { name: '当前研发任务' });
+  await dock.getByRole('button', { name: '更多研发操作', exact: true }).click();
+  await page.getByRole('menuitem', { name: '暂停研发', exact: true }).click();
+  await expect(dock).toContainText('已暂停');
   expect((await (await page.request.get(route)).json()).status).toBe('paused');
 });
 
@@ -203,18 +217,17 @@ test('existing chat opens a persistent research brief, history and conflict reco
   await expect(preview).toContainText('改善内部文档问答');
   await expect(page).toHaveURL(chatUrl);
   await preview.getByRole('button', { name: '研发地图', exact: true }).click();
-  await expect(preview.getByRole('heading', { name: '研究地图', exact: true })).toBeVisible();
-  await preview.getByRole('button', { name: '分支与提交', exact: true }).click();
-  await expect(preview.getByRole('heading', { name: '版本历史', exact: true })).toBeVisible();
+  await expect(preview.getByRole('region', { name: '研发地图', exact: true })).toBeVisible();
+  await expect(preview.getByRole('link', { name: '分支与提交', exact: false })).toHaveCount(0);
   await page.getByRole('tab', { name: '会话', exact: true }).click();
   await expect(followUp).toHaveValue('下一步想核对失败案例。');
   await page.getByRole('tab', { name: '研发任务', exact: true }).click();
-  await preview.getByRole('button', { name: '简报', exact: true }).click();
-  await expect(preview.getByText('探索阶段', { exact: true })).toBeVisible();
+  await preview.getByRole('button', { name: '进展概览', exact: true }).click();
+  await expect(preview.getByText('探索阶段', { exact: true }).first()).toBeVisible();
   await page.screenshot({ path: '../artifacts/verification/chat-research-tab-desktop.png' });
-  await preview.getByRole('link', { name: '打开研发工作台' }).click();
+  await preview.getByRole('link', { name: '进入完整工作台' }).click();
   await expect(page.getByRole('heading', { name: '改善内部文档问答' })).toBeVisible();
-  await expect(page.getByText('探索阶段', { exact: true })).toBeVisible();
+  await expect(page.getByText('探索阶段', { exact: true }).first()).toBeVisible();
   const workbench = new URL(page.url()).pathname;
 
   const competing = await context.newPage();
@@ -267,14 +280,14 @@ test('existing chat opens a persistent research brief, history and conflict reco
   await page.getByRole('link', { name: /版本 1/ }).click();
   await expect(page.getByRole('heading', { name: '固定修订 1' })).toBeVisible();
   await expect(page.getByText('仅覆盖工程文档', { exact: true })).toHaveCount(0);
-  await page.getByRole('link', { name: '返回研发简报' }).click();
+  await page.getByRole('link', { name: '返回研发工作台' }).click();
   await expect(page.getByText('仅覆盖工程文档', { exact: true })).toBeVisible();
   await page.screenshot({
     path: '../artifacts/verification/research-brief-desktop.png',
     fullPage: true,
   });
   await page.setViewportSize({ width: 390, height: 900 });
-  await expect(page.getByRole('link', { name: '返回会话' })).toBeVisible();
+  await expect(page.getByRole('link', { name: '打开关联会话' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await page.screenshot({
     path: '../artifacts/verification/research-brief-mobile.png',
@@ -329,18 +342,20 @@ test('new chat starts research once despite a lost response, then pauses, resume
   expect(submissions).toBe(1);
   const conversation = new URL(page.url()).pathname.split('/').at(-1);
   const bar = page.getByRole('region', { name: '当前研发任务' });
-  await expect(bar.getByRole('status')).toHaveText('待推进');
+  await expect(bar.getByRole('status')).toContainText('待推进');
   await expect(page.locator('.recent').getByRole('link', { name: goal, exact: true })).toBeVisible();
   await expect(page.locator('.message.user')).toHaveCount(1);
-  await bar.getByRole('button', { name: '暂停', exact: true }).click();
-  await expect(bar.getByRole('status')).toHaveText('已暂停');
+  await bar.getByRole('button', { name: '更多研发操作', exact: true }).click();
+  await page.getByRole('menuitem', { name: '暂停研发', exact: true }).click();
+  await expect(bar.getByRole('status')).toContainText('已暂停');
   await page.reload();
-  await expect(bar.getByRole('status')).toHaveText('已暂停');
+  await expect(bar.getByRole('status')).toContainText('已暂停');
   await bar.getByRole('button', { name: '继续', exact: true }).click();
-  await expect(bar.getByRole('status')).toHaveText('待推进');
-  await bar.getByRole('button', { name: '取消任务', exact: true }).click();
+  await expect(bar.getByRole('status')).toContainText('待推进');
+  await bar.getByRole('button', { name: '更多研发操作', exact: true }).click();
+  await page.getByRole('menuitem', { name: '取消任务', exact: true }).click();
   await page.getByRole('dialog', { name: '取消研发任务？' }).getByRole('button', { name: '确认取消任务' }).click();
-  await expect(bar.getByRole('status')).toHaveText('已取消');
+  await expect(bar.getByRole('status')).toContainText('已取消');
   const task = await (await request.get(`/api/conversations/${conversation}/research-task`)).json();
   expect(task.status).toBe('closed');
   await bar.getByRole('button', { name: '查看研发简报' }).click();

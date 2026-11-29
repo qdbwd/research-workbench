@@ -27,9 +27,13 @@ from knowledgeops_agent.persistence.models import (
     new_id,
     utcnow,
 )
+from knowledgeops_agent.retrieval.collections import (
+    disabled_chunk_ranges_by_identity,
+    require_search_range,
+)
 from knowledgeops_agent.retrieval.index import add_source_chunks
 from knowledgeops_agent.retrieval.indexing import maybe_enqueue_asset_index
-from knowledgeops_agent.retrieval.search import LexicalQuery, excerpt, search_expressions
+from knowledgeops_agent.retrieval.search import LexicalQuery, retrieval_excerpt, search_expressions
 from knowledgeops_agent.sources.ownership import (
     claim_source,
     ownership_view,
@@ -336,8 +340,16 @@ class SourceService:
                 .limit(min(limit, 50))
             )
             results = []
-            for row, segment, version, source, relevance in session.execute(statement):
-                hit = excerpt(segment.text, row.start, row.end, parsed)
+            candidates = session.execute(statement).all()
+            disabled = disabled_chunk_ranges_by_identity(
+                session, "source", {segment.id for _, segment, *_ in candidates},
+            )
+            for row, segment, version, source, relevance in candidates:
+                hit = retrieval_excerpt(
+                    segment.text, row.start, row.end, parsed, disabled_ranges=disabled.get(segment.id, ()),
+                )
+                if hit is None:
+                    continue
                 results.append({
                     "source_id": source.id, "version_id": version.id, "version": version.number,
                     "segment_id": segment.id, "title": source.title, "page": segment.page,
@@ -444,7 +456,6 @@ class SourceService:
 
     def read_search_hit(
         self, segment_id: str, *, version_id: str, start: int, end: int, root_id: str, source_ids=None,
-        mask_disabled: bool = False,
     ) -> dict:
         """新检索只能读取当前有效的候选，历史引文仍走固定版本入口。"""
         with self.sessions.begin() as session:
@@ -463,10 +474,13 @@ class SourceService:
             segment, version = hit
             if not segment.start_offset <= start < end <= segment.end_offset or end - start > 600:
                 raise ValueError("候选片段范围无效")
-            claim_source(session, version.source_id, root_id=root_id)
-            evidence_id = self._record_segment_read(
-                session, version, segment, root_id, start, end, mask_disabled=mask_disabled,
+            # 锁内安全丢弃刚被排除的检索候选，直接按片段读原文继续使用独立入口。
+            require_search_range(
+                session, "source", version_id=version.id, segment_id=segment.id,
+                start=start - segment.start_offset, end=end - segment.start_offset,
             )
+            claim_source(session, version.source_id, root_id=root_id)
+            evidence_id = self._record_segment_read(session, version, segment, root_id, start, end)
         return self.get_evidence(evidence_id)
 
     def _record_segment_read(self, session, version, segment, root_id, start, end, *, mask_disabled: bool = False):

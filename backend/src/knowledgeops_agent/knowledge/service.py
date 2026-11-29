@@ -36,11 +36,15 @@ from knowledgeops_agent.persistence.models import (
     new_id,
     utcnow,
 )
+from knowledgeops_agent.retrieval.collections import (
+    disabled_chunk_ranges_by_identity,
+    require_search_range,
+)
 from knowledgeops_agent.retrieval.index import add_knowledge_index
 from knowledgeops_agent.retrieval.indexing import maybe_enqueue_asset_index, remove_rag_asset
 from knowledgeops_agent.retrieval.search import (
     LexicalQuery,
-    excerpt,
+    retrieval_excerpt,
     search_expressions,
 )
 
@@ -1037,7 +1041,10 @@ class KnowledgeService:
                 raise ValueError("invalid document range")
             end = min(len(version.body), start + length)
             quote = version.body[start:end]
-            if mask_disabled:
+            if current_only:
+                # 锁内复查检索候选，防止与分块状态更新交错。直接读正文不受分块状态限制。
+                require_search_range(session, "knowledge", version_id=version.id, start=start, end=end)
+            elif mask_disabled:
                 from knowledgeops_agent.retrieval.collections import (
                     disabled_chunk_ranges,
                     mask_disabled_text,
@@ -1116,7 +1123,7 @@ class KnowledgeService:
         return export_markdown(self.sessions, include_archived=include_archived)
 
     def search(self, query: str, *, limit: int = 10, root_id: str | None = None,
-               document_ids: list[str] | None = None, mask_disabled: bool = False) -> list[dict]:
+               document_ids: list[str] | None = None) -> list[dict]:
         """先搜正文片段，再按文章去重；长文章不会因重复命中挤走其他候选。
 
         默认只查已发布的当前非归档版本。历史版本仍可按ID读取，检索片段不是
@@ -1172,22 +1179,16 @@ class KnowledgeService:
         )
         with self.sessions() as session:
             results = []
-            for version, score, start, end, chunk_index in session.execute(statement):
-                passage = excerpt(version.body, start, end, parsed, width=700)
-                snippet = passage.text
-                if mask_disabled:
-                    from knowledgeops_agent.retrieval.collections import (
-                        disabled_chunk_ranges,
-                        mask_disabled_text,
-                    )
-
-                    disabled = disabled_chunk_ranges(session, "knowledge", version_id=version.id)
-                    if disabled:
-                        snippet, fully_excluded = mask_disabled_text(
-                            snippet, base_offset=passage.start, disabled_ranges=disabled,
-                        )
-                        if fully_excluded:
-                            continue
+            candidates = session.execute(statement).all()
+            disabled = disabled_chunk_ranges_by_identity(
+                session, "knowledge", {version.id for version, *_ in candidates},
+            )
+            for version, score, start, end, chunk_index in candidates:
+                passage = retrieval_excerpt(
+                    version.body, start, end, parsed, disabled_ranges=disabled.get(version.id, ()), width=700,
+                )
+                if passage is None:
+                    continue
                 results.append(
                     {
                         "document_id": version.document_id,
@@ -1195,7 +1196,7 @@ class KnowledgeService:
                         "version": version.number,
                         "title": version.title,
                         "score": float(score),
-                        "snippet": snippet,
+                        "snippet": passage.text,
                         "start": passage.start,
                         "end": passage.end,
                         "chunk_index": chunk_index,

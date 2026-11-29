@@ -34,7 +34,6 @@ def search_knowledge(query: str, runtime: ToolRuntime[RunContext]) -> list[dict]
         query,
         root_id=context.root_id,
         document_ids=sorted(allowed) if allowed is not None else None,
-        mask_disabled=True,
     )
 
 
@@ -89,7 +88,6 @@ def read_knowledge(
         root_id=context.root_id,
         version_id=version_id,
         start=start,
-        mask_disabled=True,
     )
 
 

@@ -407,6 +407,12 @@ class Conversation(Base):
     title: Mapped[str] = mapped_column(String(300), default="新对话")
     project_id: Mapped[str | None] = mapped_column(ForeignKey("conversation_projects.id"), index=True)
     project_revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    pinned: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    manual_unread: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    # 仅保留来源身份，删除任一侧会话不受分支关系约束。
+    forked_from_conversation_id: Mapped[str | None] = mapped_column(String(36))
+    forked_from_message_id: Mapped[str | None] = mapped_column(String(36))
     creation_key: Mapped[str | None] = mapped_column(String(200), unique=True)
     creation_fingerprint: Mapped[str | None] = mapped_column(String(64))
     trial_case: Mapped[str | None] = mapped_column(String(80))
@@ -429,6 +435,9 @@ class Conversation(Base):
         ForeignKey("continuation_snapshots.id", use_alter=True, name="fk_latest_continuation")
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+Index("ix_conversations_pinned_activity", Conversation.pinned, Conversation.activity_at)
 
 
 class ResearchMethodBundle(Base):

@@ -1,8 +1,9 @@
 import { Button } from '../../shared/ui/Button';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { FileText, ArrowDown, Check, Copy, FlaskConical, MessageSquare, X } from 'lucide-react';
+import { Archive, ArchiveRestore, FileText, ArrowDown, Check, Copy, FlaskConical, GitFork, MessageSquare, Trash2, X } from 'lucide-react';
 import {
+  ApiError,
   messageOf,
   send,
   usePagedResource,
@@ -13,6 +14,8 @@ import { Badge, Empty, ErrorBox, Loading, Markdown } from '../../shared/ui/compo
 import { returnLinkState } from '../../shared/ui/Workbench';
 import type {
   ChangeSet,
+  Conversation,
+  ConversationProject,
   Run,
   Source,
 } from '../../shared/types/types';
@@ -20,6 +23,9 @@ import { useWorkspace } from '../../shared/state/workspace';
 import { ExecutionApprovals } from '../permissions/ExecutionApprovals';
 import { ContextUsage } from './ContextUsage';
 import { ComposerControls } from './ComposerControls';
+import { ComposerProjectPicker } from './ComposerProjectPicker';
+import { DeleteConversationDialog } from './DeleteConversationDialog';
+import { conversationProjectsPath, forkConversation, moveConversation, patchConversation } from './conversationApi';
 import { MountedKnowledgeChips, type MountProps } from './KnowledgeMount';
 import { basePath as retrievalPath, type Collection } from '../tools/retrieval/types';
 import { useComposerDraft } from './useComposerDraft';
@@ -36,7 +42,7 @@ import { ChatEvidencePane, useNarrowChatPane } from './ChatEvidencePane';
 import type { EvidenceTab } from './ChatEvidencePane';
 import { ResearchDockLip } from '../research/ResearchDockLip';
 import { ResearchChatPane } from '../research/ResearchChatPane';
-import { ResearchTrialStarter, type TrialCatalog, type TrialPrompt } from './ResearchTrialStarter';
+import type { TrialCatalog } from './ResearchTrialStarter';
 import { isNewerResearchTask } from '../research/api';
 import type { ResearchTask } from '../research/api';
 
@@ -77,6 +83,23 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
   useEffect(() => () => evidenceTriggers.current.clear(), [conversationId]);
   const navigate = useNavigate();
   const { version, refresh } = useWorkspace();
+  const activeConversation = useRef(conversationId);
+  useEffect(() => {
+    activeConversation.current = conversationId;
+    return () => { activeConversation.current = undefined; };
+  }, [conversationId]);
+  // 直达历史链接也需要归档和归属信息，不能从当前侧栏分页推断。
+  const summaries = useResource<Conversation[]>(conversationId ? '/api/conversations?include_archived=true' : null, version);
+  const listedConversation = Array.isArray(summaries.data) ? summaries.data.find((item) => item.id === conversationId) : undefined;
+  const [editedConversation, setEditedConversation] = useState<{ observed?: Conversation; value: Conversation }>();
+  const currentConversation = editedConversation?.value.id === conversationId && editedConversation?.observed === listedConversation
+    ? editedConversation?.value : listedConversation;
+  const archived = Boolean(currentConversation?.archived_at);
+  const checkingArchive = Boolean(conversationId && !currentConversation && (summaries.loading || summaries.error));
+  const [deletingConversation, setDeletingConversation] = useState<string>();
+  const projectDirectory = useResource<{ items: ConversationProject[] }>(conversationProjectsPath, version);
+  const [createdProject, setCreatedProject] = useState<{ value: ConversationProject; observed: typeof projectDirectory.data }>();
+  const projects = projectDirectory.data?.items ?? [];
   const [searchParams, setSearchParams] = useSearchParams();
   const anchor = searchParams.get('message');
   const research = useResource<ResearchTask | null>(
@@ -92,7 +115,7 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
   const loadedResearch = conversationId && research.data?.home_conversation_id === conversationId ? research.data : null;
   const researchTask = loadedResearch && controlledResearch?.id === loadedResearch.id
     && isNewerResearchTask(controlledResearch, loadedResearch) ? controlledResearch : loadedResearch;
-  const hasResearchTab = Boolean(researchTask && researchTab?.taskId === researchTask.id);
+  const hasResearchTab = Boolean(!archived && !checkingArchive && researchTask && researchTab?.taskId === researchTask.id);
   const showResearch = hasResearchTab && researchTab?.selected;
   function selectResearchTab(selected: boolean) {
     if (!researchTask) return;
@@ -109,9 +132,12 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
     !conversationId && draftProject && /^[0-9a-f-]{36}$/.test(draftProject) ? draftProject : undefined);
   const { state: composerState, session: composerSession } = composer;
   const { content, selected, mode, knowledgeOnly, delegation, reasoning, permission, researchMode, trialCase, browserMode, ragScope, collectionIds } = composerState.data;
-  const trial = useResource<TrialCatalog | null>(conversationId
-    ? `/api/conversations/${encodeURIComponent(conversationId)}/trial` : '/api/research-trial');
-  const trialCatalog = trial.data?.prompts?.length ? trial.data : null;
+  const projectId = (conversationId ? currentConversation?.project_id : composerState.record?.projectId) ?? null;
+  const projectOptions = createdProject && createdProject.observed === projectDirectory.data
+    && !projects.some((item) => item.id === createdProject.value.id) ? [...projects, createdProject.value] : projects;
+  const trial = useResource<Pick<TrialCatalog, 'title'> | null>(conversationId
+    ? `/api/conversations/${encodeURIComponent(conversationId)}/trial` : null);
+  const trialCatalog = trial.data?.title ? trial.data : null;
   const isTrial = Boolean(conversationId ? trialCatalog : trialCase);
   const ragGroups = useResource<Collection[]>(isTrial ? null : retrievalPath + '/collections', version);
   const knowledgeMount: MountProps = {
@@ -127,14 +153,6 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
   const edit = <K extends keyof DraftData>(key: K, value: DraftData[K]) => composerSession.edit({ [key]: value });
   const setContent = (value: string) => edit('content', value);
   const messageInput = useRef<HTMLTextAreaElement>(null);
-  function chooseTrial(prompt: TrialPrompt) {
-    if (!trialCatalog || conversationId || composerState.record?.pending) return;
-    const untouched = trialCatalog.prompts.some((candidate) => candidate.text === content);
-    const draft = content.trim() && !untouched ? `${prompt.text}\n\n${content}` : prompt.text;
-    composerSession.edit({ content: draft, trialCase: trialCatalog.key, ragScope: undefined, collectionIds: undefined,
-      researchMode: prompt.mode === 'research' ? true : undefined });
-    messageInput.current?.focus();
-  }
   function organizeKnowledge() {
     const instruction = '请将相关讨论或材料整理成知识库文章。';
     if (!content.startsWith(instruction)) {
@@ -273,6 +291,7 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
     ? (currentSettings?.permission_mode ?? 'ask')
     : permission;
   async function changeSetting(field: 'permission_mode' | 'reasoning_effort', value: string) {
+    if (archived || checkingArchive) return;
     if (!conversationId) {
       if (field === 'permission_mode') edit('permission', value);
       else edit('reasoning', value);
@@ -300,9 +319,71 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
   const [operationBusy, setBusy] = useState(false);
   const busy = operationBusy || composerState.busy;
   const [error, setError] = useState('');
+  const pendingFork = useRef(new Map<string, string>());
+  const forkInFlight = useRef(false);
+  const [forking, setForking] = useState(false);
+  const [forkError, setForkError] = useState<{ id: string; message: string }>();
   const onChanged = useCallback(() => refresh(), [refresh]);
+
+  async function chooseProject(id: string | null) {
+    if (busy || archived || id === projectId) return;
+    setBusy(true);
+    setError('');
+    try {
+      if (conversationId) {
+        if (!currentConversation) return;
+        const moved = await moveConversation(currentConversation, id);
+        setEditedConversation({ observed: listedConversation, value: { ...currentConversation, ...moved } });
+        refresh();
+      } else await composerSession.setProject(id);
+    } catch (failure) {
+      setError(messageOf(failure));
+      if (conversationId) refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function restoreConversation() {
+    if (!conversationId || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const restored = await patchConversation(conversationId, { archived: false });
+      setEditedConversation({ observed: listedConversation, value: restored });
+      refresh();
+    } catch (failure) {
+      setError(messageOf(failure));
+      refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function forkFromMessage(id: string) {
+    if (!conversationId || forkInFlight.current) return;
+    // 未知结果沿用同一条消息的请求键，服务端可返回原分支。成功后下一次点击是新分支。
+    const key = pendingFork.current.get(id) ?? crypto.randomUUID();
+    pendingFork.current.set(id, key);
+    forkInFlight.current = true;
+    setForking(true);
+    setForkError(undefined);
+    try {
+      const branch = await forkConversation(conversationId, { up_to_message_id: id, request_key: key });
+      pendingFork.current.delete(id);
+      refresh();
+      if (activeConversation.current === conversationId) navigate(`/chat/${encodeURIComponent(branch.id)}`);
+    } catch (failure) {
+      if (failure instanceof ApiError && [400, 404, 409, 422].includes(failure.status)) pendingFork.current.delete(id);
+      setForkError({ id, message: messageOf(failure) });
+    } finally {
+      forkInFlight.current = false;
+      setForking(false);
+    }
+  }
+
   async function manageMaterials() {
-    if (busy || settingBusy) return;
+    if (busy || settingBusy || archived || checkingArchive) return;
     if (!conversationId && trialCase) {
       setError('发送试用问题后可追加材料，也可以先退出试用。');
       return;
@@ -322,6 +403,8 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
   }
   const submitDisabled =
     busy ||
+    archived ||
+    checkingArchive ||
     settingBusy ||
     Boolean(conversationId && (!defaults.data || defaults.loading)) ||
     !content.trim() ||
@@ -351,10 +434,11 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
   }
   // 分别查询 running/waiting 时，任务可能正处于两次响应之间的 queued 阶段。
   // 过滤后台 evolution_review 复盘运行，避免覆盖主回答的工具时间线与失败状态。
-  const userRuns = runs.data.filter((run) => run.kind !== 'evolution_review');
+  const userRuns = runs.data.filter((run) => !['evolution_review', 'conversation_fork'].includes(run.kind));
+  const interactiveRuns = archived || checkingArchive ? [] : userRuns;
   const runsById = useMemo(
-    () => new Map(userRuns.map((item) => [item.id, item])),
-    [userRuns],
+    () => new Map(runs.data.map((item) => [item.id, item])),
+    [runs.data],
   );
   const active =
     running.data?.items?.find((run) => run.kind !== 'evolution_review') ??
@@ -438,7 +522,7 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
             {messages.older && <div className="mb-4 text-center"><Button className="button-quiet text-xs" disabled={messages.loading}
               onClick={() => void messages.loadOlder()}>加载更早的消息</Button></div>}
             {conversationId && messages.data?.length === 0 && (
-              <Empty title="这段对话还没有消息">在下方写下问题，或关联材料开始整理。</Empty>
+              <Empty title="这段对话还没有消息">{archived ? '恢复会话后可以继续对话。' : '在下方写下问题，或关联材料开始整理。'}</Empty>
             )}
             {messages.data?.map((message) =>
               message.role === 'user' ? (
@@ -489,19 +573,34 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
                       })}
                     </span>
                   </div>
-                  {message.run_id && active?.id !== message.run_id && (
+                  {message.run_id && active?.id !== message.run_id && runsById.get(message.run_id)?.kind !== 'conversation_fork' && (
                     <RunProcessTrace runId={message.run_id} run={runsById.get(message.run_id)} />
                   )}
                   <Markdown text={message.content} onOpenEvidence={openEvidence} />
+                  <div className="mt-1 flex items-center gap-0.5 text-muted">
+                    <button type="button" title="复制回复" aria-label="复制回复"
+                      className="grid size-7 cursor-pointer place-items-center rounded-lg hover:bg-[#f3f4f6] hover:text-ink"
+                      onClick={() => void copyMessage(message.id, message.content)}>
+                      {copiedId === message.id
+                        ? <Check size={14} strokeWidth={1.75} className="text-brand" aria-hidden="true" />
+                        : <Copy size={14} strokeWidth={1.75} aria-hidden="true" />}
+                    </button>
+                    <button type="button" title="分支到新聊天" aria-label="分支到新聊天" disabled={forking}
+                      className="grid size-7 cursor-pointer place-items-center rounded-lg hover:bg-[#f3f4f6] hover:text-ink disabled:opacity-45"
+                      onClick={() => void forkFromMessage(message.id)}>
+                      <GitFork size={15} strokeWidth={1.75} aria-hidden="true" />
+                    </button>
+                  </div>
+                  {forkError?.id === message.id && <ErrorBox message={forkError.message} />}
                 </article>
               ),
             )}
             {messages.newer && <div className="my-4 text-center"><Button className="button-quiet text-xs" disabled={messages.loading}
               onClick={() => void messages.loadNewer()}>加载更新的消息</Button></div>}
-            {active && <LiveRunPanel key={active.id} initial={active} onChanged={onChanged}
+            {!archived && !checkingArchive && active && <LiveRunPanel key={active.id} initial={active} onChanged={onChanged}
               variant={active.kind === 'agent' && !active.input?.research && active.status !== 'waiting_children'
                 ? 'inline' : 'card'} onOpenEvidence={openEvidence} />}
-            {userRuns
+            {interactiveRuns
               // waiting_input 且下方已有补问交互卡时，不再在上方重复画一张白色任务卡。
               .filter((run) => run.status === 'paused' || (run.status === 'waiting_input' && (!run.question_count || Boolean(run.outcome.answer))))
               .map((run) => (
@@ -521,7 +620,7 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
                   {run.outcome.answer && <Markdown text={run.outcome.answer} onOpenEvidence={openEvidence} />}
                 </section>
               ))}
-            {userRuns
+            {interactiveRuns
               .filter((run) => run.question_count)
               .map((run) => (
                 <RunQuestions
@@ -531,7 +630,7 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
                   onChanged={refresh}
                 />
               ))}
-            {userRuns
+            {interactiveRuns
               .filter((run) => run.child_count)
               .map((run) => (
                 <RunChildren
@@ -541,7 +640,7 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
                   onChanged={refresh}
                 />
               ))}
-            {userRuns
+            {interactiveRuns
               .filter(
                 (run) =>
                   ['waiting_approval', 'execution_unknown'].includes(run.outcome.kind ?? '') &&
@@ -552,7 +651,7 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
                   <ExecutionApprovals run={run} refreshKey={version} onChanged={refresh} />
                 </div>
               ))}
-            {userRuns
+            {interactiveRuns
               .filter((run) => run.status === 'queued' && run.id !== active?.id)
               .map((run) => (
                 <p className="muted text-muted small text-xs" key={run.id}>
@@ -658,22 +757,6 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
         </div>
       </div>
       <div className="composer-dock relative mx-auto w-full max-w-[928px] shrink-0 px-11 pt-3 max-lg:max-w-[896px] max-lg:px-7 max-md:px-2.5">
-        <ComposerRecovery state={composerState} session={composerSession} />
-        {!conversationId && trialCatalog && <ResearchTrialStarter catalog={trialCatalog} selected={trialCase === trialCatalog.key}
-          disabled={busy || !composerState.ready || Boolean(composerState.record?.pending)} onChoose={chooseTrial}
-          onLeave={() => edit('trialCase', undefined)} />}
-        {conversationId && trialCatalog && <p className="my-2 text-xs text-control" role="status">试用资料 · {trialCatalog.title}</p>}
-        {researchTask && (
-          <ResearchDockLip
-            ref={strip}
-            key={researchTask.id}
-            task={researchTask}
-            isRunning={Boolean(active && active.status === 'running')}
-            workingElsewhereBranch={workingElsewhere ? (activeResearch?.branch_name ?? '原分支') : null}
-            onOpenPanel={() => selectResearchTab(true)}
-            onChanged={researchChanged}
-          />
-        )}
         {(awayFromBottom || messages.newer) && (
           <Button
             type="button"
@@ -684,14 +767,59 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
             <ArrowDown size={19} />
           </Button>
         )}
+        {archived && conversationId ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-line bg-sidebar px-3.5 py-2.5 text-xs">
+            <span role="status" className="flex items-center gap-2 text-control">
+              <Archive size={15} strokeWidth={1.75} aria-hidden="true" /> 该会话已归档，当前仅支持只读浏览
+            </span>
+            <div className="flex flex-wrap items-center gap-1">
+              <Button type="button" className="button-secondary rounded-full text-xs" disabled={busy}
+                onClick={() => void restoreConversation()}>
+                <ArchiveRestore size={14} strokeWidth={1.75} aria-hidden="true" /> 恢复会话
+              </Button>
+              <Button type="button" className="button-quiet rounded-full text-xs text-danger" disabled={busy}
+                onClick={() => setDeletingConversation(conversationId)}>
+                <Trash2 size={14} strokeWidth={1.75} aria-hidden="true" /> 永久删除
+              </Button>
+            </div>
+            {deletingConversation === conversationId && <DeleteConversationDialog conversationId={conversationId}
+              onClose={() => setDeletingConversation(undefined)} onDeleted={() => {
+                setDeletingConversation(undefined);
+                if (activeConversation.current === conversationId) navigate('/');
+              }} />}
+          </div>
+        ) : <>
+        {!checkingArchive && <ComposerRecovery state={composerState} session={composerSession} />}
+        {conversationId && trialCatalog && <p className="my-2 text-xs text-control" role="status">试用资料 · {trialCatalog.title}</p>}
+        {!conversationId && trialCase && <div className="flex items-center gap-2 text-xs text-control">
+          <span>当前草稿仍关联试用资料</span>
+          <Button type="button" className="button-quiet text-xs" disabled={busy || Boolean(composerState.record?.pending)}
+            onClick={() => edit('trialCase', undefined)}>退出试用</Button>
+        </div>}
+        <div className="rounded-[22px] border border-line bg-[#f4f5f6] p-1.5">
+          <ErrorBox message={projectDirectory.error || summaries.error} />
+          <div className="flex flex-wrap items-center gap-2 px-2.5 py-1.5 max-md:px-1">
+            <ComposerProjectPicker key={conversationId ?? composerState.record?.scope ?? 'new'} projectId={projectId} projects={projectOptions}
+              disabled={busy || projectDirectory.loading || (conversationId ? !currentConversation : !composerState.ready
+                || !composerState.record || Boolean(composerState.record.pending || composerState.record.deleted))}
+              onSelect={(id) => void chooseProject(id)} onCreated={(project) => {
+                setCreatedProject({ value: project, observed: projectDirectory.data });
+                refresh();
+                void chooseProject(project.id);
+              }} />
+            {!checkingArchive && researchTask && <ResearchDockLip ref={strip} key={researchTask.id} task={researchTask}
+              isRunning={Boolean(active && active.status === 'running')}
+              workingElsewhereBranch={workingElsewhere ? (activeResearch?.branch_name ?? '原分支') : null}
+              onOpenPanel={() => selectResearchTab(true)} onChanged={researchChanged} />}
+          </div>
         <form
-          className="composer relative z-[2] m-0 w-full max-w-[840px] rounded-[20px] border border-line bg-white px-4.5 pt-4 pb-3 shadow-[0_4px_20px_rgba(15,23,42,0.06)] focus-within:border-[#cbd5e1] focus-within:shadow-[0_4px_24px_rgba(15,23,42,0.09)] max-md:px-2.5 max-md:pt-3 max-md:pb-2"
+          className="composer relative m-0 w-full rounded-[16px] border border-line bg-white px-4 pt-3.5 pb-2.5 shadow-[0_1px_4px_rgba(15,23,42,0.03)] focus-within:border-[#cbd5e1] max-md:px-2.5 max-md:pt-3 max-md:pb-2"
           onSubmit={(event) => {
             event.preventDefault();
             void submit();
           }}
         >
-          {!researchMode && <MountedKnowledgeChips {...knowledgeMount} />}
+          {!checkingArchive && !researchMode && <MountedKnowledgeChips {...knowledgeMount} />}
           <label className="sr-only" htmlFor="message">
             发送给研发助手的消息
           </label>
@@ -701,7 +829,7 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
             className="min-h-16 max-h-[min(260px,30dvh)] resize-y border-0 p-0 text-[15px] placeholder:text-[#9ca3af] focus:outline-none"
             placeholder={researchMode ? '写下研发目标、范围或要验证的问题…' : '提出问题，或描述你想研究的目标…'}
             rows={3}
-            disabled={!composerState.ready || composerState.record?.deleted}
+            disabled={checkingArchive || !composerState.ready || composerState.record?.deleted}
             value={content}
             onChange={(e) => setContent(e.target.value)}
             onKeyDown={(event) => {
@@ -720,7 +848,7 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
           />
           {researchGoalInvalid && <p role="alert" className="my-1 text-xs text-danger">研发目标最多 2000 字，当前输入已保留。</p>}
           {researchMode && researchBound && <p className="my-1 text-xs text-control">此会话已有研发任务。你可以查看简报，或关闭研发模式继续普通对话。</p>}
-          <ComposerControls
+          {!checkingArchive && <ComposerControls
             conversationId={conversationId}
             snapshotEligible={Boolean(conversationId && messages.data?.length)}
             trial={isTrial}
@@ -765,8 +893,10 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
                 />
               ) : null
             }
-          />
+          />}
         </form>
+        </div>
+        </>}
       </div>
     </div>
     {hasResearchTab && researchTask && <div role="tabpanel" id={`${tabId}-research-panel`} aria-labelledby={`${tabId}-research`}

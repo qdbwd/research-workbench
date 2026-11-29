@@ -5,9 +5,11 @@
 ## 一、当前接续状态
 
 - **最新迁移、Git 与工作树基线（2026-11-29）**：
-  - 数据库迁移与正式业务库 `knowledgeops` 保持在 `0065`。
-  - `origin/main` 已先后推送 **`3a30c35`**（43 文件：5 项试用热修 + 方案 A 白底统一 + 嵌套思考折叠条 + 统一「记忆与进化」三标签中心 + 6 项真机精修，0 DB 迁移）、**`520c194`**（2 文件 CI 修补）与 **`a98e84a`**（30 文件：研发工作台同页 5-Tab 重构、Codex 风格输入框与就地弹窗导入材料、动态推理强度滑条、全站深墨绿 `accent-color` 与 `returnLinkState` 来路追溯，0 DB 迁移；后端扩展 `set_research_focus` 补空白简报并在 `start_from_chat` 生成紧凑短标题，真机试新后端前须重启 `python scripts/dev.py` 刷新 Celery worker）。
-  - **本批工程治理与文档规范升级（0 代码改动、0 DB 迁移）**：将 D1–D6 活文档分工、Plan 前置四审（含后端接口契约先行）、封板 8 项硬核对单（`V1` 验收对账 + `V2` 分层独立代码审查 + `D1–D6`）、详细中文 Git Commit、跨 AGY/Codex 统一发号表（`docs/history/session-registry.md`）与固定 5 步换班口令（`按交接规范准备换班`）内化写入 `AGENTS.md`；清理归档过时 `docs/implementation-plan.md` 与 `docs/increment-migration-and-validation.md`，总体计划更名为 [plan-01-2026-11-closeout.md](docs/plans/plan-01-2026-11-closeout.md)，补齐 `DEV-123`～`DEV-127` 与 ADR `0033`–`0035`。
+  - 数据库迁移与正式业务库 `knowledgeops` 均已升级至 **`0066`**（升级前备份见 `artifacts/backups/knowledgeops-pre-0066-20261129.sql`）。
+  - **本批封板成果（`EXEC-06` + `EXEC-07`，67 文件，迁移 `0066`，`CMD-05` 独立代码审查与复验通过，同步提交推送 `origin/main`）**：
+    - 后端止血：① 按思考强度动态映射 `max_tokens`（`off/none -> 16384`、`low/medium -> 32768`、`high/xhigh/enabled -> 65536`，兜底 `output_reserve=16384`，小窗口钳位不超过 `working_window // 4` 防挤压输入）并更新清晰单次输出截断提示（兼容旧文案恢复）；② RAG 检索（BM25/pgvector/Hybrid/Hit Testing）保持 `enabled=true` 零泄露，普通正文直读工具移除 `mask_disabled`/`PermissionError` 拦截。
+    - 迁移 `0066` 与会话管理：`conversations` 新增 `pinned`、`archived_at`、`manual_unread`、`forked_from_conversation_id`、`forked_from_message_id` 及 2 个索引；落地会话置顶排序、归档/项目批量归档（自动跳过活跃任务并清零未读态、已归档会话禁新消息但优先幂等重放原回执）、手动未读与独立快照/引用解耦的会话/消息分支。
+    - Codex 风格前端打磨：删除简报面板右侧 3 个冗余链接与新建会话 4 个废弃示例；输入框改用外灰圆角托盘+内白卡片集成项目归属选择器；侧栏项目/会话重构为单色细线右键/`⋯` 菜单、悬停微按钮、二级项目子菜单、6px 状态圆点与底部已归档恢复/删除抽屉；消息底部支持「分支到新聊天」；修复 `base.css` 复选框垂直居中并重设计自主推进弹窗。[交付与复验报告](artifacts/verification/sprint2-exec06/summary.md)
 - **阶段收口已完成项**：
   - 通用辅助模型工具 `call_model` 与 `auxiliary` 工具组已彻底下线（迁移 `0057`，见 [决策 0032](docs/decisions/0032-retire-auxiliary-call-model.md)），应用内部单次调用及历史兼容保留。
   - 工程治理与 CI（2026-11-24）：新增 [数据库总览与核心状态机](docs/database-and-state-machines.md)（7 大表群、5 条 DB 红线、五轨状态机）；[AGENTS.md](AGENTS.md) 将 OpenAI Codex 列入长期参考对象；已新增离线零付费 GitHub CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)），CD 镜像发布暂缓。
