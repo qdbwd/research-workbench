@@ -6,6 +6,7 @@ from sqlalchemy import select
 from knowledgeops_agent.app.lifecycle.access import require_conversation
 from knowledgeops_agent.app.runs.control import lock_control
 from knowledgeops_agent.app.runs.service import Budgets
+from knowledgeops_agent.harness.context.budget import assemble_messages, request_background
 from knowledgeops_agent.harness.context.continuation import snapshot_view
 from knowledgeops_agent.harness.context.management import ContextMiddleware, working_messages
 from knowledgeops_agent.persistence.models import ContinuationSnapshot, Run, RunDispatch, new_id
@@ -104,11 +105,14 @@ def execute(context):
             ancestor = older.parent_snapshot_id
     packet = record["request"] if record else {}
     previous = messages_from_dict([{"type": item["type"], "data": item} for item in packet.get("messages", [])])
-    fixed = [item for item in previous if isinstance(item, SystemMessage)
-             or item.additional_kwargs.get("knowledgeops_context_data")]
+    system = [item for item in previous if isinstance(item, SystemMessage)]
+    injected = request_background(previous)
+
+    def complete(messages):
+        return [*system, *assemble_messages(injected, messages)]
 
     def measure(messages):
-        return context.gateway.measure([*fixed, *messages], tools=packet.get("tools", []), **packet.get("parameters", {}))
+        return context.gateway.measure(complete(messages), tools=packet.get("tools", []), **packet.get("parameters", {}))
 
     update, event = ContextMiddleware()._compact(context, state, state["messages"], measure, strict=False, force=True)
     if update is None:
@@ -119,7 +123,7 @@ def execute(context):
     context.jobs.guard(context.run_id, worker_id=context.worker_id)
     if record and context.gateway.capacity.input_budget_version:
         event["after"]["components"] = context.gateway.measure_components(
-            [*fixed, *working_messages(state["messages"], update["context_compaction"])],
+            complete(working_messages(state["messages"], update["context_compaction"])),
             tools=packet.get("tools", []), **packet.get("parameters", {}),
         )
     context.jobs.append_event(context.run_id, "context_compacted", {

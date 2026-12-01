@@ -4,6 +4,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from fixtures.prompt_layout import runtime_background
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from test_runtime import runtime_services as _runtime_services
@@ -37,6 +38,7 @@ def test_long_history_is_summarized_through_ledger_with_originals_preserved(runt
     class ContextProvider:
         def invoke(self, messages, **kwargs):
             assert "早期要求" in str(messages)
+            assert "应用附加状态" not in str(messages)
             return AIMessage(content="早期要求：保持段落与来源，禁止自行发布。")
 
         def bind_tools(self, tools):
@@ -45,7 +47,7 @@ def test_long_history_is_summarized_through_ledger_with_originals_preserved(runt
         def stream(self, messages, **kwargs):
             assert "早期要求：保持段落与来源" in str(messages)
             # 预算和草稿状态仍由运行控制注入，不能使用摘要产生的权限。
-            assert '"publication_mode": "preview"' in str(messages)
+            assert runtime_background(messages)["controls"]["publication_mode"] == "preview"
             yield AIMessageChunk(content="记得早期要求；仅起草。")
 
     context.gateway.client = ContextProvider()

@@ -5,7 +5,9 @@ test('task detail loads diagnostics on demand and independent files survive real
   request,
 }, info) => {
   test.setTimeout(120000);
-  const seeded = await (await request.post('/api/__offline/task-details-seed')).json();
+  const seed = await request.post('/api/__offline/task-details-seed');
+  expect(seed.ok(), await seed.text()).toBe(true);
+  const seeded = await seed.json();
   const recordRequests: string[] = [];
   const recordResponses: number[] = [];
   const errors: string[] = [];
@@ -33,24 +35,27 @@ test('task detail loads diagnostics on demand and independent files survive real
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
-  await page.getByRole('link', { name: '诊断', exact: true }).click();
-  await expect(page).toHaveURL(`/runs/${seeded.run_id}/diagnostics`);
+  const diagnosticTab = page.getByRole('tab', { name: '深度诊断', exact: true });
+  await diagnosticTab.click();
+  await expect(diagnosticTab).toHaveAttribute('aria-selected', 'true');
+  await expect(page).toHaveURL(`/runs/${seeded.run_id}`);
   await expect(page.getByRole('region', { name: '任务产出与活动' })).toHaveCount(0);
   await expect(page.getByRole('heading', { name: '模型调用 1 次' })).toBeVisible();
   // 开发态StrictMode会立即取消首次挂载请求；核对真正完成的响应和关闭后的新增请求。
   expect(recordResponses).toEqual([200]);
   const requestsAfterOpening = recordRequests.length;
-  await page.getByText('#1 · agent · succeeded', { exact: false }).click();
+  await page.getByRole('button', { name: '查看第 1 次模型请求 / 响应' }).click();
   await expect(page.getByText(/只在诊断显示的完整请求/)).toBeVisible();
   await page.screenshot({ path: info.outputPath('task-diagnostic-mobile.png'), fullPage: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
-  await page.getByRole('link', { name: '返回任务详情' }).click();
+  await page.keyboard.press('Escape');
+  await page.getByRole('tab', { name: '概览与产出', exact: true }).click();
   await expect(page.getByRole('region', { name: '任务产出与活动' })).toHaveCount(1);
   await expect(page.getByRole('region', { name: '任务诊断' })).toHaveCount(0);
   await page.reload();
-  await expect(page.getByRole('link', { name: '诊断', exact: true })).toBeVisible();
+  await expect(diagnosticTab).toBeVisible();
   expect(recordRequests).toHaveLength(requestsAfterOpening);
   const expired = await request.post(`/api/__offline/task-details/${seeded.run_id}/expire`);
   expect(expired.ok()).toBe(true);
@@ -58,7 +63,7 @@ test('task detail loads diagnostics on demand and independent files survive real
   await page.reload();
   await expect(page.getByRole('heading', { name: '运行结果摘要' })).toBeVisible();
   await expect(page.getByRole('link', { name: seeded.delivery.name })).toBeVisible();
-  await expect(page.getByRole('link', { name: '诊断', exact: true })).toHaveCount(0);
+  await expect(diagnosticTab).toHaveCount(0);
   expect(recordRequests).toHaveLength(requestsAfterOpening);
   expect((await request.get(seeded.delivery.url)).status()).toBe(200);
   await page.getByRole('link', { name: seeded.delivery.name }).click();
@@ -70,7 +75,9 @@ test('diagnostic navigation never duplicates task activity or leaks it into chat
   page,
   request,
 }, info) => {
-  const seeded = await (await request.post('/api/__offline/task-details-seed')).json();
+  const seed = await request.post('/api/__offline/task-details-seed');
+  expect(seed.ok(), await seed.text()).toBe(true);
+  const seeded = await seed.json();
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   page.on('console', (message) => {
@@ -81,16 +88,19 @@ test('diagnostic navigation never duplicates task activity or leaks it into chat
   const chatPath = `/chat/${seeded.conversation_id}`;
   const taskPath = `/runs/${seeded.run_id}`;
   const diagnosticPath = `${taskPath}/diagnostics`;
+  const diagnosticTab = page.getByRole('tab', { name: '深度诊断', exact: true });
+  const overviewTab = page.getByRole('tab', { name: '概览与产出', exact: true });
   await page.goto(chatPath);
   await page.getByRole('link', { name: '任务详情', exact: true }).click();
   for (let cycle = 0; cycle < 3; cycle++) {
     await expect(activity).toHaveCount(1);
-    await page.getByRole('link', { name: '诊断', exact: true }).click();
-    await expect(page).toHaveURL(diagnosticPath);
+    await diagnosticTab.click();
+    await expect(diagnosticTab).toHaveAttribute('aria-selected', 'true');
+    await expect(page).toHaveURL(taskPath);
     await expect(page.getByRole('heading', { name: '模型调用 1 次' })).toBeVisible();
     await expect(activity).toHaveCount(0);
-    await page.getByRole('link', { name: '返回任务详情' }).click();
-    await expect(page).toHaveURL(taskPath);
+    await overviewTab.click();
+    await expect(overviewTab).toHaveAttribute('aria-selected', 'true');
     await expect(activity).toHaveCount(1);
     await expect(diagnostics).toHaveCount(0);
   }
@@ -99,7 +109,9 @@ test('diagnostic navigation never duplicates task activity or leaks it into chat
   await expect(activity).toHaveCount(0);
   await expect(diagnostics).toHaveCount(0);
   await page.getByRole('link', { name: '任务详情', exact: true }).click();
-  await page.getByRole('link', { name: '诊断', exact: true }).click();
+  await expect(overviewTab).toHaveAttribute('aria-selected', 'true');
+  // 独立地址仍兼容原链接和浏览器历史。
+  await page.goto(diagnosticPath);
   await expect(page.getByRole('heading', { name: '模型调用 1 次' })).toBeVisible();
   await page.goBack();
   await expect(activity).toHaveCount(1);

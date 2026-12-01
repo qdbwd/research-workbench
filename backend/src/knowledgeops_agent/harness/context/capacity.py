@@ -33,6 +33,8 @@ class ModelCapacity(BaseModel):
     compact_after_turn: bool = True
     # 新运行按完整输入分配容量；旧快照恢复沿用原保留策略。
     input_budget_version: int = Field(default=1, ge=0, le=1)
+    # 旧模型步骤保留原请求排布及回执指纹。
+    prompt_layout_version: int = Field(default=1, ge=0, le=1)
     compact_target_fraction: float = Field(default=0.8, gt=0, lt=1)
     optional_background_tokens: int = Field(default=16384, ge=0)
     optional_background_fraction: float = Field(default=0.125, gt=0, le=1)
@@ -52,6 +54,7 @@ class ModelCapacity(BaseModel):
                 "summary_trigger_basis": "total_tokens",
                 "compact_after_turn": False,
                 "input_budget_version": 0,
+                "prompt_layout_version": 0,
                 "deferred_mcp_tools": False,
                 **snapshot,
             }

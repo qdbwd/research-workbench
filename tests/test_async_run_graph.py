@@ -7,6 +7,7 @@ from threading import Barrier
 
 import pytest
 from fixtures.execution_provider import ExecutionProvider
+from fixtures.prompt_layout import tool_result
 from langchain_core.messages import AIMessageChunk, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from test_api_worker import services as _services
@@ -59,7 +60,7 @@ class ConcurrentProvider(ExecutionProvider):
         if self.mode == "async" and not any(m.name == "wait_async_tasks" for m in tools):
             self.arrived.add(run_id)
             self.barrier.wait(timeout=30)
-            ids = [json.loads(m.content)["task_id"] for m in tools if m.name == "start_async_task"]
+            ids = [tool_result(m)["task_id"] for m in tools if m.name == "start_async_task"]
             yield AIMessageChunk("", tool_call_chunks=[chunk("wait_async_tasks", {"task_ids": ids}, "wait-children")])
             return
         yield AIMessageChunk("已整合两份子任务结果，并保留各自适用条件。")

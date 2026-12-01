@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 import pytest
+from fixtures.prompt_layout import fixed_task_info, runtime_background, tool_result
 from langchain_core.messages import AIMessageChunk, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from test_api_worker import client as _client
@@ -48,7 +49,7 @@ def test_update_research_map_flat_params_save_and_remove(client, services):
                 tool, arguments = "read_research_map", {}
             elif len(self.requests) == 3:
                 listed = next(
-                    json.loads(msg.content)
+                    tool_result(msg)
                     for msg in reversed(messages)
                     if isinstance(msg, ToolMessage) and msg.name == "read_research_map"
                 )
@@ -101,8 +102,8 @@ def test_invalid_tool_calls_repaired_once_and_fails_safely_on_repeat(client, ser
                     "index": 0,
                 }])
             elif len(self.requests) == 2:
-                system_text = messages[0].content
-                assert INVALID_TOOL_CALL_REPAIR_FEEDBACK in system_text
+                instruction = runtime_background(messages)["controls"]["revision_instruction"]
+                assert INVALID_TOOL_CALL_REPAIR_FEEDBACK in instruction
                 # 纠偏轮仍保留工具定义，模型可重新发起合法调用。
                 assert self.bound_tool_counts[-1] > 0
                 yield AIMessageChunk("", tool_call_chunks=[{
@@ -423,7 +424,9 @@ def test_protocol_repair_mixed_batch_not_executed_and_finalize_uses_wrapup(clien
             elif len(self.requests) == 2:
                 # 验证同批那个合法调用绝没有被提前执行
                 assert client.get(f"/api/research-tasks/{task['id']}/map").json()["nodes"] == []
-                assert "同批所有工具调用均未执行" in messages[0].content
+                assert "同批所有工具调用均未执行" in (
+                    runtime_background(messages)["controls"]["revision_instruction"]
+                )
                 yield AIMessageChunk("确认同批均未执行，直接总结。")
 
     services.gateway.enabled, services.gateway.client = True, MixedBatchProvider()
@@ -452,11 +455,11 @@ def test_protocol_repair_mixed_batch_not_executed_and_finalize_uses_wrapup(clien
                     "index": 0,
                 }])
             else:
-                system_text = messages[0].content
+                instruction = runtime_background(messages)["controls"]["revision_instruction"]
                 # tools=[] 时 gateway 直接调用裸 client 跳过 bind_tools，故调用次数仍为 1。
                 assert len(self.bound_tool_counts) == 1
-                assert "当前任务额度已进入收尾阶段，不再执行新工具" in system_text
-                assert INVALID_TOOL_CALL_REPAIR_FEEDBACK not in system_text
+                assert "当前任务额度已进入收尾阶段，不再执行新工具" in instruction
+                assert INVALID_TOOL_CALL_REPAIR_FEEDBACK not in instruction
                 yield AIMessageChunk("额度收尾，基于已有信息给出结论。")
 
     fin_provider = FinalizeRepairProvider()
@@ -1110,11 +1113,11 @@ def test_mounted_knowledge_instruction_allows_web_fallback_unless_knowledge_only
     """挂载知识库且未勾选仅使用已有知识库时，明确允许联网补充并区分来源；勾选 knowledge_only 时禁止外推。"""
     conv = services.jobs.create_conversation("挂载知识库联网分流回归")
     col = client.post("/api/retrieval/collections", json={"name": "专题集", "description": ""}).json()
-    captured: list[str] = []
+    captured: list[dict] = []
 
     class CaptureProvider(BriefReader):
         def stream(self, messages, **kwargs):
-            captured.append(str(messages[0].content))
+            captured.append(fixed_task_info(messages)["mounted_knowledge"])
             yield AIMessageChunk("收到。")
 
     services.gateway.enabled, services.gateway.client = True, CaptureProvider()
@@ -1131,8 +1134,8 @@ def test_mounted_knowledge_instruction_allows_web_fallback_unless_knowledge_only
         },
     ).json()
     execute_run(run_open["id"], run_open["generation"], services=services, checkpointer=InMemorySaver())
-    assert '"web_allowed": true' in captured[-1]
-    assert "可继续调用已启用的联网搜索或浏览器取证工具补充" in captured[-1]
+    assert captured[-1]["web_allowed"] is True
+    assert "可继续调用已启用的联网搜索或浏览器取证工具补充" in captured[-1]["instruction"]
 
     # 2. 显式 knowledge_only=True：仅用已有知识库
     run_strict = client.post(
@@ -1146,8 +1149,8 @@ def test_mounted_knowledge_instruction_allows_web_fallback_unless_knowledge_only
         },
     ).json()
     execute_run(run_strict["id"], run_strict["generation"], services=services, checkpointer=InMemorySaver())
-    assert '"web_allowed": false' in captured[-1]
-    assert "开启仅使用已有知识库" in captured[-1]
+    assert captured[-1]["web_allowed"] is False
+    assert "开启仅使用已有知识库" in captured[-1]["instruction"]
 
 
 def test_research_focus_fills_blank_brief_fields_and_derives_short_title(client, services):

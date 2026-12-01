@@ -3,8 +3,11 @@
 import json
 from types import SimpleNamespace
 
+from fixtures.prompt_layout import fixed_task_info, runtime_background, tool_result
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
 from langchain_core.utils.function_calling import convert_to_openai_tool
+
+from knowledgeops_agent.harness.context.budget import split_context_tail
 
 
 def chunk(name, args, identifier):
@@ -91,10 +94,7 @@ class LearningProvider:
         if not child:
             # 首轮真人输入还没有延续快照，消息ID可以由框架分配；
             # 夹具按真实背景的当前任务判断，不能假定每条消息都有前序Run标识。
-            background = next(
-                m for m in messages if m.additional_kwargs.get("knowledgeops_context_data")
-            )
-            task_text = json.loads(background.text.split("\n", 1)[1])["current_task"]
+            task_text = fixed_task_info(messages)["current_task"]
             if not task_text.startswith("应用协调器安排的学习单元"):
                 yield AIMessageChunk(
                     content="离线示例：事务先组织操作，再一起提交；遇到失败应回滚。真实的任务要求和记忆变更请以应用回执为准。"
@@ -102,7 +102,7 @@ class LearningProvider:
                 return
         if child:
             pages = [
-                json.loads(m.content)
+                tool_result(m)
                 for m in messages
                 if isinstance(m, ToolMessage) and m.name == "read_learning_draft"
             ]
@@ -143,12 +143,9 @@ class LearningProvider:
             if isinstance(m, HumanMessage) and str(m.id).startswith("application-task-")
         )
         observations = [m for m in messages[start + 1 :] if isinstance(m, ToolMessage)]
-        task = json.loads(messages[start].text.split("\n", 1)[1])
-        background = next(
-            m for m in messages if m.additional_kwargs.get("knowledgeops_context_data")
-        )
+        task = json.loads(split_context_tail(messages[start])[0].text.split("\n", 1)[1])
         self.configurations.append(
-            json.loads(background.text.split("\n", 1)[1])["learning"]["configuration"]
+            runtime_background(messages)["learning"]["configuration"]
         )
         if self.before_main_request:
             self.before_main_request(task, observations)
@@ -161,7 +158,7 @@ class LearningProvider:
             yield chunk("prepare_changes", {"operations": [operation]}, "draft")
             return
         latest = observations[-1]
-        value = json.loads(latest.content)
+        value = tool_result(latest)
         if latest.name == "prepare_changes":
             yield chunk(
                 "learning_feedback",

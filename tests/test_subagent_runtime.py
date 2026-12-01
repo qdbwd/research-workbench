@@ -4,6 +4,7 @@ import json
 from dataclasses import replace
 
 import pytest
+from fixtures.prompt_layout import tool_result
 from fixtures.subagent_dispatch import drive_delegation, drive_graph
 from langchain_core.messages import AIMessageChunk, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
@@ -92,7 +93,7 @@ def test_configured_role_uses_frozen_tools_skills_and_replays_child(runtime_serv
                         ],
                     )
                 else:
-                    result = json.loads(observations[-1].content)
+                    result = tool_result(observations[-1])
                     assert result["status"] == "completed"
                     assert result["agent_name"] == "reader"
                     yield AIMessageChunk(content="已收到子任务报告。")
@@ -107,7 +108,7 @@ def test_configured_role_uses_frozen_tools_skills_and_replays_child(runtime_serv
                     tool_call_chunks=[call("read_source", {"segment_id": segment}, "child-read")],
                 )
             else:
-                evidence = json.loads(observations[-1].content)
+                evidence = tool_result(observations[-1])
                 yield AIMessageChunk(content="重复消息需要幂等。" + evidence["citation"])
 
     context.gateway.client = Provider()
@@ -168,7 +169,7 @@ def test_parallel_upstream_task_call_ids_remain_distinct(runtime_services):
                 yield AIMessageChunk(content="甲结果" if "ROLE:alpha" in system else "乙结果")
             elif any(isinstance(m, ToolMessage) for m in messages):
                 outputs = {
-                    m.tool_call_id: json.loads(m.content)
+                    m.tool_call_id: tool_result(m)
                     for m in messages
                     if isinstance(m, ToolMessage)
                 }

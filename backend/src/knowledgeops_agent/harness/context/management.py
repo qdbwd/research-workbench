@@ -11,7 +11,13 @@ from langchain.agents.middleware.types import ExtendedModelResponse
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage, messages_from_dict
 from langgraph.types import Command, Overwrite
 
-from knowledgeops_agent.harness.context.budget import fit_background
+from knowledgeops_agent.harness.context.budget import (
+    CONTEXT_MARKER,
+    TAIL_LAYOUT,
+    assemble_messages,
+    fit_background,
+    request_background,
+)
 from knowledgeops_agent.harness.context.capacity import ContextCapacityExceeded
 from knowledgeops_agent.harness.models.gateway import ModelBudgetExceeded, ModelCallFailed
 from knowledgeops_agent.harness.runtime.resources import ResourceService
@@ -207,23 +213,22 @@ class ContextMiddleware(AgentMiddleware):
         previous_messages = messages_from_dict(
             [{"type": message["type"], "data": message} for message in packet["messages"]]
         )
-        fixed = [
-            message
-            for message in previous_messages
-            if isinstance(message, SystemMessage)
-            or message.additional_kwargs.get("knowledgeops_context_data")
-        ]
+        system = [message for message in previous_messages if isinstance(message, SystemMessage)]
+        injected = request_background(previous_messages)
+
+        def complete(messages):
+            return [*system, *assemble_messages(injected, messages)]
 
         def measure(messages):
             return context.gateway.measure(
-                [*fixed, *messages], tools=packet.get("tools", []), **packet.get("parameters", {})
+                complete(messages), tools=packet.get("tools", []), **packet.get("parameters", {})
             )
 
         update, event = self._compact(context, state, state["messages"], measure, strict=False)
         if update:
             if context.gateway.capacity.input_budget_version:
                 event["after"]["components"] = context.gateway.measure_components(
-                    [*fixed, *working_messages(state["messages"], update["context_compaction"])],
+                    complete(working_messages(state["messages"], update["context_compaction"])),
                     tools=packet.get("tools", []), **packet.get("parameters", {}),
                 )
             context.jobs.append_event(
@@ -240,12 +245,12 @@ class ContextMiddleware(AgentMiddleware):
         injected = [
             message
             for message in request.messages
-            if message.additional_kwargs.get("knowledgeops_context_data")
+            if message.additional_kwargs.get(CONTEXT_MARKER)
         ]
         history = [
             message
             for message in request.messages
-            if not message.additional_kwargs.get("knowledgeops_context_data")
+            if not message.additional_kwargs.get(CONTEXT_MARKER)
         ]
         settings = dict(request.model_settings)
         from knowledgeops_agent.harness.models.reasoning import run_reasoning_parameters
@@ -256,23 +261,40 @@ class ContextMiddleware(AgentMiddleware):
             settings["tool_choice"] = request.tool_choice
         tools = list(request.tools)
 
+        system = [request.system_message] if request.system_message else []
+
         def measure(messages):
-            complete = (
-                ([request.system_message] if request.system_message else []) + injected + messages
-            )
+            complete = [*system, *assemble_messages(injected, messages)]
             return gateway.measure(complete, tools=tools, **settings)
 
+        def measure_background(view):
+            if view[-1].additional_kwargs.get(CONTEXT_MARKER) == TAIL_LAYOUT:
+                # 以实际尾消息承载背景，避免独立记作一轮用户消息。
+                return gateway.measure(
+                    [*system, *assemble_messages(view, previous_view)], tools=tools, **settings
+                )
+            return gateway.measure(view, **settings)
+
         previous_view = working_messages(history, request.state.get("context_compaction"))
-        before = measure(previous_view)
-        pressure = (before[gateway.capacity.summary_trigger_basis]
-                    > int(gateway.capacity.working_window * gateway.capacity.summary_fraction)
-                    or before["total_tokens"] > gateway.capacity.working_window)
+
+        def is_under_pressure(current_injected):
+            measured = gateway.measure(
+                [*system, *assemble_messages(current_injected, previous_view)],
+                tools=tools,
+                **settings,
+            )
+            return (
+                measured[gateway.capacity.summary_trigger_basis]
+                > int(gateway.capacity.working_window * gateway.capacity.summary_fraction)
+                or measured["total_tokens"] > gateway.capacity.working_window
+            )
+
         injected, background_update = fit_background(
-            context, request.state, injected, pressure,
-            lambda view: gateway.measure(view, **settings),
+            context, request.state, injected, is_under_pressure,
+            measure_background,
         )
         schema_update = {}
-        if pressure and gateway.capacity.deferred_mcp_tools:
+        if gateway.capacity.deferred_mcp_tools and is_under_pressure(injected):
             # 保留刚通过搜索发现的定义，让模型至少有机会使用；先移除更久未用的
             # 可选Schema。工具真实执行仍由延迟过滤器及原权限服务共同检查。
             promoted = request.state.get("promoted_tools", {})
@@ -304,7 +326,10 @@ class ContextMiddleware(AgentMiddleware):
             update["context_compaction"] if update else request.state.get("context_compaction")
         )
         response = handler(
-            request.override(messages=[*injected, *working_messages(history, compaction)], tools=tools)
+            request.override(
+                messages=assemble_messages(injected, working_messages(history, compaction)),
+                tools=tools,
+            )
         )
         if update:
             context.jobs.append_event(

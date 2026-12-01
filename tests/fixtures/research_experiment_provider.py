@@ -3,6 +3,7 @@
 import json
 
 from fixtures.execution_provider import ExecutionProvider
+from fixtures.prompt_layout import runtime_background, tool_result
 from langchain_core.messages import AIMessageChunk, ToolMessage
 
 QUESTION = "问答错在候选漏选，还是使用已有证据时出错？"
@@ -21,10 +22,7 @@ class ResearchExperimentProvider(ExecutionProvider):
         self.step = 0
 
     def stream(self, messages, **kwargs):
-        research = next(
-            json.loads(message.content.split("\n", 1)[1])["research"]
-            for message in messages if isinstance(message.content, str) and message.content.startswith("应用组织的任务背景")
-        )
+        research = runtime_background(messages)["research"]
         self.step += 1
         if self.attempt is None:
             tool = self._propose(messages, research)
@@ -43,7 +41,7 @@ class ResearchExperimentProvider(ExecutionProvider):
     def _result(messages, name):
         item = next(message for message in reversed(messages) if isinstance(message, ToolMessage) and message.name == name)
         assert item.status == "success", item.content
-        return json.loads(item.content)
+        return tool_result(item)
 
     def _propose(self, messages, research):
         if self.step == 1:

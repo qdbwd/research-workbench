@@ -6,6 +6,7 @@ from dataclasses import replace
 from unittest.mock import Mock
 
 import pytest
+from fixtures.prompt_layout import tool_result
 from langchain_core.messages import AIMessageChunk, HumanMessage, ToolMessage
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from langgraph.checkpoint.memory import InMemorySaver
@@ -186,7 +187,7 @@ def test_actual_graph_routes_search_arguments_and_result_without_model_fee(
                     ],
                 )
             else:
-                assert json.loads(results[-1].content)[0]["status"] == "not_read"
+                assert tool_result(results[-1])[0]["status"] == "not_read"
                 yield AIMessageChunk(content="已找到候选网页，尚未读取正文。")
 
     context.gateway.client = SearchProvider()

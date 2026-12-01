@@ -5,6 +5,7 @@ import re
 from contextlib import contextmanager
 from copy import deepcopy
 
+from fixtures.prompt_layout import tool_result
 from langchain_core.messages import AIMessageChunk, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from test_api_worker import services as _services
@@ -27,7 +28,7 @@ class ConfiguredReadersProvider(DraftProvider):
         observations = [m for m in messages if isinstance(m, ToolMessage)]
         if "ROOT_ONLY_AUDIT" in task:
             if observations:
-                reports = [json.loads(m.content) for m in observations if m.name == "task"]
+                reports = [tool_result(m) for m in observations if m.name == "task"]
                 yield AIMessageChunk(
                     content="两份研究结论：" + " ".join(row["answer"] for row in reports)
                 )
@@ -60,10 +61,10 @@ class ConfiguredReadersProvider(DraftProvider):
             assert match is not None
             name, args = "inspect_material", {"source_id": match.group(1)}
         elif observations[-1].name == "inspect_material":
-            material = json.loads(observations[-1].content)
+            material = tool_result(observations[-1])
             name, args = "read_source", {"segment_id": material["segments"][0]["id"]}
         else:
-            evidence = json.loads(observations[-1].content)
+            evidence = tool_result(observations[-1])
             yield AIMessageChunk(content="核对结论依据：" + evidence["citation"])
             return
         yield AIMessageChunk(

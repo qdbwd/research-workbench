@@ -4,6 +4,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from fixtures.prompt_layout import tool_result
 from fixtures.subagent_dispatch import drive_delegation, drive_graph
 from langchain_core.messages import AIMessageChunk, HumanMessage, ToolMessage
 from langchain_core.utils.function_calling import convert_to_openai_tool
@@ -61,7 +62,7 @@ class CollaborationProvider:
             reader = any("你是本次独立reader" in m.text for m in messages)
             if not self.skip_read:
                 pages = [
-                    json.loads(m.content) for m in observations if m.name == "read_learning_draft"
+                    tool_result(m) for m in observations if m.name == "read_learning_draft"
                 ]
                 offset = pages[-1]["next_start"] if pages else 0
                 if offset is not None:
@@ -85,7 +86,7 @@ class CollaborationProvider:
                 "reader-call",
             )
         elif len(observations) == 1:
-            result = json.loads(observations[-1].content)
+            result = tool_result(observations[-1])
             assert result["status"] == "completed", result
             yield tool_chunk(
                 "learning_feedback",
@@ -93,7 +94,7 @@ class CollaborationProvider:
                 "review-call",
             )
         elif len(observations) == 2 and self.publish:
-            result = json.loads(observations[-1].content)
+            result = tool_result(observations[-1])
             assert result["status"] == "completed", result
             yield tool_chunk(
                 "publish_changes",

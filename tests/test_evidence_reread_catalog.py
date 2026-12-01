@@ -1,10 +1,10 @@
 """证据目录在历史压缩后仍提供可执行的固定版本重读定位，不增加引用权限。"""
 
-import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+from fixtures.prompt_layout import fixed_task_info, runtime_background
 from langchain_core.messages import SystemMessage
 from sqlalchemy import func, select
 from test_runtime import runtime_services as _runtime_services
@@ -39,11 +39,9 @@ def test_compacted_controls_can_reread_new_material_without_reconstructing_ids(r
             return kwargs
 
     request = module.RuntimeControlMiddleware().wrap_model_call(Request(), lambda value: value)
-    controls = json.loads(
-        request["system_message"].content.split("程序提供的本轮控制信息：\n", 1)[1]
-    )
+    controls = fixed_task_info([request["system_message"]])
     assert material["id"] not in controls["source_ids"]
-    background = json.loads(request["messages"][0].content.split("\n", 1)[1])
+    background = runtime_background(request["messages"])
     catalog = {item["id"]: item for item in background["evidence_catalog"]}
     assert set(catalog) == {first["id"], last["id"]}
     assert catalog[last["id"]]["read_tool"] == "read_source"

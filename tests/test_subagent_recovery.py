@@ -8,6 +8,7 @@ import json
 from dataclasses import replace
 
 import pytest
+from fixtures.prompt_layout import tool_result
 from fixtures.subagent_dispatch import drive_delegation
 from langchain_core.messages import AIMessageChunk, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
@@ -93,7 +94,7 @@ def test_interrupted_child_resumes_frozen_role_and_checkpoint_without_resetting_
                 return
             if self.fail_after_read:
                 raise ConnectionError("deliberate offline interruption after source read")
-            evidence = json.loads(observations[-1].content)
+            evidence = tool_result(observations[-1])
             yield AIMessageChunk(content="重复消息可能到达，写入需要幂等。" + evidence["citation"])
 
     provider = InterruptAfterReadProvider()

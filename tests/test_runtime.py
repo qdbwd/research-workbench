@@ -9,13 +9,21 @@ import json
 from uuid import uuid4
 
 import pytest
-from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
+from fixtures.prompt_layout import runtime_background, tool_result
+from langchain_core.messages import (
+    AIMessage,
+    AIMessageChunk,
+    HumanMessage,
+    ToolMessage,
+    messages_from_dict,
+)
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.postgres import PostgresSaver
 from psycopg import Connection
 from psycopg.rows import dict_row
 
 from knowledgeops_agent.app.runs.service import RunService, RunStopped
+from knowledgeops_agent.harness.context.budget import split_context_tail
 from knowledgeops_agent.harness.models.gateway import (
     ModelCallFailed,
     ModelGateway,
@@ -62,7 +70,7 @@ class DraftProvider:
         if not observations:
             name, args = "read_source", {"segment_id": self.segment_id}
         elif observations[-1].name == "read_source":
-            evidence = json.loads(observations[-1].content)
+            evidence = tool_result(observations[-1])
             name, args = (
                 "prepare_changes",
                 {
@@ -76,7 +84,7 @@ class DraftProvider:
                 },
             )
         elif observations[-1].name == "prepare_changes":
-            draft = json.loads(observations[-1].content)
+            draft = tool_result(observations[-1])
             name, args = "publish_changes", {"changeset_id": draft["id"]}
         else:
             if self.fail_after_publish:
@@ -205,8 +213,10 @@ def test_agent_tools_enforce_publication_mode_and_preserve_actual_inputs(runtime
     assert "read_source" in json.dumps(records[0]["request"]["tools"])
     assert context.jobs.get_run(run["id"])["tool_calls"] == 3
     # 最后一轮必须收到当前业务状态；历史回复中“尚未发布”不能覆盖真实回执。
-    system = records[-1]["request"]["messages"][0]["content"]
-    controls = json.loads(system.split("程序提供的本轮控制信息：\n", 1)[1])
+    sent = messages_from_dict([
+        {"type": item["type"], "data": item} for item in records[-1]["request"]["messages"]
+    ])
+    controls = runtime_background(sent)["controls"]
     assert controls["changesets"][0]["id"] == drafts[0]["id"]
     assert controls["changesets"][0]["status"] == drafts[0]["status"]
     followup = context.jobs.enqueue(run["conversation_id"], "继续讨论", request_key=str(uuid4()))
@@ -362,16 +372,15 @@ def test_final_response_repair_keeps_user_history_and_counts_each_request(runtim
         def stream(self, messages, **kwargs):
             self.calls += 1
             assert [
-                m.content
+                split_context_tail(m)[0].content
                 for m in messages
                 if isinstance(m, HumanMessage)
-                and not m.additional_kwargs.get("knowledgeops_context_data")
             ] == [run["task"]]
             if self.calls == 1:
                 yield AIMessageChunk(content="规则[伪造](/api/evidence/not-a-real-id)")
             else:
-                assert "final_response_feedback" in messages[0].content
-                assert "not-a-real-id" in messages[0].content
+                feedback = runtime_background(messages)["controls"]["final_response_feedback"]
+                assert any("not-a-real-id" in item for item in feedback)
                 yield AIMessageChunk(content="未取得来源证据，不能给出结论。")
 
     context.gateway.client = RepairProvider()
@@ -528,10 +537,9 @@ def test_finalization_uses_real_evidence_catalog_and_reserves_last_requests(runt
 
     controls = module.RuntimeControlMiddleware().wrap_model_call(Request(), lambda value: value)
     assert controls["tools"] == []
-    data = json.loads(controls["system_message"].content.split("程序提供的本轮控制信息：\n", 1)[1])
-    background = json.loads(controls["messages"][0].content.split("\n", 1)[1])
+    background = runtime_background(controls["messages"])
     assert background["evidence_catalog"][0]["citation"] == evidence["citation"]
-    assert data["finalize_now"] is True
+    assert background["controls"]["finalize_now"] is True
     assert "text" not in background["evidence_catalog"][0]
 
 
@@ -573,4 +581,6 @@ def test_answer_repair_disables_further_tools_and_gives_explicit_revision_instru
 
     result = module.RuntimeControlMiddleware().wrap_model_call(Request(), lambda value: value)
     assert result["tools"] == []
-    assert "本轮只输出修订后的最终答案" in result["system_message"].content
+    assert "本轮只输出修订后的最终答案" in (
+        runtime_background(result["messages"])["controls"]["revision_instruction"]
+    )

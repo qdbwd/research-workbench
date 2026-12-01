@@ -1,8 +1,7 @@
 """用真实 Agent 工具和资料服务验证联合问答，唯有供应商响应为离线替身。"""
 
-import json
-
 import pytest
+from fixtures.prompt_layout import tool_result
 from langchain_core.messages import AIMessageChunk, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from sqlalchemy import select
@@ -33,7 +32,7 @@ class JointAnswerProvider:
             }])
             return
         assert results[-1].status != "error"
-        result = json.loads(results[-1].content)
+        result = tool_result(results[-1])
         rows = result["evidence"]
         assert [row["kind"] for row in rows] == (
             ["knowledge"] if self.withdrawn else ["knowledge", "material"]

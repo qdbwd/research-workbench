@@ -1,7 +1,6 @@
 """浏览器试用验收只替代模型，检索、工具授权和引用由实际应用处理。"""
 
-import json
-
+from fixtures.prompt_layout import tool_result
 from langchain_core.messages import AIMessageChunk, ToolMessage
 
 
@@ -18,7 +17,7 @@ class ResearchTrialProvider:
                 "id": "trial-reference-search", "index": 0,
             }])
             return
-        rows = json.loads(results[-1].content)["evidence"]
+        rows = tool_result(results[-1])["evidence"]
         regulation = next(row for row in rows if row["title"] == "生产紧急变更规程")
         manual = next(row for row in rows if row["title"] == "值班操作手册")
         assert "当班负责人事前批准" in regulation["text"]

@@ -5,6 +5,7 @@ import json
 from langchain_core.messages import ToolMessage
 from sqlalchemy import select
 
+from knowledgeops_agent.harness.context.budget import assemble_messages, split_context_tail
 from knowledgeops_agent.knowledge.citations import clickable_evidence_ids
 from knowledgeops_agent.persistence.models import (
     Evidence,
@@ -56,6 +57,7 @@ def prepare_reference_messages(session, root, messages, *, verify_text: bool = T
         if not isinstance(message, ToolMessage) or message.name != "search_references" or message.status == "error":
             prepared.append(message)
             continue
+        message, tail = split_context_tail(message)
         try:
             result = json.loads(message.content) if isinstance(message.content, str) else {}
         except ValueError:
@@ -71,9 +73,10 @@ def prepare_reference_messages(session, root, messages, *, verify_text: bool = T
         if len(kept) < len(original):
             result["unavailable_count"] = result.get("unavailable_count", 0) + len(original) - len(kept)
         result["evidence"] = kept
-        prepared.append(message.model_copy(update={
+        verified = message.model_copy(update={
             "content": json.dumps(result, ensure_ascii=False, separators=(",", ":")), "artifact": None,
-        }))
+        })
+        prepared.extend(assemble_messages([tail] if tail is not None else [], [verified]))
     return prepared, sorted(ids)
 
 

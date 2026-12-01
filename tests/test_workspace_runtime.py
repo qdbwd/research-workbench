@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from fixtures.execution_provider import ExecutionProvider
+from fixtures.prompt_layout import tool_result
 from langchain_core.messages import AIMessageChunk, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from test_api_worker import services as _services
@@ -67,11 +68,11 @@ def test_real_graph_writes_edits_executes_presents_and_imports(runtime_services,
             if observations:
                 assert observations[-1].status != "error", observations[-1].content
             if len(observations) == len(steps):
-                source = json.loads(observations[-1].content)
+                source = tool_result(observations[-1])
                 name, args = "read_source", {"segment_id": source["segments"][0]["id"]}
             elif len(observations) > len(steps):
-                evidence = json.loads(observations[-1].content)
-                delivery = json.loads(observations[4].content)[0]
+                evidence = tool_result(observations[-1])
+                delivery = tool_result(observations[4])[0]
                 yield AIMessageChunk(
                     f"已生成[笔记]({delivery['url']})。"
                     + evidence["citation"]

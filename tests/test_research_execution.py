@@ -4,6 +4,7 @@ import json
 
 import pytest
 from fixtures.execution_provider import ExecutionProvider
+from fixtures.prompt_layout import runtime_background
 from langchain_core.messages import AIMessageChunk
 from langgraph.checkpoint.memory import InMemorySaver
 from test_api_worker import client as api_client
@@ -94,11 +95,7 @@ def test_research_message_binds_real_model_request_and_rejects_stale_goal(client
     else:
         assert result["status"] == "completed", result
         [messages] = provider.requests
-        [background] = [
-            json.loads(text.split("\n", 1)[1])["research"]
-            for message in messages
-            if (text := str(message.content)).startswith("应用组织的任务背景")
-        ]
+        background = runtime_background(messages)["research"]
         assert background["task_id"] == task["id"]
         assert background["brief"]["goal"] == "检查内部问答的证据在哪一步丢失"
         assert background["phase"] == "exploration"
@@ -129,11 +126,7 @@ def test_user_can_pin_and_clear_research_focus(client, services):
     completed = execute_run(run["id"], run["generation"], services=services, checkpointer=InMemorySaver())
     assert completed["status"] == "completed", completed
     [messages] = provider.requests
-    [background] = [
-        json.loads(text.split("\n", 1)[1])["research"]
-        for message in messages
-        if (text := str(message.content)).startswith("应用组织的任务背景")
-    ]
+    background = runtime_background(messages)["research"]
     assert list(background["methods"]) == ["common", "product_design", "technical_research"]
     frozen = client.get(active).json()
     cleared = client.post(active + "/focus", json={
@@ -187,9 +180,9 @@ def test_assistant_changes_focus_in_run_only_as_a_separate_decision(client, serv
     current = client.get(f"/api/research-tasks/{task['id']}").json()
     assert current["head"]["state"]["active_capabilities"] == ["technical_research"]
     assert current["head"]["state"]["phase"] == "investigation"
-    text = next(str(message.content) for message in provider.requests[-1]
-                if str(message.content).startswith("应用组织的任务背景"))
-    assert list(json.loads(text.split("\n", 1)[1])["research"]["methods"]) == ["common", "technical_research"]
+    assert list(runtime_background(provider.requests[-1])["research"]["methods"]) == [
+        "common", "technical_research",
+    ]
 
 
 def test_research_controls_pause_resume_and_cancel_the_same_run(client, services):
@@ -265,8 +258,7 @@ def test_product_design_method_is_preserved_after_compaction_and_resume(client, 
     finished = execute_run(resumed["id"], resumed["generation"], services=services, checkpointer=checkpointer)
     assert finished["status"] == "completed", finished
     [messages] = recorder.requests
-    observed = next(json.loads(item.content.split("\n", 1)[1])["research"] for item in messages
-                    if isinstance(item.content, str) and item.content.startswith("应用组织的任务背景"))
+    observed = runtime_background(messages)["research"]
     assert observed["brief"]["goal"] == "明确企业知识助手的文档交接问题与首版验收目标"
     assert observed["research_revision_id"] == focus.json()["head"]["id"]
     assert observed["method_bundle_ref"] == focus.json()["head"]["state"]["method_bundle_ref"]

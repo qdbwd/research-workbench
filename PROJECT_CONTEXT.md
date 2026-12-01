@@ -1,15 +1,17 @@
 # Research Workbench 项目上下文
 
-更新：2026-11-29。开发对象：本 Git 仓库。历史批次交付流水已无损归档至 [历史上下文归档](docs/history/project-context-archive-20261124.md)，本文只维护当前接续状态与核心基线。
+更新：2026-12-01。开发对象：本 Git 仓库。历史批次交付流水已无损归档至 [历史上下文归档](docs/history/project-context-archive-20261124.md)，本文只维护当前接续状态与核心基线。
 
 ## 一、当前接续状态
 
-- **最新迁移、Git 与工作树基线（2026-11-29）**：
-  - 数据库迁移与正式业务库 `knowledgeops` 均已升级至 **`0066`**（升级前备份见 `artifacts/backups/knowledgeops-pre-0066-20261129.sql`）。
-  - **本批封板成果（`EXEC-06` + `EXEC-07`，67 文件，迁移 `0066`，`CMD-05` 独立代码审查与复验通过，同步提交推送 `origin/main`）**：
-    - 后端止血：① 按思考强度动态映射 `max_tokens`（`off/none -> 16384`、`low/medium -> 32768`、`high/xhigh/enabled -> 65536`，兜底 `output_reserve=16384`，小窗口钳位不超过 `working_window // 4` 防挤压输入）并更新清晰单次输出截断提示（兼容旧文案恢复）；② RAG 检索（BM25/pgvector/Hybrid/Hit Testing）保持 `enabled=true` 零泄露，普通正文直读工具移除 `mask_disabled`/`PermissionError` 拦截。
-    - 迁移 `0066` 与会话管理：`conversations` 新增 `pinned`、`archived_at`、`manual_unread`、`forked_from_conversation_id`、`forked_from_message_id` 及 2 个索引；落地会话置顶排序、归档/项目批量归档（自动跳过活跃任务并清零未读态、已归档会话禁新消息但优先幂等重放原回执）、手动未读与独立快照/引用解耦的会话/消息分支。
-    - Codex 风格前端打磨：删除简报面板右侧 3 个冗余链接与新建会话 4 个废弃示例；输入框改用外灰圆角托盘+内白卡片集成项目归属选择器；侧栏项目/会话重构为单色细线右键/`⋯` 菜单、悬停微按钮、二级项目子菜单、6px 状态圆点与底部已归档恢复/删除抽屉；消息底部支持「分支到新聊天」；修复 `base.css` 复选框垂直居中并重设计自主推进弹窗。[交付与复验报告](artifacts/verification/sprint2-exec06/summary.md)
+- **最新迁移、Git 与工作树基线（2026-12-01）**：
+  - 最新主干提交：本批次 `EXEC-08` 提示词前缀稳定化与 Playwright 串跑修复已合入 `main` 并推送（前序基线 `7bef6bb`，正式业务库 `knowledgeops` 维持 **`0066`**，0 DB 迁移；升级前备份见 `artifacts/backups/knowledgeops-pre-0066-20261129.sql`）。
+  - **近期连续封板成果（`03ebe29` → `fd4a5d8` → `7bef6bb` → 本批次 `EXEC-08`，均已推送 `origin/main`）**：
+    - `EXEC-08`（0 迁移）：提示词前缀稳定化（`prompt_layout_version=1`，固定前缀 + 只追加历史 + 末尾动态块）、继承目录回退可裁剪背景（8/8 有界预览 + `context_background` 哈希复用补读 + 跨 root 权限隔离）、动态尾部精简（运行期撤回过滤 `unavailable_tools`、精简 `publication_choice`、当前活跃轮 `evidence_catalog` 去重与连续分页游标修复、透传可信 `task_origin`）、`7bef6bb` 真实基线布局 0 三重 SHA-256 逐字节兼容与旧 `call_id` 回执复用；同条件 DeepSeek 付费实测（8 请求/6 读取/6 校验码）主 Agent 加权缓存命中率 **`71.37% → 84.82%`**（末步 `76.65% → 89.70%`，全价未命中 token `-54.15%`）；修复 Playwright 活动夹具跨 spec 浮窗/占槽污染及两类过时断言（四份 spec 单 worker 串跑 20/20）。[EXEC-08 验收](artifacts/verification/exec08/summary.md) · [CMD-07 复审与对照](artifacts/verification/exec08/cmd07-patch-review.md)
+    - `03ebe29`（`EXEC-06/07`，迁移 `0066`）：思考强度动态映射 `16K/32K/64K` 输出上限（小窗口钳位 `working_window // 4`）、RAG 排除块直读解耦、`0066` 会话置顶/归档/项目批量归档/手动未读/分支、Codex 风格侧栏菜单与自主推进弹窗。[交付与复验报告](artifacts/verification/sprint2-exec06/summary.md)
+    - `fd4a5d8`（0 迁移）：升级 `AGENTS.md` 分层独立审查与原始报告/`mtime` 核验规则；对齐 CI 两项旧直读遮蔽断言至 RAG 检索零泄露新合同；将输入框顶部项目归属选择器限定为仅新建会话展示。
+    - `7bef6bb`（0 迁移）：修复侧栏未读绿点/待处理橙点永不消退问题（进入活跃会话待 `ApplicationActivity` 首包就绪自动消未读；会话级橙点收窄为真实阻塞含子任务或未读且未被新成功根运行覆盖的失败，完整保留全局 APP-02 契约）；移除侧栏冗余「运行记录」主导航（保留 `/runs` 路由）；「任务详情」改为无箭头轻量胶囊样式并移除思考流底部重复入口。
+- **指挥换班（2026-12-01）**：Antigravity `CMD-07`（`c8ded957-0bbc-4d45-9cc7-270e0018d945`）完成 `EXEC-08` 三项修补、离线同轨迹对照、两轮只读子 Agent 独立复审、第二轮 DeepSeek 实测对照与封板推送。现有 dev、Postgres、Redis 容器用于本轮验收（不碰正式库），用户真机试用前须重启 `scripts/dev.py` 使 `worker` 加载最新代码。[发号表](docs/history/session-registry.md) · [本次交接](docs/history/cmd06-handoff.md) · [CMD-07 复审记录](artifacts/verification/exec08/cmd07-patch-review.md)
 - **阶段收口已完成项**：
   - 通用辅助模型工具 `call_model` 与 `auxiliary` 工具组已彻底下线（迁移 `0057`，见 [决策 0032](docs/decisions/0032-retire-auxiliary-call-model.md)），应用内部单次调用及历史兼容保留。
   - 工程治理与 CI（2026-11-24）：新增 [数据库总览与核心状态机](docs/database-and-state-machines.md)（7 大表群、5 条 DB 红线、五轨状态机）；[AGENTS.md](AGENTS.md) 将 OpenAI Codex 列入长期参考对象；已新增离线零付费 GitHub CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)），CD 镜像发布暂缓。
@@ -21,16 +23,17 @@
   - **冲刺包 2 · 阶段 1 + 联调热修（0 迁移，✅ 已推 `583f219`）**：聊天无边框流式 Markdown + 可折叠思考/工具步骤、任务详情与诊断页重构、路线 A2 会话删除与无主临时材料/草稿回收、控制锁顺序统一防 AB-BA 死锁、联调热修 1&2（含两轮独立代码审查修补）。[阶段 1 验收](artifacts/verification/chat-runs-ux/summary.md)
   - **冲刺包 2 · 阶段 2（进行中 ~75%）**：
     - 正式库 `knowledgeops` 已备好干净的 6 份支付网关压测/配置/复盘/RFC 专题材料包（知识集 `[联调] 支付网关高可用专题` `80aa6e96`，6 篇 14/14 分块全部向量就绪；集合外对照文档 `746d6346` 前端灰度规范），并产出完整人工试用手册 [research-workbench-trial-sop.md](artifacts/verification/sprint2-e2e/research-workbench-trial-sop.md)（含 F1–F10 事实清单与 Stage 0–6）。
-    - 已完成 Stage 0 实测（`712ac409`）、全部前端体验统一/白底改造/研发工作台同页 5-Tab 重构与浏览器捕获修复，并全绿合入 `origin/main`；接下来集中推进 Stages 1–6 全链路试用与 3 份收口报告。
-    - 中长期架构演进池已沉淀至 [research-and-concurrency-backlog.md](docs/plans/research-and-concurrency-backlog.md)（其中分层并发配额与舱壁隔离合入 Sprint 3；子树实验锁与通用 `python-sandbox-v1` 留待封箱后 v2）。
+    - 已完成 Stage 0 实测（`712ac409`）、全部前端体验统一/白底改造/研发工作台同页 5-Tab 重构与浏览器捕获修复，并全绿合入 `origin/main`；Stages 1–6 由用户亲自试用，指挥跟进试用反馈。三份报告按下述顺序定版。
+    - 中长期架构演进池已沉淀至 [research-and-concurrency-backlog.md](docs/plans/research-and-concurrency-backlog.md)（其中冲刺包 2B 与 2A 已前移至 Sprint 2 最终实证报告之前，当前按用户指令**暂缓启动 2B**）。
 - **下一步接续重点（按 [plan-01-2026-11-closeout.md](docs/plans/plan-01-2026-11-closeout.md) 优先级）**：
-  1. **完成用户人工试用 SOP（Stages 1–6）与 Sprint 2 阶段 2 三大交付物**：
+  1. **`EXEC-08` ✅ 已完成封板推送（0 迁移，[Brief](docs/plans/prompt-cache-and-e2e-hygiene-brief.md)）**：完成提示词前缀稳定化、继承目录可裁剪有界预览、动态尾部精简、`7bef6bb` 布局 0 真实基线逐字节与旧 `call_id` 兼容验证，以及 Playwright 串跑污染修复；离线 24 份后端定向回归 202/202、Playwright 四 spec 20/20、两轮只读子 Agent 复审 0 P0/0 P1，同条件 DeepSeek 付费实测主 Agent 加权缓存命中率 **`71.37% → 84.82%`**（末步 `89.70%`）。[CMD-07 复审记录](artifacts/verification/exec08/cmd07-patch-review.md) · [付费实测 v2](artifacts/verification/exec08/paid-cache-v2.json)
+  2. **待用户通知恢复后推进冲刺包 2B & 2A（当前暂缓）**，再完成用户人工试用 SOP（Stages 1–6）与 Sprint 2 阶段 2 三大交付物：
      - 主交付：研发工作台全链路实证报告 + 同 6 份资料下普通单轮聊天 vs 6 阶段研发工作台 F1–F10 客观对照 + 真实账本耗时/成本 + 截图与演示 SOP（`artifacts/verification/sprint2-e2e/`）。
      - 核心后端交付：5 类离线零付费故障注入可靠性报告（停 TEI，在 `knowledgeops_test` + Redis DB 15：杀 worker 不自动续跑、重复投递幂等、SSE `Last-Event-ID` 断线续传、工具超时/未知回执防重发、预算熔断，`artifacts/verification/sprint2-fault-injection/`）。
      - 轻量辅助交付：25–30 题零付费纯检索 RAG 消融表（`BM25` vs `pgvector` vs `Hybrid RRF` vs `+ bge-reranker-v2-m3`，6 篇核心 + 10–12 篇同域干扰项，仅看 Hit@1/Recall@3/5/MRR@5/延迟/禁用块零泄露 + 2–3 个真实 Bad Case，不花钱跑 LLM Judge，`artifacts/verification/sprint2-rag-ablation/`）。
      - 收尾清理临时 `[联调]` 演示数据（保留用户原 3 个 LangGraph 会话与资产）。
-  2. **Sprint 3**：最小 JWT 鉴权 + `owner_id` IDOR 隔离 + Redis 限流 + 分层并发配额（`MAX_ACTIVE_ROOTS=3`、`MAX_ACTIVE_RESEARCH=1`、Celery 6 线程）+ `ModelGateway` 429/5xx 重试与 Fallback + Dependabot 清理。
-  3. **Sprint 4**：重写 `README.md` + 精简重写 `docs/architecture.md` + 图文 `SHOWCASE.md` 后封箱归档 `plan-01`。
+  3. **Sprint 3**：最小 JWT 鉴权 + `owner_id` IDOR 隔离 + Redis 限流 + `ModelGateway` 429/5xx 重试与 Fallback + Dependabot 清理。
+  4. **Sprint 4**：重写 `README.md` + 精简重写 `docs/architecture.md` + 图文 `SHOWCASE.md` 后封箱归档 `plan-01`。
 - **既有未闭环工程项**：2026-10-31 APP-02～APP-05 独立验收仍有未通过项，记录在 [复核报告](docs/delivery/app02-app05-acceptance-20261031.md) 与 `docs/development-issues.md`（`DEV-121`），APP-01/06/07 继续暂缓。
 
 ## 二、当前技术栈与运行基线

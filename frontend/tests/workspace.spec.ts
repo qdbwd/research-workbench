@@ -2,21 +2,22 @@ import { test, expect } from '@playwright/test';
 
 test('context usage comes from the conversation request and remains readable on narrow screens', async ({
   page,
-}) => {
+}, info) => {
   const runs = await (await page.request.get('/api/runs')).json();
   const run = runs.find((item: { task: string }) => item.task === '整理共享预算规则，先预览');
   await page.goto(`/chat/${run.conversation_id}`);
   await expect(page.locator('summary[aria-label="上下文 50%"]')).toBeVisible();
   await page.locator('summary[aria-label="上下文 50%"]').click();
-  await expect(page.getByText(/最近一次模型输入：131,072 \/ 262,144/)).toBeVisible();
-  await expect(page.getByText(/235,929 tokens 时尝试压缩/)).toBeVisible();
+  await page.getByRole('button', { name: /最近一次模型输入.*窗口与压缩参数/ }).click();
+  await expect(page.getByText(/精确计数：131,072 \/ 262,144 tokens/)).toBeVisible();
+  await expect(page.getByText(/235,929 触发自动压缩/)).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   const box = await page.locator('.context-usage-details').boundingBox();
   expect(box).not.toBeNull();
   expect(box!.x).toBeGreaterThanOrEqual(0);
   expect(box!.x + box!.width).toBeLessThanOrEqual(390);
   await page.screenshot({
-    path: '../artifacts/verification/optimization/context-usage-mobile.png',
+    path: info.outputPath('context-usage-mobile.png'),
   });
   const fresh = await (
     await page.request.post('/api/conversations', { data: { title: '独立上下文占比' } })
@@ -24,7 +25,7 @@ test('context usage comes from the conversation request and remains readable on 
   await page.goto(`/chat/${fresh.id}`);
   await expect(page.locator('summary[aria-label="上下文 —"]')).toBeVisible();
   await page.locator('summary[aria-label="上下文 —"]').click();
-  await expect(page.getByText('尚无模型输入记录。', { exact: true })).toBeVisible();
+  await expect(page.getByText('尚无模型输入记录，发送消息后自动更新。', { exact: true })).toBeVisible();
   await expect(page.getByText('上下文 50%', { exact: true })).toHaveCount(0);
 });
 
@@ -41,18 +42,18 @@ test('preferences persist edits, revocation and revision history through reload'
   const memory = await (await created).json();
   const field = page.getByLabel(`记忆内容 ${memory.id}`, { exact: true });
   const card = page.locator('section.card').filter({ has: field });
-  await expect(card.getByText('表达偏好 · 已生效', { exact: true })).toBeVisible();
+  await expect(card.getByText('表达偏好 · 已生效 · 用户画像', { exact: true })).toBeVisible();
   await field.fill('解释新概念时先给例子，再讨论边界。');
   await card.getByRole('button', { name: '保存修改', exact: true }).click();
   await expect(card.getByText('修订 2', { exact: true })).toBeVisible();
   await page.reload();
   await expect(field).toHaveValue('解释新概念时先给例子，再讨论边界。');
   await card.getByRole('button', { name: '停用', exact: true }).click();
-  await expect(card.getByText('表达偏好 · 已停用', { exact: true })).toBeVisible();
+  await expect(card.getByText('表达偏好 · 已停用 · 用户画像', { exact: true })).toBeVisible();
   await card.getByRole('button', { name: '删除记忆', exact: true }).click();
   await expect(field).toHaveCount(0);
   await page.getByRole('checkbox', { name: '显示已删除记录' }).check();
-  await expect(card.getByText('表达偏好 · 已删除', { exact: true })).toBeVisible();
+  await expect(card.getByText('表达偏好 · 已删除 · 用户画像', { exact: true })).toBeVisible();
   await expect(field).toBeDisabled();
 });
 
@@ -97,7 +98,7 @@ test('long run history can reach the final event and export every page', async (
   const runs = await (await page.request.get('/api/runs')).json();
   const run = runs.find((item: { task: string }) => item.task === '整理共享预算规则，先预览');
   await page.goto(`/runs/${run.id}`);
-  await page.getByRole('link', { name: '诊断', exact: true }).click();
+  await page.getByRole('tab', { name: '深度诊断', exact: true }).click();
   await expect(page.getByText('事件 1–200 / 1004')).toBeVisible();
   for (let after = 200; after <= 1000; after += 200) {
     await page.getByRole('button', { name: '下一页事件' }).click();
@@ -106,7 +107,10 @@ test('long run history can reach the final event and export every page', async (
     ).toBeVisible();
   }
   await expect(page.getByRole('button', { name: '下一页事件' })).toBeDisabled();
-  await expect(page.getByText('#1004 · finished')).toBeVisible();
+  const finalEvent = page.getByRole('listitem').filter({
+    has: page.getByRole('button', { name: '事件 #1004 JSON' }),
+  });
+  await expect(finalEvent.getByText('finished', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: '上一页事件' }).click();
   await expect(page.getByText('事件 801–1000 / 1004')).toBeVisible();
   const exported = await (await page.request.get(`/api/runs/${run.id}/export`)).json();
@@ -171,7 +175,7 @@ test('import material, preview its text, and retain validation errors', async ({
   await expect(page.getByRole('alert')).toContainText('UTF-8');
 });
 
-test('review, publish, read evidence, edit, and reopen a historical version', async ({ page }) => {
+test('review, publish, read evidence, edit, and reopen a historical version', async ({ page }, info) => {
   await page.goto('/changes');
   await page.getByRole('link', { name: /Agent 共享预算规则/ }).click();
   await expect(
@@ -197,7 +201,7 @@ test('review, publish, read evidence, edit, and reopen a historical version', as
   await expect(page.getByText('正在查看历史版本。', { exact: false })).toBeVisible();
   await expect(page.getByText('补充：预算由程序强制检查。', { exact: true })).toHaveCount(0);
   await page.screenshot({
-    path: '../artifacts/verification/browser-knowledge.png',
+    path: info.outputPath('browser-knowledge.png'),
     fullPage: true,
   });
   await page.getByRole('button', { name: '恢复为此版本' }).click();
@@ -234,7 +238,7 @@ test('queued chat survives refresh and can be cancelled and explicitly resumed',
   await expect(page.locator('.message.user')).toContainText('请梳理知识库已有主题');
   await page.reload();
   await expect(page.locator('.message.user')).toHaveCount(1);
-  await page.getByRole('button', { name: '取消排队', exact: true }).click();
+  await page.getByRole('button', { name: '取消任务', exact: true }).click();
   await expect(page.getByText('已取消', { exact: true })).toBeVisible();
   await page.getByRole('link', { name: '任务详情', exact: true }).click();
   await page.getByRole('button', { name: '确认恢复任务' }).click();
@@ -257,19 +261,21 @@ test('preserved context is visible and can be paged without losing the run link'
     });
     expect(response.ok()).toBe(true);
   }
-  await page.goto('/runs');
+  await page.goto('/runs?view=all');
   const target = page.getByRole('link', { name: /整理共享预算规则/ });
   const more = page.getByRole('button', { name: '加载更多运行', exact: true });
+  const rows = page.getByRole('article');
   await expect(more).toBeVisible();
   await expect(target).toHaveCount(0);
   for (let index = 0; index < 5 && !(await target.count()); index++) {
-    const before = await page.locator('a.list-card').count();
+    const before = await rows.count();
     await more.click();
-    await expect.poll(() => page.locator('a.list-card').count()).toBeGreaterThan(before);
+    await expect.poll(() => rows.count()).toBeGreaterThan(before);
   }
   await target.click();
-  await page.getByRole('link', { name: '诊断', exact: true }).click();
-  await page.getByRole('link', { name: /context_original/ }).click();
+  await page.getByRole('tab', { name: '深度诊断', exact: true }).click();
+  await page.getByRole('listitem').filter({ hasText: 'context_original' })
+    .getByRole('link', { name: '查看原文 →' }).click();
   await expect(page.locator('.source-text')).toContainText('分页原文证据');
   await page.getByRole('button', { name: '下一段' }).click();
   await expect(page.getByText(/字符 6000/)).toBeVisible();
@@ -278,7 +284,7 @@ test('preserved context is visible and can be paged without losing the run link'
   await expect(page.getByRole('heading', { name: '任务详情', exact: true })).toBeVisible();
 });
 
-test('empty search, failed request, and narrow viewport have usable states', async ({ page }) => {
+test('empty search, failed request, and narrow viewport have usable states', async ({ page }, info) => {
   await page.goto('/knowledge');
   // 使用单个不在材料中的标识符，避免中文 OR 词法检索命中“的”等共有词。
   await page.getByLabel('检索知识库').fill('ZXQJ92746NONEXISTENT');
@@ -293,5 +299,5 @@ test('empty search, failed request, and narrow viewport have usable states', asy
   await page.goto('/');
   await expect(page.getByRole('button', { name: '发送', exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-  await page.screenshot({ path: '../artifacts/verification/browser-mobile.png', fullPage: true });
+  await page.screenshot({ path: info.outputPath('browser-mobile.png'), fullPage: true });
 });

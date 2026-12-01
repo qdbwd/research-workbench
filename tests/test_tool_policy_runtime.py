@@ -3,6 +3,7 @@
 import json
 
 import pytest
+from fixtures.prompt_layout import tool_result
 from fixtures.subagent_dispatch import drive_graph
 from langchain_core.messages import AIMessageChunk, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
@@ -202,10 +203,10 @@ def test_main_selection_and_child_groups_share_global_ceiling(runtime_services):
             assert self.names == ({"list_materials", "read_source"} if is_child else {"task"})
             if observations:
                 if is_child:
-                    evidence = json.loads(observations[-1].content)
+                    evidence = tool_result(observations[-1])
                     yield AIMessageChunk("重复消息需要幂等。" + evidence["citation"])
                 else:
-                    assert json.loads(observations[-1].content)["status"] == "completed"
+                    assert tool_result(observations[-1])["status"] == "completed"
                     yield AIMessageChunk("已收到只读子任务结果。")
                 return
             yield AIMessageChunk(

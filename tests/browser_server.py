@@ -333,7 +333,7 @@ def main():
                     return {'conversation_id': long.id, 'anchor_id': anchor_id, 'token': token}
 
             @app.post('/api/__offline/application-activity-seed')
-            def seed_application_activity():
+            def seed_application_activity(background_failures: bool = False):
                 """准备跨页面活动样例；只写隔离 schema，不启动模型或 worker。
 
                 直接落 Run 的展示字段（status/outcome/result_version）复现真实状态机结果，
@@ -356,7 +356,8 @@ def main():
                 identities = {}
                 with sessions.begin() as session:
                     def new_conversation(title):
-                        row = Conversation(title=f'{title}-{token}')
+                        row = Conversation(title=f'{title}-{token}',
+                            creation_key=f'offline-activity:{token}:{title}')
                         session.add(row)
                         session.flush()
                         return row
@@ -416,12 +417,52 @@ def main():
                             parent=aggregate)
 
                     # 6) 后台操作失败：会话删除作业与 MCP 准备，各自链接回原管理入口。
-                    session.add(CleanupJob(target_kind='conversation', target_id=approval_conversation.id,
-                        status='failed', phase='files', summary={'title': f'后台删除未完成-{token}'},
-                        last_error='offline fixture'))
-                    session.add(ExtensionOperation(kind='mcp_candidate', target=token, status='failed',
-                        parameters={'package': '@offline/fixture'}, error_code='offline_fixture'))
+                    if background_failures:
+                        cleanup = CleanupJob(target_kind='conversation', target_id=approval_conversation.id,
+                            status='failed', phase='files', summary={'title': f'后台删除未完成-{token}'},
+                            last_error='offline fixture')
+                        operation = ExtensionOperation(kind='mcp_candidate', target=token, status='failed',
+                            parameters={'package': '@offline/fixture'}, error_code='offline_fixture')
+                        session.add_all([cleanup, operation])
+                        session.flush()
+                        identities.update(failed_cleanup=cleanup.id, failed_mcp=operation.id)
                 return {'token': token, **identities}
+
+            @app.delete('/api/__offline/application-activity-seed/{token}')
+            def clear_application_activity(token: str):
+                """清理该用例的会话和失败作业，释放伪造的串行领取占位。"""
+                from sqlalchemy import delete, select
+
+                from knowledgeops_agent.app.conversations import touch_directory
+                from knowledgeops_agent.persistence.models import (
+                    ChatMessage,
+                    CleanupJob,
+                    Conversation,
+                    ExtensionOperation,
+                )
+
+                with sessions.begin() as session:
+                    conversations = session.scalars(select(Conversation.id).where(
+                        Conversation.creation_key.startswith(f'offline-activity:{token}:', autoescape=True),
+                    )).all()
+                    session.execute(delete(CleanupJob).where(
+                        CleanupJob.target_kind == 'conversation',
+                        CleanupJob.last_error == 'offline fixture',
+                        CleanupJob.target_id.in_(conversations),
+                        CleanupJob.summary['title'].astext == f'后台删除未完成-{token}',
+                    ))
+                    session.execute(delete(ExtensionOperation).where(
+                        ExtensionOperation.kind == 'mcp_candidate',
+                        ExtensionOperation.target == token,
+                        ExtensionOperation.error_code == 'offline_fixture',
+                    ))
+                    session.execute(delete(ChatMessage).where(
+                        ChatMessage.conversation_id.in_(conversations),
+                    ))
+                    session.execute(delete(Run).where(Run.conversation_id.in_(conversations)))
+                    session.execute(delete(Conversation).where(Conversation.id.in_(conversations)))
+                    touch_directory(session)
+                return {'cleared': True}
 
             @app.post('/api/__offline/application-activity-complete/{run_id}')
             def complete_application_activity(run_id: str):
@@ -597,7 +638,8 @@ def main():
 
                 chat = jobs.create_conversation("任务摘要与按需诊断")
                 seeded = jobs.enqueue(chat["id"], "整理一份可独立查看的笔记", request_key=str(uuid4()))
-                jobs.claim("details-seed", run_id=seeded["id"], generation=seeded["generation"])
+                if not jobs.claim("details-seed", run_id=seeded["id"], generation=seeded["generation"]):
+                    raise ValueError("offline task details fixture could not claim its queued run")
                 path = "outputs/任务结果-" + seeded["id"] + ".md"
                 (settings.workspace_root / path).write_text("# 已交付正文\n\n诊断过期后仍然可读。", encoding="utf-8")
                 delivery = DeliveryService(sessions, settings.workspace_root).present(

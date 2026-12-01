@@ -7,29 +7,43 @@ test('materials stay out of recent chats until a message, and right-click rename
   await page.goto('/');
   const message = page.getByRole('textbox', { name: '发送给研发助手的消息' });
   const title = `新的实际聊天-${Date.now()}`;
+  const initialPath = new URL(page.url()).pathname;
   await message.fill(title);
   await page.getByRole('button', { name: '更多设置与材料', exact: true }).click();
   await page.getByRole('button', { name: '文件和文件夹' }).click();
   await page.getByRole('button', { name: '导入材料', exact: true }).click();
-  await expect(page).toHaveURL(/\/sources\?conversation_id=/);
-  const id = new URL(page.url()).searchParams.get('conversation_id')!;
+  const importer = page.getByRole('dialog', { name: '导入材料到本会话' });
+  await expect(importer).toBeVisible();
+  await importer.getByRole('button', { name: '粘贴文本' }).click();
+  await importer.getByLabel('新材料标题').fill('尚未聊天的材料');
+  await importer.getByLabel('新材料内容').fill('浏览器验证的文本，不调用模型。');
+  const imported = page.waitForResponse((response) =>
+    response.url().endsWith('/api/sources/text') && response.request().method() === 'POST',
+  );
+  await importer.getByRole('button', { name: '保存并关联' }).click();
+  const savedMaterial = await imported;
+  expect(savedMaterial.ok()).toBe(true);
+  const { id: materialId } = await savedMaterial.json();
+  const picker = page.getByRole('dialog', { name: '文件和文件夹' });
+  await expect(picker.getByRole('status')).toContainText('已保存并勾选「尚未聊天的材料」');
+  await picker.getByRole('button', { name: '确定（1）' }).click();
+  await expect(page).toHaveURL((url) => url.pathname === initialPath);
+  const beforeSending = await (await request.get('/api/conversations')).json();
   expect(
-    (await (await request.get('/api/conversations')).json()).some(
-      (row: { id: string }) => row.id === id,
-    ),
+    beforeSending.some((row: { title: string }) => row.title === title),
   ).toBe(false);
-  await page.getByLabel('材料标题', { exact: true }).fill('尚未聊天的材料');
-  await page.getByLabel('材料内容', { exact: true }).fill('浏览器验证的文本，不调用模型。');
-  await page.getByRole('button', { name: '保存材料', exact: true }).click();
-  await expect(page).toHaveURL(/\/sources\/.+\?conversation_id=/);
-  expect(
-    (await (await request.get('/api/conversations')).json()).some(
-      (row: { id: string }) => row.id === id,
-    ),
-  ).toBe(false);
-  await page.goto(`/chat/${id}`);
   await expect(message).toHaveValue(title);
+  const submission = page.waitForResponse((response) =>
+    /\/api\/conversations\/[^/]+\/messages$/.test(response.url()) &&
+    response.request().method() === 'POST',
+  );
   await page.getByRole('button', { name: '发送', exact: true }).click();
+  const submitted = await submission;
+  expect(submitted.ok()).toBe(true);
+  expect(submitted.request().postDataJSON().source_ids).toContain(materialId);
+  await expect(page).toHaveURL(/\/chat\/[a-f0-9-]+$/);
+  const id = new URL(page.url()).pathname.split('/').pop();
+  expect(beforeSending.some((row: { id: string }) => row.id === id)).toBe(false);
   const recent = page.locator('.recent');
   await expect(recent.getByRole('link', { name: title, exact: true })).toBeVisible();
   await recent.getByRole('link', { name: title, exact: true }).click({ button: 'right' });
@@ -56,7 +70,7 @@ test('materials stay out of recent chats until a message, and right-click rename
 
 test('forks a visible answer and restores the branch from the archived drawer', async ({ page, request }, info) => {
   const seed = await request.post('/api/__offline/task-details-seed');
-  expect(seed.ok()).toBe(true);
+  expect(seed.ok(), await seed.text()).toBe(true);
   const { conversation_id: source } = await seed.json();
   const original = await (await request.get('/api/conversations/' + source + '/messages')).json();
   const sourcePath = '/chat/' + source;
@@ -90,7 +104,9 @@ test('knowledge owns review navigation and old review links still work', async (
   page,
   request,
 }, info) => {
-  const seeded = await (await request.post('/api/__offline/task-details-seed')).json();
+  const seed = await request.post('/api/__offline/task-details-seed');
+  expect(seed.ok(), await seed.text()).toBe(true);
+  const seeded = await seed.json();
   const summary = await (await request.get(`/api/runs/${seeded.run_id}/summary`)).json();
   const draft = summary.drafts[0];
   await page.goto('/knowledge');

@@ -4,6 +4,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
+from fixtures.prompt_layout import tool_result
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from test_runtime import runtime_services as _runtime_services
@@ -100,8 +101,6 @@ def test_real_graph_identifies_bad_note_key_and_accepts_corrected_call(runtime_s
 def test_real_graph_search_read_note_survive_next_run_without_inheriting_authority(
     runtime_services,
 ):
-    import json
-
     from langchain_core.messages import AIMessageChunk, ToolMessage
 
     from knowledgeops_agent.harness.context.continuation import from_state
@@ -123,9 +122,7 @@ def test_real_graph_search_read_note_survive_next_run_without_inheriting_authori
             if step == 0:
                 name, args = "history_search", {"query": "回执", "role": "user"}
             elif step == 1:
-                observation = json.loads(
-                    next(m.content for m in reversed(messages) if isinstance(m, ToolMessage))
-                )
+                observation = tool_result(next(m for m in reversed(messages) if isinstance(m, ToolMessage)))
                 self.source = observation["results"][0]["id"]
                 name, args = "history_read", {"source_id": self.source}
             elif step == 2:
@@ -244,8 +241,6 @@ def test_unreadable_legacy_history_keeps_available_context_and_reports_gap(
 
 def test_compaction_then_new_turn_can_read_original_omitted_from_summary(runtime_services):
     """摘要故意漏掉原话；在真实图和新run中通过索引恢复，不能靠旧State碰巧命中。"""
-    import json
-
     from langchain_core.messages import AIMessageChunk, ToolMessage
 
     from knowledgeops_agent.harness.context.continuation import from_state
@@ -276,15 +271,11 @@ def test_compaction_then_new_turn_can_read_original_omitted_from_summary(runtime
                 assert original not in str(messages)
                 name, args = "history_search", {"query": "孤岛", "role": "user"}
             elif step == 1:
-                found = json.loads(
-                    next(m.content for m in reversed(messages) if isinstance(m, ToolMessage))
-                )
+                found = tool_result(next(m for m in reversed(messages) if isinstance(m, ToolMessage)))
                 assert found["results"][0]["message_id"] == "old-rule"
                 name, args = "history_read", {"source_id": found["results"][0]["id"]}
             else:
-                result = json.loads(
-                    next(m.content for m in reversed(messages) if isinstance(m, ToolMessage))
-                )
+                result = tool_result(next(m for m in reversed(messages) if isinstance(m, ToolMessage)))
                 assert result["text"].startswith(original)
                 assert result["role"] == "human"
                 yield AIMessageChunk("已经读取早期原话。")

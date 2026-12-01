@@ -9,6 +9,8 @@ from test_jobs import jobs as _jobs
 from test_runtime import runtime_services as _runtime_services
 from test_runtime import setup_run
 
+from knowledgeops_agent.harness.context.budget import split_context_tail
+
 jobs = _jobs
 runtime_services = _runtime_services
 
@@ -117,7 +119,8 @@ class SteeringProvider:
                 yield AIMessageChunk(content="旧方向的回答")
         else:
             assert any(
-                isinstance(m, HumanMessage) and m.content == "不要保存，改为解释运行机制"
+                isinstance(m, HumanMessage)
+                and split_context_tail(m)[0].content == "不要保存，改为解释运行机制"
                 for m in messages
             )
             if self.tool_call:

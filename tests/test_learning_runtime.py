@@ -3,6 +3,7 @@
 import json
 from dataclasses import replace
 
+from fixtures.prompt_layout import fixed_task_info, runtime_background
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, SystemMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from test_runtime import DraftProvider, setup_run
@@ -61,12 +62,11 @@ def test_learning_config_enters_real_graph_once_and_is_frozen(runtime_services, 
     assert any(
         isinstance(m, SystemMessage) and "交互学习（interactive）" in m.text for m in messages
     )
-    background = next(m for m in messages if m.additional_kwargs.get("knowledgeops_context_data"))
-    value = json.loads(background.text.split("\n", 1)[1])
+    value = runtime_background(messages)
     assert value["learning"]["task"]["id"] == task["id"]
     assert "并发事务" in value["learning"]["configuration"]["profiles"][1]["content"]
-    assert memory["id"] not in {m["id"] for m in value.get("preferences", [])}
-    assert background.text.count("独特习惯") == 1
+    assert memory["id"] not in {m["id"] for m in fixed_task_info(messages)["preferences"]}
+    assert sum(message.text.count("独特习惯") for message in messages) == 1
     profiles.update(profile["id"], expected_revision=2, content="后来的修改")
     frozen = profiles.effective(context.resources["learning"]["profiles"])
     assert "并发事务" in frozen["profiles"][1]["content"]
@@ -138,10 +138,7 @@ def test_chat_create_and_configure_use_one_intent_call_then_actual_model_backgro
         context=context,
     )
     assert capture.intent_calls == 1
-    background = next(
-        m for m in capture.requests[-1] if m.additional_kwargs.get("knowledgeops_context_data")
-    )
-    data = json.loads(background.text.split("\n", 1)[1])
+    data = runtime_background(capture.requests[-1])
     assert (
         data["learning"]["configuration"]["task_configuration"]["detail"]["value"]
         == "先解释已有概念的联系"

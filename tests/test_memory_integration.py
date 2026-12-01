@@ -3,6 +3,7 @@
 import json
 
 import pytest
+from fixtures.prompt_layout import tool_result
 from langchain_core.messages import AIMessage
 from sqlalchemy import select
 from test_api_worker import client as _client
@@ -261,11 +262,11 @@ def test_actual_graph_can_search_and_reread_frozen_memory(runtime_services):
             if not observations:
                 yield chunk("memory_search", {"query": "Python异步编程"}, "memory-search")
             elif observations[-1].name == "memory_search":
-                data = json.loads(observations[-1].content)
+                data = tool_result(observations[-1])
                 assert data["results"][0]["id"] == memory["id"]
                 yield chunk("memory_read", {"memory_id": memory["id"]}, "memory-read")
             else:
-                captured.append(json.loads(observations[-1].content))
+                captured.append(tool_result(observations[-1]))
                 yield AIMessageChunk(
                     content="已核对用户保存的Python学习目标；不能据此推断掌握程度。"
                 )

@@ -2,6 +2,7 @@
 
 import json
 
+from fixtures.prompt_layout import tool_result
 from langchain_core.messages import AIMessageChunk, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from test_research_execution import BriefReader, create_task, submit
@@ -250,7 +251,7 @@ def test_research_run_pins_read_history_and_updates_its_map(client, services):
     class MapProvider(BriefReader):
         def stream(self, messages, **kwargs):
             self.requests.append(messages)
-            observed = {msg.name: json.loads(msg.content) for msg in messages
+            observed = {msg.name: tool_result(msg) for msg in messages
                         if isinstance(msg, ToolMessage) and msg.name in {"history_search", "history_read"}}
             if len(self.requests) == 1:
                 tool, arguments = "history_search", {"query": "简报开始调查", "role": "user"}

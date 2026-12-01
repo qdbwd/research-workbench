@@ -1,5 +1,4 @@
-import { expect, test } from '@playwright/test';
-import type { APIRequestContext } from '@playwright/test';
+import { expect, test as base } from '@playwright/test';
 
 // APP-02 跨页面活动、独立已读与后台失败入口。
 // 数据由 tests/browser_server.py 的离线种子直接写入隔离 schema；不启动模型、不投递任务。
@@ -12,44 +11,66 @@ type Seed = {
   unread: string;
   history: string;
   aggregate: string;
+  failed_cleanup?: string;
+  failed_mcp?: string;
 };
 
-async function seedActivity(request: APIRequestContext): Promise<Seed> {
-  const response = await request.post('/api/__offline/application-activity-seed');
-  expect(response.ok()).toBe(true);
-  return (await response.json()) as Seed;
-}
-
-test('attention reasons cover the whole task group and management failures keep their original entry', async ({ page, request }, info) => {
-  const seed = await seedActivity(request);
-  await page.goto('/runs?view=attention');
-
-  // 待批准任务从全局列表可直达原任务详情，而不是新建一套处理流程。
-  const approval = page.getByRole('article').filter({ hasText: `approval-${seed.token}` });
-  await expect(approval).toBeVisible();
-  await expect(approval.getByText('等待批准')).toBeVisible();
-  await expect(approval.getByRole('link', { name: `approval-${seed.token}` }))
-    .toHaveAttribute('href', `/runs/${seed.approval}`);
-
-  // 根任务为待批准，但"执行结果待核对"只发生在最早一个子任务上：
-  // 页面只展示最近三个子摘要时，整组原因仍必须出现（回归此前漏原因的修正）。
-  const group = page.getByRole('article').filter({ hasText: `aggregate-${seed.token}` });
-  await expect(group.getByText('执行结果待核对')).toBeVisible();
-  await expect(group.getByText(`aggregate_child_2-${seed.token}`)).toHaveCount(0);
-  await expect(group.getByText('查看全部 5 个子任务 →')).toBeVisible();
-
-  // 后台删除失败展示原作业，并链接回会话管理入口；不在此页自动重试。
-  const management = page.getByRole('region', { name: '其他后台操作' });
-  await expect(management).toContainText(`后台删除未完成-${seed.token}`);
-  // 同类提示可能同时有 MCP 和删除两条，按链接目标区分，避免误点另一入口。
-  await management.locator('a[href*="deletion="]').first().click();
-  await expect(page).toHaveURL(/\?deletion=/);
-  await page.screenshot({ path: info.outputPath('activity-attention-desktop.png') });
+const test = base.extend<{ seed: Seed; backgroundFailures: boolean }>({
+  backgroundFailures: [false, { option: true }],
+  seed: async ({ request, backgroundFailures }, runWithSeed) => {
+    const response = await request.post('/api/__offline/application-activity-seed', {
+      params: { background_failures: backgroundFailures },
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+    const seed: Seed = await response.json();
+    try {
+      await runWithSeed(seed);
+    } finally {
+      const cleared = await request.delete(`/api/__offline/application-activity-seed/${seed.token}`);
+      expect(cleared.ok(), await cleared.text()).toBe(true);
+      const runs = await (await request.get('/api/activity/runs?view=all&limit=100')).json();
+      expect(runs.items.map((item: { id: string }) => item.id)).not.toContain(seed.active);
+      if (backgroundFailures) {
+        const { management } = await (await request.get('/api/activity')).json();
+        const ids = management.items.map((item: { id: string }) => item.id);
+        expect(ids).not.toContain(seed.failed_cleanup);
+        expect(ids).not.toContain(seed.failed_mcp);
+      }
+    }
+  },
 });
 
-test('late read confirmation cannot clear a newer result and marking read leaves execution untouched', async ({ page, request }) => {
-  const seed = await seedActivity(request);
+test.describe('后台失败入口', () => {
+  test.use({ backgroundFailures: true });
+  test('attention reasons cover the whole task group and management failures keep their original entry', async ({ page, seed }, info) => {
+    await page.goto('/runs?view=attention');
 
+    // 待批准任务从全局列表可直达原任务详情，而不是新建一套处理流程。
+    const approval = page.getByRole('article').filter({ hasText: `approval-${seed.token}` });
+    await expect(approval).toBeVisible();
+    await expect(approval.getByText('等待批准')).toBeVisible();
+    await expect(approval.getByRole('link', { name: `approval-${seed.token}` }))
+      .toHaveAttribute('href', `/runs/${seed.approval}`);
+
+    // 根任务为待批准，但"执行结果待核对"只发生在最早一个子任务上：
+    // 页面只展示最近三个子摘要时，整组原因仍必须出现（回归此前漏原因的修正）。
+    const group = page.getByRole('article').filter({ hasText: `aggregate-${seed.token}` });
+    await expect(group.getByText('执行结果待核对')).toBeVisible();
+    await expect(group.getByText(`aggregate_child_2-${seed.token}`)).toHaveCount(0);
+    await expect(group.getByText('查看全部 5 个子任务 →')).toBeVisible();
+
+    // 后台删除失败展示原作业，并链接回会话管理入口；不在此页自动重试。
+    const management = page.getByRole('region', { name: '其他后台操作' });
+    await expect(management).toContainText(`后台删除未完成-${seed.token}`);
+    await expect(management.locator(`a[href="/mcp?operation=${seed.failed_mcp}"]`)).toBeVisible();
+    // 同类提示可能同时有 MCP 和删除两条，按链接目标区分，避免误点另一入口。
+    await management.locator('a[href*="deletion="]').first().click();
+    await expect(page).toHaveURL(/\?deletion=/);
+    await page.screenshot({ path: info.outputPath('activity-attention-desktop.png') });
+  });
+});
+
+test('late read confirmation cannot clear a newer result and marking read leaves execution untouched', async ({ page, request, seed }) => {
   // 旧标签页把已读推进到自己看到的版本 1，但结果已是版本 3，不能被清除。
   const stale = await request.post(`/api/activity/runs/${seed.unread}/read`, { data: { version: 1 } });
   expect(stale.ok()).toBe(true);
@@ -71,8 +92,7 @@ test('late read confirmation cannot clear a newer result and marking read leaves
   expect(row.id).toBe(seed.unread);
 });
 
-test('sidebar activity changes without navigation while another page stays open', async ({ page, request }, info) => {
-  const seed = await seedActivity(request);
+test('sidebar activity changes without navigation while another page stays open', async ({ page, request, seed }, info) => {
   await page.goto('/knowledge');
   const activeRow = page.getByRole('link', { name: `活动-进行-${seed.token}` }).locator('..');
   await expect(activeRow.getByRole('img', { name: '进行中' })).toBeVisible();
@@ -84,8 +104,7 @@ test('sidebar activity changes without navigation while another page stays open'
   await page.screenshot({ path: info.outputPath('activity-sidebar-desktop.png') });
 });
 
-test('activity list stays readable at 390px width', async ({ page, request }, info) => {
-  const seed = await seedActivity(request);
+test('activity list stays readable at 390px width', async ({ page, seed }, info) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/runs?view=all');
   const card = page.getByRole('article').filter({ hasText: `aggregate-${seed.token}` });
