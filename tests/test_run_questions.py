@@ -5,6 +5,7 @@ import subprocess
 import sys
 
 import pytest
+from fixtures.prompt_layout import tool_result
 from fixtures.reliability_provider import QuestionsProvider
 from langchain_core.messages import ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
@@ -57,8 +58,12 @@ def test_question_answer_resumes_original_run_once(client, services, tmp_path, k
     result = execute_run(run["id"], queued["generation"], services=services, checkpointer=saver, worker_id="question-worker")
     assert result["status"] == "completed" and len(provider.requests) == 2
     assert not (services.settings.workspace_root / "work/premature.txt").exists()
-    content = next(m.content for m in provider.requests[-1] if isinstance(m, ToolMessage) and m.name == "ask_clarification")
-    assert json.loads(content)["answer"] == {"kind": kind, "value": value}
+    answer_message = next(
+        m
+        for m in provider.requests[-1]
+        if isinstance(m, ToolMessage) and m.name == "ask_clarification"
+    )
+    assert tool_result(answer_message)["answer"] == {"kind": kind, "value": value}
 
 
 def test_question_rejects_stale_invalid_answers_and_cancel(client, services, tmp_path):
