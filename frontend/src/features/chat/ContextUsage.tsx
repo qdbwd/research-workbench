@@ -1,8 +1,9 @@
 import { Button } from '../../shared/ui/Button';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { messageOf, send, terminal, useResource } from '../../shared/api/api';
 import type { Run } from '../../shared/types/types';
+import { ScrollPanel } from '../../shared/ui/ScrollPanel';
 
 type Usage = {
   basis?: string;
@@ -65,7 +66,10 @@ export function ContextUsage({
   const [showMeta, setShowMeta] = useState(false);
   const key = useRef('');
   const watched = useRef('');
-  const details = useRef<HTMLDetailsElement>(null);
+  const [open, setOpen] = useState(false);
+  const details = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panelId = useId();
   const control = useResource<{ available: boolean; reason: string; run: Run | null }>(
     `/api/conversations/${conversationId}/context-compaction`,
     `${version}:${tick}`,
@@ -92,14 +96,14 @@ export function ContextUsage({
     }
   }, [control.data, onChanged]);
   useEffect(() => {
+    if (!open) return;
     const close = (event: Event) => {
-      if (details.current?.open && !details.current.contains(event.target as Node))
-        details.current.open = false;
+      if (!details.current?.contains(event.target as Node)) setOpen(false);
     };
     const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && details.current?.open) {
-        details.current.open = false;
-        details.current.querySelector('summary')?.focus();
+      if (event.key === 'Escape') {
+        setOpen(false);
+        trigger.current?.focus();
       }
     };
     document.addEventListener('pointerdown', close);
@@ -108,7 +112,7 @@ export function ContextUsage({
       document.removeEventListener('pointerdown', close);
       document.removeEventListener('keydown', escape);
     };
-  }, []);
+  }, [open]);
 
   const known = !error && typeof data?.percentage === 'number' && Number.isFinite(data.percentage);
   const pctDisplay = known ? `${data!.percentage}%` : '—';
@@ -148,13 +152,16 @@ export function ContextUsage({
       : rows.reduce((sum, item) => sum + item.tokens, 0) || 1;
 
   return (
-    <details
-      className="context-usage group/context static m-0 max-w-full shrink-0 text-xs"
+    <div
+      className="context-usage static m-0 max-w-full shrink-0 text-xs"
       ref={details}
     >
-      <summary
-        className="flex h-[34px] cursor-pointer list-none items-center gap-1.5 rounded-full px-2.5 hover:bg-[#f3f4f6] group-open/context:bg-[#f3f4f6] max-md:h-8 max-md:px-2 [&::-webkit-details-marker]:hidden"
+      <Button ref={trigger} type="button" variant={open ? 'brand' : 'secondary'} compact pill
+        className="h-[34px] max-md:h-8 max-md:px-2"
         aria-label={usageLabel}
+        aria-controls={open ? panelId : undefined}
+        aria-expanded={open}
+        onClick={() => setOpen(value => !value)}
         title={`${usageLabel} · 点击查看上下文组成与压缩`}
       >
         <svg
@@ -177,9 +184,9 @@ export function ContextUsage({
         </svg>
         <span className={`tabular-nums text-xs font-medium ${pctTone}`}>{pctDisplay}</span>
         <span className="sr-only">{usageLabel}</span>
-      </summary>
+      </Button>
 
-      <div className="context-usage-details absolute right-3.5 bottom-[58px] z-20 max-h-[65dvh] w-[min(324px,calc(100%_-_24px))] overflow-y-auto rounded-xl border border-line bg-white p-4 whitespace-normal shadow-[0_12px_32px_rgba(15,23,42,0.12)]">
+      {open && <div id={panelId} className="context-usage-details scrollbar-subtle absolute right-3.5 bottom-[58px] z-20 max-h-[65dvh] w-[min(324px,calc(100%_-_24px))] overflow-y-auto rounded-xl border border-line bg-white p-4 whitespace-normal shadow-[0_12px_32px_rgba(15,23,42,0.12)]">
         {/* 顶栏：标题 + 总占用率 + 精确 token 配额 */}
         <div className="mb-2.5">
           <div className="text-[11px] font-medium text-muted">上下文窗口</div>
@@ -237,7 +244,8 @@ export function ContextUsage({
 
         {/* 组成明细列表（对齐图二：色点 + 类别 + 紧凑 token + 占比） */}
         {known && rows.length > 0 && (
-          <dl className="m-0 space-y-1.5 text-xs">
+          <ScrollPanel title="上下文组成" height="max-h-[170px]">
+          <dl className="m-0 space-y-1.5 px-3 py-2 text-xs">
             {rows.map((item) => (
               <div key={item.key} className="flex items-center justify-between gap-2">
                 <dt className="flex min-w-0 items-center gap-2 text-ink">
@@ -271,22 +279,23 @@ export function ContextUsage({
               </div>
             )}
           </dl>
+          </ScrollPanel>
         )}
 
         {/* 可展开的详细口径说明（收起时保持卡片极致清爽） */}
         {(known || data?.model_window) && (
           <div className="mt-3 border-t border-line pt-2.5">
-            <button
+            <Button variant="secondary" compact
               type="button"
               aria-expanded={showMeta}
               onClick={() => setShowMeta((v) => !v)}
-              className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-muted hover:text-ink"
+              className="text-[11px]"
             >
               {showMeta ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
               <span>
                 {basisLabel}（{sourceTag}）· 窗口与压缩参数
               </span>
-            </button>
+            </Button>
             {showMeta && (
               <div className="mt-2 space-y-1 rounded-lg bg-canvas p-2.5 text-[11px] leading-relaxed text-control">
                 {known && (
@@ -353,7 +362,7 @@ export function ContextUsage({
             </p>
           )}
         </div>
-      </div>
-    </details>
+      </div>}
+    </div>
   );
 }

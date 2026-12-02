@@ -67,19 +67,20 @@ export function RetrievalPage() {
     <AgentSettingsTabs />
     <ErrorBox message={status.error || groups.error || error} />
     {status.loading && !data && <Loading />}
-    {data && <section aria-label="向量索引概览" className="mb-4 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+    {data && <section aria-label="向量索引概览" className="mb-4 grid gap-3 min-[640px]:grid-cols-2 lg:grid-cols-4">
       <div className={statClass}>
         <div className="text-xs text-muted">当前生效模式</div>
         <div className="mt-1.5 break-words text-sm font-semibold">{modeLabel[data.effective_mode]}</div>
         <div className="mt-0.5 text-[11px] text-muted">pgvector {data.pgvector.installed ? `v${data.pgvector.version}` : '未安装'} · 自动入队{data.settings.auto_index_enabled ? '开启' : '关闭'}</div>
       </div>
-      <div className={statClass}>
-        <div className="flex flex-wrap justify-between gap-1 text-xs text-muted"><span>活跃档案覆盖率</span>
-          <strong className="text-brand">{Math.round(data.coverage.ratio * 100)}%</strong></div>
-        <div className="mt-1.5 text-sm font-semibold">{data.coverage.embedded_chunks} / {data.coverage.total_chunks} 分块</div>
-        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#e6ece7]">
-          <div className="h-full rounded-full bg-brand" style={{ width: `${data.coverage.ratio * 100}%` }} />
+      <div className="min-w-0 rounded-xl border-2 border-[#cde0d8] bg-[#eef5f2]/40 p-3.5">
+        <div className="flex flex-wrap justify-between gap-1 text-xs font-medium text-brand"><span>活跃档案覆盖率</span>
+          <strong className="font-semibold">{Math.round(data.coverage.ratio * 100)}%</strong></div>
+        <div className="mt-1 text-[15px] font-semibold">{data.coverage.embedded_chunks} / {data.coverage.total_chunks} 分块</div>
+        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-line">
+          <div className="h-full rounded-full bg-brand transition-[width]" style={{ width: `${data.coverage.ratio * 100}%` }} />
         </div>
+        <div className="mt-1.5 text-[11px] text-control">口径：已发布知识 + 已入库材料（不含临时快照）</div>
       </div>
       <div className={statClass}>
         <div className="text-xs text-muted">活跃嵌入档案</div>
@@ -90,10 +91,10 @@ export function RetrievalPage() {
         <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-muted">
           <span>异步向量化队列</span>
           {((queue?.failed ?? 0) + (queue?.ephemeral_failed ?? 0)) > 0 && (
-            <button className="rounded bg-[#fbeae8] px-1.5 py-0.5 text-[11px] text-danger disabled:opacity-50"
+            <Button type="button" variant="danger" compact
               disabled={busy || !canEmbed} onClick={() => void retryFailed()}>
               重试失败 ({(queue?.failed ?? 0) + (queue?.ephemeral_failed ?? 0)})
-            </button>
+            </Button>
           )}
         </div>
         <div className="mt-1.5 text-xs font-semibold">{queue?.pending ?? 0} 待索引 · {queue?.indexing ?? 0} 索引中 · {queue?.failed ?? 0} 失败</div>

@@ -65,11 +65,12 @@ export function HelpHint({ label, children }: { label: string; children: string 
 }
 
 export function DetailDialog({
-  title, children, className = '', onOpenChange,
+  title, children, className = '', onOpenChange, trigger = title,
 }: {
   title: string;
   children: ReactNode;
   className?: string;
+  trigger?: string;
   onOpenChange?: (open: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -79,8 +80,8 @@ export function DetailDialog({
   }
   return (
     <div className={className}>
-      <Button type="button" className="button-secondary max-w-full whitespace-normal text-left text-xs"
-        onClick={() => change(true)}>{title}</Button>
+      <Button type="button" variant="secondary" compact className="max-w-full whitespace-normal text-left"
+        onClick={() => change(true)}>{trigger}</Button>
       {open && <Dialog title={title} onClose={() => change(false)}>{children}</Dialog>}
     </div>
   );

@@ -1,6 +1,17 @@
 import type { ComponentProps } from 'react';
 
-/** 统一原生按钮外观；保留 type、ref、disabled 和事件的原生语义。 */
-export function Button({ className = '', ...props }: ComponentProps<'button'>) {
-  return <button {...props} className={`button ${className}`} />;
+const variants = {
+  primary: '',
+  secondary: 'button-secondary',
+  brand: 'button-brand-outline',
+  danger: 'button-danger',
+};
+
+/** 原生按钮、操作链接共用相同的边框、尺寸与交互状态。 */
+export function Button({ className = '', variant = 'primary', compact, pill, ...props }: ComponentProps<'button'> & {
+  variant?: keyof typeof variants;
+  compact?: boolean;
+  pill?: boolean;
+}) {
+  return <button {...props} className={`button ${variants[variant]} ${compact ? 'button-compact' : ''} ${pill ? 'button-pill' : ''} ${className}`} />;
 }

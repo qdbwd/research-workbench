@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { X } from 'lucide-react';
+import { Button } from './Button';
 
 let openDialogs = 0;
 let initialBodyOverflow = '';
@@ -17,17 +18,23 @@ export function Dialog({
   size,
   subtitle,
   icon,
+  headerActions,
+  closing = false,
+  neutralBackdrop = false,
 }: {
   title: string;
   children: ReactNode;
   footer?: ReactNode;
   onClose: () => void;
   busy?: boolean;
-  placement?: 'center' | 'side';
+  placement?: 'center' | 'side' | 'guide';
   scrollBody?: boolean;
-  size?: 'small' | 'compact';
+  size?: 'small' | 'narrow' | 'compact' | 'medium';
   subtitle?: string;
   icon?: ReactNode;
+  headerActions?: ReactNode;
+  closing?: boolean;
+  neutralBackdrop?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -53,6 +60,10 @@ export function Dialog({
     <dialog
       ref={ref}
       aria-labelledby={titleId}
+      data-closing={closing}
+      onClick={event => {
+        if ((placement === 'guide' || neutralBackdrop) && !busy && event.target === event.currentTarget) onClose();
+      }}
       aria-describedby={subtitle ? `${titleId}-description` : undefined}
       onCancel={(event) => {
         // React 会把嵌套 dialog 的 cancel 冒泡给外层；Escape 每次只关闭当前层。
@@ -75,9 +86,9 @@ export function Dialog({
         if (event.key !== 'Tab') return;
         const focusable = Array.from(
           event.currentTarget.querySelectorAll<HTMLElement>(
-            'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href], [tabindex="0"]',
+            'button:not(:disabled), input:not(:disabled):not([type="hidden"]):not([tabindex="-1"]), textarea:not(:disabled), a[href], [tabindex="0"]',
           ),
-        ).filter((element) => element.offsetParent !== null);
+        ).filter((element) => element.offsetParent !== null && !element.closest('[inert]'));
         const first = focusable[0];
         const last = focusable.at(-1);
         if (!first) {
@@ -91,39 +102,51 @@ export function Dialog({
           first.focus();
         }
       }}
-      className={`fixed max-w-none border border-line bg-white p-0 text-ink shadow-xl backdrop:bg-[#102e27]/35 open:flex open:flex-col ${
-        placement === 'side'
+      className={`fixed max-w-none border border-line bg-white p-0 text-ink shadow-xl open:flex open:flex-col ${
+        placement === 'guide' ? '' : neutralBackdrop ? 'backdrop:bg-black/35 backdrop:backdrop-blur-[1px]' : 'backdrop:bg-[#102e27]/35'
+      } ${
+        placement === 'guide'
+          ? 'usage-guide-dialog inset-y-0 right-0 left-auto m-0 h-dvh max-h-none w-[min(448px,100%)] border-0 border-l'
+          : placement === 'side'
           ? 'inset-y-0 right-0 left-auto m-0 h-dvh max-h-none w-[min(520px,100%)] rounded-l-2xl max-md:rounded-none'
           : `inset-0 m-auto max-h-[90dvh] rounded-2xl max-md:max-h-[94dvh] ${size === 'small'
             ? 'w-[min(384px,calc(100%_-_20px))]' : size === 'compact'
-              ? 'w-[min(576px,calc(100%_-_20px))]' : 'w-[min(800px,calc(100%_-_32px))] max-md:w-[calc(100%_-_20px)]'}`
+              ? 'w-[min(576px,calc(100%_-_20px))]' : size === 'medium'
+                ? 'w-[min(672px,calc(100%_-_24px))]' : size === 'narrow'
+                  ? 'w-[min(512px,calc(100%_-_32px))]' : 'w-[min(800px,calc(100%_-_32px))] max-md:w-[calc(100%_-_20px)]'}`
       }`}
     >
-      <header className={`flex shrink-0 items-center justify-between gap-4 border-b border-line max-md:px-4 ${size ? 'px-5 py-3.5' : 'px-6 py-4'}`}>
-        <div className="flex min-w-0 items-center gap-2.5">
+      <header className={`flex shrink-0 items-center justify-between gap-4 border-b border-line max-md:px-4 ${
+        placement === 'guide' ? 'px-5 py-4' : size && size !== 'medium' ? 'px-5 py-3.5' : 'px-6 py-4'
+      }`}>
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           {icon && <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-[#eef5f2] text-brand" aria-hidden="true">{icon}</span>}
           <div className="min-w-0">
-            <h2 id={titleId} className={`m-0 break-words font-semibold ${size ? 'text-sm' : 'text-lg'}`}>{title}</h2>
+            <h2 id={titleId} className={`m-0 break-words font-semibold ${placement === 'guide' || size === 'medium' ? 'text-base' : size ? 'text-sm' : 'text-lg'}`}>{title}</h2>
             {subtitle && <p id={`${titleId}-description`} className="m-0 mt-0.5 text-[11px] text-muted">{subtitle}</p>}
           </div>
+          {headerActions}
         </div>
-        <button
+        <Button
           type="button"
           aria-label={`关闭${title}`}
           disabled={busy}
           onClick={onClose}
-          className="rounded-lg p-2 text-muted hover:bg-canvas focus-visible:outline-2 focus-visible:outline-brand"
+          variant="secondary"
+          compact
         >
-          <X size={size ? 15 : 20} strokeWidth={1.75} aria-hidden="true" />
-        </button>
+          {placement === 'guide' ? '关闭' : <X size={15} strokeWidth={1.75} aria-hidden="true" />}
+        </Button>
       </header>
       <div className={scrollBody
-        ? `min-h-0 overflow-y-auto overscroll-contain max-md:px-4 ${size ? 'px-5 py-4' : 'px-6 py-5'} ${placement === 'side' ? 'grow' : ''}`
+        ? `scrollbar-subtle min-h-0 overflow-y-auto overscroll-contain max-md:px-4 ${placement === 'guide' ? 'grow p-5' : size === 'medium' ? 'p-6' : size === 'narrow' ? 'p-5' : size ? 'px-5 py-4' : 'px-6 py-5'} ${placement === 'side' ? 'grow' : ''}`
         : 'flex min-h-0 flex-1 flex-col overflow-hidden'}>
         {children}
       </div>
       {footer && (
-        <footer className={`flex shrink-0 flex-wrap items-center justify-end border-t border-line max-md:px-4 ${size ? 'gap-2 bg-[#fafafa] px-5 py-3' : 'gap-3 bg-white px-6 py-4'}`}>
+        <footer className={`flex shrink-0 flex-wrap items-center justify-end border-t border-line max-md:px-4 ${
+          size === 'medium' ? 'gap-2 bg-canvas px-6 py-3.5' : size ? 'gap-2 bg-canvas px-5 py-3' : 'gap-3 bg-white px-6 py-4'
+        }`}>
           {footer}
         </footer>
       )}

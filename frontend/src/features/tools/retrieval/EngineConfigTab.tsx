@@ -401,6 +401,7 @@ export function EngineConfigTab({ data, refresh }: { data: RetrievalStatus | nul
                   style={{ width: `${coveragePercent}%` }}
                 />
               </div>
+              <p className="mt-1.5 mb-0 text-xs text-muted">口径：已发布知识 + 已入库材料</p>
             </div>
 
             <div className="mt-4 grid gap-3 border-t border-line pt-4 md:grid-cols-2">

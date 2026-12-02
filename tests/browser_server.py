@@ -632,6 +632,59 @@ def main():
                     raise ValueError("offline reference catalog did not finish")
                 return chat
 
+            @app.post("/api/__offline/batch-a-ui")
+            def seed_batch_a_ui():
+                from datetime import timedelta
+
+                from knowledgeops_agent.persistence.models import (
+                    EvolutionChange,
+                    EvolutionJob,
+                    new_id,
+                    utcnow,
+                )
+
+                now = utcnow()
+                chat = jobs.create_conversation("批次 A · 支付网关证据核对")
+                review_ids = [new_id() for _ in range(6)]
+                with sessions.begin() as session:
+                    for index, identity in enumerate(review_ids):
+                        stamp = now - timedelta(days=45 if index == 1 else 0, seconds=index * 15)
+                        session.add(Run(id=identity, root_id=identity, checkpoint_id=identity, conversation_id=chat["id"],
+                                        kind="evolution_review", origin="system", status="completed", budgets={},
+                                        task=f"批次 A 后台复盘 {index + 1}", input_data={"job_type": "skill_review"},
+                                        created_at=stamp, finished_at=stamp + timedelta(seconds=9.12),
+                                        event_sequence=3 if index == 0 else 0))
+                    session.flush()
+                    for index, run_id in enumerate(review_ids):
+                        stamp = session.get(Run, run_id).created_at
+                        job_id = new_id()
+                        session.add(EvolutionJob(id=job_id, run_id=run_id, conversation_id=chat["id"],
+                                                 job_type="skill_review", trigger_kind="manual", status="completed",
+                                                 created_at=stamp, finished_at=stamp + timedelta(seconds=9.12)))
+                        session.flush()
+                        if index in {0, 2}:
+                            session.add(EvolutionChange(
+                                job_id=job_id, conversation_id=chat["id"], idempotency_key=new_id(),
+                                target_kind="skill" if index == 0 else "memory", target_id="deep-research" if index == 0 else None,
+                                action="patch" if index == 0 else "create", review_state="applied" if index == 0 else "pending_review",
+                                applied_revision=4 if index == 0 else None, created_at=stamp,
+                                diff_summary={
+                                    "reason": "在材料访问受限时明确标注不可读片段。",
+                                    **({"unified_diff": "--- a/SKILL.md\n+++ b/SKILL.md\n@@ -115,1 +115,2 @@\n 核对证据\n+ 标出不可读片段。"}
+                                       if index == 0 else {"after": {"content": "较大界面改造先核对交互预览。"}}),
+                                },
+                                evidence_refs={"quote": "请附原文引用并标明缺失证据。"},
+                            ))
+                    for sequence, kind, delta in [(1, "queued", 0), (2, "started", 0.12), (3, "finished", 9.12)]:
+                        session.add(RunEvent(run_id=review_ids[0], sequence=sequence, kind=kind,
+                                             created_at=now + timedelta(seconds=delta),
+                                             data={"status": {"queued": "queued", "started": "running", "finished": "completed"}[kind]}))
+                ledger = services.gateway.ledger
+                model = ledger.reserve(review_ids[0], review_ids[0], "skill_evolution_review",
+                                       {"messages": [{"role": "user", "content": "核对素材引用"}]})
+                ledger.finish(model, response={"content": "固定复盘证据"}, usage={"total_tokens": 16676}, duration_ms=9040)
+                return {"run_id": review_ids[0], "conversation_id": chat["id"]}
+
             @app.post("/api/__offline/task-details-seed")
             def seed_task_details_offline():
                 from langchain_core.messages import AIMessage

@@ -1,3 +1,4 @@
+import { chooseSelect } from './choose-select';
 import { expect, test } from '@playwright/test';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -59,7 +60,7 @@ test('manage a complete skill through preview, read, enable, update, export and 
     await dialog.getByLabel('选择完整文件夹').setInputFiles(directory);
     await dialog.getByRole('button', { name: '检查并预览' }).click();
     await expect(dialog.getByText(/完整文件清单 · 3 个文件/)).toBeVisible();
-    await dialog.getByLabel('试读资源').selectOption('scripts/report.py');
+    await chooseSelect(dialog.getByLabel('试读资源'), 'scripts/report.py');
     await dialog.getByRole('button', { name: '试读', exact: true }).click();
     await expect(dialog.getByRole('region', { name: '试读结果' })).toContainText(
       'import must not execute',

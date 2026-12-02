@@ -1,3 +1,4 @@
+import { Select } from '../../shared/ui/Select';
 import { useState } from 'react';
 import { send, messageOf } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
@@ -22,17 +23,17 @@ export function CategorySelect({
   return (
     <label className="min-w-0">
       类别（可选）
-      <select value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)}>
-        <option value="">{automatic ? '自动分类' : '未分类'}</option>
+      <Select value={value} disabled={disabled} onValueChange={(nextValue) => onChange(nextValue)}>
+        <Select.Option value="">{automatic ? '自动分类' : '未分类'}</Select.Option>
         {value && !categories.some((row) => row.id === value) && (
-          <option value={value}>原类别已不可用</option>
+          <Select.Option value={value}>原类别已不可用</Select.Option>
         )}
         {categories.map((row) => (
-          <option key={row.id} value={row.id}>
+          <Select.Option key={row.id} value={row.id}>
             {row.name}
-          </option>
+          </Select.Option>
         ))}
-      </select>
+      </Select>
     </label>
   );
 }

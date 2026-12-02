@@ -43,6 +43,7 @@ import { WorkbenchPreview } from '../features/research/WorkbenchPreview';
 import { ErrorBox } from '../shared/ui/components';
 import { Button } from '../shared/ui/Button';
 import { Dialog } from '../shared/ui/Dialog';
+import { UsageGuideDrawer } from '../shared/ui/UsageGuideDrawer';
 import { WorkspaceContext } from '../shared/state/workspace';
 
 const navigationStyle =
@@ -130,6 +131,7 @@ function WorkspaceLayout() {
               </NavLink>
               <Button className="button-quiet hidden justify-start gap-1.5 text-xs max-md:inline-flex"
                 type="button" onClick={() => setShowRecent(true)}><List size={16} /> 最近对话</Button>
+              <UsageGuideDrawer />
             </nav>
             {showRecent && <Dialog title="最近对话" onClose={() => setShowRecent(false)}
               footer={<Link to="/conversations" className="button button-secondary" onClick={() => setShowRecent(false)}>查看全部会话</Link>}>

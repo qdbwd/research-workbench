@@ -1,3 +1,4 @@
+import { Select } from '../../shared/ui/Select';
 import { Button } from '../../shared/ui/Button';
 import { useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -61,9 +62,9 @@ export function SourcesPage() {
       <ErrorBox message={result.error} />
       {importKind && <Dialog title="导入材料" busy={busy} onClose={() => setImportKind(null)}>
       <label className="mb-4">来源
-        <select value={importKind} disabled={busy} onChange={(event) => { setError(''); setImportKind(event.target.value as 'file' | 'text' | 'url'); }}>
-          <option value="file">本地文件</option><option value="text">粘贴文本</option><option value="url">公开网页</option>
-        </select>
+        <Select value={importKind} disabled={busy} onValueChange={(nextValue) => { setError(''); setImportKind(nextValue as 'file' | 'text' | 'url'); }}>
+          <Select.Option value="file">本地文件</Select.Option><Select.Option value="text">粘贴文本</Select.Option><Select.Option value="url">公开网页</Select.Option>
+        </Select>
       </label>
       <ErrorBox message={error} />
       {conversationId && <p className="text-sm text-control">材料导入本次会话。需要跨会话使用时，可在详情保存到材料库。</p>}
@@ -314,7 +315,7 @@ export function SourcePage() {
       <PageTitle eyebrow={`版本 V${source.version}`} title={source.title}>
         <Badge status={source.status} />
         {!source.deleted && source.status === 'ready' && (source.independently_saved || savedId === source.id || source.ownership_known === false) &&
-          <Link className="text-xs font-medium text-brand hover:underline"
+          <Link className="button button-secondary button-compact"
             to={`/retrieval?tab=docs&asset=source:${encodeURIComponent(source.id)}`}>查看分块与向量 →</Link>}
       </PageTitle>
       <ErrorBox message={saveError} />

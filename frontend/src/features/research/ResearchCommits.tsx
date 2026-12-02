@@ -1,3 +1,4 @@
+import { Select } from '../../shared/ui/Select';
 import { useRef, useState } from 'react';
 import { GitBranch, GitCommitHorizontal, GitCompareArrows } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -161,16 +162,16 @@ function CompareCommits({ base, branches, branch, taskTitle, onAdopt }: {
     ? `${base}/commit-comparison?before=${encodeURIComponent(leftId)}&after=${encodeURIComponent(rightId)}` : null);
   return <div className="grid gap-4">
     <div className="grid gap-3 sm:grid-cols-3">
-      <label className="grid gap-1 text-sm">基线提交<select value={leftId} onChange={(event) => setLeftId(event.target.value)}>
-        <option value="">选择提交</option>{left.data?.items?.map((item) => <option key={item.id} value={item.id}>{item.message}</option>)}
-      </select></label>
-      <label className="grid gap-1 text-sm">对照分支<select value={rightBranch} onChange={(event) => {
-        setRightBranch(event.target.value);
-        setRightId(branches.find((item) => item.id === event.target.value)?.latest_commit_id ?? '');
-      }}>{branches.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-      <label className="grid gap-1 text-sm">对照提交<select value={rightId} onChange={(event) => setRightId(event.target.value)}>
-        <option value="">选择提交</option>{right.data?.items?.map((item) => <option key={item.id} value={item.id}>{item.message}</option>)}
-      </select></label>
+      <label className="grid gap-1 text-sm">基线提交<Select value={leftId} onValueChange={(nextValue) => setLeftId(nextValue)}>
+        <Select.Option value="">选择提交</Select.Option>{left.data?.items?.map((item) => <Select.Option key={item.id} value={item.id}>{item.message}</Select.Option>)}
+      </Select></label>
+      <label className="grid gap-1 text-sm">对照分支<Select value={rightBranch} onValueChange={(nextValue) => {
+        setRightBranch(nextValue);
+        setRightId(branches.find((item) => item.id === nextValue)?.latest_commit_id ?? '');
+      }}>{branches.map((item) => <Select.Option key={item.id} value={item.id}>{item.name}</Select.Option>)}</Select></label>
+      <label className="grid gap-1 text-sm">对照提交<Select value={rightId} onValueChange={(nextValue) => setRightId(nextValue)}>
+        <Select.Option value="">选择提交</Select.Option>{right.data?.items?.map((item) => <Select.Option key={item.id} value={item.id}>{item.message}</Select.Option>)}
+      </Select></label>
     </div>
     <ErrorBox message={left.error || right.error || diff.error} />
     {(left.loading || right.loading || diff.loading) && <Loading />}

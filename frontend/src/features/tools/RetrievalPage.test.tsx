@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RetrievalPage, type RetrievalStatus } from './RetrievalPage';
@@ -121,6 +121,9 @@ describe('RetrievalPage', () => {
     fireEvent.click(screen.getByRole('tab', { name: '引擎与档案配置' }));
     expect(await screen.findByText(/已安装 \(v0\.8\.6\)/)).toBeTruthy();
     expect(screen.getByText(/13 \/ 15 \(87%\)/)).toBeTruthy();
+    const overview = within(screen.getByRole('region', { name: '向量索引概览' }));
+    expect(overview.getByText('13 / 15 分块')).toBeTruthy();
+    expect(overview.getByText('口径：已发布知识 + 已入库材料（不含临时快照）')).toBeTruthy();
 
     fireEvent.click(screen.getByLabelText(/入库自动异步向量化/));
     const hybridCheckbox = screen.getByLabelText(/启用向量混合检索/);

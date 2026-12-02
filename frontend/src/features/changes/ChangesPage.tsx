@@ -1,3 +1,4 @@
+import { Select } from '../../shared/ui/Select';
 import { Button } from '../../shared/ui/Button';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
@@ -31,12 +32,12 @@ export function ChangesPage() {
       <p className="intro text-muted">在这里阅读草稿、修改内容并决定是否发布到知识库。</p>
       <label className="mb-5 max-w-xs">
         审阅状态
-        <select value={status} onChange={(event) => setStatus(event.target.value)}>
-          <option value="pending">待审草稿</option>
-          <option value="published">已发布变更</option>
-          <option value="rejected">已拒绝</option>
-          <option value="">全部记录</option>
-        </select>
+        <Select value={status} onValueChange={(nextValue) => setStatus(nextValue)}>
+          <Select.Option value="pending">待审草稿</Select.Option>
+          <Select.Option value="published">已发布变更</Select.Option>
+          <Select.Option value="rejected">已拒绝</Select.Option>
+          <Select.Option value="">全部记录</Select.Option>
+        </Select>
       </label>
       <ErrorBox message={result.error} />
       {result.loading && !result.data.length ? (

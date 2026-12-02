@@ -35,5 +35,5 @@ export function RunOutcome({ run, refreshKey }: { run: Run; refreshKey: string |
     drafts.every((draft) => draft.status === 'rejected')
   )
     return <Badge status="rejected" />;
-  return <Link to="/knowledge/reviews">查看知识审阅 →</Link>;
+  return <Link className="button button-secondary button-compact" to="/knowledge/reviews">查看知识审阅 →</Link>;
 }

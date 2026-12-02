@@ -1,24 +1,113 @@
 /* Button 与外观为按钮的链接共用配方；页面尺寸由更高层 utilities 覆盖。 */
 @layer components {
   .button {
-    @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-brand bg-brand px-4 py-[9px] text-sm font-[550] text-white no-underline;
-    &:hover {
-      @apply brightness-[0.96] no-underline;
+    @apply inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-brand bg-brand px-3.5 py-[7px] text-[13px] leading-[1.3] font-medium whitespace-nowrap text-white no-underline select-none;
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease, transform 80ms ease;
+    &:hover:not(:disabled) {
+      @apply border-[#1c4e40] bg-[#1c4e40] no-underline;
+    }
+    &:active:not(:disabled) {
+      transform: translateY(0.5px);
     }
     &:disabled {
       @apply cursor-not-allowed opacity-[0.48];
     }
   }
-  .button-secondary {
-    @apply border-line bg-white text-[#374151];
-    &:hover {
-      @apply bg-[#f9fafb];
+  .button-secondary, .button-quiet {
+    @apply border border-line bg-white text-[#374151];
+    &:hover:not(:disabled) {
+      @apply border-[#d1d5db] bg-[#f3f4f6] text-ink;
     }
   }
   .button-quiet {
-    @apply border-transparent bg-transparent px-[9px] py-[5px] text-[#4b5563];
-    &:hover {
-      @apply bg-[#f3f4f6] text-ink;
+    @apply px-[9px] py-[5px];
+  }
+  .button-brand-outline {
+    @apply border border-[#cde0d8] bg-[#eef5f2] text-brand;
+    &:hover:not(:disabled) {
+      @apply border-[#b4d2c5] bg-[#e2efe9];
     }
+  }
+  .button-danger {
+    @apply border border-[#f5c2c0] bg-white text-[#a03e36];
+    &:hover:not(:disabled) {
+      @apply border-[#e69c97] bg-[#fef2f2];
+    }
+  }
+  .button-compact { @apply rounded-[7px] px-2.5 py-[5px] text-xs leading-[1.25]; }
+  .button-pill { @apply rounded-full; }
+
+  .ui-select { @apply relative inline-block max-w-full; }
+  .ui-select-trigger {
+    @apply inline-flex min-h-9 w-full cursor-pointer items-center justify-between gap-2.5 rounded-[10px] border border-line bg-white px-3 py-1.5 text-left text-[13px] font-normal text-ink;
+    transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+    &:hover:not(:disabled) { @apply border-[#cbd5e1] bg-[#fcfcfd]; }
+    &:disabled { @apply cursor-not-allowed opacity-[0.48]; }
+  }
+  .ui-select[data-open='true'] .ui-select-trigger {
+    border-color: var(--color-brand);
+    box-shadow: 0 0 0 3px rgb(34 93 77 / 12%);
+  }
+  .ui-select-chevron {
+    @apply size-[15px] shrink-0 text-muted;
+    transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .ui-select[data-open='true'] .ui-select-chevron { transform: rotate(180deg); @apply text-brand; }
+  .ui-select-menu {
+    @apply fixed z-40 m-0 max-h-[252px] max-w-[min(420px,calc(100vw-16px))] overflow-y-auto rounded-xl border border-line bg-white p-[5px] leading-normal;
+    inset: auto;
+    width: max-content;
+    box-shadow: 0 10px 28px rgb(15 23 42 / 10%), 0 2px 6px rgb(15 23 42 / 5%);
+    --ui-select-shift: -6px;
+    transform-origin: top center;
+    opacity: 0;
+    transform: translateY(var(--ui-select-shift)) scaleY(0.94);
+    pointer-events: none;
+    visibility: hidden;
+    transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
+      transform 200ms cubic-bezier(0.22, 1, 0.36, 1), visibility 180ms;
+    &[data-placement='above'] {
+      --ui-select-shift: 6px;
+      transform-origin: bottom center;
+    }
+    &[data-open='true'] {
+      opacity: 1;
+      transform: translateY(0) scaleY(1);
+      pointer-events: auto;
+      visibility: visible;
+      @starting-style { opacity: 0; transform: translateY(var(--ui-select-shift)) scaleY(0.94); }
+    }
+  }
+  .ui-select-option {
+    @apply flex w-full cursor-pointer items-center justify-between gap-2.5 rounded-lg px-2.5 py-[7px] text-left text-[13px] font-normal text-ink;
+    transition: background-color 120ms ease, color 120ms ease;
+    &:hover, &[data-active='true']:not([aria-selected='true']) { @apply bg-canvas; }
+    &[aria-selected='true'] { @apply bg-[#eef5f2] font-[550] text-brand; }
+    &[aria-disabled='true'] { @apply cursor-not-allowed opacity-50; }
+  }
+
+  .ui-collapse {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transition: grid-template-rows 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease, margin 220ms ease;
+  }
+  .ui-collapse[data-open='true'] { grid-template-rows: 1fr; opacity: 1; }
+  .ui-collapse > div { min-height: 0; overflow: hidden; }
+  .usage-guide-dialog[open] {
+    transform: translateX(0);
+    transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+    &::backdrop { background-color: rgb(0 0 0 / 30%); transition: background-color 200ms ease; }
+    @starting-style {
+      transform: translateX(100%);
+      &::backdrop { background-color: transparent; }
+    }
+    &[data-closing='true'] {
+      transform: translateX(100%);
+      &::backdrop { background-color: transparent; }
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ui-collapse, .ui-select-menu, .ui-select-chevron, .usage-guide-dialog[open], .usage-guide-dialog[open]::backdrop { transition: none; }
   }
 }

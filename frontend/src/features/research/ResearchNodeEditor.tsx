@@ -1,3 +1,4 @@
+import { Select } from '../../shared/ui/Select';
 import { useId, useRef, useState } from 'react';
 import { ApiError, messageOf, send, useResource } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
@@ -43,9 +44,9 @@ export function ResearchNodeEditor({ task, map, node, onSaved, onClose, onConfli
   const stale = binding.revision !== map.revision_id || binding.control !== task.control_version;
   const title = remove ? '移除研究主题' : node ? '编辑研究主题' : '新增研究主题';
 
-  function remember(ids: string[]) {
+  function remember(ids: string[], overrides: Record<string, FormDataEntryValue> = {}) {
     if (onDraft && formRef.current) onDraft({
-      values: Object.fromEntries(new FormData(formRef.current)),
+      values: { ...Object.fromEntries(new FormData(formRef.current)), ...overrides },
       evidenceIds: ids, binding,
     });
   }
@@ -110,17 +111,19 @@ export function ResearchNodeEditor({ task, map, node, onSaved, onClose, onConfli
         </label>
         <div className="grid grid-cols-2 gap-3 max-[420px]:grid-cols-1">
           <label className="grid gap-1 text-sm font-semibold">上级主题
-            <select name="parent_id" defaultValue={field('parent_id', node?.parent_id)}>
-              <option value="">顶层主题</option>
+            <Select name="parent_id" defaultValue={field('parent_id', node?.parent_id)}
+              onValueChange={value => remember(evidenceIds, { parent_id: value })}>
+              <Select.Option value="">顶层主题</Select.Option>
               {map.nodes.filter(item => item.id !== node?.id).map(item => (
-                <option key={item.id} value={item.id}>{item.question}</option>
+                <Select.Option key={item.id} value={item.id}>{item.question}</Select.Option>
               ))}
-            </select>
+            </Select>
           </label>
           <label className="grid gap-1 text-sm font-semibold">状态
-            <select name="status" defaultValue={field('status', node?.status ?? 'open')}>
-              {Object.entries(nodeStatuses).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-            </select>
+            <Select name="status" defaultValue={field('status', node?.status ?? 'open')}
+              onValueChange={value => remember(evidenceIds, { status: value })}>
+              {Object.entries(nodeStatuses).map(([key, label]) => <Select.Option key={key} value={key}>{label}</Select.Option>)}
+            </Select>
           </label>
         </div>
         <label className="flex flex-row items-center gap-2 text-sm">

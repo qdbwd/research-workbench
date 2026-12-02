@@ -257,100 +257,35 @@ class VectorRetrievalService:
             )
             rag = _serialize_settings(session.get(RagSettings, _DEFAULT_SETTINGS_ID))
 
-            latest_sources = (
-                select(
-                    SourceVersion.source_id.label("source_id"),
-                    func.max(SourceVersion.number).label("number"),
-                )
-                .where(SourceVersion.status == "ready")
-                .group_by(SourceVersion.source_id)
-                .subquery()
-            )
-            knowledge_total = int(
-                session.scalar(
-                    select(func.count())
-                    .select_from(KnowledgeSearchChunk)
-                    .join(KnowledgeDocument, KnowledgeDocument.id == KnowledgeSearchChunk.document_id)
-                    .join(KnowledgeVersion, KnowledgeVersion.id == KnowledgeSearchChunk.version_id)
-                    .where(
-                        KnowledgeDocument.current_version_id == KnowledgeSearchChunk.version_id,
-                        KnowledgeDocument.deleted_at.is_(None),
-                        KnowledgeVersion.archived.is_(False),
-                    )
-                )
-                or 0
-            )
-            source_total = int(
-                session.scalar(
-                    select(func.count())
-                    .select_from(SourceSearchChunk)
-                    .join(SourceSegment, SourceSegment.id == SourceSearchChunk.segment_id)
-                    .join(SourceVersion, SourceVersion.id == SourceSegment.source_version_id)
-                    .join(
-                        latest_sources,
-                        (latest_sources.c.source_id == SourceVersion.source_id)
-                        & (latest_sources.c.number == SourceVersion.number),
-                    )
-                    .join(Source, Source.id == SourceVersion.source_id)
-                    .where(
-                        Source.deleted_at.is_(None),
-                        SourceVersion.status == "ready",
-                        SourceSegment.status == "ready",
-                    )
-                )
-                or 0
-            )
+            knowledge_chunks = select(KnowledgeSearchChunk).join(
+                library_assets, (library_assets.c.asset_kind == "knowledge")
+                & (library_assets.c.asset_id == KnowledgeSearchChunk.document_id)
+                & (library_assets.c.version_id == KnowledgeSearchChunk.version_id),
+            ).subquery()
+            source_chunks = select(SourceSearchChunk).join(
+                SourceSegment, SourceSegment.id == SourceSearchChunk.segment_id,
+            ).join(
+                library_assets, (library_assets.c.asset_kind == "source")
+                & (library_assets.c.version_id == SourceSegment.source_version_id),
+            ).where(SourceSegment.status == "ready").subquery()
 
-            knowledge_counts = dict(
-                session.execute(
-                    select(
-                        KnowledgeChunkEmbedding.profile_id,
-                        func.count(),
-                    )
-                    .select_from(KnowledgeChunkEmbedding)
-                    .join(
-                        KnowledgeSearchChunk,
-                        (KnowledgeSearchChunk.document_id == KnowledgeChunkEmbedding.document_id)
-                        & (KnowledgeSearchChunk.chunk_index == KnowledgeChunkEmbedding.chunk_index),
-                    )
-                    .join(KnowledgeDocument, KnowledgeDocument.id == KnowledgeChunkEmbedding.document_id)
-                    .join(KnowledgeVersion, KnowledgeVersion.id == KnowledgeChunkEmbedding.version_id)
-                    .where(
-                        KnowledgeDocument.current_version_id == KnowledgeChunkEmbedding.version_id,
-                        KnowledgeDocument.deleted_at.is_(None),
-                        KnowledgeVersion.archived.is_(False),
-                    )
-                    .group_by(KnowledgeChunkEmbedding.profile_id)
-                ).all()
-            )
-            source_counts = dict(
-                session.execute(
-                    select(
-                        SourceChunkEmbedding.profile_id,
-                        func.count(),
-                    )
-                    .select_from(SourceChunkEmbedding)
-                    .join(
-                        SourceSearchChunk,
-                        (SourceSearchChunk.segment_id == SourceChunkEmbedding.segment_id)
-                        & (SourceSearchChunk.chunk_index == SourceChunkEmbedding.chunk_index),
-                    )
-                    .join(SourceSegment, SourceSegment.id == SourceChunkEmbedding.segment_id)
-                    .join(SourceVersion, SourceVersion.id == SourceSegment.source_version_id)
-                    .join(
-                        latest_sources,
-                        (latest_sources.c.source_id == SourceVersion.source_id)
-                        & (latest_sources.c.number == SourceVersion.number),
-                    )
-                    .join(Source, Source.id == SourceVersion.source_id)
-                    .where(
-                        Source.deleted_at.is_(None),
-                        SourceVersion.status == "ready",
-                        SourceSegment.status == "ready",
-                    )
-                    .group_by(SourceChunkEmbedding.profile_id)
-                ).all()
-            )
+            knowledge_total = session.scalar(select(func.count()).select_from(knowledge_chunks))
+            source_total = session.scalar(select(func.count()).select_from(source_chunks))
+            knowledge_counts = dict(session.execute(
+                select(KnowledgeChunkEmbedding.profile_id, func.count()).join(
+                    knowledge_chunks,
+                    (knowledge_chunks.c.document_id == KnowledgeChunkEmbedding.document_id)
+                    & (knowledge_chunks.c.chunk_index == KnowledgeChunkEmbedding.chunk_index)
+                    & (knowledge_chunks.c.version_id == KnowledgeChunkEmbedding.version_id),
+                ).group_by(KnowledgeChunkEmbedding.profile_id),
+            ).all())
+            source_counts = dict(session.execute(
+                select(SourceChunkEmbedding.profile_id, func.count()).join(
+                    source_chunks,
+                    (source_chunks.c.segment_id == SourceChunkEmbedding.segment_id)
+                    & (source_chunks.c.chunk_index == SourceChunkEmbedding.chunk_index),
+                ).group_by(SourceChunkEmbedding.profile_id),
+            ).all())
 
             profile_rows = session.scalars(
                 select(EmbeddingProfile).order_by(EmbeddingProfile.updated_at.desc(), EmbeddingProfile.profile_id)

@@ -1,3 +1,4 @@
+import { Select } from '../../shared/ui/Select';
 import { useState } from 'react';
 import { api, messageOf, send } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
@@ -257,21 +258,21 @@ export function SkillImportDialog({
           <div className="flex flex-wrap items-end gap-3">
             <label className="grid min-w-0 flex-1 gap-2 text-sm">
               试读资源
-              <select
+              <Select
                 value={resource}
                 disabled={busy}
-                onChange={(event) => {
-                  setResource(event.target.value);
+                onValueChange={(nextValue) => {
+                  setResource(nextValue);
                   setTrial(null);
                 }}
               >
                 {preview.preview.resources.map((item) => (
-                  <option key={item.path} value={item.path} disabled={item.binary}>
+                  <Select.Option key={item.path} value={item.path} disabled={item.binary}>
                     {item.path}
                     {item.binary ? '（二进制）' : ''}
-                  </option>
+                  </Select.Option>
                 ))}
-              </select>
+              </Select>
             </label>
             <Button
               className="secondary button-secondary"

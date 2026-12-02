@@ -103,5 +103,5 @@ export const stateLabel: Record<IndexStatus, string> = {
   pending: '待索引', indexing: '索引中', ready: '已就绪', failed: '失败', partial: '部分就绪', unindexed: '未索引',
 };
 export const inputClass = 'min-w-0 rounded-lg border border-line bg-canvas px-2.5 py-1.5 text-xs';
-export const primaryClass = 'rounded-lg bg-brand px-3 py-1.5 text-xs font-medium text-white hover:brightness-95 disabled:opacity-50';
+export const primaryClass = 'button button-compact';
 export const secondaryClass = 'rounded-lg border border-line bg-white px-3 py-1.5 text-xs font-medium hover:border-brand disabled:opacity-50';

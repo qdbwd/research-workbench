@@ -1,3 +1,4 @@
+import { Select } from '../../shared/ui/Select';
 import { Button } from '../../shared/ui/Button';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -140,30 +141,30 @@ function ConfigurationReuse({ task, changed }: { task: LearningTask; changed: ()
       <ErrorBox message={error || tasks.error || history.error} />
       <label>
         来源任务
-        <select
+        <Select
           value={sourceId}
-          onChange={(e) => {
-            setSourceId(e.target.value);
+          onValueChange={(nextValue) => {
+            setSourceId(nextValue);
             setRevision('');
           }}
         >
           {tasks.data?.map((row) => (
-            <option key={row.id} value={row.id}>
+            <Select.Option key={row.id} value={row.id}>
               {row.title}
-            </option>
+            </Select.Option>
           ))}
-        </select>
+        </Select>
       </label>
       <label>
         来源修订
-        <select value={revision} onChange={(e) => setRevision(e.target.value)}>
-          <option value="">选择要比较的修订</option>
+        <Select value={revision} onValueChange={(nextValue) => setRevision(nextValue)}>
+          <Select.Option value="">选择要比较的修订</Select.Option>
           {history.data?.map((row) => (
-            <option key={row.revision} value={row.revision}>
+            <Select.Option key={row.revision} value={row.revision}>
               修订 {row.revision}
-            </option>
+            </Select.Option>
           ))}
-        </select>
+        </Select>
       </label>
       {selected && (
         <>
@@ -356,16 +357,16 @@ function ProfileEditor({ profile, changed }: { profile: Profile; changed: () => 
         <div>
           <label>
             比较历史版本
-            <select
+            <Select
               value={compareRevision ?? ''}
-              onChange={(e) => setCompareRevision(Number(e.target.value))}
+              onValueChange={(nextValue) => setCompareRevision(Number(nextValue))}
             >
               {history.map((row) => (
-                <option key={row.revision} value={row.revision}>
+                <Select.Option key={row.revision} value={row.revision}>
                   修订 {row.revision}
-                </option>
+                </Select.Option>
               ))}
-            </select>
+            </Select>
           </label>
           {previous && (
             <div className="row flex items-center gap-3 wrap flex-wrap">

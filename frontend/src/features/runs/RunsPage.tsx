@@ -358,7 +358,7 @@ function RunBlocking({ runId }: { runId: string }) {
   return (
     <p className="notice border-l-[3px] border-[#c0a76b] bg-[#f5f0e0] px-4 py-3 text-[13px] [overflow-wrap:anywhere]" role="status">
       还在排队：{data.detail}
-      {data.action ? ` · ${data.action}` : ''} <Link to={data.href}>前往处理入口 →</Link>
+      {data.action ? ` · ${data.action}` : ''} <Link className="button button-secondary button-compact" to={data.href}>前往处理入口 →</Link>
     </p>
   );
 }

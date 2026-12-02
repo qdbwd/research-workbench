@@ -8,15 +8,22 @@ import hashlib
 import json
 from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
+from datetime import timedelta
 
-from sqlalchemy import delete, select, tuple_
+from sqlalchemy import delete, func, literal, or_, select, tuple_
 
 from knowledgeops_agent.app.lifecycle.continuity import plan_protocol_backfill
 from knowledgeops_agent.app.lifecycle.idempotency import freeze_request
 from knowledgeops_agent.app.lifecycle.jobs import CleanupJobs, job_view
-from knowledgeops_agent.app.lifecycle.service import LifecycleService
+from knowledgeops_agent.app.lifecycle.service import SETTLED, LifecycleService
 from knowledgeops_agent.app.runs.control import lock_control
 from knowledgeops_agent.persistence import models as db
+
+
+def evolution_run():
+    return (db.Run.kind == "evolution_review") | db.Run.input_data["job_type"].astext.in_(
+        ("memory_review", "skill_review", "combined_review", "curator"),
+    )
 
 
 class RunDetailCleaner:
@@ -39,8 +46,9 @@ class RunDetailCleaner:
         self.jobs = CleanupJobs(sessions, now=now, lease_seconds=lease_seconds, retry_seconds=retry_seconds)
         self.eligibility = LifecycleService(sessions, ledger, now=now, retention_days=retention_days)
 
-    def _plan(self, session, root: db.Run, *, ignore_age: bool = False, preserve_protocol: bool = True) -> tuple[dict, dict]:
-        blockers, _ = self.eligibility._dependencies(session, root)
+    def _plan(self, session, root: db.Run, *, ignore_age: bool = False, preserve_protocol: bool = True,
+              allow_missing_finished: bool = False) -> tuple[dict, dict]:
+        blockers, _ = self.eligibility._dependencies(session, root, allow_missing_finished=allow_missing_finished)
         if root.lifecycle_state != "active":
             blockers.append(f"lifecycle:{root.lifecycle_state}")
         if not ignore_age:
@@ -71,9 +79,9 @@ class RunDetailCleaner:
             root = self.eligibility._root(session, root_id)
             return self._plan(session, root)[0]
 
-    def _removal_plan(self, session, root):
+    def _removal_plan(self, session, root, *, bulk=False):
         if root.lifecycle_state == "active":
-            preview, updates = self._plan(session, root, ignore_age=True)
+            preview, updates = self._plan(session, root, ignore_age=True, allow_missing_finished=bulk)
         else:
             blockers, _ = self.eligibility._dependencies(session, root)
             preview, updates = {"blockers": blockers}, {}
@@ -98,14 +106,118 @@ class RunDetailCleaner:
     def remove(self, root_id, *, expected_version):
         return self.admit(root_id, removal_version=expected_version)
 
-    def admit(self, root_id: str, *, deleting_conversation: str | None = None, removal_version: str | None = None) -> dict:
+    def _bulk_protected(self, session, root):
+        run_ids = select(db.Run.id).where(db.Run.root_id == root.id)
+        binding = root.input_data.get("research") or {}
+        task = db.ResearchTask
+        active_task = (task.deleted_at.is_(None), task.status.in_(("open", "paused", "awaiting_acceptance")))
+        task_id = binding.get("task_id")
+        if root.kind == "research_start":
+            task_id = task_id or root.outcome.get("research_task_id")
+        if task_id or (root.kind in {"research", "research_start"} and root.conversation_id):
+            link = task.id == task_id if task_id else task.home_conversation_id == root.conversation_id
+            if session.scalar(select(task.id).where(link, *active_task)):
+                return True
+        if self._research_references_run(session, run_ids, active_task):
+            return True
+        delivery, experiment = db.ResearchDelivery, db.ResearchExperiment
+        delivery_link = delivery.submit_run_id.in_(run_ids)
+        if binding.get("branch_id"):
+            delivery_link = or_(delivery_link, delivery.branch_id == binding["branch_id"])
+        return bool(
+            session.scalar(select(delivery.id).where(
+                delivery_link, delivery.status.in_(("finalizing", "blocked", "submitted")),
+            ).limit(1))
+            or session.scalar(select(experiment.id).where(experiment.propose_run_id.in_(run_ids),
+                experiment.status.in_(("awaiting_approval", "approved", "dispatched", "running",
+                                       "cancel_requested", "unknown"))).limit(1))
+            or session.scalar(select(db.EvolutionChange.id).outerjoin(db.EvolutionJob,
+                db.EvolutionJob.id == db.EvolutionChange.job_id).where(
+                    db.EvolutionChange.review_state == "pending_review",
+                    or_(db.EvolutionJob.run_id.in_(run_ids), select(db.Run.id).where(
+                        db.Run.root_id == root.id,
+                        db.EvolutionChange.evidence_refs["run_ids"].has_key(db.Run.id),
+                    ).exists()),
+                ).limit(1))
+        )
+
+    @staticmethod
+    def _research_references_run(session, run_ids, active_task):
+        # 研发分支可继承其他 Run 的固定摘录。用已有引用目录同时保护直接绑定和跨分支引用。
+        ref, rev, commit, branch = db.AssetReference, db.ResearchRevision, db.ResearchCommit, db.ResearchBranch
+        artifact = db.RunArtifact
+        targets = select(literal("material:") + artifact.id).where(artifact.run_id.in_(run_ids)).union_all(
+            select(literal("material_file:") + artifact.id).where(artifact.run_id.in_(run_ids)),
+        )
+        return session.scalar(select(ref.owner_id)
+            .outerjoin(rev, (ref.owner_kind == "research_revision") & (ref.owner_id == rev.id))
+            .outerjoin(commit, (ref.owner_kind == "research_commit") & (ref.owner_id == commit.id))
+            .join(branch, branch.id == func.coalesce(rev.branch_id, commit.branch_id))
+            .join(db.ResearchTask, db.ResearchTask.id == branch.task_id)
+            .where(*active_task, branch.archived_at.is_(None), ref.target_node.in_(targets)).limit(1)) is not None
+
+    def _cleanup_candidates(self, candidates, timestamp, limit, preview_session):
+        run_id = db.Run.id
+        page_query = candidates.with_only_columns(timestamp, run_id).order_by(timestamp, run_id)
+        scan_budget = max(limit * 10, 1000)
+        cursor = None
+        while scan_budget:
+            page = page_query if cursor is None else page_query.where(tuple_(timestamp, run_id) > cursor)
+            page_size = min(limit, scan_budget)
+            # 真实清理在逐根写事务开始前归还分页连接。预估始终复用同一会话。
+            with (nullcontext(preview_session) if preview_session is not None else self.sessions()) as session:
+                rows = session.execute(page.limit(page_size)).all()
+            for _, identity in rows:
+                yield identity
+            if len(rows) < page_size:
+                break
+            scan_budget -= len(rows)
+            cursor = tuple(rows[-1])
+
+    def cleanup(self, *, mode, older_than_days=30, dry_run=False, limit=50):
+        """预估共用一个只读会话。真实清理逐根加锁复核后交给既有清理作业。"""
+        run = db.Run
+        timestamp = func.coalesce(run.finished_at, run.created_at)
+        candidates = select(run).where(run.parent_id.is_(None), run.root_id == run.id,
+            run.user_deleted_at.is_(None), run.lifecycle_state == "active", run.status.in_(SETTLED))
+        if mode == "evolution_only":
+            candidates = candidates.where(evolution_run())
+        else:
+            candidates = candidates.where(timestamp < self.now() - timedelta(days=older_than_days))
+        matched = skipped = 0
+        with (self.sessions() if dry_run else nullcontext()) as preview_session:
+            for identity in self._cleanup_candidates(candidates, timestamp, limit, preview_session):
+                with (nullcontext(preview_session) if dry_run else self.sessions.begin()) as session:
+                    if not dry_run:
+                        lock_control(session)
+                    root = session.scalar(candidates.where(run.id == identity))
+                    if root is None:
+                        continue
+                    if self._bulk_protected(session, root):
+                        skipped += 1
+                        continue
+                    removal = self._removal_plan(session, root, bulk=True)
+                    if not removal[0]["eligible"]:
+                        skipped += 1
+                        continue
+                    if not dry_run:
+                        self.admit(identity, removal_version=removal[0]["version"],
+                                   _session=session, _removal=removal)
+                matched += 1
+                if matched == limit:
+                    break
+        return {"matched": matched, "enqueued": 0 if dry_run else matched, "skipped_protected": skipped}
+
+    def admit(self, root_id: str, *, deleting_conversation: str | None = None, removal_version: str | None = None,
+              _session=None, _removal=None) -> dict:
         """与消息/恢复共享控制锁，原子提交协议和封闭状态，之后才允许删除。
 
         这里只保存程序可证明的消息协议；旧记录不能转换时阻止清理。
         root已封闭时返回原作业，不建立新预算或重新开放运行。
         """
-        with self.sessions.begin() as session:
-            lock_control(session)
+        with (nullcontext(_session) if _session is not None else self.sessions.begin()) as session:
+            if _session is None:
+                lock_control(session)
             root = self.eligibility._root(session, root_id)
             if deleting_conversation is not None:
                 conversation = session.get(db.Conversation, deleting_conversation)
@@ -119,7 +231,7 @@ class RunDetailCleaner:
             if removal_version is not None:
                 if root.user_deleted_at and existing:
                     return job_view(existing)
-                removal, removal_updates = self._removal_plan(session, root)
+                removal, removal_updates = _removal if _removal is not None else self._removal_plan(session, root)
                 if removal["version"] != removal_version:
                     raise ValueError("运行状态已变化，请重新核对删除范围。")
                 if not removal["eligible"]:
@@ -151,6 +263,11 @@ class RunDetailCleaner:
                 session.get(db.ChatMessage, identity).protocol_payload = payload
             group = list(session.scalars(select(db.Run).where(db.Run.root_id == root.id)))
             for row in group:
+                evolution_history = row.details_summary.get("evolution_history")
+                if row.kind == "evolution_review" and row.input_data.get("job_type") == "curator":
+                    evolution_history = {
+                        "counts_daily": row.input_data.get("use_model_merge") is True, **(evolution_history or {}),
+                    }
                 row.details_summary = {
                     "status": row.status, "kind": row.kind,
                     "answer": str(row.outcome.get("answer", ""))[:2000],
@@ -162,6 +279,8 @@ class RunDetailCleaner:
                         "kind", "source_id", "source_version_id", "delivery_id", "target_root_id", "target_generation", "answer_origin",
                     ) if key in row.outcome},
                 }
+                if evolution_history is not None:
+                    row.details_summary = {**row.details_summary, "evolution_history": evolution_history}
                 if row.outcome.get("answer_origin") == "application_receipt":
                     row.details_summary["business_outcome"]["application_receipt_sha256"] = hashlib.sha256(
                         str(row.outcome.get("answer", "")).encode(),

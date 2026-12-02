@@ -1,3 +1,4 @@
+import { Select } from '../../shared/ui/Select';
 import { Button } from '../../shared/ui/Button';
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -273,25 +274,25 @@ function PreferenceCard({
         />
         <label>
           记忆槽位
-          <select
+          <Select
             value={memorySlot}
             disabled={busy || locked || row.status === 'deleted'}
-            onChange={(event) => setMemorySlot(event.target.value as MemorySlot)}
+            onValueChange={(nextValue) => setMemorySlot(nextValue as MemorySlot)}
           >
-            <option value="user">{slotLabels.user}</option>
-            <option value="system">{slotLabels.system}</option>
-          </select>
+            <Select.Option value="user">{slotLabels.user}</Select.Option>
+            <Select.Option value="system">{slotLabels.system}</Select.Option>
+          </Select>
         </label>
         <label>
           适用范围
-          <select
+          <Select
             value={scope}
             disabled={busy || locked || row.status === 'deleted'}
-            onChange={(e) => setScope(e.target.value as typeof scope)}
+            onValueChange={(nextValue) => setScope(nextValue as typeof scope)}
           >
-            <option value="global">全局</option>
-            <option value="topic">指定主题</option>
-          </select>
+            <Select.Option value="global">全局</Select.Option>
+            <Select.Option value="topic">指定主题</Select.Option>
+          </Select>
         </label>
         {scope === 'topic' && (
           <label>
@@ -328,12 +329,12 @@ function PreferenceCard({
         <div className="row flex items-center gap-3 wrap flex-wrap">
           <label>
             确认时取代
-            <select
+            <Select
               value={replace}
               disabled={busy || locked}
-              onChange={(e) => setReplace(e.target.value)}
+              onValueChange={(nextValue) => setReplace(nextValue)}
             >
-              <option value="">不取代其他记忆</option>
+              <Select.Option value="">不取代其他记忆</Select.Option>
               {rows
                 .filter(
                   (item) =>
@@ -343,11 +344,11 @@ function PreferenceCard({
                     (item.memory_slot ?? 'user') === memorySlot,
                 )
                 .map((item) => (
-                  <option value={item.id} key={item.id}>
+                  <Select.Option value={item.id} key={item.id}>
                     {item.content.slice(0, 70)}
-                  </option>
+                  </Select.Option>
                 ))}
-            </select>
+            </Select>
           </label>
           <Button
             disabled={busy || dirty || locked}
@@ -684,14 +685,14 @@ export function PreferencesPage() {
             </label>
             <label>
               新记忆槽位
-              <select
+              <Select
                 value={newSlot}
                 disabled={busy}
-                onChange={(event) => setNewSlot(event.target.value as MemorySlot)}
+                onValueChange={(nextValue) => setNewSlot(nextValue as MemorySlot)}
               >
-                <option value="user">{slotLabels.user}</option>
-                <option value="system">{slotLabels.system}</option>
-              </select>
+                <Select.Option value="user">{slotLabels.user}</Select.Option>
+                <Select.Option value="system">{slotLabels.system}</Select.Option>
+              </Select>
             </label>
             <CategorySelect
               value={category}

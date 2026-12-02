@@ -1,3 +1,4 @@
+import { chooseSelect } from './choose-select';
 import { test, expect } from '@playwright/test';
 
 test.use({ actionTimeout: 15000 });
@@ -55,9 +56,8 @@ test('profile import preview, comparison, rollback, export and task reuse remain
   await panel.getByRole('button', { name: '确认应用导入', exact: true }).click();
   await expect(content).toHaveValue(/关注失败案例/);
   await panel.getByRole('button', { name: '比较与恢复版本', exact: true }).click();
-  await panel
-    .getByRole('combobox', { name: '比较历史版本', exact: true })
-    .selectOption(String(version.revision));
+  await chooseSelect(panel
+    .getByRole('combobox', { name: '比较历史版本', exact: true }), String(version.revision));
   await expect(
     panel.getByRole('heading', { name: `历史修订 ${version.revision}`, exact: true }),
   ).toBeVisible();
@@ -75,10 +75,9 @@ test('profile import preview, comparison, rollback, export and task reuse remain
   await expect(panel.getByRole('button', { name: '启用配置', exact: true })).toBeVisible();
   await panel.getByRole('button', { name: '启用配置', exact: true }).click();
   await page.getByText('比较、恢复或复用任务要求', { exact: true }).click();
-  await page.getByRole('combobox', { name: '来源任务', exact: true }).selectOption(source.id);
-  await page
-    .getByRole('combobox', { name: '来源修订', exact: true })
-    .selectOption(String(sourceRevision.revision));
+  await chooseSelect(page.getByRole('combobox', { name: '来源任务', exact: true }), source.id);
+  await chooseSelect(page
+    .getByRole('combobox', { name: '来源修订', exact: true }), String(sourceRevision.revision));
   await expect(page.getByRole('cell', { name: '只使用SQL事务例子', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '应用已预览的任务要求', exact: true }).click();
   await expect(page.getByRole('textbox', { name: '例子要求', exact: true })).toHaveValue(

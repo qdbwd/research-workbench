@@ -1,3 +1,4 @@
+import { Select } from '../../shared/ui/Select';
 import { useState } from 'react';
 import { GitCompareArrows, Map as MapIcon, Plus } from 'lucide-react';
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
@@ -49,7 +50,7 @@ function NodeDetail({ node, version, nodes, onSelect, metadataOnly = false, retu
       <ul className="mt-2 mb-0 grid gap-2 pl-4 text-sm">{node.related.map(edge => {
         const target = nodes.find(row => row.id === edge.target_id);
         return <li key={edge.target_id}>
-          {onSelect ? <button type="button" className="button-quiet" onClick={() => onSelect(edge.target_id)}>
+          {onSelect ? <button type="button" className="button button-secondary button-compact" onClick={() => onSelect(edge.target_id)}>
             {target?.question ?? '关联主题'}
           </button> : <strong>{target?.question ?? '关联主题'}</strong>}{' · '}{edge.description}
         </li>;
@@ -163,7 +164,7 @@ function ResearchMapScreen({ taskId, query, setQuery, initialNodeId, embedded = 
   }
 
   function versionOptions() {
-    return versions.data?.items.map(row => <option key={row.id} value={row.id}>V{row.number} · {row.reason}</option>);
+    return versions.data?.items.map(row => <Select.Option key={row.id} value={row.id}>V{row.number} · {row.reason}</Select.Option>);
   }
 
   const location = useLocation();
@@ -206,10 +207,10 @@ function ResearchMapScreen({ taskId, query, setQuery, initialNodeId, embedded = 
     )}
     {comparing && <div className="mb-5 grid items-end gap-3 rounded-xl border border-line bg-white p-4 sm:grid-cols-[1fr_1fr_auto]">
       <label className="grid min-w-0 gap-1.5 text-sm font-semibold">起始版本
-        <select value={before} onChange={event => chooseVersions(event.target.value, after)}>{versionOptions()}</select>
+        <Select value={before} onValueChange={(nextValue) => chooseVersions(nextValue, after)}>{versionOptions()}</Select>
       </label>
       <label className="grid min-w-0 gap-1.5 text-sm font-semibold">对照版本
-        <select value={after} onChange={event => chooseVersions(before, event.target.value)}>{versionOptions()}</select>
+        <Select value={after} onValueChange={(nextValue) => chooseVersions(before, nextValue)}>{versionOptions()}</Select>
       </label>
       <label className="flex items-center gap-2 py-2 text-sm"><input type="checkbox" checked={onlyChanges}
         onChange={event => setOnlyChanges(event.target.checked)} /> 只看差异</label>
@@ -270,7 +271,7 @@ function ResearchMapScreen({ taskId, query, setQuery, initialNodeId, embedded = 
       onClose={() => setAdoption(null)} onSaved={afterWrite} />}
     {comparing && task.data && after !== task.data.head.id && <p className="mt-4 text-sm text-control">
       对照保留当前所选版本。{' '}
-      {embedded ? <button type="button" className="button-quiet" onClick={() => chooseVersions(before, task.data!.head.id)}>将右侧切换到最新进展</button>
+      {embedded ? <button type="button" className="button button-secondary button-compact" onClick={() => chooseVersions(before, task.data!.head.id)}>将右侧切换到最新进展</button>
         : <Link to={`?before=${encodeURIComponent(before)}&after=${encodeURIComponent(task.data.head.id)}`}>将右侧切换到最新进展</Link>}
     </p>}
   </div>;

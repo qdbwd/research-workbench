@@ -174,12 +174,12 @@ export function TaskActivity({ run, refreshKey }: { run: Run; refreshKey: string
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h2 className="m-0 text-base font-semibold">任务产出与活动</h2>
         <div className="flex flex-wrap items-center gap-3 text-xs">
-          {run.conversation_id && (
-            <Link to={`/sources?conversation_id=${encodeURIComponent(run.conversation_id)}`}>
+            {run.conversation_id && (
+              <Link className="button button-secondary button-compact" to={`/sources?conversation_id=${encodeURIComponent(run.conversation_id)}`}>
               本会话材料 →
             </Link>
           )}
-          <Link to="/sources">管理材料与交付文件 →</Link>
+            <Link className="button button-secondary button-compact" to="/sources">管理材料与交付文件 →</Link>
         </div>
       </div>
       <ErrorBox message={result.error || saveError} />
@@ -220,7 +220,7 @@ export function TaskActivity({ run, refreshKey }: { run: Run; refreshKey: string
                       ? '/memories?tab=review&kind=skill'
                       : '/memories?tab=review'
                   }
-                  className="text-xs"
+                  className="button button-secondary button-compact"
                 >
                   前往记忆与进化中心 →
                 </Link>
@@ -228,7 +228,7 @@ export function TaskActivity({ run, refreshKey }: { run: Run; refreshKey: string
               {data.evolution_review.changes.length === 0 ? (
                 <p className="m-0 text-xs text-muted">本次后台复盘未产生新的记忆或技能变更。</p>
               ) : (
-                <div className="rounded-lg border border-line bg-white px-4">
+                <div className="grid gap-3">
                   {data.evolution_review.changes.map((change) => (
                     <ChangeCard
                       key={change.id}
@@ -262,7 +262,7 @@ export function TaskActivity({ run, refreshKey }: { run: Run; refreshKey: string
                         </span>
                       </div>
                       <div className="flex shrink-0 items-center gap-2 text-xs">
-                        <Link to={source.view_url} state={returnToRun}>阅读正文</Link>
+                        <Link className="button button-secondary button-compact" to={source.view_url} state={returnToRun}>阅读正文</Link>
                         {isSaved ? (
                           <span className="text-muted">已在材料库</span>
                         ) : (
@@ -297,7 +297,7 @@ export function TaskActivity({ run, refreshKey }: { run: Run; refreshKey: string
                 {data.deliveries.map((file) => <div key={file.id}
                   className="flex flex-wrap items-center justify-between gap-2 border-b border-line py-2 last:border-0">
                   <Link className="min-w-0 [overflow-wrap:anywhere]" to={file.view_url}>{file.name}</Link>
-                  <a className="text-xs" href={file.url} download>下载 · {(file.bytes / 1024).toFixed(1)} KB</a>
+                  <a className="button button-secondary button-compact" href={file.url} download>下载 · {(file.bytes / 1024).toFixed(1)} KB</a>
                 </div>)}
                 {data.deliveries_truncated && <p className="text-xs text-muted">这里显示最近 50 份交付。</p>}
               </div>}
@@ -306,7 +306,7 @@ export function TaskActivity({ run, refreshKey }: { run: Run; refreshKey: string
                 {data.drafts.map((draft) => <div key={draft.id} className="py-1 [overflow-wrap:anywhere]">
                   <Link to={`/knowledge/reviews/${draft.id}`} state={returnToRun}>{draft.title || '查看知识变更'} →</Link>
                 </div>)}
-                {data.drafts_truncated && <Link to="/knowledge/reviews">查看全部知识变更 →</Link>}
+                {data.drafts_truncated && <Link className="button button-secondary button-compact" to="/knowledge/reviews">查看全部知识变更 →</Link>}
               </div>}
             </div>
           </div> : <p className="mt-0 mb-3 text-xs text-muted">本次任务暂无文件或知识草稿。</p>}
@@ -321,9 +321,9 @@ export function TaskActivity({ run, refreshKey }: { run: Run; refreshKey: string
                 </div>
                 {tools.length > 0 && <div className="flex flex-wrap items-center gap-1.5">
                   {errors > 0 && <div role="group" aria-label="工具活动筛选" className="flex rounded-lg bg-canvas p-0.5">
-                    <Button className={`small text-xs ${errorsOnly ? 'button-quiet' : 'button-secondary'}`}
+                    <Button className="small text-xs" variant={errorsOnly ? 'secondary' : 'primary'}
                       aria-pressed={!errorsOnly} onClick={() => setErrorsOnly(false)}>全部</Button>
-                    <Button className={`small text-xs ${errorsOnly ? 'button-secondary' : 'button-quiet'}`}
+                    <Button className="small text-xs" variant={errorsOnly ? 'primary' : 'secondary'}
                       aria-pressed={errorsOnly} onClick={() => setErrorsOnly(true)}>仅出错</Button>
                   </div>}
                   <Button className="small button-secondary text-xs" onClick={() => setNewestFirst((value) => !value)}>

@@ -1,3 +1,4 @@
+import { chooseSelect } from './choose-select';
 import { expect, test } from '@playwright/test';
 
 test('reviews a fixed trial commit and forks it without moving the conversation', async ({ page }) => {
@@ -176,8 +177,8 @@ test('adopts one node from a fixed comparison into another branch', async ({ pag
   await page.getByRole('button', { name: '跨分支对比' }).click();
   await page.getByRole('button', { name: '采纳基线节点', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '采纳固定提交的节点' });
-  await dialog.getByLabel('目标分支').selectOption({ label: '对照路线' });
-  await dialog.getByLabel('目标上级主题').selectOption({ label: '作为顶层主题' });
+  await chooseSelect(dialog.getByLabel('目标分支'), { label: '对照路线' });
+  await chooseSelect(dialog.getByLabel('目标上级主题'), { label: '作为顶层主题' });
   await dialog.getByRole('button', { name: '生成采纳预览' }).click();
   await expect(dialog.getByText('手册在组装上下文时被截断。', { exact: true })).toBeVisible();
   await expect(dialog.getByText('目标地图尚无此节点。')).toBeVisible();

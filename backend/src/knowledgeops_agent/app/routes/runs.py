@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
@@ -33,6 +33,14 @@ class ChildInstructionInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     request_key: str = Field(min_length=1, max_length=200)
     message: str = Field(min_length=1, max_length=20000)
+
+
+class RunCleanupInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mode: Literal["older_than_days", "evolution_only"]
+    older_than_days: int = Field(default=30, ge=1, le=365)
+    dry_run: bool = False
+    limit: int = Field(default=50, ge=1, le=200)
 
 
 @router.get("/api/runs/{run_id}/children")
@@ -95,6 +103,11 @@ def run(run_id: str, request: Request):
     result = dependencies.jobs.get_run(run_id)
     result["model_usage"] = dependencies.gateway.ledger.summary(result["root_id"])
     return result
+
+
+@router.post("/api/runs/cleanup")
+def cleanup_runs(body: RunCleanupInput, request: Request):
+    return svc(request).lifecycle.details.cleanup(**body.model_dump())
 
 
 @router.get("/api/runs/{run_id}/records")

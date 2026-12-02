@@ -4,6 +4,7 @@ import { ChevronDown, Play } from 'lucide-react';
 import { ApiError, api, messageOf, send, useResource } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
 import { Dialog } from '../../shared/ui/Dialog';
+import { Collapse } from '../../shared/ui/FeatureGuide';
 import { ErrorBox } from '../../shared/ui/components';
 import { researchApi, type ResearchTask } from './api';
 
@@ -63,6 +64,7 @@ export function ResearchAutonomy({ task, onChanged }: {
   const formId = useId();
   const [open, setOpen] = useState(false);
   const [goalExpanded, setGoalExpanded] = useState(false);
+  const [limitsExpanded, setLimitsExpanded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState(0);
@@ -151,6 +153,7 @@ export function ResearchAutonomy({ task, onChanged }: {
         setError('');
         setGoalExpanded(false);
         setOpen(true);
+        setLimitsExpanded(false);
       }}><Play size={13} strokeWidth={1.75} aria-hidden="true" /> 自主推进</Button>}
       {open && <Dialog title="自主推进" size="compact" icon={<Play size={14} strokeWidth={1.75} />}
         subtitle={`基于简报 V${task.head.number} 与已关联材料，在安全上限内自动推进并记录证据`}
@@ -166,7 +169,7 @@ export function ResearchAutonomy({ task, onChanged }: {
           <div className="rounded-xl border border-line bg-sidebar px-3.5 py-2.5">
             <div className="flex items-center justify-between gap-2 text-[11px] font-medium">
               <span className="text-muted">当前目标范围 · 简报 V{task.head.number}</span>
-              <button type="button" className="cursor-pointer text-brand hover:underline" aria-expanded={goalExpanded}
+              <button type="button" className="button button-secondary button-compact" aria-expanded={goalExpanded}
                 aria-controls={`${formId}-goal`} onClick={() => setGoalExpanded((value) => !value)}>
                 {goalExpanded ? '收起' : '展开全文'}
               </button>
@@ -185,7 +188,7 @@ export function ResearchAutonomy({ task, onChanged }: {
             {budgetFields.map(({ key, label }) => <span key={key}>{label} · {
               key === 'active_seconds' ? Math.ceil(authorization.usage.active_ms / 1000) : authorization.usage[key]
             } / {authorization.budgets[key]}</span>)}
-            {authorization.run_id && <Link to={`/runs/${encodeURIComponent(authorization.run_id)}`}>查看最近一次运行</Link>}
+            {authorization.run_id && <Link className="button button-secondary button-compact" to={`/runs/${encodeURIComponent(authorization.run_id)}`}>查看最近一次运行</Link>}
           </div>}
           {showAction && canGrant && <div className="grid gap-3">
             <fieldset disabled={busy} className="m-0 grid gap-2 border-0 p-0">
@@ -220,13 +223,15 @@ export function ResearchAutonomy({ task, onChanged }: {
               </button>
             </div>
 
-            <details className="group rounded-xl border border-line bg-[#fafafa] px-3.5 py-2.5 text-xs">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-medium text-control">
+            <div className="rounded-xl border border-line bg-canvas px-3.5 py-2.5 text-xs">
+              <Button type="button" variant="secondary" compact className="w-full justify-between text-left"
+                aria-expanded={limitsExpanded} aria-controls={`${formId}-limits`} onClick={() => setLimitsExpanded(value => !value)}>
                 <span>查看或调整安全上限 <span className="block text-[11px] font-normal text-muted">
                   模型 {budgets.model_requests} 次 · 工具 {budgets.tool_calls} 次 · 搜索 {budgets.searches} 次 · {budgets.active_seconds < 60 ? `${budgets.active_seconds} 秒` : `${Math.round(budgets.active_seconds / 60)} 分钟`}
                 </span></span>
-                <ChevronDown size={14} strokeWidth={1.75} className="shrink-0 text-brand transition-transform group-open:rotate-180" aria-hidden="true" />
-              </summary>
+                <ChevronDown size={14} strokeWidth={1.75} className={`shrink-0 text-brand transition-transform ${limitsExpanded ? 'rotate-180' : ''}`} aria-hidden="true" />
+              </Button>
+              <Collapse open={limitsExpanded} id={`${formId}-limits`}>
               <div className="mt-3 grid grid-cols-2 gap-2.5 border-t border-line pt-3">
                 {budgetFields.map(({ key, label, min, max }) => (
                   <label key={key} className="m-0 gap-0.5 rounded-lg border border-line bg-white px-2.5 py-1.5 text-[11px] font-normal text-muted">
@@ -249,7 +254,8 @@ export function ResearchAutonomy({ task, onChanged }: {
                   </label>
                 ))}
               </div>
-            </details>
+              </Collapse>
+            </div>
           </div>}
           <ErrorBox message={error || permit.error} />
         </form>

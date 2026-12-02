@@ -1,14 +1,13 @@
 /* 原生滚动条保留拖动能力，透明轨道和淡色滑块降低长聊天的视觉干扰。 */
 @utility scrollbar-subtle {
-  scrollbar-width: thin;
-  scrollbar-color: rgb(31 41 55 / 16%) transparent;
-
-  &:hover {
-    scrollbar-color: rgb(31 41 55 / 28%) transparent;
+  @supports not selector(::-webkit-scrollbar) {
+    scrollbar-width: thin;
+    scrollbar-color: #d1d5db transparent;
   }
 
   &::-webkit-scrollbar {
-    width: 8px;
+    width: 6px;
+    height: 6px;
   }
 
   &::-webkit-scrollbar-track {
@@ -17,11 +16,11 @@
 
   &::-webkit-scrollbar-thumb {
     border-radius: 999px;
-    background: rgb(31 41 55 / 16%);
+    background: #d1d5db;
   }
 
   &::-webkit-scrollbar-thumb:hover {
-    background: rgb(31 41 55 / 28%);
+    background: #9ca3af;
   }
 
   &::-webkit-scrollbar-button {
@@ -41,19 +40,18 @@
   }
   button,
   a,
-  summary {
+  [tabindex='0'] {
     @apply focus-visible:outline-[3px] focus-visible:outline-offset-3 focus-visible:outline-[#b7d4c9];
   }
   input,
-  textarea,
-  select {
+  textarea {
     @apply max-w-full rounded-[7px] border border-[#d1d5db] bg-white px-3 py-2.5 text-[#1f2937];
     font: inherit;
     &:focus {
       @apply border-brand outline-2 outline-[#d7e8e2];
     }
   }
-  input:not([type='checkbox']):not([type='file']),
+  input:not([type='checkbox']):not([type='radio']):not([type='file']),
   textarea {
     @apply w-full;
   }
@@ -62,14 +60,12 @@
   input[type='range'] {
     @apply accent-brand;
   }
-  input[type='checkbox'] {
+  input[type='checkbox'],
+  input[type='radio'] {
     @apply size-[15px] shrink-0;
   }
   textarea {
     @apply resize-y leading-[1.75];
-  }
-  select {
-    @apply px-[9px] py-[7px] text-[13px];
   }
   label {
     @apply mb-3.5 flex flex-col gap-1.5 text-[13px] font-[550];

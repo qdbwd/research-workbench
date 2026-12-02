@@ -1,3 +1,4 @@
+import { chooseSelect } from './choose-select';
 import { test, expect } from '@playwright/test';
 
 test.use({ actionTimeout: 15000 });
@@ -9,7 +10,7 @@ test('two units, genuine feedback, manual role document, review and pause resume
   await page.goto('/learning');
   await page.getByLabel('任务标题', { exact: true }).fill('两单元离线演示');
   await page.getByLabel('想了解什么、用于什么').fill('理解事务并形成两份带边界说明的学习笔记');
-  await page.getByRole('combobox', { name: /^模式/ }).selectOption('delegated');
+  await chooseSelect(page.getByRole('combobox', { name: /^模式/ }), 'delegated');
   await page.getByRole('button', { name: '建立任务', exact: true }).click();
   await expect(page).toHaveURL(/\/learning\/.+/);
   const taskId = page.url().split('/').at(-1)!;

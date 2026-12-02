@@ -1,3 +1,4 @@
+import { chooseSelect } from './choose-select';
 import { test, expect } from '@playwright/test';
 
 test('context usage comes from the conversation request and remains readable on narrow screens', async ({
@@ -6,8 +7,8 @@ test('context usage comes from the conversation request and remains readable on 
   const runs = await (await page.request.get('/api/runs')).json();
   const run = runs.find((item: { task: string }) => item.task === '整理共享预算规则，先预览');
   await page.goto(`/chat/${run.conversation_id}`);
-  await expect(page.locator('summary[aria-label="上下文 50%"]')).toBeVisible();
-  await page.locator('summary[aria-label="上下文 50%"]').click();
+  await expect(page.locator('button[aria-label="上下文 50%"]')).toBeVisible();
+  await page.locator('button[aria-label="上下文 50%"]').click();
   await page.getByRole('button', { name: /最近一次模型输入.*窗口与压缩参数/ }).click();
   await expect(page.getByText(/精确计数：131,072 \/ 262,144 tokens/)).toBeVisible();
   await expect(page.getByText(/235,929 触发自动压缩/)).toBeVisible();
@@ -23,8 +24,8 @@ test('context usage comes from the conversation request and remains readable on 
     await page.request.post('/api/conversations', { data: { title: '独立上下文占比' } })
   ).json();
   await page.goto(`/chat/${fresh.id}`);
-  await expect(page.locator('summary[aria-label="上下文 —"]')).toBeVisible();
-  await page.locator('summary[aria-label="上下文 —"]').click();
+  await expect(page.locator('button[aria-label="上下文 —"]')).toBeVisible();
+  await page.locator('button[aria-label="上下文 —"]').click();
   await expect(page.getByText('尚无模型输入记录，发送消息后自动更新。', { exact: true })).toBeVisible();
   await expect(page.getByText('上下文 50%', { exact: true })).toHaveCount(0);
 });
@@ -33,7 +34,7 @@ test('preferences persist edits, revocation and revision history through reload'
   page,
 }) => {
   await page.goto('/preferences');
-  await page.getByLabel('类别（可选）').selectOption('memory-category-preference');
+  await chooseSelect(page.getByLabel('类别（可选）'), 'memory-category-preference');
   await page.getByLabel('新增长期记忆').fill('浏览器检查：解释新概念时先给一个具体例子。');
   const created = page.waitForResponse(
     (r) => r.url().endsWith('/api/memories') && r.request().method() === 'POST',
@@ -76,14 +77,14 @@ test('new MCP discovery does not grant automatic permission', async ({ page }) =
   // 其他用例可以已经登记自己的连接；只管理本例新建的那一份。
   const card = page.getByRole('region', { name: '候选：浏览器协议夹具', exact: true });
   await card.getByRole('button', { name: '测试连接并发现工具' }).click();
-  await expect(card.getByLabel(/调用许可/)).toHaveValue('deny', { timeout: 45000 });
-  await card.getByLabel(/调用许可/).selectOption('read');
+  await expect(card.getByLabel(/调用许可/)).toHaveText('禁止调用', { timeout: 45000 });
+  await chooseSelect(card.getByLabel(/调用许可/), 'read');
   await card.getByRole('checkbox', { name: '应用后启用连接' }).check();
   await card.getByRole('button', { name: '应用此候选配置' }).click();
   const active = page.getByRole('region', { name: '连接：浏览器协议夹具', exact: true });
   await expect(active.getByRole('button', { name: '停用连接', exact: true })).toBeVisible();
   await page.reload();
-  await expect(active.getByLabel('调用许可')).toHaveValue('read');
+  await expect(active.getByLabel('调用许可')).toHaveText('已审查无副作用，允许自动调用');
   const exported = await page.request.get(
     (await active.getByRole('link', { name: '导出非秘密配置' }).getAttribute('href'))!,
   );
@@ -108,9 +109,9 @@ test('long run history can reach the final event and export every page', async (
   }
   await expect(page.getByRole('button', { name: '下一页事件' })).toBeDisabled();
   const finalEvent = page.getByRole('listitem').filter({
-    has: page.getByRole('button', { name: '事件 #1004 JSON' }),
+    has: page.getByRole('button', { name: '查看事件 #1004 载荷' }),
   });
-  await expect(finalEvent.getByText('finished', { exact: true })).toBeVisible();
+  await expect(finalEvent.getByText('执行完成', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: '上一页事件' }).click();
   await expect(page.getByText('事件 801–1000 / 1004')).toBeVisible();
   const exported = await (await page.request.get(`/api/runs/${run.id}/export`)).json();
@@ -149,7 +150,7 @@ test('PDF upload becomes a durable material job and invalid web URLs retain feed
   await expect(page.getByText('模型请求总上限', { exact: true })).toHaveCount(0);
   await page.goto('/sources');
   await page.getByRole('button', { name: '导入材料', exact: true }).click();
-  await page.getByRole('combobox', { name: '来源', exact: true }).selectOption('url');
+  await chooseSelect(page.getByRole('combobox', { name: '来源', exact: true }), 'url');
   await page.getByLabel('网页地址').fill('file:///etc/passwd');
   await page.getByRole('button', { name: '开始导入网页' }).click();
   await expect(page.getByRole('alert')).toContainText('public HTTP');
@@ -159,7 +160,7 @@ test('PDF upload becomes a durable material job and invalid web URLs retain feed
 test('import material, preview its text, and retain validation errors', async ({ page }) => {
   await page.goto('/sources');
   await page.getByRole('button', { name: '导入材料', exact: true }).click();
-  await page.getByRole('combobox', { name: '来源', exact: true }).selectOption('text');
+  await chooseSelect(page.getByRole('combobox', { name: '来源', exact: true }), 'text');
   await page.getByLabel('材料标题').fill('浏览器导入材料');
   await page.getByLabel('材料内容').fill('这份材料来自浏览器端导入，可定位到实际片段。');
   await page.getByRole('button', { name: '保存材料' }).click();
@@ -197,7 +198,7 @@ test('review, publish, read evidence, edit, and reopen a historical version', as
   await page.getByRole('button', { name: '保存新版本' }).click();
   await expect(page.getByText('补充：预算由程序强制检查。', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: '版本历史' }).click();
-  await page.getByLabel('文章历史版本').selectOption({ label: 'v1' });
+  await chooseSelect(page.getByLabel('文章历史版本'), { label: 'v1' });
   await expect(page.getByText('正在查看历史版本。', { exact: false })).toBeVisible();
   await expect(page.getByText('补充：预算由程序强制检查。', { exact: true })).toHaveCount(0);
   await page.screenshot({
@@ -211,7 +212,7 @@ test('review, publish, read evidence, edit, and reopen a historical version', as
   await expect(page.getByText('已发布', { exact: true })).toBeVisible();
   await page.goto(articleUrl);
   await page.getByRole('button', { name: '版本历史' }).click();
-  await expect(page.getByLabel('文章历史版本').locator('option:checked')).toHaveText('v3');
+  await expect(page.getByLabel('文章历史版本')).toHaveText('v3');
   await page.getByRole('button', { name: '关闭文章版本历史' }).click();
   await page.getByRole('button', { name: '归档文章' }).click();
   await page.getByRole('button', { name: '确认并发布' }).click();
@@ -225,7 +226,7 @@ test('review, publish, read evidence, edit, and reopen a historical version', as
   await expect(page.getByText('已发布', { exact: true })).toBeVisible();
   await page.goto(articleUrl);
   await page.getByRole('button', { name: '版本历史' }).click();
-  await expect(page.getByLabel('文章历史版本').locator('option:checked')).toHaveText('v5');
+  await expect(page.getByLabel('文章历史版本')).toHaveText('v5');
 });
 
 test('queued chat survives refresh and can be cancelled and explicitly resumed', async ({
@@ -262,7 +263,8 @@ test('preserved context is visible and can be paged without losing the run link'
     expect(response.ok()).toBe(true);
   }
   await page.goto('/runs?view=all');
-  const target = page.getByRole('link', { name: /整理共享预算规则/ });
+  const target = page.getByRole('article').filter({ hasText: '整理共享预算规则' })
+    .getByRole('link', { name: '查看任务详情', exact: true });
   const more = page.getByRole('button', { name: '加载更多运行', exact: true });
   const rows = page.getByRole('article');
   await expect(more).toBeVisible();

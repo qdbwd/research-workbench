@@ -49,7 +49,7 @@ test.describe('后台失败入口', () => {
     const approval = page.getByRole('article').filter({ hasText: `approval-${seed.token}` });
     await expect(approval).toBeVisible();
     await expect(approval.getByText('等待批准')).toBeVisible();
-    await expect(approval.getByRole('link', { name: `approval-${seed.token}` }))
+    await expect(approval.getByRole('link', { name: '查看并处理 →' }))
       .toHaveAttribute('href', `/runs/${seed.approval}`);
 
     // 根任务为待批准，但"执行结果待核对"只发生在最早一个子任务上：

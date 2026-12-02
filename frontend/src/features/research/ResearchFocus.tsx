@@ -1,3 +1,4 @@
+import { Select } from '../../shared/ui/Select';
 import { useId, useRef, useState } from 'react';
 import { ApiError, messageOf, send } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
@@ -60,9 +61,9 @@ export function ResearchFocus({ task, onClose, onSaved, onRefresh }: {
           阶段与专业方法决定助手当前装配的调研方法论提示词；未锁定时，助手可在推进过程中按需自动切换。
         </p>
         <label>研究阶段
-          <select value={phase} disabled={busy} onChange={(event) => setPhase(event.target.value as ResearchPhase)}>
-            {Object.entries(researchPhases).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
+          <Select value={phase} disabled={busy} onValueChange={(nextValue) => setPhase(nextValue as ResearchPhase)}>
+            {Object.entries(researchPhases).map(([value, label]) => <Select.Option key={value} value={value}>{label}</Select.Option>)}
+          </Select>
         </label>
         <fieldset className="rounded-xl border border-line p-3">
           <legend className="px-1 text-sm font-semibold">专业方法（可多选）</legend>

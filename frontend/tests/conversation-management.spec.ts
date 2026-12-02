@@ -112,7 +112,7 @@ test('knowledge owns review navigation and old review links still work', async (
   await page.goto('/knowledge');
   await page.getByRole('link', { name: '草稿与审阅', exact: true }).click();
   await expect(page).toHaveURL('/knowledge/reviews');
-  await expect(page.getByRole('combobox', { name: '审阅状态' })).toHaveValue('pending');
+  await expect(page.getByRole('combobox', { name: '审阅状态' })).toHaveText('待审草稿');
   await page.getByRole('link').filter({ hasText: draft.title }).first().click();
   await expect(page).toHaveURL(`/knowledge/reviews/${draft.id}`);
   await expect(page.getByRole('heading', { name: '审阅知识变更' })).toBeVisible();

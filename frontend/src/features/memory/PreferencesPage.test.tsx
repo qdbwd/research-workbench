@@ -150,12 +150,13 @@ it('saves text with automatic classification by default and permits an explicit 
   );
   const content = screen.getByLabelText('新增长期记忆');
   const choice = await screen.findByLabelText('类别（可选）');
-  expect(choice).toHaveValue('');
+  expect(choice).toHaveTextContent('自动分类');
   await userEvent.type(content, '请用 Python 举例');
   await userEvent.click(screen.getByRole('button', { name: '新增记忆' }));
   await waitFor(() => expect(content).toHaveValue(''));
   await userEvent.type(content, '说明示例的输入输出');
-  await userEvent.selectOptions(choice, 'coding');
+  await userEvent.click(choice);
+  await userEvent.click(screen.getByRole('option', { name: '编程' }));
   await userEvent.click(screen.getByRole('button', { name: '新增记忆' }));
   expect(calls).toEqual([
     {
@@ -212,7 +213,8 @@ it('changes only the display category and never sends confirmation or semantic f
   const card = within(field.closest('section')!);
   expect(card.getByRole('button', { name: '保存修改' })).toBeDisabled();
   expect(card.getByText(/模型调用已关闭/)).toBeInTheDocument();
-  await userEvent.selectOptions(card.getByLabelText('类别（可选）'), 'coding');
+  await userEvent.click(card.getByLabelText('类别（可选）'));
+  await userEvent.click(screen.getByRole('option', { name: '编程' }));
   expect(card.getByRole('button', { name: '停用' })).toBeDisabled();
   await userEvent.click(card.getByRole('button', { name: '保存修改' }));
   expect(writes).toEqual([{ expected_revision: 3, display_category_id: 'coding' }]);
@@ -454,10 +456,10 @@ it('approves, rejects and rolls back individual Journey changes and renders a co
   );
   expect(approved.getByText('修改前 先讲定义')).toBeInTheDocument();
   expect(approved.getByText('修改后 表达偏好')).toBeInTheDocument();
-  await userEvent.click(approved.getByRole('button', { name: '批准' }));
+  await userEvent.click(approved.getByRole('button', { name: '批准并应用' }));
   await userEvent.click(await approved.findByRole('button', { name: '单项回滚' }));
   expect(await approved.findByText('已回滚')).toBeInTheDocument();
-  await userEvent.click(rejected.getByRole('button', { name: '驳回' }));
+  await userEvent.click(rejected.getByRole('button', { name: '驳回建议' }));
   expect(await rejected.findByText('已驳回')).toBeInTheDocument();
   await userEvent.click(conflict.getByRole('button', { name: '单项回滚' }));
   expect(await conflict.findByText(/目标记忆修订已变化/)).toBeInTheDocument();
@@ -491,8 +493,8 @@ it('starts a manual review for the selected conversation and opens its activity'
     </MemoryRouter>,
   );
   await userEvent.click(screen.getByRole('button', { name: '立即复盘' }));
-  await screen.findByRole('option', { name: '已有会话' });
-  await userEvent.selectOptions(screen.getByLabelText('复盘会话'), 'c1');
+  await userEvent.click(await screen.findByRole('combobox', { name: '复盘会话' }));
+  await userEvent.click(await screen.findByRole('option', { name: '已有会话' }));
   await userEvent.type(screen.getByLabelText('关注点（可选）'), '只看长期设置');
   await userEvent.click(screen.getByRole('button', { name: '发起复盘' }));
   expect(await screen.findByText('排队中')).toBeInTheDocument();
@@ -533,7 +535,7 @@ it('keeps Journey cards and actions usable when audit metadata is empty or missi
   const cards = await screen.findAllByRole('article');
   expect(cards).toHaveLength(3);
   for (const card of cards) expect(within(card).getByText('待审核')).toBeInTheDocument();
-  expect(screen.getAllByRole('button', { name: '批准' })).toHaveLength(3);
+  expect(screen.getAllByRole('button', { name: '批准并应用' })).toHaveLength(3);
   expect(screen.queryByText(/^修改前 /)).not.toBeInTheDocument();
 });
 
@@ -621,11 +623,11 @@ it('defaults to memory list, deep-links to skill review, and runs zero-model Cur
   expect(screen.getByRole('button', { name: '技能补丁' })).toHaveAttribute('aria-pressed', 'true');
   expect(await screen.findByText('+新的方法')).toHaveClass('bg-[#e3f1e8]');
   expect(screen.getByText('-原方法')).toHaveClass('bg-[#fbeae8]');
-  expect(screen.getByRole('link', { name: '任务详情 →' })).toHaveAttribute(
+  expect(screen.getByRole('link', { name: '任务详情' })).toHaveAttribute(
     'href',
     '/runs/run-curator',
   );
-  await userEvent.click(screen.getByRole('button', { name: '批准' }));
+  await userEvent.click(screen.getByRole('button', { name: '批准并应用' }));
   await userEvent.click(await screen.findByRole('button', { name: '单项回滚' }));
   expect(await screen.findByText(/技能修订已变化/)).toBeInTheDocument();
 

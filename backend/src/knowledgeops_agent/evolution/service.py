@@ -4,7 +4,7 @@ import hashlib
 import logging
 import re
 
-from sqlalchemy import func, select
+from sqlalchemy import DateTime, cast, func, select, union_all
 
 from knowledgeops_agent.app.lifecycle.access import require_conversation
 from knowledgeops_agent.app.runs.control import lock_control
@@ -177,17 +177,27 @@ class EvolutionService:
             else {}
         )
         if job_type in {"skill_review", "combined_review"}:
-            latest = session.scalar(
-                select(EvolutionJob)
+            saved = Run.details_summary["evolution_history"]
+            checkpoints = union_all(
+                select(EvolutionJob.id.label("job_id"), EvolutionJob.finished_at.label("finished_at"),
+                       EvolutionJob.cursor_to["skill"].label("skill"))
                 .where(
                     EvolutionJob.conversation_id == conversation_id,
                     EvolutionJob.status == "completed",
                     EvolutionJob.job_type.in_(["skill_review", "combined_review"]),
-                )
-                .order_by(EvolutionJob.finished_at.desc(), EvolutionJob.id.desc())
-                .limit(1)
-            )
-            cursor_from["skill"] = latest.cursor_to.get("skill", {}) if latest else {}
+                    EvolutionJob.finished_at.is_not(None),
+                ),
+                select(saved["job_id"].astext, cast(saved["finished_at"].astext, DateTime(timezone=True)),
+                       saved["skill"]).where(
+                    Run.conversation_id == conversation_id,
+                    Run.kind == "evolution_review",
+                    saved["job_id"].astext.is_not(None),
+                ),
+            ).subquery()
+            cursor_from["skill"] = session.scalar(
+                select(checkpoints.c.skill).order_by(checkpoints.c.finished_at.desc(),
+                                                     checkpoints.c.job_id.desc()).limit(1),
+            ) or {}
 
         now = self.jobs.now()
         identity = new_id()
@@ -256,12 +266,15 @@ class EvolutionService:
             conversation = require_conversation(session, conversation_id)
             if conversation.trial_case:
                 raise ValueError("试用会话不能发起长期记忆复盘")
-            prior = session.scalar(
-                select(EvolutionJob)
-                .join(Run, Run.id == EvolutionJob.run_id)
+            prior = session.execute(
+                select(Run.id, EvolutionJob)
+                .outerjoin(EvolutionJob, Run.id == EvolutionJob.run_id)
                 .where(Run.request_key == key)
-            )
+            ).one_or_none()
             if prior is not None:
+                _, prior = prior
+                if prior is None:
+                    raise EvolutionConflict("该请求的复盘任务记录已清理")
                 if (
                     prior.conversation_id != conversation_id
                     or prior.focus_hint != focus
@@ -293,12 +306,17 @@ class EvolutionService:
             lock_control(session)
             prior = session.scalar(select(Run).where(Run.request_key == key))
             if prior is not None:
+                job = _job(session, prior.id)
+                if job is None:
+                    raise EvolutionConflict("该请求的整理任务记录已清理")
                 if (
                     prior.kind != "evolution_review"
-                    or prior.input_data.get("use_model_merge") != use_model_merge
+                    or prior.input_data.get(
+                        "use_model_merge", prior.details_summary.get("evolution_history", {}).get("counts_daily"),
+                    ) != use_model_merge
                 ):
                     raise EvolutionConflict("请求标识已用于其他整理请求")
-                return job_view(_job(session, prior.id))
+                return job_view(job)
             if use_model_merge and not self.gateway.enabled:
                 raise ValueError("模型调用未开启，请使用确定性整理")
             if session.scalar(
@@ -466,7 +484,35 @@ class EvolutionService:
                 self._enqueue(session, cursor, trigger, job_type=job_type)
 
     def list_jobs(self, *, conversation_id=None, status=None, limit=50):
-        return self._list(EvolutionJob, job_view, conversation_id, limit, status=status)
+        with self.sessions() as session:
+            if conversation_id:
+                require_conversation(session, conversation_id)
+            query = select(EvolutionJob, Conversation.title).outerjoin(
+                Conversation,
+                Conversation.id == EvolutionJob.conversation_id,
+            ).where(EvolutionJob.conversation_id.is_(None) | (Conversation.deletion_state == "active"))
+            if conversation_id:
+                query = query.where(EvolutionJob.conversation_id == conversation_id)
+            if status is not None:
+                query = query.where(EvolutionJob.status == status)
+            rows = session.execute(query.order_by(EvolutionJob.created_at.desc(), EvolutionJob.id.desc()).limit(limit))
+            items = {
+                row.id: {**job_view(row), "conversation_title": title,
+                         "change_counts": dict.fromkeys(("applied", "pending_review", "rejected", "rolled_back", "total"), 0)}
+                for row, title in rows
+            }
+            if items:
+                counts = session.execute(select(
+                    EvolutionChange.job_id, EvolutionChange.review_state, func.count(),
+                ).where(EvolutionChange.job_id.in_(items)).group_by(
+                    EvolutionChange.job_id, EvolutionChange.review_state,
+                ))
+                for job_id, state, count in counts:
+                    changes = items[job_id]["change_counts"]
+                    changes["total"] += count
+                    if state in changes:
+                        changes[state] = count
+            return list(items.values())
 
     def list_changes(self, *, conversation_id=None, target_kind=None, review_state=None, limit=50):
         return self._list(

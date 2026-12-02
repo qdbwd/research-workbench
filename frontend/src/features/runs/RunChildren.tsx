@@ -66,7 +66,7 @@ function ChildCard({ child, run, changed }: { child: ChildRun; run: Run; changed
         <strong>{child.agent_name}</strong>
         <span className="row flex items-center gap-3 wrap flex-wrap">
           <Badge status={child.status} />
-          <Link to={`/runs/${child.task_id}`}>查看详情</Link>
+          <Link className="button button-secondary button-compact" to={`/runs/${child.task_id}`}>查看详情</Link>
         </span>
       </div>
       <p className="child-task whitespace-pre-wrap [overflow-wrap:anywhere]">{child.task}</p>

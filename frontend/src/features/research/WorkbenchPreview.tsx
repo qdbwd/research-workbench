@@ -1,3 +1,4 @@
+import { Select } from '../../shared/ui/Select';
 import { useState } from 'react';
 import { ChevronDown, FileText, FlaskConical, GitBranch, LayoutList } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -118,10 +119,10 @@ export function WorkbenchPreview() {
             </label>
             <label className="grid gap-1.5 text-sm">
               可见范围
-              <select defaultValue="project">
-                <option value="project">当前项目</option>
-                <option value="private">仅自己</option>
-              </select>
+              <Select defaultValue="project">
+                <Select.Option value="project">当前项目</Select.Option>
+                <Select.Option value="private">仅自己</Select.Option>
+              </Select>
             </label>
             <label className="grid gap-1.5 text-sm">
               技能文件

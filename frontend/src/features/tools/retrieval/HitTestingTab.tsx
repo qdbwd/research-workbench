@@ -1,3 +1,4 @@
+import { Select } from '../../../shared/ui/Select';
 import { useEffect, useState } from 'react';
 import { messageOf, send } from '../../../shared/api/api';
 import { ErrorBox } from '../../../shared/ui/components';
@@ -85,12 +86,12 @@ export function HitTestingTab({ groups, settings, onPreview }: {
         </div>
       </fieldset>
       <label className="m-0 grid gap-1 text-xs">检索范围
-        <select className={inputClass} value={scope} onChange={(event) => setScope(event.target.value)}>
-          <option value="all">全库（知识文章 + 材料库）</option>
-          <option value="knowledge">仅已发布知识文章</option>
-          <option value="material">仅已保存材料库</option>
-          {groups.map((group) => <option key={group.id} value={`collection:${group.id}`}>知识集：{group.name} ({group.asset_count})</option>)}
-        </select>
+        <Select className="w-full" value={scope} onValueChange={(nextValue) => setScope(nextValue)}>
+          <Select.Option value="all">全库（知识文章 + 材料库）</Select.Option>
+          <Select.Option value="knowledge">仅已发布知识文章</Select.Option>
+          <Select.Option value="material">仅已保存材料库</Select.Option>
+          {groups.map((group) => <Select.Option key={group.id} value={`collection:${group.id}`}>知识集：{group.name} ({group.asset_count})</Select.Option>)}
+        </Select>
       </label>
       <div className="grid gap-2.5 rounded-lg border border-line bg-[#fafcfa] p-3 text-xs">
         <label className="m-0 grid gap-1"><span className="flex justify-between">返回条数 Top-K <strong>{top}</strong></span>
@@ -139,7 +140,7 @@ export function HitTestingTab({ groups, settings, onPreview }: {
             </div>
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
               <span>块 #{hit.chunk_index + 1} · [{hit.start}, {hit.end}){hit.page != null ? ` · 第 ${hit.page} 页` : ''}</span>
-              <button type="button" className="font-medium text-brand hover:underline"
+              <button type="button" className="button button-secondary button-compact"
                 onClick={() => onPreview({ asset_kind: hit.kind === 'knowledge' ? 'knowledge' : 'source', asset_id: hit.asset_id })}>查看所属分块 →</button>
             </div>
           </article>)}

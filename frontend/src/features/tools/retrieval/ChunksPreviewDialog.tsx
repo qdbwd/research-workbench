@@ -1,3 +1,4 @@
+import { Select } from '../../../shared/ui/Select';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { messageOf, send, useResource } from '../../../shared/api/api';
@@ -49,7 +50,7 @@ export function ChunksPreviewDialog({ asset, revision, canEmbed, onChange, onClo
   return <Dialog title={data ? `分块预览 · ${data.asset.title}` : '分块预览'} onClose={onClose} busy={busy}
     scrollBody={false}
     footer={<>
-      <Link className="mr-auto text-xs font-medium text-brand hover:underline" to={originalPath(asset)}>
+      <Link className="button button-secondary button-compact mr-auto" to={originalPath(asset)}>
         {asset.asset_kind === 'knowledge' ? '前往原文编辑 →' : '查看来源原文 →'}
       </Link>
       <button className={secondaryClass} disabled={busy || !canEmbed || !data} onClick={() => void reindex()}>单篇重算向量</button>
@@ -63,10 +64,10 @@ export function ChunksPreviewDialog({ asset, revision, canEmbed, onChange, onClo
         <input type="search" aria-label="筛选分块正文" className={`${inputClass} w-full max-w-[260px] bg-white`}
           placeholder="在分块正文中过滤关键词…" value={query} maxLength={500}
           onChange={(event) => { setQuery(event.target.value); setOffset(0); }} />
-        <select aria-label="分块检索状态" className={`${inputClass} w-auto`} value={enabled}
-          onChange={(event) => { setEnabled(event.target.value); setOffset(0); }}>
-          <option value="">全部分块</option><option value="true">已启用</option><option value="false">已排除</option>
-        </select>
+        <Select aria-label="分块检索状态" className="w-auto" value={enabled}
+          onValueChange={(nextValue) => { setEnabled(nextValue); setOffset(0); }}>
+          <Select.Option value="">全部分块</Select.Option><Select.Option value="true">已启用</Select.Option><Select.Option value="false">已排除</Select.Option>
+        </Select>
         <label className="check m-0 flex-row items-center gap-1.5 text-xs font-normal">
           <input type="checkbox" className="accent-brand" checked={contextual}
             onChange={(event) => setContextual(event.target.checked)} /> 显示上下文增强前缀

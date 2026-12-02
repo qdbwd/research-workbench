@@ -8,6 +8,7 @@ from pydantic import Field
 from knowledgeops_agent.app.dependencies import svc
 from knowledgeops_agent.app.schemas import EvolutionReviewInput, EvolutionSettingsUpdate, InputModel
 from knowledgeops_agent.evolution.curator import preview
+from knowledgeops_agent.evolution.history import cleanup_jobs, delete_job
 from knowledgeops_agent.evolution.review import resolve_change
 from knowledgeops_agent.evolution.service import EvolutionService
 from knowledgeops_agent.evolution.settings import settings_view, update_settings
@@ -29,6 +30,12 @@ ReviewState = Literal[
 class CuratorInput(InputModel):
     request_key: str = Field(min_length=1, max_length=200)
     use_model_merge: bool = False
+
+
+class HistoryCleanupInput(InputModel):
+    scope: Literal["finished_no_pending", "older_than_days"]
+    older_than_days: int = Field(default=30, ge=1, le=365)
+    dry_run: bool = False
 
 
 @router.get("/curator/preview")
@@ -76,6 +83,18 @@ def jobs(
         status=status,
         limit=limit,
     )
+
+
+@router.post("/jobs/cleanup")
+def cleanup_history(body: HistoryCleanupInput, request: Request):
+    services = svc(request)
+    return cleanup_jobs(services.sessions, now=services.jobs.now, active_conversations_only=True,
+                        **body.model_dump())
+
+
+@router.delete("/jobs/{job_id}")
+def delete_history(job_id: str, request: Request):
+    return delete_job(svc(request).sessions, job_id)
 
 
 @router.get("/changes")

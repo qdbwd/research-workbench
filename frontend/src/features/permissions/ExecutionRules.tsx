@@ -1,8 +1,11 @@
+import { Select } from '../../shared/ui/Select';
 import { Button } from '../../shared/ui/Button';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { messageOf, send, useResource } from '../../shared/api/api';
 import { ErrorBox } from '../../shared/ui/components';
+import { FeatureGuide } from '../../shared/ui/FeatureGuide';
+import { parseCommandArgv } from './commandArgv';
 
 type Rule = {
   id: string;
@@ -27,7 +30,7 @@ export function ExecutionRules() {
   const root = useResource<{ workspace: string; cwd: string }>('/api/execution-rules/context');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [argv, setArgv] = useState('["git", "status"]');
+  const [argv, setArgv] = useState('git status');
   const [cwd, setCwd] = useState('');
   const [match, setMatch] = useState('exact');
   const [effect, setEffect] = useState('ask');
@@ -49,23 +52,24 @@ export function ExecutionRules() {
     }
   }
   return (
-    <section className="card mb-5.5 rounded-[11px] border border-line bg-white p-6.5 max-md:p-4.5">
-      <h2>命令执行规则</h2>
-      <p>
-        审批与能力开关分别管理。替我审批也遵守拒绝和询问规则；修改或删除规则将在下一次命令执行前重新核对。
-      </p>
+    <section className="space-y-3" aria-label="规则与审批">
+      <FeatureGuide label="与「替我审批」的关系" entries={[
+        '默认审批模式下，没有匹配规则时每条命令都要审批。只有明确开启「替我审批」才会改变默认处理方式。',
+        '优先级为「拒绝 → 强制询问 → 允许 → 默认模式」。替我审批也遵守拒绝和强制询问规则。',
+        '修改、停用或删除规则会在下一次启动命令前重新核对。规则只约束命令审批，工作区路径照常受权限校验。',
+      ]} />
       <p className="muted text-muted small text-xs">
         工作区：{root.data?.workspace ?? '尚未加载'}。规则约束是否启动命令，不提供操作系统隔离。
       </p>
       <ErrorBox message={error || result.error || root.error} />
       {conversation && (
         <p>
-          正在查看本会话和跨会话规则 · <Link to="/tools">只看跨会话规则</Link>
+          正在查看本会话和跨会话规则 · <Link className="button button-secondary button-compact" to="/tools">只看跨会话规则</Link>
         </p>
       )}
       {result.data?.map((row) => (
         <article
-          className="list-card flex items-center gap-[17px] rounded-[9px] border border-line bg-white px-[23px] py-4.5 text-[#5c7057] hover:border-[#aec2a5] hover:no-underline max-md:flex-wrap max-md:gap-3 max-md:p-4 [&>div]:min-w-0 [&>div]:flex-1 [&_h3]:mt-0 [&_h3]:mb-[5px] [&_h3]:text-[#344c37] [&_h3]:[overflow-wrap:anywhere] max-md:[&_h3]:text-[13px] [&_p]:m-0 [&_p]:text-[11px] [&_p]:text-[#85917e] [&_p]:[overflow-wrap:anywhere] [&>span:last-child]:text-[11px] [&>span:last-child]:whitespace-nowrap max-md:[&>span:last-child]:hidden"
+          className="min-w-0 rounded-xl border border-line bg-canvas p-4 [overflow-wrap:anywhere]"
           key={row.id}
         >
           <div>
@@ -74,29 +78,29 @@ export function ExecutionRules() {
               {row.conversation_id ? '本会话' : '跨会话'} · 工作目录 {row.cwd} ·{' '}
               {row.match === 'prefix' ? '参数前缀匹配，允许追加参数' : '全部参数相同'}
             </p>
-            <div className="row flex items-center gap-3 wrap flex-wrap">
-              <label>
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="m-0">
                 规则动作
-                <select
+                <Select
                   aria-label={`规则动作 ${row.argv.join(' ')}`}
                   disabled={busy}
                   value={row.effect}
-                  onChange={(event) => update(row, { effect: event.target.value })}
+                  onValueChange={(nextValue) => update(row, { effect: nextValue })}
                 >
-                  <option value="allow">允许</option>
-                  <option value="ask">询问</option>
-                  <option value="deny">拒绝</option>
-                </select>
+                  <Select.Option value="allow">允许</Select.Option>
+                  <Select.Option value="ask">询问</Select.Option>
+                  <Select.Option value="deny">拒绝</Select.Option>
+                </Select>
               </label>
               <Button
-                className="secondary button-secondary"
+                type="button" variant="secondary"
                 disabled={busy}
                 onClick={() => update(row, { enabled: !row.enabled })}
               >
                 {row.enabled ? '停用规则' : '启用规则'}
               </Button>
               <Button
-                className="quiet button-quiet"
+                type="button" variant="danger"
                 disabled={busy}
                 onClick={async () => {
                   setBusy(true);
@@ -134,7 +138,7 @@ export function ExecutionRules() {
             setBusy(true);
             try {
               await send('/api/execution-rules', {
-                argv: JSON.parse(argv),
+                argv: parseCommandArgv(argv),
                 cwd: cwd || root.data?.cwd,
                 effect,
                 match,
@@ -149,8 +153,8 @@ export function ExecutionRules() {
           }}
         >
           <label>
-            命令参数（JSON 数组）
-            <input required value={argv} onChange={(event) => setArgv(event.target.value)} />
+            命令参数
+            <input required value={argv} placeholder={'git status 或 ["git", "status"]'} onChange={(event) => setArgv(event.target.value)} />
           </label>
           <label>
             工作目录
@@ -163,25 +167,25 @@ export function ExecutionRules() {
           <div className="row flex items-center gap-3 wrap flex-wrap">
             <label>
               匹配范围
-              <select value={match} onChange={(event) => setMatch(event.target.value)}>
-                <option value="exact">全部参数相同</option>
-                <option value="prefix">参数前缀</option>
-              </select>
+              <Select value={match} onValueChange={(nextValue) => setMatch(nextValue)}>
+                <Select.Option value="exact">全部参数相同</Select.Option>
+                <Select.Option value="prefix">参数前缀</Select.Option>
+              </Select>
             </label>
             <label>
               动作
-              <select value={effect} onChange={(event) => setEffect(event.target.value)}>
-                <option value="ask">询问</option>
-                <option value="deny">拒绝</option>
-                <option value="allow">允许</option>
-              </select>
+              <Select value={effect} onValueChange={(nextValue) => setEffect(nextValue)}>
+                <Select.Option value="ask">询问</Select.Option>
+                <Select.Option value="deny">拒绝</Select.Option>
+                <Select.Option value="allow">允许</Select.Option>
+              </Select>
             </label>
             <label>
               作用域
-              <select value={scope} onChange={(event) => setScope(event.target.value)}>
-                <option value="persistent">当前工作区跨会话</option>
-                {conversation && <option value="session">仅本会话</option>}
-              </select>
+              <Select value={scope} onValueChange={(nextValue) => setScope(nextValue)}>
+                <Select.Option value="persistent">当前工作区跨会话</Select.Option>
+                {conversation && <Select.Option value="session">仅本会话</Select.Option>}
+              </Select>
             </label>
           </div>
           <p className="muted text-muted small text-xs">

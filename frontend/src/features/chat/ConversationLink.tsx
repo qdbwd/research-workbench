@@ -177,8 +177,8 @@ export function ConversationLink({ chat, onOpen, contained = false, projects = [
           {chat.title}
         </NavLink>
         {archived ? <div className="flex shrink-0 items-center gap-1.5 text-[11px]">
-          <button type="button" className="rounded px-0.5 text-brand hover:underline" disabled={busy} onClick={archiveAction}>恢复</button>
-          <button type="button" className="rounded px-0.5 text-danger hover:underline" disabled={busy} onClick={() => setDeleting(true)}>删除</button>
+          <button type="button" className="button button-secondary button-compact" disabled={busy} onClick={archiveAction}>恢复</button>
+          <button type="button" className="button button-danger button-compact" disabled={busy} onClick={() => setDeleting(true)}>删除</button>
         </div> : <>
           <span className="flex shrink-0 items-center gap-1 md:group-hover/row:hidden md:group-focus-within/row:hidden">
             {chat.pinned && <Pin size={12} strokeWidth={1.7} className="text-muted" aria-label="已置顶" />}

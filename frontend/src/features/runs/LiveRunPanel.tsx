@@ -361,7 +361,7 @@ export function LiveRunPanel({
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          <Link to={`/runs/${run.id}`} className="px-1 text-xs text-control hover:underline">
+          <Link to={`/runs/${run.id}`} className="button button-secondary button-compact">
             {inline ? '运行详情 →' : '查看运行详情'}
           </Link>
           {onOpenChat && (

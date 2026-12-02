@@ -1,3 +1,4 @@
+import { Select } from '../../shared/ui/Select';
 import { useRef, useState, type FormEvent } from 'react';
 import { messageOf, send, useResource } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
@@ -195,31 +196,31 @@ export function ManualReviewDialog({
       <form id="manual-review-form" className="grid gap-3" onSubmit={(event) => void submit(event)}>
         <label>
           复盘会话
-          <select
-            required
+          <Select
+            aria-required="true"
             value={conversationId}
             disabled={busy}
-            onChange={(e) => setConversationId(e.target.value)}
+            onValueChange={(nextValue) => setConversationId(nextValue)}
           >
-            <option value="">选择会话</option>
+            <Select.Option value="">选择会话</Select.Option>
             {conversations.data?.map(({ id, title }) => (
-              <option key={id} value={id}>
+              <Select.Option key={id} value={id}>
                 {title}
-              </option>
+              </Select.Option>
             ))}
-          </select>
+          </Select>
         </label>
         <label>
           复盘范围
-          <select
+          <Select
             value={jobType}
             disabled={busy}
-            onChange={(e) => setJobType(e.target.value as ReviewType)}
+            onValueChange={(nextValue) => setJobType(nextValue as ReviewType)}
           >
-            <option value="memory_review">长期记忆</option>
-            <option value="skill_review">技能</option>
-            <option value="combined_review">长期记忆与技能</option>
-          </select>
+            <Select.Option value="memory_review">长期记忆</Select.Option>
+            <Select.Option value="skill_review">技能</Select.Option>
+            <Select.Option value="combined_review">长期记忆与技能</Select.Option>
+          </Select>
         </label>
         <label>
           关注点（可选）

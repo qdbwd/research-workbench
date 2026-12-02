@@ -1,9 +1,12 @@
+import { Select } from '../../shared/ui/Select';
 import { Button } from '../../shared/ui/Button';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { messageOf, send, useResource } from '../../shared/api/api';
 import { Empty, ErrorBox, Loading, PageTitle } from '../../shared/ui/components';
-import { DetailDialog, HelpHint } from '../../shared/ui/Workbench';
+import { DetailDialog } from '../../shared/ui/Workbench';
+import { useFeatureGuide } from '../../shared/ui/FeatureGuide';
+import { StatusPill } from '../../shared/ui/StatusPill';
 import { AgentSettingsTabs } from '../tools/AgentSettingsTabs';
 import {
   MCPCleanup,
@@ -71,61 +74,40 @@ function ConnectionCard({ row, changed }: { row: Connection; changed: () => void
   return (
     <section
       aria-label={`连接：${row.name}`}
-      className="card mb-5.5 rounded-[11px] border border-line bg-white p-6.5 max-md:p-4.5"
+      className="mb-5 overflow-hidden rounded-2xl border border-line bg-white"
     >
-      <div className="row flex items-center gap-3 wrap flex-wrap">
-        <h2>{row.name}</h2>
-        <span>
-          {row.enabled ? '已启用' : '已停用'} · 修订 {row.revision}
-        </span>
-      </div>
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-canvas/70 px-5 py-4">
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+          <h2 className="m-0 break-all text-[15px] font-semibold">{row.name}</h2>
+          <StatusPill tone={row.enabled ? 'success' : 'neutral'}>{row.enabled ? '已启用' : '已停用'}</StatusPill>
+          <span className="rounded-full border border-line bg-white px-2 py-0.5 text-[11px] text-muted">
+            {row.config.transport === 'stdio' && 'stdio 预装锁定 · '}修订 {row.revision}
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" compact disabled={busy} onClick={() => act({ expected_revision: row.revision }, true)}>
+            测试连接并发现工具
+          </Button>
+          <Button type="button" variant="secondary" compact disabled={busy} onClick={() => setCredentials(true)}>环境与凭据</Button>
+          <Button type="button" variant="secondary" compact disabled={busy}
+            onClick={() => act({ expected_revision: row.revision, enabled: !row.enabled })}>
+            {row.enabled ? '停用连接' : '启用连接'}
+          </Button>
+          <Button type="button" variant="danger" compact disabled={busy} onClick={() => setRemoving(true)}>删除连接配置</Button>
+        </div>
+      </header>
+      <div className="space-y-3 p-5">
       <ErrorBox message={error} />
       {busy && <p role="status">正在处理连接操作…</p>}
-      <div className="row flex items-center gap-3 wrap flex-wrap">
-        <Button disabled={busy} onClick={() => act({ expected_revision: row.revision }, true)}>
-          测试连接并发现工具
-        </Button>
-        <Button
-          className="secondary button-secondary"
-          disabled={busy}
-          onClick={() => act({ expected_revision: row.revision, enabled: !row.enabled })}
-        >
-          {row.enabled ? '停用连接' : '启用连接'}
-        </Button>
-        <a
-          href={`/api/mcp/connections/${row.id}/export`}
-          className="button secondary button-secondary"
-        >
-          导出非秘密配置
-        </a>
-      </div>
-      <p className="muted text-muted">
-        启用后仍须为工具选择许可。停用会撤回当前任务的旧绑定，再次启用从新任务生效。
-      </p>
-      <DetailDialog className="mt-5" title="配置与管理">
-        <div className="my-4 flex flex-wrap gap-2">
-          <Button disabled={busy} onClick={() => setEditing(true)}>
-            准备更新候选
-          </Button>
-          <Button
-            className="secondary button-secondary"
-            disabled={busy}
-            onClick={() => setCredentials(true)}
-          >
-            环境与凭据
-          </Button>
-        </div>
+      <div className="flex flex-wrap items-center gap-2">
+      <DetailDialog title="配置与管理">
         <p className="text-sm text-muted">
-          更新先生成候选，测试与审查后才替换当前连接。已有任务的旧绑定在替换后撤回。
+          更新先生成候选，测试与审查后才替换当前连接。停用或替换会撤回已有任务的旧绑定。
         </p>
-        <Button
-          className="secondary button-secondary"
-          disabled={busy}
-          onClick={() => setRemoving(true)}
-        >
-          删除连接配置
-        </Button>
+        <Button compact disabled={busy} onClick={() => setEditing(true)}>准备更新候选</Button>
       </DetailDialog>
+      <a href={'/api/mcp/connections/' + row.id + '/export'} className="button button-secondary button-compact">导出非秘密配置</a>
+      </div>
       {removing && (
         <MCPRemoveDialog connection={row} onClose={() => setRemoving(false)} onRemoved={changed} />
       )}
@@ -146,57 +128,36 @@ function ConnectionCard({ row, changed }: { row: Connection; changed: () => void
           onClose={() => setCredentials(false)}
         />
       )}
-      {!row.tools.length ? (
-        <p>尚未发现工具。</p>
-      ) : (
-        <>
-          {row.tools.map((tool) => (
-            <div
-              className="list-card flex items-center gap-[17px] rounded-[9px] border border-line bg-white px-[23px] py-4.5 text-[#5c7057] hover:border-[#aec2a5] hover:no-underline max-md:flex-wrap max-md:gap-3 max-md:p-4 [&>div]:min-w-0 [&>div]:flex-1 [&_h3]:mt-0 [&_h3]:mb-[5px] [&_h3]:text-[#344c37] [&_h3]:[overflow-wrap:anywhere] max-md:[&_h3]:text-[13px] [&_p]:m-0 [&_p]:text-[11px] [&_p]:text-[#85917e] [&_p]:[overflow-wrap:anywhere] [&>span:last-child]:text-[11px] [&>span:last-child]:whitespace-nowrap max-md:[&>span:last-child]:hidden"
-              key={tool.name}
-            >
-              <div>
-                <strong>{tool.name}</strong>
-                <p>{tool.description}</p>
-                <DetailDialog className="my-3" title="参数结构与服务提示">
-                  <pre>
-                    {JSON.stringify(
-                      { schema: tool.schema, annotations: tool.annotations },
-                      null,
-                      2,
-                    )}
-                  </pre>
-                </DetailDialog>
-                <label>
-                  调用许可
-                  <select
-                    value={permissions[tool.name]}
-                    onChange={(event) =>
-                      setPermissions({
-                        ...permissions,
-                        [tool.name]: event.target.value as Permission,
-                      })
-                    }
-                  >
-                    <option value="deny">禁止调用</option>
-                    <option value="read">已审查无副作用，允许自动调用</option>
-                    <option value="confirm">每次展示具体操作后确认</option>
-                  </select>
-                </label>
+      {!row.tools.length ? <p className="m-0 text-xs text-muted">尚未发现工具。</p> : <>
+        <p className="m-0 text-xs text-muted">已发现 {row.tools.length} 个工具 · 逐项配置调用许可</p>
+        <div className="grid gap-3 md:grid-cols-2">
+          {row.tools.map(tool => <div className="min-w-0 space-y-3 rounded-xl border border-line bg-canvas/50 p-4" key={tool.name}>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="min-w-0 flex-1 basis-40">
+                <strong className="break-all font-mono text-[13px]">{tool.name}</strong>
+                <p className="m-0 mt-1 text-xs text-muted [overflow-wrap:anywhere]">{tool.description}</p>
               </div>
+              <DetailDialog title="参数结构与服务提示" trigger="参数结构">
+                <pre>{JSON.stringify({ schema: tool.schema, annotations: tool.annotations }, null, 2)}</pre>
+              </DetailDialog>
             </div>
-          ))}
-          <p className="muted text-muted">
-            服务提供的只读提示不等于实际无副作用，请按工具用途审查。
-          </p>
-          <Button
-            disabled={busy}
-            onClick={() => act({ expected_revision: row.revision, permissions })}
-          >
-            保存工具许可
-          </Button>
-        </>
-      )}
+            <label className="m-0 text-[11px] text-muted">
+              调用许可
+              <Select className="w-full" disabled={busy} value={permissions[tool.name]}
+                onValueChange={next => setPermissions(current => ({ ...current, [tool.name]: next as Permission }))}>
+                <Select.Option value="deny">禁止调用</Select.Option>
+                <Select.Option value="read">已审查无副作用，允许自动调用</Select.Option>
+                <Select.Option value="confirm">每次展示具体操作后确认</Select.Option>
+              </Select>
+            </label>
+          </div>)}
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2">
+          <p className="m-0 text-xs text-muted">请按工具的实际用途审查副作用。</p>
+          <Button type="button" compact disabled={busy} onClick={() => act({ expected_revision: row.revision, permissions })}>保存工具许可</Button>
+        </div>
+      </>}
+      </div>
     </section>
   );
 }
@@ -206,26 +167,32 @@ export function MCPPage() {
   const result = useResource<Connection[]>('/api/mcp/connections', version);
   const [importing, setImporting] = useState(false);
   const changed = () => setVersion((value) => value + 1);
+  const guide = useFeatureGuide('接入与安全说明', [
+    '外部 MCP 提供可扩展工具。内置动态浏览器取证在「工具与策略 → 动态浏览器取证」。',
+    '导入候选后经容器锁文件预装、测试发现、逐项授权，才会在新任务中生效。',
+    '运行期间禁用临时 npx 或 uvx 拉包。高风险工具可配置每次确认，停用连接可撤回旧绑定。',
+  ]);
   return (
     <>
       <PageTitle title="智能体设置" />
       <AgentSettingsTabs />
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-1">
-          <h2 className="m-0 text-lg font-semibold">MCP 连接</h2>
-          <HelpHint label="连接说明">连接按聊天和执行角色隔离复用。需要服务端连续会话时，可在配置中将 protocol_mode 设为 legacy。空闲回收和服务重启后将重新建立连接。</HelpHint>
+          <h2 className="m-0 text-lg font-semibold">MCP 连接管理</h2>
+          {guide.trigger}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <MCPCleanup version={version} />
-          <Button className="button-secondary" onClick={changed}>刷新</Button>
+          <Button type="button" variant="secondary" compact onClick={changed}>刷新</Button>
+          <Button type="button" compact onClick={() => setImporting(true)}>导入 MCP 配置</Button>
         </div>
       </div>
+      {guide.panel}
       <ErrorBox message={result.error} />
       {result.loading && <Loading />}
       {result.data?.length === 0 && (
         <Empty title="尚未添加 MCP 服务">
           添加或导入配置后，先测试连接、发现工具，再选择许可。
-          <span className="mt-4 block"><Button onClick={() => setImporting(true)}>导入 MCP 配置</Button></span>
         </Empty>
       )}
       {importing && (
@@ -241,9 +208,7 @@ export function MCPPage() {
       {result.data?.map((row) => (
         <ConnectionCard key={`${row.id}:${row.revision}`} row={row} changed={changed} />
       ))}
-      {(Boolean(result.data?.length) || Boolean(result.error)) && <div className="mt-4 flex justify-end">
-        <Button onClick={() => setImporting(true)}>导入 MCP 配置</Button>
-      </div>}
+
     </>
   );
 }
@@ -295,7 +260,7 @@ export function MCPApprovals({
       {rows.map((row) => (
         <article
           key={row.id}
-          className="list-card flex items-center gap-[17px] rounded-[9px] border border-line bg-white px-[23px] py-4.5 text-[#5c7057] hover:border-[#aec2a5] hover:no-underline max-md:flex-wrap max-md:gap-3 max-md:p-4 [&>div]:min-w-0 [&>div]:flex-1 [&_h3]:mt-0 [&_h3]:mb-[5px] [&_h3]:text-[#344c37] [&_h3]:[overflow-wrap:anywhere] max-md:[&_h3]:text-[13px] [&_p]:m-0 [&_p]:text-[11px] [&_p]:text-[#85917e] [&_p]:[overflow-wrap:anywhere] [&>span:last-child]:text-[11px] [&>span:last-child]:whitespace-nowrap max-md:[&>span:last-child]:hidden"
+          className="list-card flex items-center gap-[17px] rounded-[9px] border border-line bg-white px-[23px] py-4.5 text-[#4b5563] hover:border-[#cde0d8] hover:no-underline max-md:flex-wrap max-md:gap-3 max-md:p-4 [&>div]:min-w-0 [&>div]:flex-1 [&_h3]:mt-0 [&_h3]:mb-[5px] [&_h3]:text-[#1f2937] [&_h3]:[overflow-wrap:anywhere] max-md:[&_h3]:text-[13px] [&_p]:m-0 [&_p]:text-[11px] [&_p]:text-[#6b7280] [&_p]:[overflow-wrap:anywhere] [&>span:last-child]:text-[11px] [&>span:last-child]:whitespace-nowrap max-md:[&>span:last-child]:hidden"
         >
           <div>
             <strong>

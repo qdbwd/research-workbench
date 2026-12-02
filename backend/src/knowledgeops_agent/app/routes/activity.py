@@ -23,8 +23,9 @@ def activity(request: Request, conversation_ids: str = Query(default="", max_len
 
 @router.get("/api/activity/runs")
 def runs(request: Request, view: Literal["attention", "active", "unread", "all"] = "attention",
-         cursor: str | None = None, limit: int = Query(default=20, ge=1, le=100)):
-    return ApplicationActivity(svc(request).sessions).page(view=view, cursor=cursor, limit=limit)
+         cursor: str | None = None, limit: int = Query(default=20, ge=1, le=100),
+         run_type: Literal["conversation", "evolution"] | None = None):
+    return ApplicationActivity(svc(request).sessions).page(view=view, cursor=cursor, limit=limit, run_type=run_type)
 
 
 @router.get("/api/activity/management")

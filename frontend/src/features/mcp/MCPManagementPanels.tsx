@@ -1,3 +1,4 @@
+import { Select } from '../../shared/ui/Select';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { messageOf, send, useResource } from '../../shared/api/api';
@@ -439,20 +440,19 @@ function Candidate({ row, changed }: { row: Operation; changed: () => void }) {
                 </DetailDialog>
                 <label className="mt-2 block">
                   {tool.name} 调用许可
-                  <select
+                  <Select
                     aria-label={`${tool.name} 调用许可`}
                     value={permissions[tool.name]}
-                    onChange={(event) =>
-                      setPermissions({
+                    onValueChange={(nextValue) => setPermissions({
                         ...permissions,
-                        [tool.name]: event.target.value as Permission,
+                        [tool.name]: nextValue as Permission,
                       })
                     }
                   >
-                    <option value="deny">禁止调用</option>
-                    <option value="read">已审查无副作用，允许自动调用</option>
-                    <option value="confirm">每次展示具体操作后确认</option>
-                  </select>
+                    <Select.Option value="deny">禁止调用</Select.Option>
+                    <Select.Option value="read">已审查无副作用，允许自动调用</Select.Option>
+                    <Select.Option value="confirm">每次展示具体操作后确认</Select.Option>
+                  </Select>
                 </label>
               </div>
             ))}

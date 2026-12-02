@@ -4,10 +4,20 @@ import { api, ApiError, messageOf, send, useResource } from '../../shared/api/ap
 import { Button } from '../../shared/ui/Button';
 import { ErrorBox } from '../../shared/ui/components';
 import { Dialog } from '../../shared/ui/Dialog';
+import { useFeatureGuide } from '../../shared/ui/FeatureGuide';
 import { SettingsRow } from '../../shared/ui/SettingsRow';
 import { type BrowserMode, type BrowserSettings, browserSettingsPath, effectiveBrowserMode } from './browserSettings';
 
 type Probe = { ok: boolean; code: string; message: string; attach_busy: boolean; browser?: string; tabs_count?: number };
+const tools = [
+  ['browser_navigate', '打开指定网页并等待主体加载'],
+  ['browser_observe', '读取当前视口文本与可交互控件清单'],
+  ['browser_click', '按最新观察 ID 点击取证控件或翻页'],
+  ['browser_wait', '等待异步渲染或指定元素出现'],
+  ['browser_back', '返回上一浏览历史页面'],
+  ['browser_capture', '归档不可变网页正文快照与 PNG 截图'],
+  ['browser_close', '显式关闭本次取证会话并释放页面资源'],
+];
 
 export function BrowserSettingsRow() {
   const [open, setOpen] = useState(false);
@@ -69,6 +79,11 @@ export function BrowserSettingsDialog({ initial, onClose, onSaved }: {
   const launchReady = deployment.browser_enabled && deployment.entrypoint_ready && deployment.chromium_ready;
   const attachReady = deployment.local_attach_available && deployment.entrypoint_ready;
   const changed = allowAttach !== base.local_attach_enabled || mode !== base.default_mode;
+  const guide = useFeatureGuide('使用说明', [
+    '内置取证工具可以保存网页正文与 PNG，并生成不可变引用链接。',
+    '容器模式适用于普通网页。需要你手动登录或使用内网权限时，可按次选择本机可见浏览器。',
+    '仅主智能体可用，点击须来自最新观察。在此关闭本机挂接可撤销后续任务的本机使用许可。',
+  ]);
 
   async function save() {
     setWorking('save');
@@ -120,7 +135,7 @@ export function BrowserSettingsDialog({ initial, onClose, onSaved }: {
       detail: '连接专用调试窗口，同一时间由一项根任务使用，退出后保留本机窗口。' },
   ] as const;
   return (
-    <Dialog title="动态浏览器取证配置" onClose={onClose} busy={working === 'save'}
+    <Dialog title="动态浏览器取证配置" size="medium" neutralBackdrop headerActions={guide.trigger} onClose={onClose} busy={working === 'save'}
       footer={<>
         <Button type="button" className="button-secondary" onClick={onClose} disabled={working === 'save'}>取消</Button>
         <Button type="button" onClick={() => void save()} disabled={!changed || !!working || conflict || !deployment.browser_enabled
@@ -129,8 +144,9 @@ export function BrowserSettingsDialog({ initial, onClose, onSaved }: {
         </Button>
       </>}
     >
-      <div className="min-w-0 space-y-4 text-sm">
-        <p className="m-0 rounded-lg border border-line bg-sidebar px-3 py-2 text-control" role="status">
+      {guide.panel}
+      <div className="min-w-0 space-y-4 text-[13px]">
+        <p className="m-0 rounded-xl border border-[#cde0d8] bg-[#eef5f2]/50 px-3.5 py-2.5 text-[12.5px] font-medium text-brand" role="status">
           <strong>
             {launchReady
               ? '容器隔离模式已就绪'
@@ -143,11 +159,11 @@ export function BrowserSettingsDialog({ initial, onClose, onSaved }: {
         </p>
         <fieldset className="m-0 min-w-0 border-0 p-0">
           <legend className="mb-2 font-semibold">默认浏览器模式</legend>
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 min-[640px]:grid-cols-2">
             {modes.map((item) => (
               <label key={item.id}
                 className={`m-0 flex min-w-0 cursor-pointer flex-row items-start gap-2 rounded-xl border p-3.5 font-normal
-                  ${mode === item.id ? 'border-brand bg-canvas' : 'border-line bg-white'}
+                  ${mode === item.id ? 'border-brand ring-1 ring-brand bg-[#eef5f2]/35' : 'border-line bg-white hover:border-[#cbd5e1]'}
                   ${item.enabled ? '' : 'cursor-not-allowed opacity-60'}`}>
                 <input type="radio" name="browser-default-mode" className="mt-1 size-4 shrink-0 accent-brand"
                   checked={mode === item.id} disabled={!item.enabled || !!working}
@@ -160,7 +176,7 @@ export function BrowserSettingsDialog({ initial, onClose, onSaved }: {
             ))}
           </div>
         </fieldset>
-        <label className="check m-0 flex-row items-start gap-2 rounded-lg border border-line bg-canvas p-3 font-normal">
+        <label className="check m-0 flex-row items-start gap-2.5 rounded-xl border border-line bg-canvas p-3.5 font-normal">
           <input type="checkbox" className="mt-0.5 shrink-0 accent-brand" checked={allowAttach}
             disabled={(!deployment.local_attach_available && !allowAttach) || !!working}
             onChange={(event) => {
@@ -172,10 +188,10 @@ export function BrowserSettingsDialog({ initial, onClose, onSaved }: {
             <span className="mt-1 block text-xs text-muted">启用后，可以在「本次任务设置」按次选择。</span>
           </span>
         </label>
-        <div className="min-w-0 rounded-lg border border-line p-3">
+        <div className="min-w-0 rounded-xl border border-line p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <strong className="font-medium">本机 CDP 端点</strong>
-            <Button type="button" className="button-secondary text-xs"
+            <Button type="button" variant="secondary" compact
               disabled={!deployment.local_attach_available || !!working} onClick={() => void probeConnection()}>
               {working === 'probe' ? '正在检测…' : '检测本机浏览器连接'}
             </Button>
@@ -191,12 +207,18 @@ export function BrowserSettingsDialog({ initial, onClose, onSaved }: {
             {probe.attach_busy ? ' · 本机窗口正在使用' : ''}
           </p>}
         </div>
-        <details className="rounded-lg border border-line bg-canvas p-3">
-          <summary className="cursor-pointer font-medium">查看 7 个取证工具与使用边界</summary>
-          <p className="mt-2 mb-0 text-xs leading-relaxed text-control">
-            导航、观察、点击取证控件、等待、返回、采集正文与 PNG、关闭会话。仅主智能体可用，点击须来自最新观察。
-          </p>
-        </details>
+        <section className="space-y-3 rounded-xl border border-line bg-canvas p-4" aria-label="内置 7 个取证工具与使用边界">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <strong>内置 7 个取证工具与使用边界</strong>
+            <span className="rounded-full border border-[#cde0d8] bg-[#eef5f2] px-2 py-0.5 text-[11px] font-medium text-brand">仅主智能体可用 · 点击须来自最新观察</span>
+          </div>
+          <ul className="m-0 grid list-none gap-2 p-0 text-xs min-[640px]:grid-cols-2">
+            {tools.map(([name, description]) => <li key={name} className={`rounded-lg border border-line bg-white px-3 py-2 ${name === 'browser_close' ? 'min-[640px]:col-span-2' : ''}`}>
+              <strong className="font-mono text-brand">{name}</strong>
+              <div className="mt-0.5 text-muted">{description}</div>
+            </li>)}
+          </ul>
+        </section>
         <ErrorBox message={error} />
         {conflict && <Button type="button" className="button-secondary"
           disabled={!!working} onClick={() => void refreshRevision()}>刷新修订并保留草稿</Button>}

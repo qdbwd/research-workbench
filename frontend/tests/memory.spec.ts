@@ -1,3 +1,4 @@
+import { chooseSelect } from './choose-select';
 import { expect, test } from '@playwright/test';
 
 test('optional memory categories support manual management and retain text after category removal', async ({
@@ -7,7 +8,7 @@ test('optional memory categories support manual management and retain text after
   await page.goto('/preferences');
   const entry = page.getByLabel('新增长期记忆');
   const form = page.locator('form').filter({ has: entry });
-  await expect(form.getByLabel('类别（可选）')).toHaveValue('');
+  await expect(form.getByLabel('类别（可选）')).toHaveText('自动分类');
   await entry.fill('我希望示例先说明 Python 输入和输出');
   const creation = page.waitForResponse(
     (r) => r.url().endsWith('/api/memories') && r.request().method() === 'POST',
@@ -25,7 +26,7 @@ test('optional memory categories support manual management and retain text after
   await expect(manager.getByLabel('类别名称 代码讲解', { exact: true })).toBeVisible();
   await page.screenshot({ path: '../artifacts/verification/memory/categories-desktop.png' });
   await manager.getByRole('button', { name: '关闭管理记忆类别', exact: true }).click();
-  await card.getByLabel('类别（可选）').selectOption({ label: '代码讲解' });
+  await chooseSelect(card.getByLabel('类别（可选）'), { label: '代码讲解' });
   await card.getByRole('button', { name: '保存修改', exact: true }).click();
   await expect(card.getByText('代码讲解 · 已生效', { exact: true })).toBeVisible();
   await page.reload();
@@ -100,7 +101,7 @@ test('background classification updates automatically, preserves drafts and offe
     await expect(card.getByText(/修订已变化，请刷新后再操作/, { exact: false })).toBeVisible();
     await card.getByRole('button', { name: '放弃本地修改并重新加载', exact: true }).click();
     await expect(field).toHaveValue(original.content);
-    await expect(card.getByLabel('类别（可选）')).toHaveValue(
+    await expect(card.getByLabel('类别（可选）')).toHaveAttribute('data-value',
       (await applied.json()).outcome.category_id,
     );
     await page.evaluate(() => window.scrollTo(0, 0));

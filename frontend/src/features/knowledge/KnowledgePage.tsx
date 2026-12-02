@@ -1,3 +1,4 @@
+import { Select } from '../../shared/ui/Select';
 import { Button } from '../../shared/ui/Button';
 import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -108,7 +109,7 @@ export function KnowledgePage() {
           {search ? (
             '尝试更具体的词语，或调整检索词。'
           ) : (
-            <Link to="/">通过对话整理第一篇文章 →</Link>
+            <Link className="button button-secondary button-compact" to="/">通过对话整理第一篇文章 →</Link>
           )}
         </Empty>
       )}
@@ -169,7 +170,7 @@ export function ArticlePage() {
       <BackLink to="/knowledge">返回知识库</BackLink>
       <PageTitle eyebrow={`版本 V${item.version}`} title={item.title}>
         <div className="flex flex-wrap items-center gap-2">
-          {!item.deleted_at && !(latest?.archived ?? item.archived) && <Link className="text-xs font-medium text-brand hover:underline"
+          {!item.deleted_at && !(latest?.archived ?? item.archived) && <Link className="button button-secondary button-compact"
             to={`/retrieval?tab=docs&asset=knowledge:${encodeURIComponent(item.id)}`}>查看分块与向量 →</Link>}
           <Button type="button" className="button-secondary" onClick={() => setShowHistory(true)}>
             <History size={16} /> 版本历史
@@ -218,17 +219,17 @@ export function ArticlePage() {
         {history.loading && <Loading />}
         {history.data?.length === 0 && <p>没有可查看的版本。</p>}
         {Boolean(history.data?.length) && <label>文章历史版本
-          <select value={item.version_id} onChange={(event) => {
+          <Select value={item.version_id} onValueChange={(nextValue) => {
             setShowHistory(false);
             setEditing(false);
-            setParams({ version: event.target.value });
+            setParams({ version: nextValue });
           }}>
             {history.data?.map((entry) => (
-              <option value={entry.version_id} key={entry.version_id}>
+              <Select.Option value={entry.version_id} key={entry.version_id}>
                 v{entry.version}{entry.archived ? ' · 归档' : ''}
-              </option>
+              </Select.Option>
             ))}
-          </select>
+          </Select>
         </label>}
       </Dialog>}
       <ErrorBox message={actionError} />

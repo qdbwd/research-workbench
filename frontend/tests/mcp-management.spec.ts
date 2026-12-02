@@ -1,3 +1,4 @@
+import { chooseSelect } from './choose-select';
 import { expect, test } from '@playwright/test';
 
 test('candidate credentials, failed update and removal preserve the active connection', async ({
@@ -33,12 +34,12 @@ test('candidate credentials, failed update and removal preserve the active conne
   await expect(dialog.locator('input[type=password]')).toHaveValue('');
   await dialog.getByRole('button', { name: '关闭', exact: true }).click();
   await candidate.getByRole('button', { name: '测试连接并发现工具' }).click();
-  await expect(candidate.getByLabel(/调用许可/)).toHaveValue('deny', { timeout: 45000 });
+  await expect(candidate.getByLabel(/调用许可/)).toHaveText('禁止调用', { timeout: 45000 });
   await page.screenshot({ path: info.outputPath('mcp-review-desktop.png'), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: info.outputPath('mcp-review-mobile.png'), fullPage: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await candidate.getByLabel(/调用许可/).selectOption('read');
+  await chooseSelect(candidate.getByLabel(/调用许可/), 'read');
   await candidate.getByRole('checkbox', { name: '应用后启用连接' }).check();
   await candidate.getByRole('button', { name: '应用此候选配置' }).click();
   const active = page.getByRole('region', { name: `连接：${name}`, exact: true });
@@ -48,7 +49,7 @@ test('candidate credentials, failed update and removal preserve the active conne
   );
   expect(await exported.text()).not.toContain('browser-rotated-value');
   await active.getByText('配置与管理', { exact: true }).click();
-  await active.getByRole('button', { name: '准备更新候选' }).click();
+  await page.getByRole('dialog', { name: '配置与管理' }).getByRole('button', { name: '准备更新候选' }).click();
   dialog = page.getByRole('dialog', { name: `更新 MCP：${name}`, exact: true });
   await expect(dialog.getByLabel('配置 JSON', { exact: true })).toHaveValue(
     /\/workspace\/\.venv\/bin\/python/,
@@ -103,9 +104,8 @@ test('explicit uv preparation is visible and its exported configuration is porta
   await expect(card.getByRole('status')).toContainText('等待测试连接', { timeout: 10000 });
   await card.getByRole('button', { name: '测试连接并发现工具' }).click();
   await expect(card.getByRole('status')).toContainText('等待审查工具许可', { timeout: 45000 });
-  await card
-    .getByRole('combobox', { name: 'get_current_time 调用许可', exact: true })
-    .selectOption('read');
+  await chooseSelect(card
+    .getByRole('combobox', { name: 'get_current_time 调用许可', exact: true }), 'read');
   await page.screenshot({ path: info.outputPath('mcp-prepared.png'), fullPage: true });
   await card.getByRole('checkbox', { name: '应用后启用连接' }).check();
   await card.getByRole('button', { name: '应用此候选配置' }).click();
@@ -119,7 +119,6 @@ test('explicit uv preparation is visible and its exported configuration is porta
   expect(body.config.cwd).toBeUndefined();
   await active.getByRole('button', { name: '停用连接', exact: true }).click();
   await expect(active.getByRole('button', { name: '启用连接', exact: true })).toBeVisible();
-  await active.getByText('配置与管理', { exact: true }).click();
   await active.getByRole('button', { name: '删除连接配置' }).click();
   const removal = page.getByRole('dialog', { name: `移除 MCP：${name}`, exact: true });
   await expect(removal).toContainText('专属数据目录');

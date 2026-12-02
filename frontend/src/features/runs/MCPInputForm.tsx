@@ -1,3 +1,4 @@
+import { Select } from '../../shared/ui/Select';
 import { Button } from '../../shared/ui/Button';
 import { useState } from 'react';
 
@@ -78,19 +79,18 @@ export function MCPInputForm({
           <legend>{entry.message}</legend>
           <label>
             处理方式
-            <select
+            <Select
               value={actions[entry.id] ?? 'accept'}
-              onChange={(event) =>
-                setActions((current) => ({
+              onValueChange={(nextValue) => setActions((current) => ({
                   ...current,
-                  [entry.id]: event.target.value as Reply['action'],
+                  [entry.id]: nextValue as Reply['action'],
                 }))
               }
             >
-              <option value="accept">提供信息并继续</option>
-              <option value="decline">拒绝提供</option>
-              <option value="cancel">取消这项请求</option>
-            </select>
+              <Select.Option value="accept">提供信息并继续</Select.Option>
+              <Select.Option value="decline">拒绝提供</Select.Option>
+              <Select.Option value="cancel">取消这项请求</Select.Option>
+            </Select>
           </label>
           {(actions[entry.id] ?? 'accept') === 'accept' &&
             (entry.mode === 'url' ? (
@@ -125,53 +125,51 @@ export function MCPInputForm({
                       <span className="muted text-muted small text-xs">{field.description}</span>
                     )}
                     {field.type === 'boolean' ? (
-                      <select
+                      <Select
                         required={required}
                         value={value === undefined ? '' : String(value)}
-                        onChange={(event) =>
-                          update(
+                        onValueChange={(nextValue) => update(
                             entry.id,
                             key,
-                            event.target.value === '' ? undefined : event.target.value === 'true',
+                            nextValue === '' ? undefined : nextValue === 'true',
                           )
                         }
                       >
-                        <option value="">请选择</option>
-                        <option value="true">是</option>
-                        <option value="false">否</option>
-                      </select>
+                        <Select.Option value="">请选择</Select.Option>
+                        <Select.Option value="true">是</Select.Option>
+                        <Select.Option value="false">否</Select.Option>
+                      </Select>
                     ) : field.type === 'array' && field.items?.enum ? (
-                      <select
+                      <Select
                         multiple
                         required={required}
                         value={Array.isArray(value) ? (value as string[]) : []}
-                        onChange={(event) =>
-                          update(
+                        onValueChange={(nextValue) => update(
                             entry.id,
                             key,
-                            Array.from(event.target.selectedOptions, (option) => option.value),
+                            nextValue,
                           )
                         }
                       >
                         {field.items.enum.map((item) => (
-                          <option key={item} value={item}>
+                          <Select.Option key={item} value={item}>
                             {item}
-                          </option>
+                          </Select.Option>
                         ))}
-                      </select>
+                      </Select>
                     ) : choices ? (
-                      <select
+                      <Select
                         required={required}
                         value={String(value ?? '')}
-                        onChange={(event) => update(entry.id, key, event.target.value || undefined)}
+                        onValueChange={(nextValue) => update(entry.id, key, nextValue || undefined)}
                       >
-                        <option value="">请选择</option>
+                        <Select.Option value="">请选择</Select.Option>
                         {choices.map((item) => (
-                          <option key={item.const} value={item.const}>
+                          <Select.Option key={item.const} value={item.const}>
                             {item.title ?? item.const}
-                          </option>
+                          </Select.Option>
                         ))}
-                      </select>
+                      </Select>
                     ) : field.type === 'array' ? (
                       <textarea
                         required={required}

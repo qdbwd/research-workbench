@@ -403,8 +403,8 @@ it.each([true, false])('binds learning-task creation to the current conversation
   expect(screen.queryByRole('button', { name: '删除会话' })).not.toBeInTheDocument();
   await user.click(await screen.findByRole('button', { name: '更多设置与材料' }));
   await user.click(screen.getByRole('link', { name: '建立学习任务' }));
-  await screen.findByRole('option', { name: listed ? '当前研究会话' : '当前会话' });
-  expect(screen.getByRole('combobox', { name: '会话' })).toHaveValue('conversation');
+  await waitFor(() => expect(screen.getByRole('combobox', { name: '会话' }))
+    .toHaveTextContent(listed ? '当前研究会话' : '当前会话'));
   expect(requests).toEqual([]);
   await user.type(screen.getByRole('textbox', { name: '任务标题' }), '理解检查点');
   await user.type(screen.getByRole('textbox', { name: '想了解什么、用于什么' }), '核对恢复规则');
@@ -491,8 +491,8 @@ it('shows model-input context percentage and explains its measurement basis', as
   );
   expect(await screen.findByText('上下文 50%')).toBeInTheDocument();
   expect(screen.getByText('50%')).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '上下文 50%' }));
   expect(screen.getByText('131.1k / 262.1k')).toBeInTheDocument();
-  await userEvent.click(screen.getByText('上下文 50%'));
   await userEvent.click(screen.getByRole('button', { name: /最近一次模型输入（供应商用量）/ }));
   const detail = screen.getByText(/131,072/);
   expect(detail).toHaveTextContent('262,144');

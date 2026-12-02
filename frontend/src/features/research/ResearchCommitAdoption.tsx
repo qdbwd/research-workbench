@@ -1,3 +1,4 @@
+import { Select } from '../../shared/ui/Select';
 import { useRef, useState } from 'react';
 import { ApiError, messageOf, send, useResource } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
@@ -103,21 +104,21 @@ export function ResearchCommitAdoption({ task, source, onClose, onSaved }: {
       <p className="m-0 text-sm font-semibold [overflow-wrap:anywhere]">{source.node.question}</p>
       <div className={`grid gap-3 ${map.data && !exists ? 'grid-cols-2 max-md:grid-cols-1' : ''}`}>
         <label className="m-0 grid min-w-0 gap-1 text-sm">目标分支
-          <select value={target?.id ?? ''} onChange={event => {
-            setChosen(event.target.value); setParent(''); setPreview(null); setError(''); setStale(false);
+          <Select value={target?.id ?? ''} onValueChange={(nextValue) => {
+            setChosen(nextValue); setParent(''); setPreview(null); setError(''); setStale(false);
           }} disabled={busy || branches.loading}>
-            <option value="" disabled>选择目标分支</option>
-            {eligible.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select>
+            <Select.Option value="" disabled>选择目标分支</Select.Option>
+            {eligible.map(item => <Select.Option key={item.id} value={item.id}>{item.name}</Select.Option>)}
+          </Select>
         </label>
         {map.data && !exists && <label className="m-0 grid min-w-0 gap-1 text-sm">目标上级主题
-          <select value={validParent ? parent : ''} onChange={event => {
-            setParent(event.target.value); setPreview(null); setError(''); setStale(false);
+          <Select value={validParent ? parent : ''} onValueChange={(nextValue) => {
+            setParent(nextValue); setPreview(null); setError(''); setStale(false);
           }} disabled={busy}>
-            <option value="">选择放置位置</option>
-            <option value="root">作为顶层主题</option>
-            {parents.map(node => <option key={node.id} value={node.id}>{node.question}</option>)}
-          </select>
+            <Select.Option value="">选择放置位置</Select.Option>
+            <Select.Option value="root">作为顶层主题</Select.Option>
+            {parents.map(node => <Select.Option key={node.id} value={node.id}>{node.question}</Select.Option>)}
+          </Select>
         </label>}
       </div>
       {!branches.loading && !branches.error && !eligible.length && <p className="m-0 text-sm text-control">暂无可采纳的目标分支。</p>}

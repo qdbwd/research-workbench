@@ -1,3 +1,4 @@
+import { Select } from '../../shared/ui/Select';
 import { useId, useRef, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { FileCheck } from 'lucide-react';
@@ -135,13 +136,13 @@ export function ResearchDeliveries({ task, onChanged }: {
         </p>}
         {selected && <article className="grid gap-4">
           {items.length > 1 && <label className="grid gap-1 text-sm">提交记录
-            <select value={selected.id} onChange={event => {
-              setSelectedId(event.target.value);
+            <Select value={selected.id} onValueChange={(nextValue) => {
+              setSelectedId(nextValue);
               setAction(null);
               setError('');
             }}>
-              {items.map(row => <option key={row.id} value={row.id}>{row.content.title} · {row.branch_name} · {statuses[row.status]}</option>)}
-            </select>
+              {items.map(row => <Select.Option key={row.id} value={row.id}>{row.content.title} · {row.branch_name} · {statuses[row.status]}</Select.Option>)}
+            </Select>
           </label>}
           <div>
             <p role="status" className="m-0 text-sm font-medium text-brand">{statuses[selected.status]}</p>

@@ -171,7 +171,8 @@ it('shows scope and argv before saving a persistent rule, and blocks duplicate c
     </MemoryRouter>,
   );
   await userEvent.click(await screen.findByText('减少重复询问'));
-  await userEvent.selectOptions(screen.getByRole('combobox', { name: '匹配方式' }), 'prefix');
+  await userEvent.click(screen.getByRole('combobox', { name: '匹配方式' }));
+  await userEvent.click(screen.getByRole('option', { name: '允许在这些参数后追加参数' }));
   expect(screen.getByText(/之后的参数不受这条允许规则限制/)).toBeInTheDocument();
   const button = screen.getByRole('button', { name: '保存为跨会话规则' });
   await userEvent.click(button);

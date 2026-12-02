@@ -1,3 +1,4 @@
+import { Select } from '../../shared/ui/Select';
 import { Button } from '../../shared/ui/Button';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -242,14 +243,14 @@ function ConversationLearning({ conversationId }: { conversationId: string }) {
           {(rows.data?.length ?? 0) > 1 && (
             <label>
               当前学习任务
-              <select
+              <Select
                 value={current.id}
                 disabled={busy}
-                onChange={async (e) => {
+                onValueChange={async (nextValue) => {
                   setBusy(true);
                   setError('');
                   try {
-                    await send(`/api/learning-tasks/${e.target.value}/select`);
+                    await send(`/api/learning-tasks/${nextValue}/select`);
                     refresh();
                   } catch (error) {
                     setError(messageOf(error));
@@ -259,11 +260,11 @@ function ConversationLearning({ conversationId }: { conversationId: string }) {
                 }}
               >
                 {rows.data?.map((row) => (
-                  <option key={row.id} value={row.id}>
+                  <Select.Option key={row.id} value={row.id}>
                     {row.title}
-                  </option>
+                  </Select.Option>
                 ))}
-              </select>
+              </Select>
             </label>
           )}
         </>
@@ -367,10 +368,10 @@ function TaskEditor({ task, changed }: { task: LearningTask; changed: () => void
         </label>
         <label>
           学习模式
-          <select value={mode} onChange={(e) => setMode(e.target.value as typeof mode)}>
-            <option value="interactive">交互学习：你决定方向，Agent引导</option>
-            <option value="delegated">委托整理：按确认范围持续推进</option>
-          </select>
+          <Select value={mode} onValueChange={(nextValue) => setMode(nextValue as typeof mode)}>
+            <Select.Option value="interactive">交互学习：你决定方向，Agent引导</Select.Option>
+            <Select.Option value="delegated">委托整理：按确认范围持续推进</Select.Option>
+          </Select>
         </label>
         {units.map((unit, index) => (
           <section
@@ -398,25 +399,22 @@ function TaskEditor({ task, changed }: { task: LearningTask; changed: () => void
             </label>
             <label>
               前置单元（可多选）
-              <select
+              <Select
                 multiple
                 value={unit.dependencies}
-                onChange={(e) =>
-                  editUnit(unit.key, {
-                    dependencies: Array.from(e.target.selectedOptions).map(
-                      (option) => option.value,
-                    ),
+                onValueChange={(nextValue) => editUnit(unit.key, {
+                    dependencies: nextValue,
                   })
                 }
               >
                 {units
                   .filter((other) => other.key !== unit.key)
                   .map((other) => (
-                    <option key={other.key} value={other.key}>
+                    <Select.Option key={other.key} value={other.key}>
                       {other.title || '未命名单元'}
-                    </option>
+                    </Select.Option>
                   ))}
-              </select>
+              </Select>
             </label>
             <Button
               className="quiet button-quiet"
@@ -617,8 +615,8 @@ export function LearningPage() {
             <h2>新学习任务</h2>
             <label>
               会话
-              <select value={conversationId} onChange={(e) => {
-                const selected = e.target.value;
+              <Select value={conversationId} onValueChange={(nextValue) => {
+                const selected = nextValue;
                 setSearchParams((current) => {
                   const next = new URLSearchParams(current);
                   if (selected) next.set('conversation_id', selected);
@@ -626,14 +624,14 @@ export function LearningPage() {
                   return next;
                 }, { replace: true });
               }}>
-                <option value="">新建独立会话</option>
-                {conversationId && !listedConversation && <option value={conversationId}>当前会话</option>}
+                <Select.Option value="">新建独立会话</Select.Option>
+                {conversationId && !listedConversation && <Select.Option value={conversationId}>当前会话</Select.Option>}
                 {conversations.data?.map((row) => (
-                  <option key={row.id} value={row.id}>
+                  <Select.Option key={row.id} value={row.id}>
                     {row.title}
-                  </option>
+                  </Select.Option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label>
               任务标题
@@ -645,10 +643,10 @@ export function LearningPage() {
             </label>
             <label>
               模式
-              <select value={mode} onChange={(e) => setMode(e.target.value)}>
-                <option value="interactive">交互学习</option>
-                <option value="delegated">委托整理</option>
-              </select>
+              <Select value={mode} onValueChange={(nextValue) => setMode(nextValue)}>
+                <Select.Option value="interactive">交互学习</Select.Option>
+                <Select.Option value="delegated">委托整理</Select.Option>
+              </Select>
             </label>
             <Button disabled={busy || !title.trim() || !goal.trim()}>建立任务</Button>
           </form>

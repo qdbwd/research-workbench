@@ -100,6 +100,8 @@ def create_app(*, services: Services | None = None, publish_jobs: bool = True) -
                         logger.warning("lifecycle scan needs retry (%s)", result["scan"]["error"])
                     if (result.get("skills") or {}).get("error"):
                         logger.warning("skill operation recovery needs retry (%s)", result["skills"]["error"])
+                    if (result.get("evolution_jobs") or {}).get("error"):
+                        logger.warning("evolution job retention needs retry (%s)", result["evolution_jobs"]["error"])
                 except Exception as exc:
                     logger.warning("lifecycle maintenance unavailable (%s)", type(exc).__name__)
                 try:

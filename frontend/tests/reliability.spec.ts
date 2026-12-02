@@ -66,7 +66,7 @@ test('MCP forms and URL continuation survive pause and refresh without treating 
   const calls = await (await page.request.get(`/api/runs/${run.id}/mcp`)).json();
   expect(calls[0].result.preview).toContain('"confirmed_by_server": false');
   await page.reload();
-  await page.locator('.context-usage summary').click();
+  await page.locator('.context-usage button[aria-expanded]').click();
   await expect(page.getByText('必需任务背景', { exact: true })).toBeVisible();
   await expect(page.getByText('工具定义', { exact: true })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('context-budget-mobile.png'), fullPage: true });

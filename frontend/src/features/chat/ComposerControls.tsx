@@ -1,3 +1,4 @@
+import { Select } from '../../shared/ui/Select';
 import { Button } from '../../shared/ui/Button';
 import { Dialog } from '../../shared/ui/Dialog';
 import { useEffect, useRef, useState } from 'react';
@@ -113,7 +114,7 @@ function PermissionControl({
         aria-expanded={open}
         title="请求批准：逐次确认修改操作。替我审批：独立模型审查具体动作，共享任务预算；不确定时仍询问你。"
         onClick={() => setOpen((prev) => !prev)}
-        className={`inline-flex h-8 cursor-pointer items-center gap-1 rounded-full border border-transparent px-2.5 text-xs font-medium transition-colors disabled:opacity-50 max-md:px-2 max-md:text-[11px] ${
+        className={`inline-flex h-8 cursor-pointer items-center gap-1 rounded-full border border-line px-2.5 text-xs font-medium transition-colors disabled:opacity-50 max-md:px-2 max-md:text-[11px] ${
           open
             ? 'bg-[#f3f4f6] text-ink'
             : 'bg-transparent text-control hover:bg-[#f3f4f6] hover:text-ink'
@@ -162,7 +163,7 @@ function PermissionControl({
   );
 }
 
-/** 常用控制常驻底栏且默认无硬框，其余选项按 Codex 风格极简菜单渐进展开；收起菜单不重置选择。 */
+/** 常用控制常驻底栏，其余选项按需展开；收起菜单保留已选设置。 */
 export function ComposerControls(props: Props) {
   const [open, setOpen] = useState(false);
   const [settings, setSettings] = useState(false);
@@ -214,7 +215,7 @@ export function ComposerControls(props: Props) {
           <button
             type="button"
             onClick={openMaterials}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-transparent bg-canvas px-2.5 py-1 text-xs font-medium text-control transition-colors hover:bg-[#eceef0] hover:text-ink"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-line bg-canvas px-2.5 py-1 text-xs font-medium text-control transition-colors hover:bg-[#eceef0] hover:text-ink"
           >
             <Paperclip size={13} aria-hidden="true" /> {props.selected.length} 份材料
           </button>
@@ -227,7 +228,7 @@ export function ComposerControls(props: Props) {
             <Button
               ref={trigger}
               type="button"
-              className={`quiet button-quiet icon-button size-8 shrink-0 rounded-full border-transparent p-1.5 text-control hover:bg-[#f3f4f6] hover:text-ink max-md:h-8 max-md:w-[30px] ${
+              className={`quiet button-quiet icon-button size-8 shrink-0 rounded-full border-line p-1.5 text-control hover:bg-[#f3f4f6] hover:text-ink max-md:h-8 max-md:w-[30px] ${
                 open ? 'bg-[#f3f4f6] text-ink' : 'bg-transparent'
               }`}
               aria-label="更多设置与材料"
@@ -427,7 +428,7 @@ export function ComposerControls(props: Props) {
                     <div className="min-w-0 rounded-xl border border-[#eef0f2] bg-canvas p-3">
                       <label className="m-0 text-xs font-semibold text-ink">
                         动态浏览器取证（本次任务）
-                        <select
+                        <Select
                           aria-label="本次任务浏览器模式"
                           className="mt-1.5 rounded-xl"
                           value={browserMode}
@@ -436,25 +437,25 @@ export function ComposerControls(props: Props) {
                             props.trial ||
                             (!browser.data?.deployment?.browser_enabled && !unavailableAttach)
                           }
-                          onChange={(event) => {
-                            const value = event.target.value as BrowserMode;
+                          onValueChange={(nextValue) => {
+                            const value = nextValue as BrowserMode;
                             props.setBrowserMode?.(value);
                           }}
                         >
-                          <option value="launch">
+                          <Select.Option value="launch">
                             容器隔离浏览器{defaultBrowser === 'launch' ? '（默认）' : ''}
-                          </option>
+                          </Select.Option>
                           {unavailableAttach && (
-                            <option value="attach" disabled>
+                            <Select.Option value="attach" disabled>
                               本机浏览器已停用，请重新选择
-                            </option>
+                            </Select.Option>
                           )}
                           {attachAllowed && (
-                            <option value="attach">
+                            <Select.Option value="attach">
                               本机可见浏览器 · CDP{defaultBrowser === 'attach' ? '（默认）' : ''}
-                            </option>
+                            </Select.Option>
                           )}
-                        </select>
+                        </Select>
                       </label>
                       {(props.knowledgeOnly ||
                         props.trial ||

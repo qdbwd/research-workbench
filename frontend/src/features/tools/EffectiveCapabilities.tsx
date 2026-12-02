@@ -1,7 +1,9 @@
+import { Select } from '../../shared/ui/Select';
 import { useState } from 'react';
 import { useResource } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
 import { Dialog } from '../../shared/ui/Dialog';
+import { StatusPill } from '../../shared/ui/StatusPill';
 import { ErrorBox, Loading } from '../../shared/ui/components';
 import { capabilityName, type CapabilityChoice } from './CapabilitySelector';
 import { CapabilityDetails } from './CapabilityDetails';
@@ -80,25 +82,25 @@ export function EffectiveCapabilities({
               </label>
             )}
           </div>
-          <div className="flex flex-wrap gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <input
-              className="min-w-0 flex-1"
+              className="min-w-[180px] flex-1 rounded-xl border-line px-3.5 py-2 text-[13px]"
               type="search"
               aria-label="搜索有效工具"
-              placeholder="搜索工具"
+              placeholder="搜索工具名称…"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
-            <select
-              className="w-auto!"
+            <Select
+              className="w-40"
               aria-label="可用状态"
               value={filter}
-              onChange={(e) => setFilter(e.target.value)}
+              onValueChange={(nextValue) => setFilter(nextValue)}
             >
-              <option value="all">全部状态</option>
-              <option value="available">可用</option>
-              <option value="unavailable">不可用</option>
-            </select>
+              <Select.Option value="all">全部状态</Select.Option>
+              <Select.Option value="available">可用</Select.Option>
+              <Select.Option value="unavailable">不可用</Select.Option>
+            </Select>
           </div>
           {result.loading && <Loading />}
           <ErrorBox message={result.error} />
@@ -112,14 +114,17 @@ export function EffectiveCapabilities({
                 Skills 按需读取：{result.data.skills.available ? '可用' : '不可用'}。
                 {result.data.skills.explanation}
               </p>
-              <ul className="grid list-none grid-cols-2 gap-3 p-0 max-md:grid-cols-1">
+              <ul className="grid list-none gap-3 p-0 min-[640px]:grid-cols-2 lg:grid-cols-3">
                 {rows.map((item) => (
-                  <li key={item.id} className="rounded-xl border border-line p-3">
-                    <div className="flex items-start justify-between gap-3">
-                      <strong className="text-sm">{capabilityName(item)}</strong>
-                      <span className="shrink-0 text-xs text-muted">
+                  <li key={item.id} className="flex min-w-0 flex-col justify-between gap-2 rounded-xl border border-line bg-white p-3.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <strong className="text-[13px] [overflow-wrap:anywhere]">{capabilityName(item)}</strong>
+                        {capabilityName(item) !== item.name && <code className="block text-[11px] text-muted [overflow-wrap:anywhere]">{item.name}</code>}
+                      </div>
+                      <StatusPill tone={item.available ? 'success' : 'neutral'}>
                         {item.available ? '可用' : '不可用'}
-                      </span>
+                      </StatusPill>
                     </div>
                     <p className="line-clamp-2 text-xs text-muted">
                       {item.summary || item.description}
@@ -130,13 +135,13 @@ export function EffectiveCapabilities({
                       </p>
                     ))}
                     {item.requires_approval && <p className="text-xs">每次调用需确认</p>}
-                    <button
+                    <Button variant="secondary" compact
                       type="button"
-                      className="text-xs text-brand"
+                      className="self-start"
                       onClick={() => setDetail(item)}
                     >
                       查看{capabilityName(item)}详情
-                    </button>
+                    </Button>
                   </li>
                 ))}
               </ul>

@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 
 from knowledgeops_agent.app.runs.control import lock_control
 from knowledgeops_agent.persistence.models import (
@@ -62,16 +62,29 @@ def settings_values(session) -> dict:
 
 def daily_used(session, now: datetime) -> int:
     start = now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    retained_charge = Run.details_summary["evolution_history"]["counts_daily"].as_boolean().is_(True)
     return (
         session.scalar(
             select(func.count())
-            .select_from(EvolutionJob)
-            .join(Run, Run.id == EvolutionJob.run_id)
+            .select_from(Run)
+            .outerjoin(EvolutionJob, Run.id == EvolutionJob.run_id)
             .where(
-                (EvolutionJob.job_type != "curator")
-                | (Run.input_data["use_model_merge"].astext == "true"),
-                EvolutionJob.created_at >= start,
-                EvolutionJob.created_at < start + timedelta(days=1),
+                or_(
+                    and_(
+                        (EvolutionJob.job_type != "curator")
+                        | (Run.input_data["use_model_merge"].astext == "true")
+                        | retained_charge,
+                        EvolutionJob.created_at >= start,
+                        EvolutionJob.created_at < start + timedelta(days=1),
+                    ),
+                    and_(
+                        EvolutionJob.id.is_(None),
+                        Run.kind == "evolution_review",
+                        retained_charge,
+                        Run.created_at >= start,
+                        Run.created_at < start + timedelta(days=1),
+                    ),
+                ),
             )
         )
         or 0

@@ -1,3 +1,4 @@
+import { chooseSelect } from './choose-select';
 import { expect, test } from '@playwright/test';
 
 test.use({ actionTimeout: 15000 });
@@ -62,12 +63,12 @@ test('approval survives refresh and continues the original command once; modes a
   await page.getByRole('button', { name: '本次任务设置' }).click();
   await page.getByRole('link', { name: '命令规则', exact: true }).click();
   await page.getByText('手动添加规则', { exact: true }).click();
-  await page.getByRole('combobox', { name: '作用域' }).selectOption('session');
+  await chooseSelect(page.getByRole('combobox', { name: '作用域' }), 'session');
   await page.getByRole('button', { name: '保存命令规则' }).click();
   const rule = page.locator('article').filter({ hasText: '["git","status"]' });
   await expect(rule).toContainText('本会话');
-  await rule.getByRole('combobox').selectOption('deny');
-  await expect(rule.getByRole('combobox')).toHaveValue('deny');
+  await chooseSelect(rule.getByRole('combobox'), 'deny');
+  await expect(rule.getByRole('combobox')).toHaveText('拒绝');
   await rule.getByRole('button', { name: '停用规则' }).click();
   await expect(rule.getByRole('button', { name: '启用规则' })).toBeVisible();
   await page.reload();

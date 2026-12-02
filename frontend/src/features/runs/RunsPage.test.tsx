@@ -281,7 +281,15 @@ it('keeps empty deliveries compact and filters or reverses tool activity', async
   expect(steps.getAllByRole('listitem')[0]).toHaveTextContent(/读取文件.*notes.md.*260ms/);
   await userEvent.click(panel.getByRole('button', { name: /时间正序/ }));
   expect(steps.getAllByRole('listitem')[0]).toHaveTextContent(/执行命令.*pwd.*1.42s/);
-  await userEvent.click(panel.getByRole('button', { name: '仅出错' }));
+  const allTools = panel.getByRole('button', { name: /^全部$/ });
+  const failedTools = panel.getByRole('button', { name: '仅出错' });
+  expect(allTools).toHaveAttribute('aria-pressed', 'true');
+  expect(allTools).not.toHaveClass('button-secondary');
+  expect(failedTools).toHaveClass('button-secondary');
+  await userEvent.click(failedTools);
+  expect(failedTools).toHaveAttribute('aria-pressed', 'true');
+  expect(failedTools).not.toHaveClass('button-secondary');
+  expect(allTools).toHaveClass('button-secondary');
   expect(steps.getAllByRole('listitem')).toHaveLength(1);
   expect(steps.getByText('执行命令')).toBeVisible();
 });
@@ -315,11 +323,12 @@ it('uses a scrollable long result and responds when the Markdown shrinks', async
 });
 
 it('filters only the displayed event page and leaves diagnostics export intact', async () => {
-  const kinds = ['model_delta', 'reasoning_delta', 'tool_finished', 'model_finished', 'finished'];
+  const kinds = ['model_finished', 'model_delta', 'reasoning_delta', 'tool_finished', 'finished'];
   const records = {
     ...finalRecords,
     events: kinds.map((kind, index) => ({
-      kind, sequence: index + 1, created_at: completedRun.created_at, data: { summary: '回滚核对' },
+      kind, sequence: index + 1, created_at: new Date(Date.parse(completedRun.created_at) + index * 1000).toISOString(),
+      data: { summary: '回滚核对' },
     })),
     event_page: { after: 0, next_after: 200, total: 300 },
   };
@@ -327,19 +336,22 @@ it('filters only the displayed event page and leaves diagnostics export intact',
   vi.stubGlobal('fetch', fetcher);
   renderRun('/runs/root/diagnostics');
   await screen.findByText('事件 1–5 / 300');
-  expect(screen.queryByText('model_delta')).not.toBeInTheDocument();
-  expect(screen.queryByText('reasoning_delta')).not.toBeInTheDocument();
+  expect(screen.queryByText('模型输出片段')).not.toBeInTheDocument();
+  expect(screen.queryByText('推理输出片段')).not.toBeInTheDocument();
+  const toolEvent = screen.getByText('工具调用结束').closest('li')!;
+  expect(toolEvent).toHaveTextContent('+3.0s');
   await userEvent.click(screen.getByRole('checkbox', { name: /隐藏流式碎片/ }));
-  expect(screen.getByText('model_delta')).toBeVisible();
-  expect(screen.getByText('reasoning_delta')).toBeVisible();
-  await userEvent.click(screen.getByRole('button', { name: '工具' }));
-  expect(screen.getByText('tool_finished')).toBeVisible();
-  expect(screen.queryByText('model_finished')).not.toBeInTheDocument();
+  expect(screen.getByText('模型输出片段')).toBeVisible();
+  expect(screen.getByText('推理输出片段')).toBeVisible();
+  expect(toolEvent).toHaveTextContent('+1.0s');
+  await userEvent.click(screen.getByRole('button', { name: /^工具 \(/ }));
+  expect(screen.getByText('工具调用结束')).toBeVisible();
+  expect(screen.queryByText('模型调用结束')).not.toBeInTheDocument();
   const search = screen.getByRole('searchbox', { name: '搜索当前页事件' });
   await userEvent.type(search, '回滚');
-  expect(screen.getByText('tool_finished')).toBeVisible();
+  expect(screen.getByText('工具调用结束')).toBeVisible();
   await userEvent.type(search, '无匹配');
-  expect(screen.queryByText('tool_finished')).not.toBeInTheDocument();
+  expect(screen.queryByText('工具调用结束')).not.toBeInTheDocument();
   expect(screen.getByText('事件 1–5 / 300')).toBeVisible();
   expect(screen.getByRole('button', { name: '下一页事件' })).toBeEnabled();
   expect(screen.getByRole('link', { name: '导出诊断记录' })).toHaveAttribute('href', '/api/runs/root/export');

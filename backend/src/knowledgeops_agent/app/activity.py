@@ -5,6 +5,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import aliased, load_only
 
 from knowledgeops_agent.app.lifecycle.access import visible_runs
+from knowledgeops_agent.app.lifecycle.details import evolution_run
 from knowledgeops_agent.app.runs.control import lock_control
 from knowledgeops_agent.core.pagination import page_rows
 from knowledgeops_agent.persistence.models import (
@@ -159,7 +160,7 @@ class ApplicationActivity:
             return {"revision": clock.revision if clock else 0, "counts": counts,
                     "conversations": conversations, "management": self._management(session), "checked_at": utcnow()}
 
-    def page(self, *, view="attention", cursor=None, limit=20):
+    def page(self, *, view="attention", cursor=None, limit=20, run_type=None):
         with self.sessions() as session:
             self._bounded(session)
             query, flags, _ = self._query()
@@ -167,6 +168,12 @@ class ApplicationActivity:
                 raise ValueError("未知活动视图")
             if view != "all":
                 query = query.where(flags[view])
+            if run_type == "evolution":
+                query = query.where(evolution_run())
+            elif run_type == "conversation":
+                query = query.where(Run.kind.in_(("agent", "research", "research_start", "conversation_fork",
+                                                 "context_compaction", "conversation")),
+                                    ~func.coalesce(evolution_run(), False))
             page_query = query.options(load_only(Run.id, Run.root_id, Run.parent_id, Run.conversation_id, Run.kind,
                 Run.task, Run.status, Run.outcome, Run.created_at, Run.result_at, Run.result_version, Run.lifecycle_state))
             rows, next_cursor = page_rows(session, page_query, Run, cursor=cursor, limit=limit)

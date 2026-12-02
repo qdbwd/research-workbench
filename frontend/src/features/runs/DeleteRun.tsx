@@ -12,7 +12,7 @@ export function DeleteRunButton({ run, leave = false }: { run: Pick<Run, 'id' | 
   return (
     <>
       <Button
-        className="button-quiet text-danger"
+        type="button" variant="danger" compact
         aria-label={`删除运行：${run.task.slice(0, 90)}`}
         onClick={() => setOpen(true)}
       >
@@ -40,10 +40,10 @@ export function RemovedRun({ run }: { run: Run }) {
         执行详情已从日常记录中移除。聊天、已发布文章和独立交付文件仍可在各自页面查看。
       </p>
       <div className="flex flex-wrap gap-4 text-sm">
-        <Link to="/runs">返回运行记录</Link>
-        {run.conversation_id && <Link to={`/chat/${run.conversation_id}`}>回到对话</Link>}
-        <Link to="/knowledge">查看知识库</Link>
-        <Link to="/sources">查看材料与交付文件</Link>
+        <Link className="button button-secondary" to="/runs">返回运行记录</Link>
+        {run.conversation_id && <Link className="button button-secondary" to={`/chat/${run.conversation_id}`}>回到对话</Link>}
+        <Link className="button button-secondary" to="/knowledge">查看知识库</Link>
+        <Link className="button button-secondary" to="/sources">查看材料与交付文件</Link>
       </div>
       <AssetDeletionHistory kind="run" />
     </section>

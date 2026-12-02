@@ -15,6 +15,7 @@ from knowledgeops_agent.app.lifecycle.materials import RunRetentionCleaner
 from knowledgeops_agent.app.lifecycle.retained import root_history_scopes
 from knowledgeops_agent.app.lifecycle.workspace import refresh_workspace_references
 from knowledgeops_agent.app.runs.control import lock_control
+from knowledgeops_agent.evolution.history import cleanup_jobs
 from knowledgeops_agent.knowledge.files import workspace_lock
 from knowledgeops_agent.persistence import models as db
 from knowledgeops_agent.persistence.temporary import collect_temporaries
@@ -38,6 +39,7 @@ class LifecycleMaintenance:
         self.knowledge = KnowledgeCleaner(self.sessions, self.jobs, batch_size=details.batch_size)
         self.legacy_html = LegacyHtmlCleaner(self.sessions, self.jobs)
         self.enabled, self.interval, self.job_retention = enabled, scan_interval_seconds, job_retention_days
+        self.evolution_scan_after = None
         self.skill_manager = skill_manager
         self.mcp_manager = mcp_manager
         store = self.sessions.kw.get("info", {}).get("file_store")
@@ -81,6 +83,7 @@ class LifecycleMaintenance:
         if self.enabled:
             result["scan"] = self.scan_step()
             result["jobs_expired"] = self.jobs.prune_completed(retention_days=self.job_retention, limit=self.details.batch_size)
+            result["evolution_jobs"] = self._expire_evolution_jobs()
         if self.skill_manager is not None:
             try:
                 result["skills"] = self.skill_manager.maintain(expire=self.enabled, retention_days=self.job_retention)
@@ -92,6 +95,21 @@ class LifecycleMaintenance:
                 result['mcp'] = self.mcp_manager.maintain(expire=self.enabled, retention_days=self.job_retention)
             except Exception as error:
                 result['mcp'] = {'error': type(error).__name__}
+        return result
+
+    def _expire_evolution_jobs(self):
+        stamp = self.now()
+        if self.evolution_scan_after is not None and stamp < self.evolution_scan_after:
+            return None
+        try:
+            result = cleanup_jobs(self.sessions, now=self.now, scope="older_than_days",
+                                  older_than_days=self.job_retention, limit=self.details.batch_size)
+            # 满批后下一 tick 继续排空。收敛后按现有周期再扫，避免每秒争抢控制锁。
+            interval = 0 if result["deleted"] == self.details.batch_size else self.interval
+        except Exception as error:
+            result = {"error": type(error).__name__}
+            interval = self.jobs.retry_seconds
+        self.evolution_scan_after = stamp + timedelta(seconds=interval)
         return result
 
     def advance(self, identity: str | None = None):

@@ -35,7 +35,7 @@ class LifecycleService:
             raise KeyError("root run not found")
         return row
 
-    def _dependencies(self, session, root: db.Run) -> tuple[list[str], datetime | None]:
+    def _dependencies(self, session, root: db.Run, *, allow_missing_finished=False) -> tuple[list[str], datetime | None]:
         """检查可靠交接而非表是否为空；已知完成回执不永久钉住详情。"""
         blockers: list[str] = []
         settled: list[datetime] = []
@@ -45,7 +45,8 @@ class LifecycleService:
             if row.status not in SETTLED:
                 blockers.append(f"run:{row.id}:{row.status}")
             elif row.finished_at is None:
-                blockers.append(f"run:{row.id}:missing_finished_at")
+                if not allow_missing_finished or row.id != root.id:
+                    blockers.append(f"run:{row.id}:missing_finished_at")
             else:
                 settled.append(row.finished_at)
         # 保守使用已完成状态白名单。未来新增中间状态会自动受到保护。

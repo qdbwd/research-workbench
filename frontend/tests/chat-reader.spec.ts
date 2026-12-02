@@ -28,7 +28,7 @@ test('chat keeps a compact composer visible while reading older messages', async
   await expect(page.getByRole('button', { name: '回到最新消息' })).toBeVisible();
   await page.getByRole('button', { name: '回到最新消息' }).click();
   await expect(page.getByRole('button', { name: '回到最新消息' })).not.toBeVisible();
-  const controls = [composer.locator('.context-usage summary'), composer.locator('.composer-model'),
+  const controls = [composer.locator('.context-usage button[aria-expanded]'), composer.locator('.composer-model'),
     composer.getByRole('combobox', { name: '思考强度' }), composer.getByRole('button', { name: '发送', exact: true })];
   const positions = await Promise.all(controls.map((control) => control.boundingBox()));
   for (let index = 1; index < positions.length; index++) {
@@ -37,7 +37,7 @@ test('chat keeps a compact composer visible while reading older messages', async
   }
   await expect(composer.locator('.context-ring-value')).toHaveAttribute('stroke-dasharray', '13.9 100');
   await page.screenshot({ path: '../artifacts/verification/composer-ring-desktop.png' });
-  await composer.locator('.context-usage summary').click();
+  await composer.locator('.context-usage button[aria-expanded]').click();
   await expect(composer.getByRole('button', { name: '立即压缩上下文' })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);

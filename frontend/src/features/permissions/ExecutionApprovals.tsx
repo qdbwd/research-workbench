@@ -1,3 +1,4 @@
+import { Select } from '../../shared/ui/Select';
 import { Button } from '../../shared/ui/Button';
 import { DetailDialog } from '../../shared/ui/Workbench';
 import { useState } from 'react';
@@ -133,10 +134,10 @@ function ActionCard({
               <DetailDialog className="mt-5" title="减少重复询问">
                 <label>
                   匹配方式
-                  <select value={match} onChange={(event) => setMatch(event.target.value)}>
-                    <option value="exact">仅相同命令参数</option>
-                    <option value="prefix">允许在这些参数后追加参数</option>
-                  </select>
+                  <Select value={match} onValueChange={(nextValue) => setMatch(nextValue)}>
+                    <Select.Option value="exact">仅相同命令参数</Select.Option>
+                    <Select.Option value="prefix">允许在这些参数后追加参数</Select.Option>
+                  </Select>
                 </label>
                 <p>
                   仅适用于这个工作区和工作目录。

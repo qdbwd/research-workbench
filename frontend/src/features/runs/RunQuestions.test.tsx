@@ -62,8 +62,10 @@ it('submits typed MCP fields while the main run waits for its child', async () =
   }));
   render(<RunQuestions run={{ ...run, status: 'waiting_children' }} refreshKey={1} onChanged={() => {}} />);
   await userEvent.type(await screen.findByRole('spinbutton', { name: '条数（必填）' }), '3');
-  await userEvent.selectOptions(screen.getByRole('combobox', { name: '详细说明（必填）' }), 'false');
-  await userEvent.selectOptions(screen.getByRole('combobox', { name: '深度（必填）' }), '基础');
+  await userEvent.click(screen.getByRole('combobox', { name: '详细说明（必填）' }));
+  await userEvent.click(screen.getByRole('option', { name: '否' }));
+  await userEvent.click(screen.getByRole('combobox', { name: '深度（必填）' }));
+  await userEvent.click(screen.getByRole('option', { name: '基础' }));
   await userEvent.click(screen.getByRole('button', { name: '提交并继续' }));
   expect(posts).toEqual([{ expected_revision: 3, kind: 'mcp', value: {
     quantity: { action: 'accept', content: { count: 3, detailed: false, depth: '基础' } },

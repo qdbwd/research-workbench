@@ -345,6 +345,22 @@ def test_pgvector_contextual_indexing_hybrid_rrf_rerank_and_isolation(services):
     assert any(hit["title"] == "会话B私有回滚记录" for hit in b_hits)
 
 
+def test_status_coverage_excludes_unindexed_conversation_material(services, client):
+    vector = VectorRetrievalService(services.sessions, embedding_provider=FakeEmbeddingProvider())
+    services.__dict__["vector"] = vector
+    _publish_doc(services, title="覆盖率正式知识", body="作为已发布的知识收录。")
+    services.sources.import_text("覆盖率正式材料", "作为全局材料入库。")
+    vector.rebuild_embeddings(activate=True)
+    chat = services.jobs.create_conversation("覆盖率会话")
+    services.sources.import_text("会话临时材料", "仅供该会话调查。", conversation_id=chat["id"])
+    response = client.get("/api/retrieval/status")
+    assert response.status_code == 200, response.text
+    coverage = response.json()["coverage"]
+    assert coverage["source_total_chunks"] == coverage["source_embedded_chunks"] > 0
+    assert coverage["total_chunks"] == coverage["embedded_chunks"]
+    assert coverage["ratio"] == 1.0
+
+
 def test_retrieval_http_api_status_settings_rebuild_and_profile_lifecycle(services, client):
     embedder = FakeEmbeddingProvider(model="api-embed", dimensions=4)
     services.__dict__["vector"] = VectorRetrievalService(
