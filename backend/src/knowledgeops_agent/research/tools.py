@@ -22,7 +22,7 @@ from knowledgeops_agent.research.contracts import (
     SaveResearchNode,
 )
 from knowledgeops_agent.research.execution import active_binding
-from knowledgeops_agent.research.methods import canonical_capabilities
+from knowledgeops_agent.research.methods import canonical_capabilities, fixed_bundle
 from knowledgeops_agent.research.service import _append, _read_receipt, _save_receipt
 
 
@@ -165,7 +165,7 @@ def update_research_map(
         task = session.get(ResearchTask, branch.task_id)
         if unsettled_children(session, root.id):
             raise ValueError("请先接收子任务结果，再更新它们所依据的研究版本。")
-        result = apply(session, task, branch, operation, reason, actor="assistant")
+        result = apply(session, task, branch, operation, reason, actor="assistant", run_id=root.id)
         head_id = result["map"]["revision_id"]
         root.input_data = {**root.input_data, "research": {**binding, "research_revision_id": head_id}}
         replace_asset_references(session, "run_input", root.id, reference_value(session, root))
@@ -178,8 +178,8 @@ def submit_research_delivery(
     diagnosis: Annotated[str, Field(min_length=1, max_length=12000)],
     recommendations: Annotated[str, Field(min_length=1, max_length=12000)],
     limitations: Annotated[str, Field(max_length=4000)],
-    source_version_ids: Annotated[list[str], Field(max_length=30)],
     runtime: ToolRuntime[Any],
+    source_version_ids: Annotated[list[str] | None, Field(max_length=30)] = None,
     evidence_ids: Annotated[list[Identity] | None, Field(max_length=30)] = None,
 ) -> dict:
     """固定提交本轮研发成果，请用户验收。必须单独调用。
@@ -196,7 +196,7 @@ def submit_research_delivery(
         raise PermissionError("只有研发主运行可以提交固定成果。")
     content = DeliveryContent(
         title=title, diagnosis=diagnosis, recommendations=recommendations,
-        limitations=limitations, source_version_ids=source_version_ids, evidence_ids=evidence_ids or [],
+        limitations=limitations, source_version_ids=source_version_ids or [], evidence_ids=evidence_ids or [],
     ).model_dump()
     return submit(context.jobs, context.run_id, context.worker_id, runtime.tool_call_id, content)
 
@@ -249,9 +249,9 @@ _ASSISTANT_BRIEF_FIELDS = (
 @tool
 def set_research_focus(
     phase: ResearchPhase,
-    capabilities: Annotated[list[ResearchCapability], Field(max_length=3)],
     reason: Annotated[str, Field(min_length=1, max_length=1000)],
     runtime: ToolRuntime[Any],
+    capabilities: Annotated[list[ResearchCapability] | None, Field(max_length=3)] = None,
     scope: Annotated[str | None, Field(max_length=4000)] = None,
     constraints: Annotated[str | None, Field(max_length=4000)] = None,
     acceptance_criteria: Annotated[str | None, Field(max_length=4000)] = None,
@@ -268,7 +268,7 @@ def set_research_focus(
     context = runtime.context
     if context.run_id != context.root_id or not runtime.tool_call_id:
         raise PermissionError("只有研发主运行可调整研究焦点。")
-    active = canonical_capabilities(capabilities)
+    active = canonical_capabilities(capabilities or [])
     reason = reason.strip()
     if not reason:
         raise ValueError("请说明调整研究焦点的理由。")
@@ -285,7 +285,7 @@ def set_research_focus(
         if isinstance(value, str) and value.strip()
     }
     key = "research:run-focus:" + fingerprint([context.run_id, runtime.tool_call_id])
-    request_hash = fingerprint([phase, active, reason, proposed_brief])
+    request_hash = fingerprint([phase, active if capabilities is not None else None, reason, proposed_brief])
     with context.jobs.sessions.begin() as session:
         root, _ = context.jobs.execution_guard(session, context.run_id, context.worker_id)
         binding = root.input_data.get("research")
@@ -296,7 +296,14 @@ def set_research_focus(
             return prior
         branch = active_binding(session, binding)
         head = session.get(ResearchRevision, branch.head_revision_id)
+        if head.state.get("phase_pinned", False) and head.state["phase"] != phase:
+            raise PermissionError("用户已锁定当前研发阶段。")
         override = head.state.get("capability_override")
+        if capabilities is None:
+            if override is not None:
+                active = override
+            elif head.state.get("method_bundle_ref") and fixed_bundle(session, head.state["method_bundle_ref"])["version"] == 1:
+                active = head.state["active_capabilities"]
         if override is not None and override != active:
             raise PermissionError("用户已固定专业方法，请保持当前选择。")
         current_brief = dict(head.state.get("brief") or {})
@@ -324,6 +331,7 @@ def set_research_focus(
                     "capability_reason": reason,
                 },
                 parent=head, reason=reason, origin="model_focus", actor="assistant",
+                run_change={"run_id": root.id, "filled_brief_fields": filled_fields},
             )
             root.input_data = {
                 **root.input_data, "research": {**binding, "research_revision_id": head.id},

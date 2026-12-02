@@ -262,18 +262,21 @@ def main():
                     services.gateway.enabled = False
 
             @app.post("/api/__offline/research-delivery/{run_id}")
-            def execute_research_delivery_offline(run_id: str):
+            def execute_research_delivery_offline(run_id: str, with_evidence: bool = False):
                 import json
 
                 from fixtures.execution_provider import ExecutionProvider
                 from langchain_core.messages import AIMessageChunk
+
+                evidence_ids = []
+                diagnosis = "正确材料可能在截断时被移除。"
 
                 class DeliveryProvider(ExecutionProvider):
                     def stream(self, messages, **kwargs):
                         yield AIMessageChunk("", tool_call_chunks=[{
                             "name": "submit_research_delivery", "id": "browser-research-result", "index": 0,
                             "args": json.dumps({
-                                "title": "定位检索与生成故障", "diagnosis": "正确材料可能在截断时被移除。",
+                                "title": "定位检索与生成故障", "diagnosis": diagnosis, "evidence_ids": evidence_ids,
                                 "recommendations": "复核候选与最终上下文，再决定是否重排。",
                                 "limitations": "离线夹具暂无人工标注。", "source_version_ids": [],
                             }, ensure_ascii=False),
@@ -282,6 +285,12 @@ def main():
                 run = jobs.get_run(run_id)
                 if not run["input"].get("research"):
                     raise ValueError("offline delivery requires a research run")
+                if with_evidence:
+                    source = sources.import_text("固定压测样本", "生产前的固定压测数据显示：100ms 以内完成限流。",
+                                                 conversation_id=run["conversation_id"])
+                    observed = sources.read_segment(source["segments"][0]["id"], root_id=run["id"])
+                    evidence_ids.append(observed["id"])
+                    diagnosis = f"**固定压测结论**，原始来源 [citation](/api/evidence/{observed['id']})。"
                 services.gateway.client, services.gateway.enabled = DeliveryProvider(), True
                 try:
                     return execute_run(run_id, run["generation"], services=services, checkpointer=offline_saver,

@@ -25,6 +25,8 @@ export type MessageBody = {
   delegation: boolean; reasoning_effort: string; request_key: string; browser_mode?: BrowserMode;
   rag_scope?: RagScope; collection_ids?: string[];
 };
+export type FollowupAnchor = { nodeId: string; revisionId: string | null };
+
 export type PendingSubmission = {
   id: string;
   intent: 'send' | 'materials' | 'research';
@@ -32,6 +34,7 @@ export type PendingSubmission = {
   data: DraftData;
   creation: { title: string; request_key: string; trial_case?: string; project_id?: string };
   body: MessageBody;
+  followup?: FollowupAnchor;
   needsSettings: boolean;
   stage: 'creation' | 'settings' | 'message';
   state: 'unknown' | 'not_accepted' | 'rejected';
@@ -43,7 +46,7 @@ export type DraftRecord = {
   revision: number; change: number; data: DraftData;
   conflicts: { writer: string; data: DraftData; updatedAt: number }[];
   pending: PendingSubmission | null;
-  lastAccepted?: { id: string; runId?: string; intent: PendingSubmission['intent'] };
+  lastAccepted?: { id: string; runId?: string; intent: PendingSubmission['intent']; followup?: FollowupAnchor };
   deleted: boolean; updatedAt: number;
 };
 type Pointer = { key: string; namespace: string; kind: 'pointer'; scope: string };
@@ -213,7 +216,7 @@ export class DraftStore {
     });
   }
 
-  prepare(scope: string, expected: number, intent: PendingSubmission['intent']) {
+  prepare(scope: string, expected: number, intent: PendingSubmission['intent'], context = '', followup?: FollowupAnchor) {
     return transaction('readwrite', async (rows) => {
       const row = await this.load(rows, scope);
       this.writable(row);
@@ -227,7 +230,8 @@ export class DraftStore {
           ...(intent !== 'materials' && data.trialCase ? { trial_case: data.trialCase } : {}),
           ...(row.projectId ? { project_id: row.projectId } : {}),
         },
-        body: { content: data.content, source_ids: data.selected, publication_mode: data.mode,
+        body: { content: intent === 'send' && context ? data.content + '\n\n' + context : data.content,
+          source_ids: data.selected, publication_mode: data.mode,
           knowledge_only: data.knowledgeOnly, delegation: data.delegation,
           reasoning_effort: data.reasoning, request_key: crypto.randomUUID(),
           ...(!data.knowledgeOnly && !data.trialCase && data.browserMode ? { browser_mode: data.browserMode } : {}),
@@ -235,6 +239,7 @@ export class DraftStore {
             rag_scope: data.ragScope, collection_ids: data.ragScope === 'collections' ? data.collectionIds ?? [] : [],
           } : {}),
         },
+        ...(intent === 'send' && followup ? { followup } : {}),
         needsSettings: !row.conversationId, stage: row.conversationId ? 'message' : 'creation',
         state: 'unknown', uncertain: false, error: '' };
       return this.put(rows, row);
@@ -286,7 +291,7 @@ export class DraftStore {
         };
         row.revision += 1;
       }
-      row.lastAccepted = { id, runId, intent: sent.intent };
+      row.lastAccepted = { id, runId, intent: sent.intent, ...(sent.followup ? { followup: sent.followup } : {}) };
       row.pending = null;
       return this.put(rows, row);
     });

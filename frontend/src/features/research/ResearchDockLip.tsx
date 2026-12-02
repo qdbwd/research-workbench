@@ -139,12 +139,12 @@ export const ResearchDockLip = forwardRef<
           type="button"
           onClick={onOpenPanel}
           aria-label="查看研发简报"
-          className="inline-flex h-7 cursor-pointer items-center rounded-full border border-transparent bg-transparent px-2.5 text-xs font-medium text-control transition-colors hover:bg-[#e5e7eb] hover:text-ink"
+          className="inline-flex h-7 cursor-pointer items-center rounded-full border border-line bg-white px-2.5 text-xs font-medium text-control transition-colors hover:bg-[#e5e7eb] hover:text-ink"
         >
           研发面板
         </button>
 
-        {open && !isRunning && <ResearchAutonomy task={task} onChanged={onChanged} />}
+        <ResearchAutonomy task={task} onChanged={onChanged} showTrigger={open && !isRunning} />
 
         {open && isRunning && (
           <button
@@ -169,7 +169,7 @@ export const ResearchDockLip = forwardRef<
         )}
 
         {task.status === 'awaiting_acceptance' && (
-          <ResearchDeliveries task={task} onChanged={onChanged} />
+          <ResearchDeliveries task={task} />
         )}
 
         <div ref={menuBox} className="relative">
@@ -178,7 +178,7 @@ export const ResearchDockLip = forwardRef<
             aria-label="更多研发操作"
             aria-expanded={menuOpen}
             onClick={() => setMenuOpen((prev) => !prev)}
-            className="grid size-7 cursor-pointer place-items-center rounded-full border border-transparent bg-transparent text-control hover:bg-[#e5e7eb] hover:text-ink"
+            className="grid size-7 cursor-pointer place-items-center rounded-full border border-line bg-white text-control hover:bg-[#e5e7eb] hover:text-ink"
           >
             <MoreHorizontal size={15} aria-hidden="true" />
           </button>
@@ -192,14 +192,14 @@ export const ResearchDockLip = forwardRef<
                 to={researchPath(task.id)}
                 state={returnLinkState(location, '返回对话')}
                 onClick={() => setMenuOpen(false)}
-                className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-ink hover:bg-[#f3f4f6] hover:no-underline"
+                className="flex items-center gap-2 rounded-lg border border-line px-2.5 py-2 text-xs font-medium text-ink hover:bg-[#f3f4f6] hover:no-underline"
               >
                 <ExternalLink size={14} className="text-control" aria-hidden="true" />
                 打开完整工作台
               </Link>
               {task.status !== 'awaiting_acceptance' && (
                 <div className="px-1 py-0.5">
-                  <ResearchDeliveries task={task} onChanged={onChanged} />
+                  <ResearchDeliveries task={task} />
                 </div>
               )}
               {open && !isRunning && (
@@ -208,7 +208,7 @@ export const ResearchDockLip = forwardRef<
                   type="button"
                   disabled={busy}
                   onClick={() => void control('pause')}
-                  className="flex w-full cursor-pointer items-center gap-2 rounded-lg border-0 bg-transparent px-2.5 py-2 text-left text-xs font-medium text-ink hover:bg-[#f3f4f6] disabled:opacity-50"
+                  className="flex w-full cursor-pointer items-center gap-2 rounded-lg border border-line bg-white px-2.5 py-2 text-left text-xs font-medium text-ink hover:bg-[#f3f4f6] disabled:opacity-50"
                 >
                   <Pause size={14} className="text-control" aria-hidden="true" />
                   暂停研发
@@ -226,7 +226,7 @@ export const ResearchDockLip = forwardRef<
                       setError('');
                       setConfirmingCancel(true);
                     }}
-                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg border-0 bg-transparent px-2.5 py-2 text-left text-xs font-medium text-danger hover:bg-[#fef2f2]"
+                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg border border-line bg-white px-2.5 py-2 text-left text-xs font-medium text-danger hover:bg-[#fef2f2]"
                   >
                     <X size={14} aria-hidden="true" />
                     取消任务

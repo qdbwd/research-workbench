@@ -1,14 +1,14 @@
-import { Select } from '../../shared/ui/Select';
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
-import { FileCheck } from 'lucide-react';
+import { ArrowUpRight, ChevronDown, Download, FileCheck, GitFork, Map as MapIcon, Sparkles } from 'lucide-react';
 import { ApiError, api, messageOf, send, useResource } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
 import { Dialog } from '../../shared/ui/Dialog';
-import { ErrorBox } from '../../shared/ui/components';
-import { returnLinkState, WorkbenchPanel } from '../../shared/ui/Workbench';
-import { researchApi, researchPath, revisionSuffix, type ResearchTask } from './api';
-import type { MapEvidence } from './mapApi';
+import { ErrorBox, Markdown } from '../../shared/ui/components';
+import { Select } from '../../shared/ui/Select';
+import { ChatEvidencePane, useNarrowChatPane } from '../chat/ChatEvidencePane';
+import { researchApi, researchPath, type ResearchTask } from './api';
+import { nodeStatuses, type MapEvidence, type ResearchMap } from './mapApi';
 
 type ReviewAction = 'accept' | 'request_changes';
 type Delivery = {
@@ -20,6 +20,8 @@ type Delivery = {
   submit_run_id: string;
   status: string;
   drain_state: string;
+  acceptance_commit_id?: string | null;
+  knowledge_draft_id?: string | null;
   evidence: MapEvidence[];
   blockers: { kind: string; id: string; status: string }[];
   content: {
@@ -38,494 +40,398 @@ const statuses: Record<string, string> = {
   accepted: '已通过验收', changes_requested: '已要求修订', superseded: '已被新版取代',
 };
 
-export function ResearchDeliveries({ task, onChanged }: {
-  task: ResearchTask;
-  onChanged: (task: ResearchTask) => void;
-}) {
-  const formId = useId();
-  const [params, setParams] = useSearchParams();
-  const linked = params.get('delivery');
-  const [open, setOpen] = useState(Boolean(linked));
-  const [version, setVersion] = useState(0);
-  const [selectedId, setSelectedId] = useState(linked);
-  const [action, setAction] = useState<ReviewAction | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const pending = useRef<{ signature: string; key: string } | null>(null);
-  const base = researchApi(task.id);
-  const result = useResource<{ items: Delivery[] }>(open ? base + '/deliveries' : null, version);
-  const items = result.data?.items ?? [];
-  const selected = items.find(row => row.id === selectedId) ?? items[0];
-  const selectedIsWriting = selected?.branch_id === (task.write_branch_id ?? task.main_branch_id);
-  const canReview = selected?.status === 'submitted' && !selected.branch_archived &&
-    (task.status === 'open' || task.status === 'awaiting_acceptance' || (!selectedIsWriting && task.status === 'completed'));
+const sections = (delivery: Delivery) => [
+  ['核心诊断', delivery.content.diagnosis],
+  ['落地建议', delivery.content.recommendations],
+  ['已知局限与二期延伸方向', delivery.content.limitations],
+] as const;
 
-  function close() {
-    setOpen(false);
-    setAction(null);
-    setError('');
-    if (linked) setParams(previous => {
-      const next = new URLSearchParams(previous);
-      next.delete('delivery');
-      return next;
-    }, { replace: true });
+function exportMarkdown(delivery: Delivery) {
+  const body = sections(delivery).filter(([, value]) => value)
+    .map(([label, value]) => '## ' + label + '\n\n' + value);
+  if (delivery.evidence.length) {
+    body.push('## 固定证据\n\n' + delivery.evidence.map((item) =>
+      item.url ? '- [' + (item.title ?? '固定证据').replace(/[[\]]/g, '') + '](' + item.url + ')' : '- 原依据不可读取',
+    ).join('\n'));
   }
-
-  async function update(reason?: string) {
-    if (!selected || busy) return;
-    const path = base + '/deliveries/' + encodeURIComponent(selected.id);
-    const review = action && typeof reason === 'string' ? {
-      action, reason, source_revision_id: selected.source_revision_id,
-      expected_control_version: task.control_version,
-    } : null;
-    setBusy(true);
-    setError('');
-    try {
-      if (review) {
-        const signature = JSON.stringify([selected.id, review]);
-        if (pending.current?.signature !== signature) {
-          pending.current = { signature, key: crypto.randomUUID() };
-        }
-        const updated = await send<{ task: ResearchTask }>(path + '/review', {
-          ...review, operation_id: pending.current.key,
-        });
-        onChanged(updated.task);
-        pending.current = null;
-      } else {
-        await send(path + '/refresh');
-        onChanged(await api<ResearchTask>(base));
-      }
-      setAction(null);
-      setVersion(value => value + 1);
-    } catch (failure) {
-      setError(messageOf(failure));
-      if (failure instanceof ApiError && failure.status === 409) {
-        setAction(null);
-        setVersion(value => value + 1);
-        try {
-          onChanged(await api<ResearchTask>(base));
-        } catch (readFailure) {
-          setError(messageOf(readFailure));
-        }
-      }
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <>
-      <Button type="button" className="button-secondary text-xs" onClick={() => setOpen(true)}>
-        <FileCheck size={14} aria-hidden="true" /> 研发成果
-      </Button>
-      {open && <Dialog title="研发成果" busy={busy} onClose={close} footer={<>
-        <Button type="button" className="button-secondary" disabled={busy} onClick={close}>关闭</Button>
-        {selected && selected.drain_state !== 'settled' && <Button type="button" className="button-secondary"
-          disabled={busy} onClick={() => void update()}>检查收尾状态</Button>}
-        {canReview && !action && <>
-          <Button type="button" className="button-secondary" onClick={() => setAction('request_changes')}>要求修订</Button>
-          <Button type="button" onClick={() => setAction('accept')}>通过验收</Button>
-        </>}
-        {canReview && action && <Button type="submit" form={formId} disabled={busy}>
-          {action === 'accept' ? '确认通过' : '确认要求修订'}
-        </Button>}
-      </>}>
-        <ErrorBox message={error || result.error} />
-        {!selected && !result.error && <p className="text-control">
-          {result.loading ? '正在读取成果…' : '本任务尚未提交成果。'}
-        </p>}
-        {selected && <article className="grid gap-4">
-          {items.length > 1 && <label className="grid gap-1 text-sm">提交记录
-            <Select value={selected.id} onValueChange={(nextValue) => {
-              setSelectedId(nextValue);
-              setAction(null);
-              setError('');
-            }}>
-              {items.map(row => <Select.Option key={row.id} value={row.id}>{row.content.title} · {row.branch_name} · {statuses[row.status]}</Select.Option>)}
-            </Select>
-          </label>}
-          <div>
-            <p role="status" className="m-0 text-sm font-medium text-brand">{statuses[selected.status]}</p>
-            <h3 className="mt-1 mb-2 text-xl font-semibold">{selected.content.title}</h3>
-            <Link to={researchPath(task.id) + revisionSuffix(selected.branch_id) + '/' + encodeURIComponent(selected.source_revision_id)}>
-              查看固定研究版本
-            </Link>
-          </div>
-          {([['诊断', selected.content.diagnosis], ['建议', selected.content.recommendations],
-            ['限制', selected.content.limitations], ['验收意见', selected.review_reason]] as const)
-            .filter(([, value]) => Boolean(value)).map(([label, value]) => <section key={label}>
-              <h4 className="m-0 text-sm font-semibold">{label}</h4>
-              <p className="mt-1 mb-0 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{value}</p>
-            </section>)}
-          {selected.content.materials.length > 0 && <ul className="m-0 grid gap-1 text-sm">
-            {selected.content.materials.map(material => <li key={material.source_version_id}>
-              <Link to={`/sources/${encodeURIComponent(material.source_id)}?version=${encodeURIComponent(material.source_version_id)}`}>
-                {material.title}
-              </Link>
-            </li>)}
-          </ul>}
-          {selected.evidence.length > 0 && <section>
-            <h4 className="m-0 text-sm font-semibold">固定证据</h4>
-            <ul className="mt-2 mb-0 grid gap-2 pl-4 text-sm">{selected.evidence.map(item => <li key={item.id}>
-              {item.url ? <Link to={item.url}>{item.title ?? '固定来源'}</Link> : '原依据无法读取'}
-              {item.available && item.quote && <p className="my-1 text-control">{item.quote}</p>}
-            </li>)}</ul>
-          </section>}
-          {selected.blockers.length > 0 && <p className="m-0 text-sm text-control">
-            仍有 {selected.blockers.length} 项运行或操作需要核对。{' '}
-            <Link to={`/runs/${encodeURIComponent(selected.submit_run_id)}`}>查看运行记录</Link>
-          </p>}
-          {canReview && action && <form id={formId} onSubmit={event => {
-            event.preventDefault();
-            void update(String(new FormData(event.currentTarget).get('reason') ?? '').trim());
-          }}>
-            <label className="grid gap-1 text-sm font-semibold">
-              {action === 'accept' ? '验收理由' : '修订要求'}
-              <textarea name="reason" rows={3} maxLength={1000} required autoFocus />
-            </label>
-          </form>}
-        </article>}
-      </Dialog>}
-    </>
-  );
+  return '# ' + delivery.content.title + '\n\n' + body.join('\n\n') + '\n';
 }
 
-/** 研发工作台同页「研发成果」Tab：左成果历史列表、右结构化审阅正文与底部验收条。 */
-export function EmbeddedResearchDeliveries({
-  task,
-  onChanged,
-}: {
+function downloadMarkdown(delivery: Delivery) {
+  const href = URL.createObjectURL(new Blob([exportMarkdown(delivery)], { type: 'text/markdown;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = href;
+  const filename = Array.from(delivery.content.title, (letter) => letter.charCodeAt(0) < 32 ? '-' : letter).join('');
+  link.download = filename.replace(/[<>:"/\\|?*]/g, '-').slice(0, 150) + '.md';
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(href), 1000);
+}
+
+export function ResearchDeliveries({ task }: { task: ResearchTask }) {
+  return <Link to={researchPath(task.id) + '?tab=deliveries'} className="button button-secondary text-xs">
+    <FileCheck size={14} aria-hidden="true" /> 研发成果
+  </Link>;
+}
+
+type RestartAttempt = { name: string; fork: string; restart: string; control: number; branch?: string };
+
+function DeliveryBody({ selected, task, onChanged, onRefresh, restartAttempts }: {
+  selected: Delivery;
   task: ResearchTask;
   onChanged: (task: ResearchTask) => void;
+  onRefresh: () => void;
+  restartAttempts: RefObject<Map<string, RestartAttempt>>;
 }) {
-  const formId = useId();
-  const location = useLocation();
-  const returnToWorkbench = returnLinkState(location, '返回研发成果');
-  const [params] = useSearchParams();
-  const [version, setVersion] = useState(0);
-  const [selectedId, setSelectedId] = useState<string | null>(params.get('delivery'));
-  const [action, setAction] = useState<ReviewAction | null>(null);
+  const [params, setParams] = useSearchParams();
+  const { state: routeState } = useLocation();
+  const triggered = params.get('action');
+  const narrow = useNarrowChatPane();
+  const [showMap, setShowMap] = useState(false);
+  const [revise, setRevise] = useState(false);
+  const [reason, setReason] = useState('');
+  const [acceptNote, setAcceptNote] = useState('');
+  const [evidence, setEvidence] = useState<{ id: string; label: string; excerpt?: boolean } | null>(null);
+  const [exit, setExit] = useState<'draft' | 'restart' | null>(null);
+  const [branchName, setBranchName] = useState(() => restartAttempts.current.get(selected.id)?.name ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const pending = useRef<{ signature: string; key: string } | null>(null);
+  const [notice, setNotice] = useState('');
+  const [draftId, setDraftId] = useState<string | null>(null);
+  const effectiveDraftId = draftId ?? selected.knowledge_draft_id ?? null;
+  const reviewKey = useRef<{ signature: string; key: string } | null>(null);
+  const draftKey = useRef<string | null>(null);
+  const branchCreated = Boolean(restartAttempts.current.get(selected.id)?.branch);
+  const formId = useId();
   const base = researchApi(task.id);
-  const result = useResource<{ items: Delivery[] }>(base + '/deliveries', version);
-  const items = result.data?.items ?? [];
-  const selected = items.find((row) => row.id === selectedId) ?? items[0];
-  const selectedIsWriting = selected?.branch_id === (task.write_branch_id ?? task.main_branch_id);
-  const canReview =
-    selected?.status === 'submitted' &&
-    !selected.branch_archived &&
-    (task.status === 'open' ||
-      task.status === 'awaiting_acceptance' ||
-      (!selectedIsWriting && task.status === 'completed'));
+  const path = base + '/deliveries/' + encodeURIComponent(selected.id);
+  const accepted = selected.status === 'accepted';
+  const otherBranch = selected.branch_id !== (task.write_branch_id ?? task.main_branch_id);
+  const canReview = selected.status === 'submitted' && !selected.branch_archived && (
+    task.status === 'open' || task.status === 'awaiting_acceptance' || (otherBranch && task.status === 'completed')
+  );
+  const canRestart = accepted && Boolean(selected.acceptance_commit_id && task.home_conversation_id &&
+    (task.status === 'completed' || task.status === 'closed'));
+  const snapshot = useResource<ResearchMap>(showMap ? base + '/map?revision_id=' + selected.source_revision_id : null);
+  const excerpt = useResource<{ title: string; text: string }>(
+    evidence?.excerpt ? base + '/evidence/' + encodeURIComponent(evidence.id) : null,
+  );
 
-  async function update(reason?: string) {
-    if (!selected || busy) return;
-    const path = base + '/deliveries/' + encodeURIComponent(selected.id);
-    const review =
-      action && typeof reason === 'string'
-        ? {
-            action,
-            reason,
-            source_revision_id: selected.source_revision_id,
-            expected_control_version: task.control_version,
-          }
-        : null;
+  useEffect(() => {
+    if (triggered === 'draft' || triggered === 'restart') {
+      setError('');
+      setExit(triggered);
+    } else {
+      setExit(null);
+    }
+  }, [triggered]);
+
+  function closeExit() {
+    setExit(null);
+    if (triggered) setParams((previous) => {
+      const next = new URLSearchParams(previous);
+      next.delete('action');
+      return next;
+    }, { replace: true, state: routeState });
+  }
+
+  async function update(action?: ReviewAction) {
+    if (busy) return;
     setBusy(true);
     setError('');
     try {
-      if (review) {
-        const signature = JSON.stringify([selected.id, review]);
-        if (pending.current?.signature !== signature) {
-          pending.current = { signature, key: crypto.randomUUID() };
-        }
-        const updated = await send<{ task: ResearchTask }>(path + '/review', {
-          ...review,
-          operation_id: pending.current.key,
-        });
-        onChanged(updated.task);
-        pending.current = null;
+      if (action) {
+        const note = (action === 'request_changes' ? reason : acceptNote).trim();
+        const body = {
+          action, ...(note ? { reason: note } : {}),
+          source_revision_id: selected.source_revision_id, expected_control_version: task.control_version,
+        };
+        const signature = JSON.stringify(body);
+        if (reviewKey.current?.signature !== signature) reviewKey.current = { signature, key: crypto.randomUUID() };
+        await send(path + '/review', { ...body, operation_id: reviewKey.current.key });
+        reviewKey.current = null;
       } else {
         await send(path + '/refresh');
-        onChanged(await api<ResearchTask>(base));
       }
-      setAction(null);
-      setVersion((value) => value + 1);
+      setRevise(false);
+      onChanged(await api<ResearchTask>(base));
     } catch (failure) {
       setError(messageOf(failure));
       if (failure instanceof ApiError && failure.status === 409) {
-        setAction(null);
-        setVersion((value) => value + 1);
-        try {
-          onChanged(await api<ResearchTask>(base));
-        } catch (readFailure) {
-          setError(messageOf(readFailure));
-        }
+        reviewKey.current = null;
+        try { onChanged(await api<ResearchTask>(base)); } catch (readError) { setError(messageOf(readError)); }
       }
     } finally {
       setBusy(false);
     }
   }
 
-  return (
-    <div className="grid gap-4">
-      <ErrorBox message={error || result.error} />
-      {!items.length && !result.error ? (
-        <div className="grid items-start gap-5 lg:grid-cols-[minmax(16rem,0.85fr)_minmax(0,1.6fr)]">
-          <WorkbenchPanel title="成果提交历史（0）">
-            <div className="rounded-xl border border-dashed border-line bg-canvas/60 px-4 py-6 text-center text-xs text-muted">
-              {result.loading ? '正在读取成果…' : '本任务尚未提交阶段成果。'}
-            </div>
-          </WorkbenchPanel>
-          <section className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-line bg-canvas/50 px-6 py-12 text-center">
-            <span className="mb-3 grid size-10 place-items-center rounded-full bg-white text-brand shadow-xs">
-              <FileCheck size={18} aria-hidden="true" />
+  async function createDraft() {
+    if (busy || effectiveDraftId) return;
+    setBusy(true);
+    setError('');
+    draftKey.current ??= crypto.randomUUID();
+    try {
+      const saved = await send<{ draft: { id: string } }>(path + '/knowledge-draft', { operation_id: draftKey.current });
+      setDraftId(saved.draft.id);
+      setNotice('已保存为知识库草稿，可前往审阅。');
+      closeExit();
+      onRefresh();
+    } catch (failure) {
+      setError(messageOf(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function restart() {
+    const name = branchName.trim();
+    if (!canRestart || !name || busy) return;
+    let attempt = restartAttempts.current.get(selected.id);
+    if (!attempt || (!attempt.branch && attempt.name !== name)) {
+      attempt = { name, fork: crypto.randomUUID(), restart: crypto.randomUUID(), control: task.control_version };
+      restartAttempts.current.set(selected.id, attempt);
+    }
+    setBusy(true);
+    setError('');
+    try {
+      if (!attempt.branch) {
+        const branch = await send<{ id: string }>(base + '/branches', {
+          name: attempt.name, source_commit_id: selected.acceptance_commit_id, operation_id: attempt.fork,
+        });
+        attempt.branch = branch.id;
+      }
+      const next = await send<ResearchTask>(base + '/branches/' + encodeURIComponent(attempt.branch) + '/restart', {
+        operation_id: attempt.restart, expected_control_version: attempt.control,
+      });
+      restartAttempts.current.delete(selected.id);
+      onChanged(next);
+      closeExit();
+      setNotice('已从验收里程碑开启新一轮研发。');
+    } catch (failure) {
+      setError(messageOf(failure));
+      if (attempt.branch && failure instanceof ApiError && failure.status === 409) {
+        try {
+          const next = await api<ResearchTask>(base);
+          onChanged(next);
+          if (next.status === 'completed' || next.status === 'closed') {
+            attempt.control = next.control_version;
+            attempt.restart = crypto.randomUUID();
+          }
+        } catch (readError) { setError(messageOf(readError)); }
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(exportMarkdown(selected));
+      setNotice('已复制 Markdown。');
+    } catch (failure) { setError(messageOf(failure)); }
+  }
+
+  const readingPath = researchPath(task.id) + '?tab=map&revision=' + encodeURIComponent(selected.source_revision_id);
+  const draftLink = effectiveDraftId ? '/knowledge/reviews/' + encodeURIComponent(effectiveDraftId) : null;
+
+  const evidenceContent = evidence && (evidence.excerpt ? <>
+    <ErrorBox message={excerpt.error} />
+    <h3>{excerpt.data?.title}</h3>
+    {excerpt.data && <Markdown text={excerpt.data.text} />}
+  </> : <ChatEvidencePane tabs={[evidence]} active={evidence.id} onActivate={() => undefined}
+    onClose={() => setEvidence(null)} onReturn={() => setEvidence(null)} narrow={false} embedded />);
+  const git = task.workbench?.git;
+  const milestone = git?.latest_commit_id === selected.acceptance_commit_id && git?.latest_commit_number
+    ? 'C' + git.latest_commit_number : null;
+
+  return <div className={'grid min-w-0 items-start gap-4 ' + (evidence && !narrow ? 'lg:grid-cols-[minmax(0,1fr)_20rem]' : '')}>
+  <article className="grid min-w-0 gap-4 rounded-2xl border border-line bg-white p-4 md:p-5">
+    <header className="grid gap-3 border-b border-line pb-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="mb-1 flex flex-wrap items-center gap-2 text-xs">
+            <span role="status" className={'rounded-full border px-2.5 py-0.5 font-semibold ' + (accepted
+              ? 'border-[#cde0d8] bg-[#eef5f2] text-brand' : 'border-[#fde68a] bg-[#fef3c7] text-[#92400e]')}>
+              {statuses[selected.status] ?? selected.status}{milestone && ' · 封存 ' + milestone}
             </span>
-            <p className="m-0 text-sm font-semibold text-ink">
-              {result.loading ? '正在读取成果…' : '等待阶段研发成果提交'}
-            </p>
-            <p className="mt-1.5 mb-0 max-w-md text-xs leading-relaxed text-muted">
-              当研究地图与固定证据齐备后，助手会汇总核心诊断、落地建议与局限提交成果；届时可在此直接审阅固定资料并选择「要求修订」或「通过验收」。
-            </p>
-          </section>
+            <span className="rounded-full border border-line bg-canvas px-2.5 py-0.5">
+              分支 {selected.branch_name} · 锚定 {selected.content.materials.length} 份资料 · {selected.evidence.length} 条证据
+            </span>
+          </div>
+          <h2 className="m-0 text-lg font-semibold [overflow-wrap:anywhere]">{selected.content.title}</h2>
         </div>
-      ) : (
-        <div className="grid items-start gap-5 lg:grid-cols-[minmax(16rem,0.85fr)_minmax(0,1.6fr)]">
-          <WorkbenchPanel title={`成果提交历史（${items.length}）`}>
-            <div className="grid gap-2">
-              {items.map((row) => (
-                <button
-                  key={row.id}
-                  type="button"
-                  aria-pressed={selected?.id === row.id}
-                  onClick={() => {
-                    setSelectedId(row.id);
-                    setAction(null);
-                    setError('');
-                  }}
-                  className={`grid w-full cursor-pointer gap-1.5 rounded-xl border px-3.5 py-2.5 text-left transition-colors ${
-                    selected?.id === row.id
-                      ? 'border-brand bg-[#eef5f2]'
-                      : 'border-line bg-white hover:border-[#c5d6cf] hover:bg-canvas/60'
-                  }`}
-                >
-                  <span className="flex items-center justify-between gap-2 text-[11px]">
-                    <span
-                      className={`rounded-full px-2 py-0.5 font-medium ${
-                        row.status === 'accepted'
-                          ? 'bg-[#e3f1e8] text-brand'
-                          : row.status === 'submitted'
-                            ? 'bg-[#fef3c7] text-[#b45309]'
-                            : 'bg-canvas text-control'
-                      }`}
-                    >
-                      {statuses[row.status] ?? row.status}
-                    </span>
-                    <span className="text-muted">{row.branch_name}</span>
-                  </span>
-                  <span className="text-sm font-semibold text-ink [overflow-wrap:anywhere]">
-                    {row.content.title}
-                  </span>
-                  <span className="text-[11px] text-muted">
-                    {new Date(row.created_at).toLocaleString('zh-CN')} · {row.content.materials.length}{' '}
-                    份材料 · {row.evidence.length} 条证据
-                  </span>
-                </button>
-              ))}
-            </div>
-          </WorkbenchPanel>
-
-          {selected && (
-            <section className="min-w-0 rounded-2xl border border-line bg-white p-5 md:p-6">
-              <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <div className="mb-1.5 flex flex-wrap items-center gap-2">
-                    <span
-                      role="status"
-                      className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                        selected.status === 'accepted'
-                          ? 'bg-[#eef5f2] text-brand'
-                          : selected.status === 'submitted'
-                            ? 'bg-[#fef3c7] text-[#b45309]'
-                            : 'bg-canvas text-control'
-                      }`}
-                    >
-                      {statuses[selected.status] ?? selected.status}
-                    </span>
-                    <span className="rounded-full border border-line bg-canvas px-2.5 py-0.5 text-xs text-control">
-                      分支 {selected.branch_name}
-                    </span>
-                  </div>
-                  <h3 className="m-0 text-lg font-semibold text-ink [overflow-wrap:anywhere]">
-                    {selected.content.title}
-                  </h3>
-                </div>
-                <Link
-                  to={
-                    researchPath(task.id) +
-                    revisionSuffix(selected.branch_id) +
-                    '/' +
-                    encodeURIComponent(selected.source_revision_id)
-                  }
-                  state={returnToWorkbench}
-                  className="button button-secondary rounded-full text-xs"
-                >
-                  查看固定研究版本 ↗
-                </Link>
-              </div>
-
-              <div className="grid gap-3">
-                {(
-                  [
-                    ['核心诊断', selected.content.diagnosis],
-                    ['落地建议', selected.content.recommendations],
-                    ['已知局限', selected.content.limitations],
-                    ['验收意见', selected.review_reason],
-                  ] as const
-                )
-                  .filter(([, value]) => Boolean(value))
-                  .map(([label, value]) => (
-                    <section
-                      key={label}
-                      className="rounded-xl border border-[#eef0f2] bg-canvas/50 px-4 py-3"
-                    >
-                      <h4 className="m-0 mb-1.5 text-xs font-semibold text-muted">{label}</h4>
-                      <p className="m-0 text-sm leading-relaxed whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">
-                        {value}
-                      </p>
-                    </section>
-                  ))}
-
-                {selected.content.materials.length > 0 && (
-                  <section className="rounded-xl border border-[#eef0f2] px-4 py-3">
-                    <h4 className="m-0 mb-2 text-xs font-semibold text-muted">
-                      锚定的固定资料（{selected.content.materials.length}）
-                    </h4>
-                    <div className="flex flex-wrap gap-2">
-                      {selected.content.materials.map((material) => (
-                        <Link
-                          key={material.source_version_id}
-                          to={`/sources/${encodeURIComponent(material.source_id)}?version=${encodeURIComponent(material.source_version_id)}`}
-                          state={returnToWorkbench}
-                          className="rounded-full border border-line bg-canvas px-3 py-1 text-xs font-medium text-brand hover:border-[#cde0d8] hover:bg-[#eef5f2] hover:no-underline"
-                        >
-                          {material.title}
-                        </Link>
-                      ))}
-                    </div>
-                  </section>
-                )}
-
-                {selected.evidence.length > 0 && (
-                  <section className="rounded-xl border border-[#eef0f2] px-4 py-3">
-                    <h4 className="m-0 mb-2 text-xs font-semibold text-muted">
-                      固定证据引用（{selected.evidence.length}）
-                    </h4>
-                    <ul className="m-0 grid gap-2 pl-4 text-xs">
-                      {selected.evidence.map((item) => (
-                        <li key={item.id}>
-                          {item.url ? (
-                            <Link to={item.url} state={returnToWorkbench}>
-                              {item.title ?? '固定来源'}
-                            </Link>
-                          ) : (
-                            '原依据无法读取'
-                          )}
-                          {item.available && item.quote && (
-                            <p className="mt-1 mb-0 text-control">{item.quote}</p>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                  </section>
-                )}
-
-                {selected.blockers.length > 0 && (
-                  <p className="m-0 text-xs text-control">
-                    仍有 {selected.blockers.length} 项运行或操作需要核对。{' '}
-                    <Link
-                      to={`/runs/${encodeURIComponent(selected.submit_run_id)}`}
-                      state={returnToWorkbench}
-                    >
-                      查看运行记录 →
-                    </Link>
-                  </p>
-                )}
-
-                {canReview && action && (
-                  <form
-                    id={formId}
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      void update(
-                        String(new FormData(event.currentTarget).get('reason') ?? '').trim(),
-                      );
-                    }}
-                    className="rounded-xl border border-[#cde0d8] bg-[#eef5f2]/60 p-4"
-                  >
-                    <label className="m-0 grid gap-1.5 text-sm font-semibold">
-                      {action === 'accept' ? '验收理由' : '修订要求'}
-                      <textarea name="reason" rows={3} maxLength={1000} required autoFocus />
-                    </label>
-                  </form>
-                )}
-              </div>
-
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
-                <span className="text-xs text-muted">
-                  验收通过后任务将标记为已完成；后续仍可从任意固定提交分叉重开新一轮。
-                </span>
-                <div className="flex flex-wrap items-center gap-2">
-                  {selected.drain_state !== 'settled' && (
-                    <Button
-                      type="button"
-                      className="button-secondary rounded-full text-xs"
-                      disabled={busy}
-                      onClick={() => void update()}
-                    >
-                      检查收尾状态
-                    </Button>
-                  )}
-                  {canReview && !action && (
-                    <>
-                      <Button
-                        type="button"
-                        className="button-secondary rounded-full text-xs"
-                        onClick={() => setAction('request_changes')}
-                      >
-                        要求修订
-                      </Button>
-                      <Button
-                        type="button"
-                        className="rounded-full text-xs"
-                        onClick={() => setAction('accept')}
-                      >
-                        通过验收
-                      </Button>
-                    </>
-                  )}
-                  {canReview && action && (
-                    <>
-                      <Button
-                        type="button"
-                        className="button-quiet rounded-full text-xs"
-                        disabled={busy}
-                        onClick={() => setAction(null)}
-                      >
-                        取消
-                      </Button>
-                      <Button type="submit" form={formId} className="rounded-full text-xs" disabled={busy}>
-                        {action === 'accept' ? '确认通过' : '确认要求修订'}
-                      </Button>
-                    </>
-                  )}
-                </div>
-              </div>
-            </section>
-          )}
+        <div className="flex flex-wrap gap-1.5">
+          <Button className="button-secondary text-xs" onClick={() => void copy()}>复制 Markdown</Button>
+          <Button className="button-secondary text-xs" onClick={() => downloadMarkdown(selected)}><Download size={13} /> 下载 .md</Button>
+          {draftLink ? <Link className="button button-secondary text-xs" to={draftLink}>审阅知识草稿 ↗</Link>
+            : <Button className="button-secondary text-xs text-brand" disabled={!accepted || busy}
+              onClick={() => void createDraft()}><Sparkles size={13} /> 转为知识库草稿</Button>}
         </div>
-      )}
-    </div>
-  );
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button className="button-secondary button-compact text-xs text-brand" aria-expanded={showMap} onClick={() => setShowMap(!showMap)}>
+          <MapIcon size={14} aria-hidden="true" /> {showMap ? '收起支撑本成果的研究地图快照' : '查看支撑本成果的研究地图快照'}
+          <ChevronDown size={13} className={showMap ? 'rotate-180' : ''} aria-hidden="true" />
+        </Button>
+        <Link to={readingPath} className="button button-secondary button-compact text-xs">查看固定研究版本 ↗</Link>
+      </div>
+      {showMap && <section className="grid gap-2 rounded-xl border border-[#cde0d8] bg-[#eef5f2] p-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <strong className="text-xs text-brand">冻结研究地图快照 · 只读</strong>
+          <Link className="button button-secondary button-compact text-xs" to={readingPath}>在研究地图中打开只读视图 ↗</Link>
+        </div>
+        <ErrorBox message={snapshot.error} />
+        <div className="grid gap-2 md:grid-cols-3">
+          {snapshot.data?.nodes.map((node) => <Link key={node.id} className="grid min-w-0 gap-1 rounded-lg border border-line bg-white p-2.5 text-xs hover:border-brand hover:no-underline"
+            to={readingPath + '&node=' + encodeURIComponent(node.id)}>
+            <span className="w-fit rounded-full border border-line bg-canvas px-2 py-0.5 text-brand">{nodeStatuses[node.status]}</span>
+            <strong className="[overflow-wrap:anywhere]">{node.question} <ArrowUpRight size={12} className="inline" /></strong>
+            <span className="text-muted [overflow-wrap:anywhere]">{node.conclusion || node.criteria}</span>
+          </Link>)}
+        </div>
+        {!snapshot.data?.nodes.length && !snapshot.error && <span className="text-xs text-control">{snapshot.loading ? '正在读取快照…' : '此快照没有研究议题。'}</span>}
+      </section>}
+    </header>
+
+    {!exit && <ErrorBox message={error} />}
+    {notice && <p role="status" className="m-0 rounded-xl border border-[#cde0d8] bg-[#eef5f2] p-3 text-xs text-brand">
+      {notice} {draftLink && <Link to={draftLink} className="button button-compact ml-2 text-xs">前往审阅草稿 ↗</Link>}
+    </p>}
+    {sections(selected).filter(([, value]) => value).map(([label, value]) => <section key={label}
+      className="min-w-0 rounded-xl border border-line bg-canvas p-3.5 sm:p-4">
+      <h3 className="m-0 flex items-center gap-2 text-[13.5px] font-semibold text-brand"><span className="size-2 rounded-full bg-brand" />{label}</h3>
+      <div className="mt-2 [&_.markdown]:text-sm">
+        <Markdown text={value} onOpenEvidence={(id, title) => setEvidence({ id, label: title })} />
+      </div>
+    </section>)}
+    {(selected.evidence.length > 0 || selected.content.materials.length > 0) && <section className="grid gap-2 rounded-xl border border-line p-3.5">
+      <h3 className="m-0 text-[13.5px] font-semibold text-brand">固定证据与资料</h3>
+      <div className="flex flex-wrap gap-1.5">
+        {selected.evidence.map((item) => <Button key={item.id} disabled={!item.available} className="button-secondary button-compact rounded-full text-xs"
+          onClick={() => setEvidence({ id: item.id, label: item.title ?? '固定证据', excerpt: item.url?.startsWith('/research/') })}>
+          {item.title ?? '原依据无法读取'}
+        </Button>)}
+        {selected.content.materials.map((material) => <Link key={material.source_version_id}
+          className="button button-secondary button-compact rounded-full text-xs"
+          to={'/sources/' + material.source_id + '?version=' + material.source_version_id}>{material.title}</Link>)}
+      </div>
+    </section>}
+    {selected.review_reason && <p className="m-0 text-xs text-control">验收意见 · {selected.review_reason}</p>}
+    {selected.blockers.length > 0 && <p className="m-0 text-xs text-control">
+      仍有 {selected.blockers.length} 项运行或操作需要核对。
+      <Link to={'/runs/' + selected.submit_run_id} className="button button-secondary button-compact ml-2">查看运行记录</Link>
+    </p>}
+    {selected.drain_state !== 'settled' && <Button className="button-secondary justify-self-start text-xs" disabled={busy}
+      onClick={() => void update()}>检查收尾状态</Button>}
+    {canReview && <section className="grid gap-3 rounded-xl border border-[#cde0d8] bg-[#eef5f2] p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div><h3 className="m-0 text-sm font-semibold text-brand">人工验收决定</h3>
+          <p className="mt-1 mb-0 text-xs text-control">通过后自动封存成果与研究地图的里程碑。</p></div>
+        <div className="flex flex-wrap gap-2">
+          <Button disabled={busy} onClick={() => void update('accept')}>✓ 通过验收</Button>
+          <Button className="button-secondary text-danger" aria-expanded={revise} disabled={busy} onClick={() => setRevise(!revise)}>要求修订…</Button>
+        </div>
+      </div>
+      <input type="text" value={acceptNote} maxLength={1000} disabled={busy}
+        className="w-full rounded-lg border border-line bg-white px-3 py-1.5 text-[12.5px]"
+        onChange={(event) => setAcceptNote(event.target.value)}
+        aria-label="验收备注（可选）" placeholder="验收备注（可选，留空可直接点通过验收）" />
+      {revise && <form className="grid gap-2 rounded-lg border border-line bg-white p-3" onSubmit={(event) => {
+        event.preventDefault();
+        if (reason.trim()) void update('request_changes');
+      }}>
+        <label className="m-0 grid gap-1 text-xs font-semibold">修订要求
+          <textarea rows={3} maxLength={1000} required value={reason} onChange={(event) => setReason(event.target.value)} />
+        </label>
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button type="button" className="button-secondary text-xs" onClick={() => setRevise(false)}>取消</Button>
+          <Button type="submit" className="button-secondary text-xs text-danger" disabled={busy || !reason.trim()}>提交修订要求并解锁研发</Button>
+        </div>
+      </form>}
+    </section>}
+    {accepted && <section className="grid gap-2 rounded-xl border border-[#cde0d8] bg-[#eef5f2] p-4">
+      <p className="m-0 text-[13px] font-medium text-brand">✓ 已验收通过{milestone && ' · 已封存里程碑 ' + milestone}</p>
+      <div className="flex flex-wrap items-center gap-2">
+      {draftLink ? <Link className="button button-secondary text-xs text-brand" to={draftLink}>前往审阅草稿 ↗</Link>
+        : <Button className="button-secondary text-xs text-brand" disabled={busy} onClick={() => void createDraft()}>
+          <Sparkles size={14} aria-hidden="true" /> 一键转为知识库草稿
+        </Button>}
+      <Button className="text-xs" disabled={!canRestart} onClick={() => { setError(''); setExit('restart'); }}>
+        <GitFork size={14} aria-hidden="true" /> 基于本次验收开启新一轮研发
+      </Button>
+      <Button className="button-secondary text-xs" onClick={() => downloadMarkdown(selected)}><Download size={13} /> 下载 .md</Button>
+      </div>
+    </section>}
+
+    {evidence && narrow && <Dialog title="同页溯源" placement="side" size="compact" onClose={() => setEvidence(null)}>
+      {evidenceContent}
+    </Dialog>}
+    {exit === 'draft' && accepted && <Dialog title="转为知识库草稿" busy={busy} onClose={closeExit} footer={<>
+      <Button className="button-secondary" onClick={closeExit} disabled={busy}>取消</Button>
+      {draftLink ? <Link to={draftLink} className="button">前往审阅草稿 ↗</Link>
+        : <Button disabled={busy} onClick={() => void createDraft()}>转为草稿</Button>}
+    </>}>
+      <p className="text-sm">使用当前已验收成果及固定依据创建知识库草稿。</p>
+      <ErrorBox message={error} />
+    </Dialog>}
+    {exit === 'restart' && canRestart && <Dialog title="基于本次验收开启新一轮研发" busy={busy} onClose={closeExit} footer={<>
+      <Button className="button-secondary" onClick={closeExit} disabled={busy}>取消</Button>
+      <Button type="submit" form={formId} disabled={busy || !branchName.trim()}>
+        {busy ? '正在处理…' : branchCreated ? '重试开启新一轮' : '创建分支并开启新一轮'}
+      </Button>
+    </>}>
+      <form id={formId} onSubmit={(event) => { event.preventDefault(); void restart(); }}>
+        <label className="grid gap-1 text-sm font-semibold">新分支名称
+          <input value={branchName} maxLength={100} required autoFocus disabled={busy || branchCreated}
+            onChange={(event) => setBranchName(event.target.value)} />
+        </label>
+        {branchCreated && <p role="status" className="text-sm text-control">分支已创建，点击重试继续开启新一轮</p>}
+      </form>
+      <ErrorBox message={error} />
+    </Dialog>}
+  </article>
+  {evidence && !narrow && <aside aria-label="同页溯源" className="sticky top-3 grid min-w-0 rounded-xl border border-line bg-white">
+    <header className="flex items-center justify-between gap-2 border-b border-line p-3.5">
+      <h3 className="m-0 text-sm font-semibold text-brand">同页溯源</h3>
+      <Button className="button-secondary button-compact text-xs" aria-label="关闭同页溯源" onClick={() => setEvidence(null)}>关闭</Button>
+    </header>
+    <div className="max-h-[70vh] min-w-0 overflow-auto">{evidenceContent}</div>
+  </aside>}
+  </div>;
+}
+
+/** 工作台成果历史和当前正文共用选择状态，兼容旧会话中的成果深链。 */
+export function EmbeddedResearchDeliveries({ task, onChanged, onRefresh }: {
+  task: ResearchTask;
+  onChanged: (task: ResearchTask) => void;
+  onRefresh?: () => void;
+}) {
+  const [params, setParams] = useSearchParams();
+  const [version, setVersion] = useState(0);
+  const restartAttempts = useRef(new Map<string, RestartAttempt>());
+  const result = useResource<{ items: Delivery[] }>(researchApi(task.id) + '/deliveries', version);
+  const items = result.data?.items ?? [];
+  const selectedId = params.get('delivery');
+  const selected = selectedId ? items.find(({ id }) => id === selectedId) : items[0];
+
+  return <div className="grid min-w-0 gap-4">
+    <ErrorBox message={result.error} />
+    {items.length > 1 && <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-white p-3">
+      <span className="text-xs text-muted">成果提交历史（{items.length}）</span>
+      <Select aria-label="成果提交历史" value={selected?.id ?? ''} onValueChange={(id) =>
+        setParams({ tab: 'deliveries', delivery: id }, { replace: true })}>
+        {!selected && <Select.Option value="">选择一份成果</Select.Option>}
+        {items.map((row) => <Select.Option key={row.id} value={row.id}>
+          {row.content.title} · {row.branch_name} · {statuses[row.status] ?? row.status}
+        </Select.Option>)}
+      </Select>
+    </div>}
+    {selected ? <DeliveryBody key={selected.id} selected={selected} task={task} restartAttempts={restartAttempts}
+      onRefresh={() => { setVersion((revision) => revision + 1); onRefresh?.(); }}
+      onChanged={(value) => { onChanged(value); setVersion((revision) => revision + 1); }} /> : <div className="grid min-h-40 place-content-center rounded-xl border border-dashed border-line bg-canvas p-5 text-sm text-muted">
+      {result.loading ? '正在读取成果…' : selectedId ? '无法找到这个研发成果。' : '等待阶段研发成果提交'}
+    </div>}
+  </div>;
 }

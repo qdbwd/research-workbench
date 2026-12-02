@@ -1,17 +1,14 @@
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ChevronRight,
-  ExternalLink,
-  FileClock,
-  FlaskConical,
+  GitBranch,
   MessageSquare,
   Plus,
   Search,
-  SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
-import { ApiError, messageOf, send, usePagedResource, useResource } from '../../shared/api/api';
+import { ApiError, api, messageOf, send, usePagedResource, useResource } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
 import { Dialog } from '../../shared/ui/Dialog';
 import { Empty, ErrorBox, Loading } from '../../shared/ui/components';
@@ -28,13 +25,12 @@ import {
   displayResearchTitle,
   isNewerResearchTask,
   researchApi,
-  researchCapabilities,
   researchPath,
   researchPhases,
   researchStatuses,
   revisionSuffix,
 } from './api';
-import type { ResearchRevision, ResearchSummary, ResearchTask, RevisionSummary } from './api';
+import type { ResearchPhase, ResearchRevision, ResearchSummary, ResearchTask } from './api';
 
 export type ResearchTab = 'brief' | 'map' | 'experiments' | 'commits' | 'deliveries';
 
@@ -335,71 +331,6 @@ function DeleteResearchDialog({
   );
 }
 
-export function RevisionHistory({ task, endpoint }: { task: ResearchTask; endpoint: string }) {
-  const location = useLocation();
-  const returnToWorkbench = returnLinkState(location, '返回研发工作台');
-  const [before, setBefore] = useState<number | null>(null);
-  const revisions = useResource<{ items: RevisionSummary[]; next_before: number | null }>(
-    before === null ? endpoint : `${endpoint}?before=${before}`,
-    task.head.id,
-  );
-  const history = researchPath(task.id) + revisionSuffix(task.write_branch_id ?? task.main_branch_id);
-  return (
-    <WorkbenchPanel title="自动修订" description="打开固定修订，查看当时保存的简报。">
-      <ErrorBox message={revisions.error} />
-      {revisions.loading && !revisions.data && <Loading />}
-      {revisions.data && (
-        <ul className="m-0 list-none divide-y divide-line p-0">
-          {revisions.data.items.map((item) => (
-            <li key={item.id}>
-              <Link
-                className="group block rounded-lg px-2 py-2.5 text-xs hover:bg-canvas hover:no-underline"
-                to={`${history}/${item.id}`}
-                state={returnToWorkbench}
-              >
-                <span className="flex min-w-0 items-center gap-1.5 font-semibold text-ink">
-                  <FileClock size={14} className="text-muted" aria-hidden="true" /> 版本 {item.number}
-                  {item.id === task.head.id && (
-                    <span className="ml-auto rounded-full bg-[#eef5f2] px-2 py-0.5 text-[11px] font-medium text-brand">
-                      当前
-                    </span>
-                  )}
-                </span>
-                <span className="mt-1 block text-control [overflow-wrap:anywhere]">
-                  {item.reason}
-                </span>
-                <time dateTime={item.created_at} className="mt-1 block text-[11px] text-muted">
-                  {formatDate(item.created_at)}
-                </time>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      )}
-      <div className="mt-2 flex flex-wrap gap-2">
-        {(revisions.data?.next_before ?? null) !== null && (
-          <Button
-            className="button-secondary rounded-full text-xs"
-            disabled={revisions.loading}
-            onClick={() => setBefore(revisions.data?.next_before ?? null)}
-          >
-            更早版本
-          </Button>
-        )}
-        {before !== null && (
-          <Button
-            className="button-secondary rounded-full text-xs"
-            disabled={revisions.loading}
-            onClick={() => setBefore(null)}
-          >
-            回到最新
-          </Button>
-        )}
-      </div>
-    </WorkbenchPanel>
-  );
-}
-
 function resolveTab(raw: string | null, fallback: ResearchTab): ResearchTab {
   if (raw && WORKBENCH_TABS.some((item) => item.id === raw)) {
     return raw as ResearchTab;
@@ -417,17 +348,33 @@ function CurrentResearch({
   onRefresh: () => void;
 }) {
   const [params, setParams] = useSearchParams();
+  const location = useLocation();
   const [observed, setObserved] = useState<ResearchTask | null>(null);
   const [editing, setEditing] = useState(false);
-  const [adjusting, setAdjusting] = useState(false);
+  const [adjusting, setAdjusting] = useState<ResearchPhase | null>(null);
   const [confirmation, setConfirmation] = useState(false);
-  const [draftBusy, setDraftBusy] = useState(false);
+  const [draftSubmitting, setDraftSubmitting] = useState(false);
+  const [draftRun, setDraftRun] = useState<string | null>(null);
+  const draftRequest = useRef<string | null>(null);
+  const draftBusy = draftSubmitting || draftRun !== null;
   const [draftNotice, setDraftNotice] = useState('');
   const [draftError, setDraftError] = useState('');
 
   // 丢失旧响应后重放可能返回较早的回执；当前页仍以已知的最新修订为准。
   const task = observed && isNewerResearchTask(observed, loaded) ? observed : loaded;
-  const activeTab = resolveTab(params.get('tab'), defaultTab);
+  const activeTab = resolveTab(params.get('tab'), params.has('delivery') ? 'deliveries' : defaultTab);
+  const workbench = task.workbench ?? loaded.workbench;
+  const git = workbench?.git;
+  const counts = workbench?.counts;
+  const latest = workbench?.latest_delivery;
+  const phases = Object.keys(researchPhases) as ResearchPhase[];
+  const stage = phases.indexOf(task.head.state.phase);
+  const stageDescriptions = [
+    '对齐目标、约束与验收标准',
+    '拆解子议题、先宽后深与沉证据',
+    '交叉核对正反证据、边界与实验',
+    '查漏补缺、结构化结论与固定交付',
+  ];
   const endpoint = researchApi(task.id) + revisionSuffix(task.write_branch_id ?? task.main_branch_id);
 
   function remember(snapshot: ResearchTask) {
@@ -441,116 +388,165 @@ function CurrentResearch({
         const next = new URLSearchParams(previous);
         if (tab === 'brief') next.delete('tab');
         else next.set('tab', tab);
+        next.delete('action');
+        if (tab !== 'deliveries') next.delete('delivery');
+        if (tab !== 'map') ['node', 'revision', 'before', 'after', 'diff'].forEach((key) => next.delete(key));
         return next;
       },
-      { replace: true },
+      { replace: true, state: location.state },
     );
   }
 
+  useEffect(() => {
+    if (!draftRun) return;
+    const controller = new AbortController();
+    let timer: number | undefined;
+    async function check() {
+      try {
+        const run = await api<{ status: string; stop_reason?: string }>(
+          '/api/runs/' + encodeURIComponent(draftRun!), { signal: controller.signal },
+        );
+        if (controller.signal.aborted) return;
+        if (['completed', 'failed', 'cancelled', 'interrupted', 'budget_exhausted'].includes(run.status)) {
+          setDraftRun(null);
+          setDraftNotice(run.status === 'completed' ? '助手已完成本轮补全。' : '');
+          if (run.status !== 'completed') setDraftError(run.stop_reason || '本轮补全未完成。');
+          onRefresh();
+          return;
+        }
+        if (['waiting_input', 'paused'].includes(run.status)) {
+          setDraftNotice('助手正在等待操作，可前往对话查看。');
+        }
+      } catch (failure) {
+        if (controller.signal.aborted) return;
+        setDraftError(messageOf(failure));
+        if (failure instanceof ApiError && failure.status < 500) {
+          setDraftRun(null);
+          return;
+        }
+      }
+      timer = window.setTimeout(() => void check(), 1800);
+    }
+    void check();
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [draftRun, onRefresh]);
+
   async function requestAutoDraftBrief() {
     if (!task.home_conversation_id || draftBusy) return;
-    setDraftBusy(true);
+    setDraftSubmitting(true);
     setDraftError('');
     setDraftNotice('');
+    draftRequest.current ??= crypto.randomUUID();
     try {
-      await send(`/api/conversations/${encodeURIComponent(task.home_conversation_id)}/messages`, {
-        content:
-          '请基于当前研发目标与已关联材料，先梳理研究范围、约束条件、验收标准与下一步，并调用 set_research_focus 补全研发简报空白字段、匹配合适的专业方法，完成后给出简要说明。',
-        request_key: crypto.randomUUID(),
+      const run = await send<{ id: string }>(`/api/conversations/${encodeURIComponent(task.home_conversation_id)}/messages`, {
+        content: '请根据当前目标与固定材料，调用 set_research_focus 补全简报的空白字段。保留已填写内容与用户锁定的阶段，完成后给出简要说明。',
+        request_key: draftRequest.current,
       });
-      setDraftNotice('已向关联会话发送草拟简报请求，助手完成调用后刷新页面即可看到最新简报与专业方法。');
+      setDraftRun(run.id);
+      draftRequest.current = null;
     } catch (failure) {
+      if (failure instanceof ApiError && failure.status < 500) draftRequest.current = null;
       setDraftError(messageOf(failure));
     } finally {
-      setDraftBusy(false);
+      setDraftSubmitting(false);
     }
   }
 
-  const shortTitle = displayResearchTitle(task.title, 44);
-  const activeCapabilities = task.head.state.active_capabilities ?? [];
-  const capabilityLabels = activeCapabilities.map(
-    (item) => researchCapabilities[item] ?? item,
-  );
-  const capabilitySourceLabel =
-    task.head.state.capability_override != null
-      ? '用户已锁定'
-      : task.head.state.capability_source === 'assistant'
-        ? '助手自动匹配'
-        : task.head.state.capability_source === 'user'
-          ? '用户指定'
-          : '系统默认';
+  const chat = task.home_conversation_id ? '/chat/' + encodeURIComponent(task.home_conversation_id) : null;
+  const commitLabel = git?.latest_commit_number ? `C${git.latest_commit_number}` : 'V1';
+  const changes = git?.uncommitted_total ?? 0;
+  const tabBadges = {
+    brief: null, map: counts?.map_nodes, experiments: counts?.experiments_total,
+    commits: git?.latest_commit_number ? commitLabel : null,
+    deliveries: counts?.deliveries_pending ? `${counts.deliveries_pending} 待验收` : counts?.deliveries_total,
+  };
+  const permit = workbench?.autonomy;
+  const autonomy = permit?.status;
+  const activeBudget = autonomy === 'active' && permit?.budgets && permit.usage
+    ? ' · ' + permit.usage.model_requests + '/' + permit.budgets.model_requests + ' 请求 · 剩余 '
+      + Math.max(0, Math.ceil((permit.budgets.active_seconds - permit.usage.active_ms / 1000) / 60)) + ' 分钟'
+    : '';
+  const permitTone = autonomy === 'active' ? 'border-[#cde0d8] bg-[#eef5f2] text-brand'
+    : autonomy === 'revoked' ? 'border-line bg-canvas text-control'
+      : 'border-[#fde68a] bg-[#fef3c7] text-[#b45309]';
+  const permitText: Record<string, string> = {
+    active: '自主推进运行中', paused: '自主推进已暂停', recovery_required: '等待恢复',
+    exhausted: '自主推进额度已用完', revoked: '自主授权已结束',
+  };
 
   return (
     <div className="mx-auto max-w-6xl">
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <div className="[&>a]:mb-0">
-          <BackLink to="/research">返回研发工作台</BackLink>
-        </div>
-        {task.home_conversation_id && (
-          <Link
-            to={`/chat/${encodeURIComponent(task.home_conversation_id)}`}
-            className="button button-secondary rounded-full text-xs"
-          >
-            <ExternalLink size={14} aria-hidden="true" /> 打开关联会话
-          </Link>
-        )}
-      </div>
-
-      {/* 紧凑单任务页头 */}
-      <header className="mb-4 flex flex-wrap items-start justify-between gap-4 border-b border-line pb-4">
-        <div className="min-w-0 flex-1">
-          <h1
-            className="m-0 text-2xl font-semibold tracking-tight text-ink [overflow-wrap:anywhere]"
-            title={task.title}
-          >
-            {shortTitle}
-          </h1>
-          <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
-            <span
-              role="status"
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-medium ${statusBadgeClass(task.status)}`}
-            >
-              {researchStatuses[task.status] ?? task.status}
-            </span>
-            <span className="rounded-full border border-line bg-canvas px-2.5 py-0.5 text-control">
-              {task.write_branch_name ?? 'main'} · V{task.head.number}
-            </span>
-            <span className="inline-flex items-center gap-1 rounded-full border border-[#cde0d8] bg-[#eef5f2] px-2.5 py-0.5 font-medium text-brand">
-              <FlaskConical size={12} aria-hidden="true" />
-              {researchPhases[task.head.state.phase] ?? task.head.state.phase}
-            </span>
-            <span className="rounded-full border border-line bg-[#f3f4f6] px-2.5 py-0.5 text-control">
-              专业方法：
-              {capabilityLabels.length ? capabilityLabels.join(' · ') : '待自动匹配'}
-            </span>
-            {!editing && task.status === 'open' && (
-              <button
-                type="button"
-                onClick={() => setAdjusting(true)}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-full border-0 bg-transparent px-2 py-0.5 text-xs font-medium text-brand hover:bg-[#eef5f2]"
-              >
-                <SlidersHorizontal size={12} aria-hidden="true" /> 调整阶段与方法
-              </button>
-            )}
-            {confirmation && (
-              <span role="status" className="font-medium text-brand">
-                简报已保存
+      <header className="mb-4 grid gap-3.5 rounded-2xl border border-line bg-white p-4 md:p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
+              <BackLink to="/research" className="button-compact rounded-full">返回研发工作台</BackLink>
+              <span role="status" className={`rounded-full border px-2.5 py-0.5 font-medium ${statusBadgeClass(task.status)}`}>
+                {task.status === 'open' ? '进行中' : researchStatuses[task.status] ?? task.status}
               </span>
-            )}
+              <span className="inline-flex items-center gap-1 rounded-full border border-line bg-canvas px-2.5 py-0.5 font-mono text-control">
+                <GitBranch size={12} aria-hidden="true" /> {git?.branch_name ?? task.write_branch_name ?? 'main'} · {commitLabel}
+                {changes > 0 ? ` + ${changes} 处未提交变更` : ''}
+              </span>
+              {confirmation && <span role="status" className="font-medium text-brand">简报已保存</span>}
+            </div>
+            <h1 className="m-0 text-xl font-semibold text-ink [overflow-wrap:anywhere]">{task.title}</h1>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {autonomy && <span className={'inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium ' + permitTone}>
+              <span className={'size-2 rounded-full bg-current ' + (autonomy === 'active' ? 'animate-pulse motion-reduce:animate-none' : '')} />
+              {(permitText[autonomy] ?? autonomy) + activeBudget}
+            </span>}
+            {chat && <Link to={chat} className="button button-secondary text-xs">回到对话 ↗</Link>}
+            {!editing && <ResearchControls task={task} onChanged={(snapshot) => { remember(snapshot); onRefresh(); }} />}
           </div>
         </div>
 
-        {!editing && (
-          <div className="shrink-0">
-            <ResearchControls
-              task={task}
-              onChanged={(snapshot) => {
-                remember(snapshot);
-                onRefresh();
-              }}
-            />
+        {task.status === 'completed' && latest?.status === 'accepted' && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#cde0d8] bg-[#eef5f2] px-4 py-3 text-xs text-brand">
+            <span><strong>✓ 本轮研发已验收完成</strong> · 已封存里程碑 {commitLabel}</span>
+            <div className="flex flex-wrap gap-2">
+              {latest.knowledge_draft_id
+                ? <Link to={'/knowledge/reviews/' + encodeURIComponent(latest.knowledge_draft_id)} className="button button-secondary text-xs">前往审阅草稿 ↗</Link>
+                : <Link to={`?tab=deliveries&delivery=${latest.id}&action=draft`} className="button button-secondary text-xs">✦ 转为知识库草稿</Link>}
+              <Link to={`?tab=deliveries&delivery=${latest.id}&action=restart`} className="button text-xs">基于 {commitLabel} 开启新一轮研发</Link>
+            </div>
           </div>
         )}
+        <section className="grid gap-3 rounded-xl border border-line bg-canvas p-4" aria-label="研发阶段进展">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <strong>研发阶段进展</strong>
+              <span className="rounded-full border border-[#cde0d8] bg-[#eef5f2] px-2 py-0.5 font-semibold text-brand">
+                {task.head.state.phase_pinned ? '阶段已锁定' : '自动推进'}
+              </span>
+              <span className="text-muted">助手根据证据收敛情况推进阶段</span>
+            </div>
+            {task.status === 'open' && <Button className="button-secondary text-xs text-brand" onClick={() => setAdjusting(task.head.state.phase)}>
+              阶段纠偏与任务偏好
+            </Button>}
+          </div>
+          <div className="grid gap-2 md:grid-cols-4">
+            {phases.map((phase, index) => {
+              const current = index === stage;
+              return <button type="button" key={phase} aria-current={current ? 'step' : undefined}
+                disabled={task.status !== 'open'} onClick={() => setAdjusting(phase)}
+                className={`rounded-xl border px-3.5 py-2.5 text-left enabled:cursor-pointer enabled:hover:border-brand ${current
+                  ? 'border-brand bg-[#eef5f2] text-brand ring-1 ring-brand' : 'border-line bg-white text-control'}`}>
+                <span className="flex flex-wrap items-center justify-between gap-x-2 text-xs font-semibold">
+                  <span>{index + 1}. {researchPhases[phase]}</span>
+                  <span className={current || index < stage ? 'text-brand' : 'text-muted'}>
+                    {current ? '当前阶段' : index < stage ? '✓ 已完成' : '待进入'}
+                  </span>
+                </span>
+                <span className="mt-0.5 block text-[11.5px] text-muted">{stageDescriptions[index]}</span>
+              </button>;
+            })}
+          </div>
+        </section>
       </header>
 
       <ErrorBox message={draftError} />
@@ -570,13 +566,18 @@ function CurrentResearch({
               role="tab"
               aria-selected={active}
               onClick={() => selectTab(id)}
-              className={`relative cursor-pointer border-0 border-b-2 bg-transparent px-3.5 py-2.5 text-sm whitespace-nowrap transition-colors ${
+              className={`relative inline-flex cursor-pointer items-center gap-1.5 rounded-t-lg border border-b-2 bg-transparent px-3.5 py-2.5 text-sm whitespace-nowrap transition-colors ${
                 active
                   ? 'border-brand font-semibold text-brand'
-                  : 'border-transparent font-medium text-muted hover:text-ink'
+                  : 'border-line font-medium text-muted hover:text-ink'
               }`}
             >
               {label}
+              {tabBadges[id] != null && <span className={id === 'deliveries' && counts?.deliveries_pending
+                ? 'rounded-full bg-[#b45309] px-1.5 py-0.5 text-[10.5px] text-white'
+                : 'rounded-full border border-line bg-canvas px-1.5 py-0.5 text-[10.5px] text-control'}>
+                {tabBadges[id]}
+              </span>}
             </button>
           );
         })}
@@ -601,7 +602,6 @@ function CurrentResearch({
           ) : (
             <ResearchBrief
               brief={task.head.state.brief}
-              materials={task.head.state.material_refs}
               onEdit={
                 task.status === 'open'
                   ? () => {
@@ -617,65 +617,40 @@ function CurrentResearch({
               }
               autoDraftBusy={draftBusy}
               autoDraftNotice={draftNotice}
+              autoDraftChat={chat}
             />
           )}
 
           <aside className="grid gap-4">
-            <section className="rounded-2xl border border-line bg-white p-4">
-              <div className="mb-2.5 flex items-center justify-between gap-2">
-                <h2 className="m-0 text-sm font-semibold text-ink">阶段与专业方法</h2>
-                {!editing && task.status === 'open' && (
-                  <button
-                    type="button"
-                    onClick={() => setAdjusting(true)}
-                    className="cursor-pointer rounded-full border-0 bg-transparent px-2 py-0.5 text-xs font-medium text-brand hover:bg-[#eef5f2]"
-                  >
-                    调整
-                  </button>
-                )}
-              </div>
-              <p className="mt-0 mb-3 text-xs leading-relaxed text-muted">
-                决定助手当前装配的调研方法论提示词；未锁定时助手可随阶段自动切换。
+            <WorkbenchPanel title="工作区与提交状态">
+              <p className="m-0 text-xs text-control">{git?.latest_commit_message ?? '尚无正式提交'}</p>
+              <p className="my-2 text-xs text-muted">
+                {git?.uncommitted_node_changes ?? 0} 处议题变更
+                {git?.uncommitted_brief_changed ? ' · 简报有变更' : ''}
               </p>
-              <dl className="m-0 grid gap-2 text-xs">
-                <div className="flex items-center justify-between gap-2 rounded-lg border border-[#eef0f2] bg-canvas px-3 py-2">
-                  <dt className="text-muted">当前阶段</dt>
-                  <dd className="m-0 font-semibold text-brand">
-                    {researchPhases[task.head.state.phase] ?? task.head.state.phase}
-                  </dd>
-                </div>
-                <div className="flex items-center justify-between gap-2 rounded-lg border border-[#eef0f2] bg-canvas px-3 py-2">
-                  <dt className="shrink-0 text-muted">专业方法</dt>
-                  <dd className="m-0 text-right font-medium text-ink">
-                    {capabilityLabels.length ? (
-                      capabilityLabels.join(' · ')
-                    ) : (
-                      <span className="font-normal text-muted">首轮推进自动匹配</span>
-                    )}
-                  </dd>
-                </div>
-                <div className="flex items-center justify-between gap-2 rounded-lg border border-[#eef0f2] bg-canvas px-3 py-2">
-                  <dt className="text-muted">来源</dt>
-                  <dd className="m-0 text-control">{capabilitySourceLabel}</dd>
-                </div>
-                {task.head.state.capability_reason && (
-                  <div className="rounded-lg border border-[#eef0f2] bg-canvas px-3 py-2">
-                    <dt className="text-muted">匹配说明</dt>
-                    <dd className="mt-1 mb-0 ml-0 text-control [overflow-wrap:anywhere]">
-                      {task.head.state.capability_reason}
-                    </dd>
-                  </div>
-                )}
-              </dl>
-            </section>
-
-            <RevisionHistory key={task.head.branch_id} task={task} endpoint={endpoint} />
+              <div className="flex flex-wrap gap-2">
+                <Link to="?tab=commits" className="button button-secondary button-compact text-xs">查看 Diff</Link>
+                <Link to="?tab=commits&action=save" className="button button-compact text-xs">保存正式提交</Link>
+              </div>
+            </WorkbenchPanel>
+            <WorkbenchPanel title={`固定锚定资料（${task.head.state.material_refs?.length ?? 0} 份）`}>
+              <div className="grid gap-2">
+                {task.head.state.material_refs?.map((material) =>
+                  <Link key={material.source_version_id}
+                    className="button button-secondary justify-start text-left text-xs [overflow-wrap:anywhere]"
+                    to={`/sources/${material.source_id}?version=${material.source_version_id}`}>
+                    {material.title}
+                  </Link>)}
+                {!task.head.state.material_refs?.length && <p className="m-0 text-xs text-muted">暂无固定资料。</p>}
+              </div>
+            </WorkbenchPanel>
           </aside>
         </div>
       )}
 
       {/* Tab 2: 研究地图 */}
-      {activeTab === 'map' && <EmbeddedResearchMap taskId={task.id} />}
+      {activeTab === 'map' && <EmbeddedResearchMap taskId={task.id} workbenchQuery={params} onWorkbenchQuery={(next) =>
+        setParams({ tab: 'map', ...next }, { replace: true, state: location.state })} onChanged={onRefresh} />}
 
       {/* Tab 3: 独立实验 */}
       {activeTab === 'experiments' && <EmbeddedResearchExperiments taskId={task.id} />}
@@ -683,8 +658,9 @@ function CurrentResearch({
       {/* Tab 4: 分支与提交 */}
       {activeTab === 'commits' && (
         <ResearchCommits
-          key={task.id}
+          key={task.id + (params.get('action') ?? '')}
           task={task}
+          startSave={params.get('action') === 'save'}
           onChanged={(next) => {
             remember(next);
             onRefresh();
@@ -697,6 +673,7 @@ function CurrentResearch({
         <EmbeddedResearchDeliveries
           key={task.id}
           task={task}
+          onRefresh={onRefresh}
           onChanged={(next) => {
             remember(next);
             onRefresh();
@@ -706,15 +683,16 @@ function CurrentResearch({
 
       {adjusting && (
         <ResearchFocus
-          task={task}
-          onClose={() => setAdjusting(false)}
+          task={{ ...task, workbench }}
+          initialPhase={adjusting}
+          onClose={() => setAdjusting(null)}
           onRefresh={() => {
-            setAdjusting(false);
+            setAdjusting(null);
             onRefresh();
           }}
           onSaved={(snapshot) => {
             remember(snapshot);
-            setAdjusting(false);
+            setAdjusting(null);
             onRefresh();
           }}
         />
@@ -762,10 +740,19 @@ function FixedRevision({
 export function ResearchPage({ defaultTab = 'brief' }: { defaultTab?: ResearchTab } = {}) {
   const { taskId, branchId, revisionId } = useParams();
   const [reload, setReload] = useState(0);
+  const refresh = useCallback(() => setReload((value) => value + 1), []);
   const task = useResource<ResearchTask>(
     taskId && !revisionId ? researchApi(taskId) : null,
     reload,
   );
+  const permitStatus = task.data?.workbench?.autonomy?.status;
+  useEffect(() => {
+    if (permitStatus !== 'active') return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') refresh();
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [permitStatus, refresh]);
   if (taskId && branchId && revisionId) {
     return <FixedRevision taskId={taskId} branchId={branchId} revisionId={revisionId} />;
   }
@@ -776,7 +763,7 @@ export function ResearchPage({ defaultTab = 'brief' }: { defaultTab?: ResearchTa
           key={task.data.id}
           loaded={task.data}
           defaultTab={defaultTab}
-          onRefresh={() => setReload((v) => v + 1)}
+          onRefresh={refresh}
         />
       )}
       {task.error && (

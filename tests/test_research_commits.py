@@ -110,7 +110,9 @@ def test_write_branch_switch_preserves_admitted_run_and_routes_next_message(clie
     assert changed.json()['head']['id'] == fork['head']['id']
     assert changed.json()['control_version'] == task['control_version']
     assert client.post(base + '/write-branch', json=command).json() == changed.json()
-    assert client.get(conversation + '/research-task').json() == changed.json()
+    current = client.get(conversation + '/research-task').json()
+    assert current.pop('workbench')['git']['branch_name'] == changed.json()['write_branch_name']
+    assert current == changed.json()
     stale = client.post(base + '/write-branch', json={**command, 'operation_id': 'stale', 'branch_id': task['main_branch_id']})
     assert stale.status_code == 409
     assert stale.json()['code'] == 'write_branch_conflict'

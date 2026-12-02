@@ -8,21 +8,26 @@ from sqlalchemy.dialects.postgresql import insert
 from knowledgeops_agent.app.conversations import fingerprint
 from knowledgeops_agent.core.resources import bundled_resource
 from knowledgeops_agent.persistence.models import ResearchMethodBundle
-from knowledgeops_agent.research.contracts import ResearchCapability
+from knowledgeops_agent.research.contracts import ResearchCapability, ResearchPhase
 
 CAPABILITIES = get_args(ResearchCapability)
-REQUIRED_METHODS = {"common", "exploration", *CAPABILITIES}
+PHASES = get_args(ResearchPhase)
+PHASE_LABELS = dict(zip(PHASES, ("探索澄清", "调研拆解", "验证核查", "综合交付"), strict=True))
+LEGACY_METHODS = {"common", "exploration", *CAPABILITIES}
+STAGE_METHODS = {"common", *PHASES}
 
 RESEARCH_DUTIES = (
     "本次消息属于已登记的研发任务。承接研发简报与当前目标，根据证据推进研究。"
     "区分用户给定的线索、读取的事实、未经验证的假设及结论。按当前阶段使用已提供的专业方法，"
     "涉及应用能力未支持的操作时说明缺口。用户授权、可用工具、固定版本和成果提交均由程序校验。"
-    "阶段、专业方法或研发简报需要更新时，单独调用 set_research_focus（首次推进若简报的范围、约束、验收标准或下一步为空，应结合目标与已关联材料一并补齐，并匹配适合的专业方法），再根据新装配内容决定操作。"
-    "用户固定的专业方法不能被工具覆盖。"
+    "默认按探索澄清、调研拆解、验证核查、综合交付四阶段自动推进。"
+    "阶段或研发简报需要更新时，单独调用 set_research_focus。首次推进时结合目标和已关联材料补齐简报空白项，再根据新装配内容决定操作。"
+    "用户锁定阶段时保持当前阶段，只补全简报空白项；已经固定的旧版专业方法同样不可覆盖。"
     "只有已确认的自主授权允许用 continue_research 记录下一轮的具体工作。"
     "记录下一步后结束本轮，待回复、待审批或范围不清时先停下来。"
     "达到约定交付要求时，单独调用 submit_research_delivery 冻结成果并停止，等待用户验收；"
     "直接传平铺字段（title、diagnosis、recommendations、limitations、source_version_ids、evidence_ids），"
+    "知识库版本由 evidence_ids 引用，无需传入 source_version_ids。没有外部资料版本时可省略 source_version_ids。"
     "不要外包 delivery 嵌套对象，结论与建议保持精炼结构化，详细分析沉淀在研究地图。"
     "按需读取研究地图。把重要问题、解决标准、判断理由和已读依据用 update_research_map 更新；"
     "只有必要子问题和自身证据都满足标准才标记为已解决。"
@@ -43,23 +48,38 @@ def canonical_capabilities(capabilities):
     return [name for name in CAPABILITIES if name in capabilities]
 
 
-def freeze(session) -> str:
+def deployment_bundle():
     source = bundled_resource("config/research-methods.json")
     packet = MethodBundle.model_validate_json(source.read_text(encoding="utf-8")).model_dump()
-    if packet["methods"].keys() != REQUIRED_METHODS or any(
+    expected = LEGACY_METHODS if packet["version"] == 1 else STAGE_METHODS
+    if packet["methods"].keys() != expected or any(
         not text.strip() or len(text) > 10000 for text in packet["methods"].values()
     ):
         raise ValueError("研发方法包缺少必需正文或超过单项容量。")
+    return packet
+
+
+def freeze(session) -> str:
+    packet = deployment_bundle()
     identity = fingerprint(packet)
     session.execute(insert(ResearchMethodBundle).values(id=identity, content=packet).on_conflict_do_nothing())
     return identity
 
 
-def for_state(session, state):
-    identity = state["method_bundle_ref"]
+def fixed_bundle(session, identity):
     bundle = session.get(ResearchMethodBundle, identity)
     if bundle is None or fingerprint(bundle.content) != identity:
         raise ValueError("固定研发方法包缺失或校验失败。")
+    return bundle.content
+
+
+def for_state(session, state):
+    return select_texts(fixed_bundle(session, state["method_bundle_ref"]), state)
+
+
+def select_texts(packet, state):
+    if packet["version"] >= 2:
+        return {key: packet["methods"][key] for key in ("common", state["phase"])}
     active = state["active_capabilities"]
     if any(capability not in CAPABILITIES for capability in active):
         raise ValueError("研究修订包含未知能力。")
@@ -67,4 +87,4 @@ def for_state(session, state):
     if state["phase"] == "exploration" or not active:
         selected.append("exploration")
     selected.extend(capability for capability in CAPABILITIES if capability in active)
-    return {key: bundle.content["methods"][key] for key in selected}
+    return {key: packet["methods"][key] for key in selected}

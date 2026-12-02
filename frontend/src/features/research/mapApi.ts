@@ -32,12 +32,17 @@ export type ResearchNode = {
   evidence_ids: string[];
   related: { target_id: string; description: string }[];
   evidence: MapEvidence[];
+  linked_experiments?: { id: string; status: string; question: string; evidence_id: string; created_at: string }[];
+  linked_deliveries?: { id: string; title: string; status: string; source_revision_id: string }[];
+  diff_vs_baseline?: 'added' | 'modified' | 'unchanged';
 };
 
 export type ResearchMap = {
   revision_id: string;
   number: number;
   nodes: ResearchNode[];
+  baseline_commit?: { id: string; number: number; message: string; revision_id: string } | null;
+  baseline_kind?: 'commit' | 'first_revision' | 'none';
   node_adoptions?: Record<string, { research_commit_id: string; research_revision_id: string; node_id: string }>;
 };
 

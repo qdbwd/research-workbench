@@ -6,8 +6,8 @@ import type { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Link } from 'react-router-dom';
 import { AlertCircle, ArrowRight, FileText, LoaderCircle } from 'lucide-react';
-import { messageOf, statusText } from '../api/api';
-import type { Change, ChangeSet, Knowledge } from '../types/types';
+import { messageOf, statusText, useResource } from '../api/api';
+import type { Change, ChangeSet, Evidence, Knowledge } from '../types/types';
 import { ChatCitationLink, EvidenceLink } from './EvidenceLink';
 import { Dialog } from './Dialog';
 
@@ -15,6 +15,14 @@ type OpenEvidence = (id: string, label: string, trigger: HTMLAnchorElement) => v
 const MarkdownLinks = createContext<{ embeddedEvidence: boolean; onOpenEvidence?: OpenEvidence }>({
   embeddedEvidence: false,
 });
+
+function EmbeddedCitation({ id, children }: { id: string; children: ReactNode }) {
+  const bare = typeof children === 'string' && children.trim().toLowerCase() === 'citation';
+  const evidence = useResource<Evidence>(bare ? '/api/evidence/' + encodeURIComponent(id) : null);
+  return <a className="chat-citation" href={'#evidence-' + id}>
+    <FileText size={14} aria-hidden="true" />{bare ? evidence.data?.title ?? '引用资料' : children}
+  </a>;
+}
 
 const MarkdownAnchor: NonNullable<Components['a']> = ({ href, children }) => {
   const { embeddedEvidence, onOpenEvidence } = useContext(MarkdownLinks);
@@ -27,9 +35,7 @@ const MarkdownAnchor: NonNullable<Components['a']> = ({ href, children }) => {
   const citation = href?.match(/^\/api\/evidence\/([\w-]+)$/);
   if (citation) {
     const id = citation[1];
-    if (embeddedEvidence) return <a className="chat-citation" href={`#evidence-${id}`}>
-      <FileText size={14} aria-hidden="true" />{children}
-    </a>;
+    if (embeddedEvidence) return <EmbeddedCitation id={id}>{children}</EmbeddedCitation>;
     if (onOpenEvidence) {
       return <ChatCitationLink id={id} onOpenEvidence={onOpenEvidence}>{children}</ChatCitationLink>;
     }
@@ -68,11 +74,19 @@ export function Markdown({
   text,
   embeddedEvidence = false,
   onOpenEvidence,
+  streaming = false,
 }: {
   text: string;
   embeddedEvidence?: boolean;
   onOpenEvidence?: OpenEvidence;
+  streaming?: boolean;
 }) {
+  // 流式占位符完整闭合后才交给 Markdown，保留代码中的字面量。
+  const marker = streaming ? text.match(/\[citation(?:\s*:[^\]\n]*|\]\(\/api\/evidence\/[^)\n]*)$/i) : null;
+  const prefix = marker ? text.slice(0, marker.index) : text;
+  const inCode = (prefix.match(/^ {0,3}(?:`{3,}|~{3,})/gm)?.length ?? 0) % 2 === 1
+    || (prefix.split('\n').at(-1)?.match(/`/g)?.length ?? 0) % 2 === 1;
+  const visible = marker && !inCode ? prefix : text;
   return (
     <MarkdownLinks.Provider value={{ embeddedEvidence, onOpenEvidence }}><div className="markdown">
       <ReactMarkdown
@@ -87,7 +101,7 @@ export function Markdown({
           ),
         }}
       >
-        {isolateBareUrls(text)}
+        {isolateBareUrls(visible)}
       </ReactMarkdown>
     </div></MarkdownLinks.Provider>
   );

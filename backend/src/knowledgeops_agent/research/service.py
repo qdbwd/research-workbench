@@ -42,6 +42,10 @@ _CONTROL_TRANSITIONS = {
 }
 
 
+class FocusSkillUnavailable(ValueError):
+    pass
+
+
 class ResearchConflict(Exception):
     def __init__(self, code, message, *, task=None, branch=None):
         super().__init__(message)
@@ -137,7 +141,11 @@ def _current_tasks():
     )
 
 
-def _append(session, branch, state, *, parent, reason, origin, actor="user"):
+def _append(session, branch, state, *, parent, reason, origin, actor="user", run_change=None):
+    # 只记录本次修订的运行归属，累积态和分叉不能继承上一次写入的事件。
+    state = {key: value for key, value in state.items() if key != "run_change"}
+    if run_change is not None:
+        state["run_change"] = run_change
     schema_version = 1
     parent_id = parent.id if parent else None
     revision = ResearchRevision(
@@ -396,10 +404,16 @@ class ResearchService:
 
     def set_focus(self, task_id: str, body: SetResearchFocus):
         """用户纠正和固定能力使用同一固定版本合同，已有运行不得沿用旧判断。"""
-        from knowledgeops_agent.research.methods import canonical_capabilities
+        from knowledgeops_agent.research.focus_skills import available
+        from knowledgeops_agent.research.methods import PHASE_LABELS, canonical_capabilities
 
         key = "research:focus:" + fingerprint([task_id, body.operation_id])
-        request_hash = fingerprint(body.model_dump(exclude={"operation_id"}))
+        payload = body.model_dump(exclude={"operation_id"})
+        # 新增可选字段缺省时，沿用旧客户端操作回执的原请求指纹。
+        for field in ("custom_instructions", "skill_names"):
+            if not payload[field]:
+                del payload[field]
+        request_hash = fingerprint(payload)
         with self.sessions.begin() as session:
             lock_control(session)
             task = session.get(ResearchTask, task_id, with_for_update=True)
@@ -413,20 +427,29 @@ class ResearchService:
                 raise ResearchConflict("control_conflict", "任务状态已变化，请核对最新版。", task=task, branch=branch)
             if body.expected_revision_id != branch.head_revision_id:
                 raise ResearchConflict("revision_conflict", "研究焦点已变化，请核对最新版。", task=task, branch=branch)
-            if task.status != "open":
+            if task.status != "open" or branch.pending_delivery_id:
                 raise ResearchConflict("task_unavailable", "当前任务状态不允许调整研究焦点。")
             head = session.get(ResearchRevision, branch.head_revision_id)
             active = canonical_capabilities(body.capabilities)
+            skill_names = list(dict.fromkeys(body.skill_names))
+            unavailable = set(skill_names) - {item["name"] for item in available(session, names=skill_names)}
+            if unavailable:
+                raise FocusSkillUnavailable(f"以下受管技能未启用或不存在：{', '.join(sorted(unavailable))}")
+            mode = "锁定" if body.pinned else "自动推进"
+            reason = body.reason or f"调整阶段与方法：{PHASE_LABELS[body.phase]}（{mode}）"
             state = {
                 **head.state,
                 "phase": body.phase,
                 "active_capabilities": active,
-                "capability_override": active if body.pinned else None,
+                "phase_pinned": body.pinned,
+                "custom_instructions": body.custom_instructions,
+                "skill_names": skill_names,
+                "capability_override": active if body.pinned and active else None,
                 "capability_source": "user",
-                "capability_reason": body.reason,
+                "capability_reason": reason,
             }
             if state != head.state:
-                head = _append(session, branch, state, parent=head, reason=body.reason, origin="focus_edit")
+                head = _append(session, branch, state, parent=head, reason=reason, origin="focus_edit")
             return _save_receipt(session, key, request_hash, task_view(task, head, branch))
 
     def get(self, task_id):
@@ -434,7 +457,9 @@ class ResearchService:
             pair = session.execute(_current_tasks().where(ResearchTask.id == task_id)).one_or_none()
             if pair is None:
                 raise KeyError("没有找到该研发任务。")
-            return task_view(*pair)
+            from knowledgeops_agent.research.workbench import project
+
+            return {**task_view(*pair), "workbench": project(session, *pair)}
 
     def for_conversation(self, conversation_id):
         with self.sessions() as session:
@@ -446,7 +471,11 @@ class ResearchService:
                     ResearchTask.home_conversation_id == conversation_id,
                 )
             ).one_or_none()
-            return task_view(*pair) if pair else None
+            if pair is None:
+                return None
+            from knowledgeops_agent.research.workbench import project
+
+            return {**task_view(*pair), "workbench": project(session, *pair)}
 
     def tasks(self, limit, before):
         with self.sessions() as session:

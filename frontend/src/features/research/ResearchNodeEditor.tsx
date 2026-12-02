@@ -13,12 +13,13 @@ export type ResearchNodeDraft = {
   binding: { revision: string; control: number };
 };
 
-export function ResearchNodeEditor({ task, map, node, onSaved, onClose, onConflict, remove = false,
+export function ResearchNodeEditor({ task, map, node, onSaved, onClose, onConflict, parentId, remove = false,
   inline = false, draft, onDraft }: {
   task: ResearchTask;
   map: ResearchMap;
   node: ResearchNode | null;
-  onSaved: () => void;
+  onSaved: (map: ResearchMap) => void;
+  parentId?: string;
   onClose: () => void;
   onConflict: () => void;
   remove?: boolean;
@@ -74,8 +75,8 @@ export function ResearchNodeEditor({ task, map, node, onSaved, onClose, onConfli
     setBusy(true);
     setError('');
     try {
-      await send(base, { ...body, operation_id: pending.current.key });
-      onSaved();
+      const result = await send<{ map: ResearchMap }>(base, { ...body, operation_id: pending.current.key });
+      onSaved(result.map);
     } catch (failure) {
       setError(messageOf(failure));
       if (failure instanceof ApiError && (failure.code === 'map_conflict' || failure.code === 'map_unavailable')) {
@@ -89,10 +90,10 @@ export function ResearchNodeEditor({ task, map, node, onSaved, onClose, onConfli
 
   const actions = <>
       <Button type="button" className="button-secondary" disabled={busy} onClick={onClose}>
-        {inline ? (stale ? '载入最新内容' : '重置表单') : '取消'}
+        {inline && stale ? '载入最新内容' : '取消'}
       </Button>
       <Button type="submit" disabled={busy || (inline && (stale || !draft))} form={formId} className={remove ? 'bg-danger text-white' : ''}>
-        {remove ? '确认移除' : '保存主题'}
+        {remove ? '确认移除' : inline ? '保存修改' : '保存主题'}
       </Button>
     </>;
   const form = <form ref={formRef} id={formId} aria-label={inline ? title : undefined}
@@ -111,7 +112,7 @@ export function ResearchNodeEditor({ task, map, node, onSaved, onClose, onConfli
         </label>
         <div className="grid grid-cols-2 gap-3 max-[420px]:grid-cols-1">
           <label className="grid gap-1 text-sm font-semibold">上级主题
-            <Select name="parent_id" defaultValue={field('parent_id', node?.parent_id)}
+            <Select name="parent_id" defaultValue={field('parent_id', node?.parent_id ?? parentId)}
               onValueChange={value => remember(evidenceIds, { parent_id: value })}>
               <Select.Option value="">顶层主题</Select.Option>
               {map.nodes.filter(item => item.id !== node?.id).map(item => (
@@ -162,8 +163,8 @@ export function ResearchNodeEditor({ task, map, node, onSaved, onClose, onConfli
           </div>
         </fieldset>
       </>}
-      <label className="grid gap-1 text-sm font-semibold">变更理由
-        <textarea name="change_reason" defaultValue={field('change_reason')} required maxLength={1000} rows={2} />
+      <label className="grid gap-1 text-sm font-semibold">变更理由（可选）
+        <textarea name="change_reason" defaultValue={field('change_reason')} maxLength={1000} rows={2} />
       </label>
       <ErrorBox message={error} />
       {inline && <>

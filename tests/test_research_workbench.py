@@ -77,7 +77,9 @@ def test_start_in_an_empty_chat_records_goal_once_and_controls_lifecycle(client,
     closed = client.post(control, json={"operation_id": "cancel-one", "expected_control_version": 3, "action": "cancel"}).json()
     assert closed["status"] == "closed"
     assert closed["head"] == task["head"]
-    assert client.get(start).json() == closed
+    current = client.get(start).json()
+    assert current.pop("workbench")["git"]["branch_name"] == "main"
+    assert current == closed
     assert client.get(f"/api/conversations/{conversation_id}/messages").json() == messages
     with services.sessions() as session:
         kept = reachable_assets(session, excluding_conversation=conversation_id, durable_only=True)

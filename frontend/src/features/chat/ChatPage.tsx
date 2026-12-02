@@ -44,7 +44,9 @@ import type { EvidenceTab } from './ChatEvidencePane';
 import { ResearchDockLip } from '../research/ResearchDockLip';
 import { ResearchChatPane } from '../research/ResearchChatPane';
 import type { TrialCatalog } from './ResearchTrialStarter';
-import { isNewerResearchTask } from '../research/api';
+import { isNewerResearchTask, researchApi } from '../research/api';
+import { nodeStatuses, type ResearchMap } from '../research/mapApi';
+import { RunOutputSummaryCard } from './RunOutputSummaryCard';
 import type { ResearchTask } from '../research/api';
 
 type ConversationSettings = { permission_mode: string; reasoning_effort: string; revision: number };
@@ -167,11 +169,33 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
     setResearchTab(null);
     requestAnimationFrame(() => strip.current?.focus({ preventScroll: true }));
   }
+  const followupId = searchParams.get('followup_node');
+  const followupRevision = searchParams.get('followup_revision');
+  const followup = useResource<ResearchMap>(researchTask && followupId
+    ? researchApi(researchTask.id) + '/map' + (followupRevision ? '?revision_id=' + encodeURIComponent(followupRevision) : '') : null,
+  researchTask?.head.id);
+  const followupNode = followupId ? followup.data?.nodes.find((node) => node.id === followupId) : null;
+  const loadingFollowup = Boolean(followupId && (research.loading || followup.loading));
+  const clearFollowup = useCallback(() => {
+    setSearchParams((previous) => {
+      if (previous.get('followup_node') !== followupId || previous.get('followup_revision') !== followupRevision) return previous;
+      const next = new URLSearchParams(previous);
+      next.delete('followup_node');
+      next.delete('followup_revision');
+      return next;
+    }, { replace: true });
+  }, [followupId, followupRevision, setSearchParams]);
+
   const researchBound = Boolean(researchTask && !['closed', 'completed'].includes(researchTask.status));
   const draftProject = searchParams.get('project');
   const composer = useComposerDraft(conversationId, searchParams.get('draft') ?? undefined,
     !conversationId && draftProject && /^[0-9a-f-]{36}$/.test(draftProject) ? draftProject : undefined);
   const { state: composerState, session: composerSession } = composer;
+  useEffect(() => {
+    if (!followupId || loadingFollowup || composerState.record?.pending) return;
+    const missingTask = !researchTask && !research.error;
+    if (missingTask || (followup.data && !followupNode)) clearFollowup();
+  }, [followupId, loadingFollowup, composerState.record?.pending, researchTask, research.error, followup.data, followupNode, clearFollowup]);
   const { content, selected, mode, knowledgeOnly, delegation, reasoning, permission, researchMode, trialCase, browserMode, ragScope, collectionIds } = composerState.data;
   const projectId = (conversationId ? currentConversation?.project_id : composerState.record?.projectId) ?? null;
   const projectOptions = createdProject && createdProject.observed === projectDirectory.data
@@ -217,6 +241,9 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
     if (result && completed.current !== result.id) {
       completed.current = result.id;
       refresh();
+      if (result.followup && result.followup.nodeId === followupId && result.followup.revisionId === followupRevision) {
+        clearFollowup();
+      }
       if (result.intent === 'materials') navigate(`/sources?conversation_id=${encodeURIComponent(result.conversationId)}`, { state: { openImport: true } });
       else if (conversationId !== result.conversationId) navigate(`/chat/${result.conversationId}`, { replace: true });
       return;
@@ -229,7 +256,8 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
       next.set('draft', row.scope.slice(4));
       setSearchParams(next, { replace: true });
     }
-  }, [composerState.record, composerState.completed, conversationId, navigate, refresh, searchParams, setSearchParams]);
+  }, [composerState.record, composerState.completed, conversationId, navigate, refresh, searchParams, setSearchParams,
+    followupId, followupRevision, clearFollowup]);
   const scrollArea = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const messages = useMessageHistory(conversationId, version, anchor, scrollArea, following);
@@ -443,6 +471,7 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
     settingBusy ||
     Boolean(conversationId && (!defaults.data || defaults.loading)) ||
     !content.trim() ||
+    loadingFollowup ||
     researchGoalInvalid ||
     Boolean(researchMode && researchBound) ||
     !composerState.ready ||
@@ -459,7 +488,14 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
     try {
       composerSession.edit({ reasoning: chosenReasoning, permission: chosenPermission });
       following.current = true;
-      await composerSession.submit(researchMode ? 'research' : 'send');
+      const context = followupNode
+        ? [
+          '【追问地图议题】', '节点 ID：' + followupNode.id, '主题：' + followupNode.question,
+          '状态：' + (nodeStatuses[followupNode.status] ?? followupNode.status),
+          '结论：' + (followupNode.conclusion || '尚无结论'),
+        ].join('\n') : '';
+      await composerSession.submit(researchMode ? 'research' : 'send', context,
+        followupNode ? { nodeId: followupNode.id, revisionId: followupRevision } : undefined);
       if (researchMode) refresh();
     } catch (error) {
       setError(messageOf(error));
@@ -492,6 +528,8 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
   const activeResearch = guideTarget?.input?.research;
   const workingElsewhere = researchTask && activeResearch?.task_id === researchTask.id
     && activeResearch.branch_id !== (researchTask.write_branch_id ?? researchTask.main_branch_id);
+  const lastReplies = new Map(messages.data?.filter((message) => message.role === 'assistant')
+    .map((message) => [message.run_id, message.id]));
   const pending =
     drafts.data?.filter((draft) => ['draft', 'approved'].includes(draft.status)) ?? [];
   return (
@@ -559,8 +597,9 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
             {conversationId && messages.data?.length === 0 && (
               <Empty title="这段对话还没有消息">{archived ? '恢复会话后可以继续对话。' : '在下方写下问题，或关联材料开始整理。'}</Empty>
             )}
-            {messages.data?.map((message) =>
-              message.role === 'user' ? (
+            {messages.data?.map((message) => {
+              const outputs = runsById.get(message.run_id)?.output_counts;
+              return message.role === 'user' ? (
                 <article
                   className="message user mt-4 mb-5 flex flex-col items-end"
                   key={message.id}
@@ -612,24 +651,25 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
                     <RunProcessTrace runId={message.run_id} run={runsById.get(message.run_id)} />
                   )}
                   <Markdown text={message.content} onOpenEvidence={openEvidence} />
-                  <div className="mt-1 flex items-center gap-0.5 text-muted">
+                  {outputs && lastReplies.get(message.run_id) === message.id && <RunOutputSummaryCard runId={message.run_id} counts={outputs} />}
+                  <div className="mt-1 flex items-center gap-1 text-muted">
                     <button type="button" title="复制回复" aria-label="复制回复"
-                      className="grid size-7 cursor-pointer place-items-center rounded-lg hover:bg-[#f3f4f6] hover:text-ink"
+                      className="grid size-7 cursor-pointer place-items-center rounded-lg border border-line hover:bg-[#f3f4f6] hover:text-ink"
                       onClick={() => void copyMessage(message.id, message.content)}>
                       {copiedId === message.id
                         ? <Check size={14} strokeWidth={1.75} className="text-brand" aria-hidden="true" />
                         : <Copy size={14} strokeWidth={1.75} aria-hidden="true" />}
                     </button>
                     <button type="button" title="分支到新聊天" aria-label="分支到新聊天" disabled={forking}
-                      className="grid size-7 cursor-pointer place-items-center rounded-lg hover:bg-[#f3f4f6] hover:text-ink disabled:opacity-45"
+                      className="grid size-7 cursor-pointer place-items-center rounded-lg border border-line hover:bg-[#f3f4f6] hover:text-ink disabled:opacity-45"
                       onClick={() => void forkFromMessage(message.id)}>
                       <GitFork size={15} strokeWidth={1.75} aria-hidden="true" />
                     </button>
                   </div>
                   {forkError?.id === message.id && <ErrorBox message={forkError.message} />}
                 </article>
-              ),
-            )}
+              );
+            })}
             {messages.newer && <div className="my-4 text-center"><Button className="button-quiet text-xs" disabled={messages.loading}
               onClick={() => void messages.loadNewer()}>加载更新的消息</Button></div>}
             {!archived && !checkingArchive && active && <LiveRunPanel key={active.id} initial={active} onChanged={onChanged}
@@ -831,6 +871,13 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
           </div>
         ) : <>
         {!checkingArchive && <ComposerRecovery state={composerState} session={composerSession} />}
+        {followupId && <div className="mb-2 flex min-w-0 items-center gap-2 rounded-xl border border-[#cde0d8] bg-[#eef5f2] px-3 py-1.5 text-xs text-brand">
+          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+            {followupNode ? '追问地图议题：' + followupNode.question : loadingFollowup ? '正在读取地图议题…' : '无法读取该地图议题'}
+          </span>
+          <Button type="button" className="button-secondary button-compact shrink-0" aria-label="移除地图追问锚点"
+            disabled={Boolean(composerState.record?.pending)} onClick={clearFollowup}><X size={13} /></Button>
+        </div>}
         {conversationId && trialCatalog && <p className="my-2 text-xs text-control" role="status">试用资料 · {trialCatalog.title}</p>}
         {!conversationId && trialCase && <div className="flex items-center gap-2 text-xs text-control">
           <span>当前草稿仍关联试用资料</span>

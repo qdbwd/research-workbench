@@ -39,7 +39,7 @@ def test_review_fixed_delivery_and_stop_autonomy(client, services, action, deliv
                     "diagnosis": "先核实正确候选进入最终上下文的比例。",
                     "recommendations": "固定问题集，逐步追踪检索、截断和生成环节。",
                     "limitations": "当前没有标注样本，先验证假设。",
-                    "source_version_ids": [],
+                    **({"source_version_ids": []} if switch_branch else {}),
                 }, ensure_ascii=False),
             }])
 
@@ -95,6 +95,12 @@ def test_review_fixed_delivery_and_stop_autonomy(client, services, action, deliv
         "reason": "复核固定成果和适用范围",
     }
     route = base + f"/deliveries/{delivery['id']}/review"
+    draft_route = base + f"/deliveries/{delivery['id']}/knowledge-draft"
+    assert client.post(draft_route, json={"operation_id": "early"}).status_code == 409
+    if action == "request_changes":
+        assert client.post(route, json={**body, "reason": ""}).status_code == 422
+    else:
+        body.pop("reason")
     invalid = client.post(route, json={**body, "source_revision_id": "other"})
     assert invalid.status_code == 409, invalid.text
     reviewed = client.post(route, json=body)
@@ -106,6 +112,22 @@ def test_review_fixed_delivery_and_stop_autonomy(client, services, action, deliv
     assert client.get(base + "/autonomy").json() == permit
     jobs = client.get(f"/api/evolution/jobs?conversation_id={chat}").json()
     if action == "accept":
+        milestone_id = reviewed.json()["acceptance_commit_id"]
+        assert milestone_id == reviewed.json()["delivery"]["acceptance_commit_id"]
+        commit_route = f"{base}/branches/{delivery['branch_id']}/commits"
+        milestone = client.get(f"{commit_route}/{milestone_id}").json()
+        assert milestone["message"] == f"验收里程碑：{delivery['content']['title']}"
+        assert any(item["id"] == delivery["id"] and item["status"] == "accepted"
+                   for item in milestone["snapshot"]["deliveries"])
+        assert sum(item["id"] == milestone_id for item in client.get(commit_route).json()["items"]) == 1
+        saved = client.post(draft_route, json={"operation_id": "save"})
+        assert saved.status_code == 201, saved.text
+        draft = saved.json()["draft"]
+        assert draft["status"] == "draft" and draft["revision"] == 1
+        replay = client.post(draft_route, json={"operation_id": "save"}).json()
+        assert replay["reused"] and replay["draft"]["id"] == draft["id"]
+        assert client.post(draft_route, json={"operation_id": "save", "title": "不同标题"}).status_code == 409
+        assert client.get(base + "/deliveries").json()["items"][0]["knowledge_draft_id"] == draft["id"]
         (review_job,) = jobs
         assert review_job["job_type"] == "skill_review"
         assert review_job["trigger_kind"] == "high_signal"
@@ -117,13 +139,9 @@ def test_review_fixed_delivery_and_stop_autonomy(client, services, action, deliv
 
     if task_status == "completed":
         main = f"{base}/branches/{task['main_branch_id']}"
-        preview = client.get(main + "/commit-preview").json()
-        fixed = client.post(main + "/commits", json={
-            "operation_id": "fixed-accepted", "message": "固定已验收成果", "preview_hash": preview["preview_hash"],
-        })
-        assert fixed.status_code == 201, fixed.text
+        fixed = milestone
         branch = client.post(base + "/branches", json={
-            "operation_id": "fork-accepted", "source_commit_id": fixed.json()["id"], "name": "试点开放条件复核",
+            "operation_id": "fork-accepted", "source_commit_id": fixed["id"], "name": "试点开放条件复核",
         })
         assert branch.status_code == 201, branch.text
         branch_id = branch.json()["id"]
@@ -137,9 +155,9 @@ def test_review_fixed_delivery_and_stop_autonomy(client, services, action, deliv
         assert started.json()["id"] == task["id"]
         assert started.json()["status"] == "open"
         assert started.json()["write_branch_id"] == branch_id
-        assert started.json()["head"]["state"] == fixed.json()["snapshot"]["revision"]["state"]
+        assert started.json()["head"]["state"] == fixed["snapshot"]["revision"]["state"]
         assert client.post(restart, json=operation).json() == started.json()
-        assert client.get(main + "/commits/" + fixed.json()["id"]).json() == fixed.json()
+        assert client.get(main + "/commits/" + fixed["id"]).json() == fixed
         assert client.get(base + "/autonomy").json() is None
         with services.sessions() as session:
             from knowledgeops_agent.persistence.models import ResearchPermit
@@ -152,3 +170,164 @@ def test_review_fixed_delivery_and_stop_autonomy(client, services, action, deliv
         assert sent.status_code == 202, sent.text
         assert sent.json()["input"]["research"]["branch_id"] == branch_id
         assert not sent.json()["input"]["research"].get("permit_id")
+
+
+
+def test_material_scope_cross_run_draft_map_links_and_bulk_outputs(client, services):
+    from sqlalchemy import event
+    from test_research_execution import submit as send_research
+
+    from knowledgeops_agent.persistence.models import (
+        Conversation,
+        KnowledgeDocument,
+        KnowledgeVersion,
+        ResearchExperiment,
+        Source,
+        new_id,
+        utcnow,
+    )
+    from knowledgeops_agent.research.deliveries import submit as submit_delivery
+
+    chat = client.post("/api/conversations", json={"title": "验证固定证据归属"}).json()["id"]
+    initial = services.sources.import_text("已固定的资料", "这是启动时固定的原始材料。", conversation_id=chat)
+    historical = services.sources.import_text("前一轮读取", "这里有上一轮读取的证据。", conversation_id=chat)
+    current = services.sources.import_text("当轮读取", "这里有当前轮读取的证据。", conversation_id=chat)
+    unread = services.sources.import_text("未读资料", "没有任何分支读取过这一版本。", conversation_id=chat)
+    deleted = services.sources.import_text("已移除资料", "这个版本已在前一轮后删除。", conversation_id=chat)
+    task = client.post(f"/api/conversations/{chat}/research-task", json={
+        "operation_id": "start", "goal": "核对已读资料是否支持结论", "source_ids": [initial["id"]],
+    }).json()
+    base = f"/api/research-tasks/{task['id']}"
+    older = send_research(client, chat, "older-reads")
+    historical_read = services.sources.read_segment(historical["segments"][0]["id"], root_id=older["id"])
+    services.sources.read_segment(deleted["segments"][0]["id"], root_id=older["id"])
+    excerpt_id = services.jobs.save_artifact(older["id"], "research_excerpt", json.dumps({
+        "kind": "workspace", "title": "固定摘录", "text": "摘录正文", "start": 0, "end": 4, "offset_unit": "characters",
+    }, ensure_ascii=False))
+    unnamed_excerpt = services.jobs.save_artifact(older["id"], "research_excerpt", json.dumps({
+        "kind": "workspace", "title": "  ", "text": "未命名摘录", "start": 0, "end": 5, "offset_unit": "characters",
+    }, ensure_ascii=False))
+    assert services.jobs.cancel(older["id"])["status"] == "cancelled"
+    live = send_research(client, chat, "delivery-scope")
+    assert services.jobs.claim("delivery-scope", run_id=live["id"], generation=live["generation"])
+    current_read = services.sources.read_segment(current["segments"][0]["id"], root_id=live["id"])
+    with services.sessions.begin() as session:
+        session.get(Source, deleted["id"]).deleted_at = utcnow()
+        doc = KnowledgeDocument(id=new_id())
+        session.add(doc)
+        session.flush()
+        version = KnowledgeVersion(
+            id=new_id(), document_id=doc.id, number=1, title="知识正文", category="工程",
+            body="知识内容。", action="create", root_id=live["id"],
+        )
+        session.add(version)
+        wrong_version = version.id
+
+    content = {
+        "title": "固定诊断",
+        "diagnosis": (
+            f"**核对**三类来源：[Citation: {excerpt_id}]、[citation : {excerpt_id} ]、"
+            f"[固定参考](/api/evidence/{excerpt_id})、裸地址 /api/evidence/{excerpt_id}。"
+        ),
+        "recommendations": "保留引用",
+        "limitations": "离线固定样例", "evidence_ids": [current_read["id"], historical_read["id"], excerpt_id, unnamed_excerpt],
+    }
+    bad = [wrong_version, current_read["id"], current["id"], unread["version_id"], deleted["version_id"]]
+    with pytest.raises(ValueError) as failure:
+        submit_delivery(services.jobs, live["id"], "delivery-scope", "bad", {**content, "source_version_ids": bad})
+    for identifier in [*bad, initial["version_id"], historical["version_id"], current["version_id"]]:
+        assert identifier in str(failure.value)
+    for label in ("knowledge_version", "evidence_id", "source_id", "已删除", "当前分支可用"):
+        assert label in str(failure.value)
+
+    from knowledgeops_agent.app.runs.control import lock_control
+    from knowledgeops_agent.persistence.models import ResearchBranch, ResearchTask, Run
+    from knowledgeops_agent.research.contracts import SaveResearchNode
+    from knowledgeops_agent.research.maps import apply
+
+    # 在同一 Run 写入一个助手地图修订，保留真实可核对的 Run 归属。
+    with services.sessions.begin() as session:
+        lock_control(session)
+        row = session.get(Run, live["id"])
+        binding = row.input_data["research"]
+        branch = session.get(ResearchBranch, binding["branch_id"])
+        saved = apply(session, session.get(ResearchTask, task["id"]), branch, SaveResearchNode(action="save", node={
+            "question": "固定证据支持哪项结论？", "criteria": "核对历史已读证据",
+            "evidence_ids": [historical_read["id"]],
+        }), "", actor="assistant", run_id=row.id)
+        node = saved["map"]["nodes"][0]
+        row.input_data = {**row.input_data, "research": {**binding, "research_revision_id": saved["map"]["revision_id"]}}
+        experiment_id = new_id()
+        session.add(ResearchExperiment(
+            id=experiment_id, branch_id=branch.id, source_revision_id=saved["map"]["revision_id"],
+            source_control_version=binding["control_version"], propose_run_id=live["id"],
+            specification={"question": "验证固定样本", "script": "fixed-offline-suite"},
+            status="completed", evidence_id=historical_read["id"],
+        ))
+    ids = [initial["version_id"], current["version_id"], historical["version_id"]]
+    prepared = submit_delivery(
+        services.jobs, live["id"], "delivery-scope", "good", {**content, "source_version_ids": ids},
+    )
+    services.jobs.finish(live["id"], "delivery-scope")
+    delivery = client.get(base + "/deliveries").json()["items"][0]
+    assert [item["source_version_id"] for item in delivery["content"]["materials"]] == ids
+    view = client.get(base + "/map").json()
+    assert view["baseline_kind"] == "first_revision"
+    [map_node] = view["nodes"]
+    assert map_node["diff_vs_baseline"] == "added"
+    assert map_node["linked_experiments"][0]["id"] == experiment_id
+    assert map_node["linked_deliveries"][0]["id"] == delivery["id"]
+    task_now = client.get(base).json()
+    assert task_now["workbench"]["counts"]["map_required_total"] == 1
+    assert task_now["workbench"]["latest_delivery"]["id"] == delivery["id"]
+
+    review_path = f"{base}/deliveries/{delivery['id']}"
+    accepted = client.post(review_path + "/review", json={
+        "operation_id": "accept", "action": "accept", "source_revision_id": prepared["source_revision_id"],
+        "expected_control_version": task_now["control_version"],
+    })
+    assert accepted.is_success, accepted.text
+    assert client.get(base + "/map").json()["nodes"][0]["diff_vs_baseline"] == "unchanged"
+    with services.sessions.begin() as session:
+        session.get(Conversation, chat).trial_case = "operations-pilot-v1"
+    response = client.post(review_path + "/knowledge-draft", json={"operation_id": "draft"})
+    assert response.status_code == 409 and response.json()["code"] == "trial_delivery"
+    with services.sessions.begin() as session:
+        session.get(Conversation, chat).trial_case = None
+    response = client.post(review_path + "/knowledge-draft", json={"operation_id": "draft"})
+    assert response.status_code == 201, response.text
+    markdown = response.json()["draft"]["operations"][0]["body"]
+    assert f"[citation](/api/evidence/{historical_read['id']})" in markdown
+    assert f"[固定摘录](/research/{task['id']}/evidence/{excerpt_id})" in markdown
+    assert f"/api/evidence/{excerpt_id}" not in markdown
+    assert "[Citation:" not in markdown and "[citation :" not in markdown
+    assert markdown.count(f"/research/{task['id']}/evidence/{excerpt_id}") == 5
+    assert f"[研究摘录](/research/{task['id']}/evidence/{unnamed_excerpt})" in markdown
+
+    summary = client.get(f"/api/runs/{live['id']}/summary").json()["research_changes"]
+    assert summary["delivery"]["id"] == delivery["id"]
+    assert summary["map_updates"][0]["node_id"] == node["id"]
+    assert summary["experiments"][0]["id"] == experiment_id
+    statements = []
+
+    def record(*args):
+        statements.append(args[2])
+
+    event.listen(services.sessions.kw["bind"], "before_cursor_execute", record)
+    try:
+        one = client.get(f"/api/runs/page?conversation_id={chat}&limit=1")
+        single_count = len(statements)
+        statements.clear()
+        many = client.get(f"/api/runs/page?conversation_id={chat}&limit=20")
+        assert len(statements) == single_count
+        aggregate = next(sql for sql in statements if "output_page" in sql)
+        assert "research_deliveries.branch_id = output_page.research_branch" in aggregate
+        assert "research_experiments.branch_id = output_page.research_branch" in aggregate
+    finally:
+        event.remove(services.sessions.kw["bind"], "before_cursor_execute", record)
+    assert one.is_success and many.is_success, many.text
+    listed = next(row for row in many.json()["items"] if row["id"] == live["id"])
+    outputs = listed["output_counts"]
+    assert outputs["research_deliveries"] == outputs["research_map_updates"] == outputs["research_experiments"] == 1
+    assert outputs["drafts"] == 0 and outputs["captured_sources"] >= 1
+    assert outputs["total"] == sum(value for key, value in outputs.items() if key != "total")

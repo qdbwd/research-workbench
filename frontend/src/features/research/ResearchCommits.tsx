@@ -296,12 +296,14 @@ function BranchLifecycleDialog({ action, task, branch, onClose, onChanged, onRef
   </Dialog>;
 }
 
-export function ResearchCommits({ task, onChanged }: { task: ResearchTask; onChanged: (task: ResearchTask) => void }) {
+export function ResearchCommits({ task, onChanged, startSave = false }: {
+  task: ResearchTask; onChanged: (task: ResearchTask) => void; startSave?: boolean;
+}) {
   const base = researchApi(task.id);
   const [refresh, setRefresh] = useState(0);
   const [viewBranch, setViewBranch] = useState(task.write_branch_id ?? task.main_branch_id);
   const [selected, setSelected] = useState('');
-  const [action, setAction] = useState<'save' | 'fork' | null>(null);
+  const [action, setAction] = useState<'save' | 'fork' | null>(startSave ? 'save' : null);
   const [writeTarget, setWriteTarget] = useState<Branch | null>(null);
   const [lifecycle, setLifecycle] = useState<{ action: 'archive' | 'unarchive' | 'restart'; branch: Branch } | null>(null);
   const [adoption, setAdoption] = useState<CommitAdoptionSource | null>(null);
@@ -311,7 +313,7 @@ export function ResearchCommits({ task, onChanged }: { task: ResearchTask; onCha
   const branches = useResource<{ items: Branch[] }>(`${base}/branches`, refresh);
   const history = useResource<{ items: CommitEntry[] }>(`${branch}/commits`, refresh);
   const fixed = useResource<Commit>(selected ? `${branch}/commits/${encodeURIComponent(selected)}` : null);
-  const working = useResource<{ difference: Difference | null }>(!selected && !comparing ? `${branch}/working-diff` : null, refresh);
+  const working = useResource<{ base_commit_number?: number | null; difference: Difference | null }>(!selected && !comparing ? `${branch}/working-diff` : null, refresh);
   const items = branches.data?.items ?? [];
   const viewed = items.find((item) => item.id === viewBranch);
   const writingId = task.write_branch_id ?? task.main_branch_id;
@@ -493,8 +495,8 @@ export function ResearchCommits({ task, onChanged }: { task: ResearchTask; onCha
                     >
                       <span className="flex items-center justify-between gap-2 text-[11px]">
                         <strong className="text-brand">
-                          #{item.number}
-                          {idx === 0 ? ' · 最新提交' : ''}
+                          C{item.number}
+                          {item.message.startsWith('验收里程碑：') ? ' · 验收里程碑' : idx === 0 ? ' · 最新提交' : ''}
                         </strong>
                         <time dateTime={item.created_at} className="text-muted">
                           {new Date(item.created_at).toLocaleDateString('zh-CN')}
@@ -598,7 +600,8 @@ export function ResearchCommits({ task, onChanged }: { task: ResearchTask; onCha
                 />
               </>
             ) : !selected && working.data?.difference ? (
-              <WorkbenchPanel title="当前进展与最近提交基线">
+              <WorkbenchPanel title={(working.data.base_commit_number ? 'C' + working.data.base_commit_number : 'V1') + ' → HEAD'}
+                description="查看当前工作区相对基线的变更">
                 <DiffView difference={working.data.difference} taskTitle={task.title} />
               </WorkbenchPanel>
             ) : !selected && !working.loading ? (

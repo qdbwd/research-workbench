@@ -160,12 +160,17 @@ def test_migration_preserves_history_and_guards_version_ownership():
             assert ordinary["status"] == "queued" and "research" not in ordinary["input"]
             assert jobs.claim("ordinary-worker", run_id=ordinary["id"], generation=ordinary["generation"])
             assert jobs.finish(ordinary["id"], "ordinary-worker", outcome={"answer": "普通答复"})["status"] == "completed"
-            assert service.get("old-task")["head"]["state"]["brief"]["goal"] == "已有目标"
-            assert service.get("old-task")["write_branch_id"] == "old-branch"
+            old = service.get("old-task")
+            assert old["head"]["state"]["brief"]["goal"] == "已有目标"
+            assert old["write_branch_id"] == "old-branch"
+            assert old["workbench"]["git"]["branch_name"] == "主线"
             first = service.create("legacy-chat", "activate", "旧会话启用研发", "第一份")
             second = service.create("another-chat", "activate", "另一会话启用研发", "第二份")
             assert first["head"]["state"]["brief"]["scope"] == ""
-            assert service.for_conversation("legacy-chat") == first
+            current = service.for_conversation("legacy-chat")
+            assert current["workbench"]["counts"]["branches_total"] == 1
+            assert current["workbench"]["git"]["branch_name"] == "main"
+            assert {key: value for key, value in current.items() if key != "workbench"} == first
             for statement, params in [
                 (
                     "UPDATE research_tasks SET main_branch_id=:branch WHERE id=:id",
@@ -186,8 +191,10 @@ def test_migration_preserves_history_and_guards_version_ownership():
             ]:
                 with pytest.raises(IntegrityError), scoped.begin() as connection:
                     connection.execute(text(statement), params)
-            assert service.get(first["id"]) == first
-            assert service.get(second["id"]) == second
+            for receipt in (first, second):
+                current = service.get(receipt["id"])
+                assert current["workbench"]["git"]["latest_commit_id"] is None
+                assert {key: value for key, value in current.items() if key != "workbench"} == receipt
         finally:
             scoped.dispose()
     finally:

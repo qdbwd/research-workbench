@@ -21,7 +21,7 @@ def update_node(client, task, nonce, node):
     base = f"/api/research-tasks/{task['id']}/map"
     return client.post(base, json={
         "operation_id": nonce, "expected_control_version": task["control_version"],
-        "expected_revision_id": task["head"]["id"], "reason": "核对当前研究证据",
+        "expected_revision_id": task["head"]["id"],
         "operation": {"action": "save", "node": node},
     })
 
@@ -292,3 +292,44 @@ def test_research_run_pins_read_history_and_updates_its_map(client, services):
     assert details.status_code == 200, details.text
     assert details.json()["role"] == "human"
     assert details.json()["conversation_url"].startswith(f"/chat/{chat}?message=")
+
+    path = f"/api/research-tasks/{task['id']}"
+    current = client.get(path).json()
+    assert current["head"]["state"]["run_change"]["node_id"] == node["id"]
+    edited = update_node(client, current, "human-map-after-run", {
+        **{key: node[key] for key in ("id", "question", "criteria", "evidence_ids")},
+        "status": "needs_review", "conclusion": "人工标记待复核。",
+    })
+    assert edited.is_success, edited.text
+    assert "run_change" not in edited.json()["task"]["head"]["state"]
+    output = client.get(f"/api/runs/{run['id']}/summary").json()["research_changes"]
+    assert [change["node_id"] for change in output["map_updates"]] == [node["id"]]
+
+
+
+def test_optional_map_reason_preserves_cycle_and_required_child_validation(client, services):
+    chat, task = create_task(client)
+    run = submit(client, chat)
+    source = services.sources.import_text("依据", "这是完整的固定证据。", conversation_id=chat)
+    evidence = services.sources.read_segment(source["segments"][0]["id"], root_id=run["id"])
+    current = client.get(f"/api/research-tasks/{task['id']}").json()
+    fields = {"question": "根问题是否满足目标", "criteria": "核对固定证据"}
+    parent = update_node(client, current, "parent", fields)
+    assert parent.is_success, parent.text
+    root = parent.json()["map"]["nodes"][0]
+    assert parent.json()["task"]["head"]["reason"] == f"保存研究主题：{root['question']}"
+    child = update_node(client, parent.json()["task"], "child", {
+        "question": "必须先核查边界", "criteria": "核对边界", "parent_id": root["id"],
+    })
+    assert child.is_success, child.text
+    state = child.json()["task"]
+    child_id = next(item["id"] for item in child.json()["map"]["nodes"] if item["id"] != root["id"])
+    cycle = update_node(client, state, "cycle", {**fields, "id": root["id"], "parent_id": child_id})
+    assert cycle.status_code == 409 and "形成环" in cycle.json()["detail"]
+    missing = update_node(client, state, "missing", {**fields, "id": "missing"})
+    assert missing.status_code == 404
+    unresolved = update_node(client, state, "unresolved", {
+        **fields, "id": root["id"], "status": "resolved", "reason": "依据有效",
+        "conclusion": "找到原文。", "evidence_ids": [evidence["id"]],
+    })
+    assert unresolved.status_code == 409 and "必要子主题" in unresolved.json()["detail"]

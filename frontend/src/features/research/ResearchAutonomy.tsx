@@ -57,9 +57,10 @@ const statuses: Record<Permit['status'], string> = {
   revoked: '原授权已结束',
 };
 
-export function ResearchAutonomy({ task, onChanged }: {
+export function ResearchAutonomy({ task, onChanged, showTrigger = true }: {
   task: ResearchTask;
   onChanged: (task: ResearchTask) => void;
+  showTrigger?: boolean;
 }) {
   const formId = useId();
   const [open, setOpen] = useState(false);
@@ -149,7 +150,7 @@ export function ResearchAutonomy({ task, onChanged }: {
   const showAction = editable && !permit.error && (!permit.loading || permit.data) && (canGrant || canResume);
   return (
     <>
-      {editable && <Button type="button" className="button-secondary h-7 rounded-full px-2.5 text-xs text-brand" onClick={() => {
+      {editable && showTrigger && <Button type="button" className="button-secondary h-7 rounded-full px-2.5 text-xs text-brand" onClick={() => {
         setError('');
         setGoalExpanded(false);
         setOpen(true);

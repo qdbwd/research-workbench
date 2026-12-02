@@ -65,7 +65,7 @@ def _bytes(path: Path, root: Path) -> bytes:
     return raw
 
 
-def _entry(root: Path, directory: Path, disabled: dict) -> dict:
+def _entry(root: Path, directory: Path, disabled: dict, *, include_excerpt: bool = False) -> dict:
     if directory.is_symlink():
         raise SkillPackageError("技能目录不能使用符号链接")
     raw = _bytes(directory / "SKILL.md", root)
@@ -99,7 +99,29 @@ def _entry(root: Path, directory: Path, disabled: dict) -> dict:
         "version": str(meta.get("metadata", {}).get("version") or digest[:12]),
         "resource": resource, "enabled": reason is None,
         "unavailable_reason": reason, "availability_status": status,
+        **({"instructions_excerpt": parts[2].strip()[:1200]} if include_excerpt else {}),
     }
+
+
+def focused_entries(root: Path, names: set[str], *, include_excerpt: bool) -> list[dict]:
+    """研发只读引导仅解析候选包的入口，完整资源验证仍在部署与技能装配执行。"""
+    try:
+        if not root.is_dir() or any((root / ".management/journal").glob("*.json")):
+            return []
+        disabled = disabled_skills(root)
+    except (SkillPackageError, OSError):
+        return []
+    result = []
+    for name in sorted(names - disabled.keys()):
+        if not name or name.startswith(".") or Path(name).name != name:
+            continue
+        try:
+            entry = _entry(root, root / name, disabled, include_excerpt=include_excerpt)
+        except (SkillPackageError, OSError, RuntimeError):
+            continue
+        if entry["enabled"]:
+            result.append(entry)
+    return result
 
 
 def _package_resources(root: Path, entry: dict) -> tuple[list[dict], int]:

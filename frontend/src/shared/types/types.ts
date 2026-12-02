@@ -20,6 +20,17 @@ export type Usage = {
   root_used: number;
   root_limit: number | null;
 };
+export type RunOutputCounts = {
+  drafts: number;
+  deliveries: number;
+  captured_sources: number;
+  research_map_updates: number;
+  research_focus_updates: number;
+  research_deliveries: number;
+  research_experiments: number;
+  total: number;
+};
+
 export type Run = {
   id: string;
   root_id: string;
@@ -30,6 +41,7 @@ export type Run = {
   status: string;
   generation: number;
   checkpoint_id: string;
+  output_counts?: RunOutputCounts;
   details_available?: boolean;
   details_expires_at?: string | null;
   lifecycle_state?: string;

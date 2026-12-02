@@ -43,6 +43,7 @@ export function ResearchBrief({
   onAutoDraft,
   autoDraftBusy = false,
   autoDraftNotice,
+  autoDraftChat,
 }: {
   brief: Brief;
   title?: string;
@@ -51,6 +52,7 @@ export function ResearchBrief({
   onAutoDraft?: () => void;
   autoDraftBusy?: boolean;
   autoDraftNotice?: string;
+  autoDraftChat?: string | null;
 }) {
   const location = useLocation();
   const returnToWorkbench = returnLinkState(location, '返回研发工作台');
@@ -59,22 +61,22 @@ export function ResearchBrief({
     label: string;
     max: number;
   }[];
-  const allDetailsEmpty = detailFields.every(({ name }) => !brief[name]?.trim());
+  const hasBlankFields = detailFields.some(({ name }) => !brief[name]?.trim());
 
   return (
     <section className="min-w-0 rounded-2xl border border-line bg-white p-5 md:p-6">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
         <h2 className="m-0 text-base font-semibold text-ink">{title}</h2>
         <div className="flex flex-wrap items-center gap-2">
-          {onAutoDraft && allDetailsEmpty && (
+          {onAutoDraft && hasBlankFields && (
             <Button
               type="button"
-              className="button-secondary rounded-full text-xs"
+              className="button-secondary text-xs text-brand"
               disabled={autoDraftBusy}
               onClick={onAutoDraft}
             >
               <Sparkles size={13} aria-hidden="true" />
-              {autoDraftBusy ? '正在请求助手草拟…' : '让助手草拟简报'}
+              {autoDraftBusy ? '助手正在补全…' : '让助手补全空白项'}
             </Button>
           )}
           {onEdit && (
@@ -95,27 +97,19 @@ export function ResearchBrief({
       {autoDraftNotice && (
         <p
           role="status"
-          className="mb-4 rounded-xl bg-[#eef5f2] px-3.5 py-2.5 text-xs text-brand"
+          className="mb-4 rounded-xl border border-[#cde0d8] bg-[#eef5f2] px-3.5 py-2.5 text-xs text-brand"
         >
           {autoDraftNotice}
         </p>
       )}
 
-      {allDetailsEmpty && onAutoDraft && !autoDraftNotice && (
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#cde0d8] bg-[#eef5f2] px-3.5 py-3 text-xs text-[#1e463a]">
-          <span>
-            其余 6 项结构化字段尚未填写。开始自主推进时助手会自动补全，也可以现在让助手基于目标与关联资料生成初稿。
-          </span>
-          <Button
-            type="button"
-            className="rounded-full text-xs"
-            disabled={autoDraftBusy}
-            onClick={onAutoDraft}
-          >
-            {autoDraftBusy ? '提交中…' : '立即草拟'}
-          </Button>
+      {autoDraftBusy && <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#cde0d8] bg-[#eef5f2] px-3.5 py-3 text-xs text-brand">
+        <div role="progressbar" aria-label="助手正在补全空白项" className="flex items-center gap-2">
+          <span className="size-2.5 shrink-0 animate-pulse rounded-full bg-brand motion-reduce:animate-none" />
+          助手正在读取已有材料并补全空白项…
         </div>
-      )}
+        {autoDraftChat && <Link className="button button-secondary button-compact text-xs" to={autoDraftChat}>查看对话实时过程 ↗</Link>}
+      </div>}
 
       <dl className="m-0 grid min-w-0 gap-3 md:grid-cols-2">
         {detailFields.map(({ name, label }) => {

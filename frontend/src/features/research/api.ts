@@ -1,10 +1,10 @@
 import type { Brief } from './ResearchBrief';
 
 export const researchPhases = {
-  exploration: '探索阶段',
-  investigation: '调研阶段',
-  validation: '验证阶段',
-  synthesis: '综合阶段',
+  exploration: '探索澄清',
+  investigation: '调研拆解',
+  validation: '验证核查',
+  synthesis: '综合交付',
 } as const;
 export type ResearchPhase = keyof typeof researchPhases;
 
@@ -29,6 +29,9 @@ export type ResearchRevision = RevisionSummary & {
   state: {
     brief: Brief;
     phase: ResearchPhase;
+    phase_pinned?: boolean;
+    custom_instructions?: string;
+    skill_names?: string[];
     active_capabilities?: ResearchCapability[];
     capability_source?: 'user' | 'assistant' | null;
     capability_reason?: string;
@@ -52,6 +55,30 @@ export type ResearchTask = ResearchSummary & {
   write_branch_name?: string;
   write_version?: number;
   head: ResearchRevision;
+  workbench?: {
+    counts: {
+      map_nodes: number; map_required_total: number; map_required_resolved: number;
+      deliveries_total: number; deliveries_pending: number;
+      experiments_total: number; experiments_pending: number;
+      commits_total: number; branches_total: number;
+    };
+    git: {
+      branch_name: string; latest_commit_id: string | null; latest_commit_number: number | null;
+      latest_commit_message: string | null; uncommitted_node_changes: number;
+      uncommitted_brief_changed: boolean; uncommitted_total: number;
+    };
+    autonomy: {
+      status: string; reason: string | null;
+      budgets?: { model_requests: number; active_seconds: number };
+      usage?: { model_requests: number; active_ms: number };
+    } | null;
+    latest_delivery: {
+      id: string; title: string; status: string; source_revision_id: string;
+      acceptance_commit_id: string | null; knowledge_draft_id: string | null;
+    } | null;
+    stage_prompts: Record<ResearchPhase | 'common', string> & { version: number };
+    available_skills: { name: string; description: string }[];
+  };
 };
 
 export function isNewerResearchTask(candidate: ResearchTask, current: ResearchTask) {

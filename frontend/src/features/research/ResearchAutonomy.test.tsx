@@ -97,7 +97,7 @@ it('launches autonomous research with intuitive preset and web toggle without ma
 });
 
 
-it('renders single-page 5-tab research workbench with explicit methods and return-aware back link', async () => {
+it('renders five workbench tabs and the active stage with a return-aware back link', async () => {
   const { Route, Routes } = await import('react-router-dom');
   const { ResearchPage } = await import('./ResearchPage');
 
@@ -132,12 +132,12 @@ it('renders single-page 5-tab research workbench with explicit methods and retur
     </MemoryRouter>,
   );
 
-  // 显性展示阶段与已匹配专业方法，返回链接严格尊重来路（不误返回会话）
+  // 显性展示当前阶段，返回入口继续使用来路。
   expect(await screen.findByRole('heading', { name: '排查检索重排问题' })).toBeVisible();
-  expect(screen.getByText(/专业方法：技术调研/)).toBeVisible();
+  expect(screen.getByRole('button', { name: /调研拆解/ })).toHaveAttribute('aria-current', 'step');
   const backLink = screen.getByRole('link', { name: '返回研发工作台' });
   expect(backLink).toHaveAttribute('href', '/research');
-  expect(screen.getByRole('link', { name: '打开关联会话' })).toHaveAttribute('href', '/chat/conv-1');
+  expect(screen.getByRole('link', { name: /回到对话/ })).toHaveAttribute('href', '/chat/conv-1');
 
   // 同页 5-Tab 瞬时切换（无需页面跳转）
   await user.click(screen.getByRole('tab', { name: '研究地图' }));
@@ -147,5 +147,5 @@ it('renders single-page 5-tab research workbench with explicit methods and retur
   expect(await screen.findByText('本任务尚无实验提案。')).toBeVisible();
 
   await user.click(screen.getByRole('tab', { name: '研发成果' }));
-  expect(await screen.findByText(/本任务尚未提交阶段成果/)).toBeVisible();
+  expect(await screen.findByText('等待阶段研发成果提交')).toBeVisible();
 });

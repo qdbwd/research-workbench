@@ -63,13 +63,14 @@ function FixedPassage({ evidence }: { evidence: Evidence }) {
   </>;
 }
 
-export function ChatEvidencePane({ tabs, active, onActivate, onClose, onReturn, narrow }: {
+export function ChatEvidencePane({ tabs, active, onActivate, onClose, onReturn, narrow, embedded = false }: {
   tabs: EvidenceTab[];
   active: string;
   onActivate: (id: string) => void;
   onClose: (id: string) => void;
   onReturn: () => void;
   narrow: boolean;
+  embedded?: boolean;
 }) {
   const uid = useId();
   const tablist = useRef<HTMLDivElement>(null);
@@ -80,7 +81,7 @@ export function ChatEvidencePane({ tabs, active, onActivate, onClose, onReturn, 
     selected?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   }, [active]);
 
-  return <section aria-label="资料查看器" className="chat-evidence-pane flex min-h-0 min-w-0 flex-col border-line bg-white"
+  return <section aria-label="资料查看器" className={(embedded ? 'w-full' : 'chat-evidence-pane') + ' flex min-h-0 min-w-0 flex-col border-line bg-white'}
     onKeyDown={(event) => { if (event.key === 'Escape' && narrow) onReturn(); }}>
     <div className="flex min-w-0 items-center gap-2 border-b border-line px-3 py-2">
       {narrow && <Button className="button-secondary shrink-0 text-xs" onClick={onReturn}>

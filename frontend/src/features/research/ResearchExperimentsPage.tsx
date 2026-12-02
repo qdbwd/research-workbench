@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useLocation, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { ApiError, messageOf, send, useResource } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
 import { Dialog } from '../../shared/ui/Dialog';
@@ -54,6 +54,7 @@ function ExperimentsScreen({ taskId, embedded = false }: { taskId: string; embed
   const returnToExp = returnLinkState(location, '返回独立实验');
   const base = researchApi(taskId);
   const [version, refresh] = useState(0);
+  const [params] = useSearchParams();
   const [selection, setSelection] = useState<string>();
   const [action, setAction] = useState<Action>();
   const [reason, setReason] = useState('');
@@ -62,7 +63,7 @@ function ExperimentsScreen({ taskId, embedded = false }: { taskId: string; embed
   const pending = useRef<{ signature: string; operationId: string } | null>(null);
   const task = useResource<ResearchTask>(base, version);
   const collection = useResource<{ enabled: boolean; items: Attempt[] }>(base + '/experiments', version);
-  const selected = collection.data?.items.find(row => row.id === selection) ?? collection.data?.items[0];
+  const selected = collection.data?.items.find(row => row.id === (selection ?? params.get('attempt'))) ?? collection.data?.items[0];
   const dataset = useResource<{ dataset: unknown }>(
     selected && action === 'approve' ? base + '/experiments/' + encodeURIComponent(selected.id) : null,
   );

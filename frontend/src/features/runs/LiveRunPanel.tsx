@@ -419,7 +419,7 @@ export function LiveRunPanel({
 
       {partial && (
         <div className="stream-preview mt-3.5 min-w-0 [&_pre]:overflow-x-auto">
-          <Markdown text={partial} onOpenEvidence={onOpenEvidence} />
+          <Markdown text={partial} onOpenEvidence={onOpenEvidence} streaming />
           {run.status === 'running' && <span aria-hidden="true"
             className="mt-1 inline-block h-1 w-4 rounded-full bg-brand/50 motion-safe:animate-pulse" />}
         </div>

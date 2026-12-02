@@ -139,6 +139,7 @@ def background(session, binding):
     from knowledgeops_agent.persistence.models import ResearchExperiment, ResearchPermit
     from knowledgeops_agent.research.autonomy import view
     from knowledgeops_agent.research.deliveries import latest_for_branch
+    from knowledgeops_agent.research.focus_skills import available
 
     permit = session.get(ResearchPermit, binding["permit_id"]) if "permit_id" in binding else None
     delivery = latest_for_branch(session, branch.id)
@@ -148,6 +149,9 @@ def background(session, binding):
     return {
         **binding,
         "phase": state["phase"],
+        "phase_pinned": state.get("phase_pinned", False),
+        "custom_instructions": state.get("custom_instructions", ""),
+        "focus_skills": available(session, names=state.get("skill_names", []), include_excerpt=True),
         "capabilities": state["active_capabilities"],
         "brief": state["brief"],
         "material_refs": state["material_refs"],

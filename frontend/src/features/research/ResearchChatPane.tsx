@@ -10,7 +10,6 @@ import { ResearchControls } from './ResearchControls';
 import {
   displayResearchTitle,
   researchApi,
-  researchCapabilities,
   researchPath,
   researchPhases,
   researchStatuses,
@@ -46,10 +45,9 @@ export function ResearchChatPane({
   const map = useResource<ResearchMap>(
     `${researchApi(task.id)}/map?revision_id=${encodeURIComponent(task.head.id)}`,
   );
-  const { brief, phase } = task.head.state;
-  const activeMethods = (task.head.state.active_capabilities ?? []).map(
-    (item) => researchCapabilities[item] ?? item,
-  );
+  const { brief, phase, phase_pinned, skill_names } = task.head.state;
+  const focusMode = phase_pinned ? '手动锁定' : '助手自动推进';
+  const skillCount = skill_names?.length ?? 0;
   const allNodes = map.data?.nodes ?? [];
   const resolvedCount = allNodes.filter((node) => node.status === 'resolved').length;
   const focus = allNodes.find((node) => node.status === 'investigating');
@@ -85,7 +83,7 @@ export function ResearchChatPane({
               {researchPhases[phase] ?? phase}
             </span>
             <span className="rounded-full border border-line bg-[#f3f4f6] px-2.5 py-0.5 text-control">
-              方法：{activeMethods.length ? activeMethods.join(' · ') : '待自动匹配'}
+              {focusMode} · {skillCount} 项聚焦技能
             </span>
             <span className="rounded-full border border-line bg-white px-2.5 py-0.5 text-muted">
               写入 {task.write_branch_name ?? 'main'} · V{task.head.number}
@@ -120,9 +118,9 @@ export function ResearchChatPane({
           </div>
         </div>
         <div className="rounded-xl border border-[#eef0f2] bg-canvas px-3.5 py-2.5">
-          <div className="text-[11px] text-muted">阶段与专业方法</div>
+          <div className="text-[11px] text-muted">阶段推进与聚焦技能</div>
           <div className="mt-0.5 truncate text-sm font-semibold text-brand">
-            {activeMethods.length ? activeMethods.join(' · ') : researchPhases[phase] ?? phase}
+            {focusMode} · {skillCount} 项技能
           </div>
         </div>
       </div>
@@ -135,7 +133,7 @@ export function ResearchChatPane({
               className={`research-pane-section cursor-pointer rounded-full border px-3.5 py-1 text-xs font-medium transition-colors ${
                 section === id
                   ? 'border-[#cde0d8] bg-[#eef5f2] text-brand'
-                  : 'border-transparent bg-transparent text-control hover:bg-canvas hover:text-ink'
+                  : 'border-line bg-white text-control hover:bg-canvas hover:text-ink'
               }`}
               aria-pressed={section === id}
               key={id}

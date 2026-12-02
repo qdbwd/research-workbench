@@ -253,15 +253,35 @@ def save(sessions, task_id, branch_id, body):
         last, parent, revision, assets, digest = _preview(session, task, branch)
         if body.preview_hash != fingerprint([digest, task.control_version]):
             raise ResearchConflict("commit_conflict", "研究进展或资产已变化，请重新预览。", task=task, branch=branch)
-        row = ResearchCommit(id=new_id(), branch_id=branch.id, revision_id=revision.id,
-                             number=last.number + 1 if last else 1, message=body.message,
-                             parent_commit_id=parent, snapshot=assets, snapshot_hash=digest)
-        session.add(row)
-        session.flush()
-        replace_asset_references(session, "research_commit", row.id, {
-            **assets, "research_revision_id": revision.id,
-        })
+        row = _save_snapshot(session, branch, last, parent, revision, assets, digest, body.message)
         return _save_receipt(session, key, request_hash, _view(session, row))
+
+
+def _save_snapshot(session, branch, last, parent, revision, assets, digest, message):
+    row = ResearchCommit(id=new_id(), branch_id=branch.id, revision_id=revision.id,
+                         number=last.number + 1 if last else 1, message=message,
+                         parent_commit_id=parent, snapshot=assets, snapshot_hash=digest)
+    session.add(row)
+    session.flush()
+    replace_asset_references(session, "research_commit", row.id, {
+        **assets, "research_revision_id": revision.id,
+    })
+    return row
+
+
+def ensure_acceptance_commit(session, task, branch, delivery):
+    """调用者持控制锁，先落定验收状态，再读取不可变提交所需的资产。"""
+    session.flush()
+    last, parent, revision, assets, digest = _preview(session, task, branch)
+    if last and last.revision_id == delivery.source_revision_id and any(
+        item["id"] == delivery.id and item["status"] == "accepted"
+        for item in last.snapshot.get("deliveries", [])
+    ):
+        return last
+    return _save_snapshot(
+        session, branch, last, parent, revision, assets, digest,
+        f"验收里程碑：{delivery.content['title']}",
+    )
 
 
 def history(sessions, task_id, branch_id):
@@ -335,7 +355,14 @@ def working_diff(sessions, task_id, branch_id):
         last, parent, revision, assets, _ = _preview(session, task, branch)
         baseline = last or (session.get(ResearchCommit, parent) if parent else None)
         if baseline is None:
-            return {"base_commit_id": None, "difference": None}
-        return {"base_commit_id": baseline.id, "difference": _compare(
-            _view(session, baseline)["snapshot"], _snapshot_view(session, revision, assets),
-        )}
+            _, first, _ = maps.baseline(session, branch, revision)
+            initial_assets = {"material_refs": first.state.get("material_refs", []), "knowledge_refs": [],
+                              "experiments": [], "deliveries": []}
+            before = _snapshot_view(session, first, initial_assets)
+        else:
+            before = _view(session, baseline)["snapshot"]
+        return {
+            "base_commit_id": baseline.id if baseline else None,
+            "base_commit_number": baseline.number if baseline else None,
+            "difference": _compare(before, _snapshot_view(session, revision, assets)),
+        }

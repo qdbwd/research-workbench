@@ -4,7 +4,6 @@ import { Button } from '../../shared/ui/Button';
 import { Dialog } from '../../shared/ui/Dialog';
 import { ErrorBox } from '../../shared/ui/components';
 import { ResearchAutonomy } from './ResearchAutonomy';
-import { ResearchDeliveries } from './ResearchDeliveries';
 import { researchApi } from './api';
 import type { ResearchTask } from './api';
 
@@ -58,12 +57,11 @@ export function ResearchControls({ task, onChanged }: {
     <>
       <div className="flex flex-wrap items-center gap-1.5">
           <ResearchAutonomy task={task} onChanged={onChanged} />
-          <ResearchDeliveries task={task} onChanged={onChanged} />
           {(open || paused) && (
             <Button type="button" className="button-secondary text-xs" disabled={busy}
               onClick={() => void control(open ? 'pause' : 'resume')}>{open ? '暂停' : '继续'}</Button>
           )}
-          {canCancel && <Button type="button" className="button-quiet text-xs text-danger" disabled={busy}
+          {canCancel && <Button type="button" className="button-secondary text-xs text-danger" disabled={busy}
             onClick={() => { setError(''); setConfirming(true); }}>取消任务</Button>}
       </div>
       {!confirming && error && <div className="w-full"><ErrorBox message={error} /></div>}

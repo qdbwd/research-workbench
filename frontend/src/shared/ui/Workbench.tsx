@@ -29,10 +29,12 @@ export function BackLink({
   to,
   children,
   useStateReturn = true,
+  className = 'mb-5 rounded-full',
 }: {
   to: string;
   children: ReactNode;
   useStateReturn?: boolean;
+  className?: string;
 }) {
   const { state } = useLocation();
   const nav = (state && typeof state === 'object' ? state : null) as ReturnNavState | null;
@@ -43,7 +45,7 @@ export function BackLink({
       ? nav.returnLabel
       : children;
   return (
-    <Link to={target} className="button button-secondary mb-5 rounded-full">
+    <Link to={target} className={'button button-secondary ' + className}>
       <ArrowLeft size={16} aria-hidden="true" /> {label}
     </Link>
   );

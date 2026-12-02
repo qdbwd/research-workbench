@@ -2,7 +2,7 @@ import { api, ApiError, messageOf } from '../../../shared/api/api';
 import { clearComposerDraft, readComposerDraft } from '../composerDraft';
 import { dispatchSubmission, reconcileSubmission } from './submission';
 import { DraftStore, emptyDraft, sameDraft } from './store';
-import type { DraftData, DraftRecord, PendingSubmission } from './store';
+import type { DraftData, DraftRecord, FollowupAnchor, PendingSubmission } from './store';
 
 type Change = { namespace: string; scope?: string; conversationId?: string; deleted?: boolean; writer?: string };
 const eventName = 'knowledgeops:draft-change';
@@ -29,7 +29,7 @@ export async function removeConversationDraft(conversationId: string) {
 export type ComposerState = {
   data: DraftData; record: DraftRecord | null; ready: boolean; saving: number; busy: boolean;
   persisted: boolean; error: string; storageError: string;
-  completed: { id: string; conversationId: string; intent: PendingSubmission['intent'] } | null;
+  completed: { id: string; conversationId: string; intent: PendingSubmission['intent']; followup?: FollowupAnchor } | null;
 };
 
 /** 每个页面独立编辑缓冲，持久层负责跨标签 CAS。网络期间仍可立即保存后续输入。 */
@@ -206,13 +206,13 @@ export class ComposerSession {
       this.apply(latest, this.editEpoch !== epoch && !sameDraft(this.state.data, latest.data));
       if (!latest.pending && latest.lastAccepted && before.pending && latest.lastAccepted.id === before.pending.id && latest.conversationId) {
         this.publish({ completed: { id: latest.lastAccepted.id, conversationId: latest.conversationId,
-          intent: latest.lastAccepted.intent }, error: '' });
+          intent: latest.lastAccepted.intent, followup: latest.lastAccepted.followup }, error: '' });
       }
       this.notify();
     });
   }
 
-  submit = async (intent: PendingSubmission['intent'] = 'send') => {
+  submit = async (intent: PendingSubmission['intent'] = 'send', context = '', followup?: FollowupAnchor) => {
     if (this.state.busy) return;
     this.publish({ busy: true, error: '' });
     const epoch = this.editEpoch;
@@ -226,7 +226,7 @@ export class ComposerSession {
           this.apply(saved, true);
           this.publish({ persisted: !saved.conflicts.length, storageError: '' });
         }
-        const value = await this.store.prepare(this.state.record.scope, this.state.record.revision, intent);
+        const value = await this.store.prepare(this.state.record.scope, this.state.record.revision, intent, context, followup);
         this.apply(value, true);
         this.notify();
         return value;

@@ -12,6 +12,9 @@ from knowledgeops_agent.persistence.models import (
     Evidence,
     KnowledgeDocument,
     ResearchBranch,
+    ResearchCommit,
+    ResearchDelivery,
+    ResearchExperiment,
     ResearchMap,
     ResearchRevision,
     Run,
@@ -73,7 +76,65 @@ def get(sessions, task_id, revision_id=None):
         if revision_id and revision is None:
             raise KeyError("没有找到该研发的固定研究版本。")
         _, branch = for_task(session, task_id, revision.branch_id if revision else None)
-        return _map_view(session, _fixed(session, branch, revision_id or branch.head_revision_id))
+        head = _fixed(session, branch, revision_id or branch.head_revision_id)
+        return _workbench_map(session, branch, head)
+
+
+def baseline(session, branch, head):
+    commit = session.scalar(select(ResearchCommit)
+        .join(ResearchRevision, ResearchRevision.id == ResearchCommit.revision_id)
+        .where(ResearchCommit.branch_id == branch.id, ResearchRevision.number <= head.number)
+        .order_by(ResearchCommit.number.desc()).limit(1))
+    if commit is None and branch.fork_commit_id:
+        commit = session.get(ResearchCommit, branch.fork_commit_id)
+    if commit is not None:
+        return commit, session.get(ResearchRevision, commit.revision_id), "commit"
+    first = session.scalar(select(ResearchRevision).where(
+        ResearchRevision.branch_id == branch.id, ResearchRevision.number == 1,
+    ))
+    return None, first, "first_revision" if first else "none"
+
+
+def _workbench_map(session, branch, head):
+    result = _map_view(session, head)
+    commit, revision, kind = baseline(session, branch, head)
+    old_nodes = load(session, revision) if revision else {}
+    experiment_links = {}
+    for row in session.scalars(select(ResearchExperiment).where(
+        ResearchExperiment.branch_id == branch.id, ResearchExperiment.evidence_id.is_not(None),
+    ).order_by(ResearchExperiment.created_at.desc(), ResearchExperiment.id)):
+        experiment_links.setdefault(row.evidence_id, []).append({
+            "id": row.id, "status": row.status, "question": row.specification["question"],
+            "evidence_id": row.evidence_id, "created_at": row.created_at.isoformat(),
+        })
+    delivery_rows = list(session.execute(select(ResearchDelivery, ResearchRevision.state["map_ref"].as_string())
+        .join(ResearchRevision, ResearchRevision.id == ResearchDelivery.source_revision_id)
+        .where(ResearchDelivery.branch_id == branch.id, ResearchDelivery.status != "superseded")
+        .order_by(ResearchDelivery.created_at.desc(), ResearchDelivery.id)))
+    map_refs = {identity for _, identity in delivery_rows if identity}
+    frozen_nodes = {
+        row.id: row.content["nodes"] for row in session.scalars(select(ResearchMap).where(ResearchMap.id.in_(map_refs)))
+    } if map_refs else {}
+    for node in result["nodes"]:
+        identity = node["id"]
+        identifiers = set(node["evidence_ids"])
+        node["linked_experiments"] = [item for key in node["evidence_ids"] for item in experiment_links.get(key, [])]
+        node["linked_deliveries"] = [
+            {"id": row.id, "title": row.content["title"], "status": row.status,
+             "source_revision_id": row.source_revision_id}
+            for row, map_ref in delivery_rows
+            if identifiers.intersection(row.content.get("evidence_ids", []))
+            or identity in frozen_nodes.get(map_ref, {})
+        ]
+        old = old_nodes.get(identity)
+        node["diff_vs_baseline"] = "added" if old is None else (
+            "modified" if _differences(old, node) else "unchanged"
+        )
+    result["baseline_commit"] = {
+        "id": commit.id, "number": commit.number, "message": commit.message, "revision_id": commit.revision_id,
+    } if commit else None
+    result["baseline_kind"] = kind
+    return result
 
 
 def evidence_catalog(sessions, task_id, offset, limit):
@@ -150,7 +211,7 @@ def _validate(nodes, edited_id):
                 missing.append(parent)
 
 
-def _write(session, task, branch, head, nodes, reason, *, actor, origin, adoption=None):
+def _write(session, task, branch, head, nodes, reason, *, actor, origin, adoption=None, run_change=None):
     content = {"schema_version": 1, "nodes": nodes}
     identity = fingerprint(content)
     session.execute(insert(ResearchMap).values(id=identity, content=content).on_conflict_do_nothing())
@@ -168,20 +229,22 @@ def _write(session, task, branch, head, nodes, reason, *, actor, origin, adoptio
             records[adoption["node_id"]] = adoption
     if records or "node_adoptions" in state:
         state["node_adoptions"] = records
-    new = _append(session, branch, state, parent=head, reason=reason, origin=origin, actor=actor)
+    new = _append(
+        session, branch, state, parent=head, reason=reason, origin=origin, actor=actor, run_change=run_change,
+    )
     writing = branch if task.writing_branch_id == branch.id else session.get(ResearchBranch, task.writing_branch_id)
     current = new if writing.id == branch.id else session.get(ResearchRevision, writing.head_revision_id)
     return {"task": task_view(task, current, writing), "map": _map_view(session, new, nodes)}
 
 
-def apply(session, task, branch, operation, reason, *, actor):
+def apply(session, task, branch, operation, reason, *, actor, run_id=None):
     head = _fixed(session, branch, branch.head_revision_id)
     nodes = deepcopy(load(session, head))
     if operation.action == "remove":
         identifier = operation.node_id
         if identifier not in nodes:
             raise KeyError("没有找到该研究主题。")
-        del nodes[identifier]
+        node = nodes.pop(identifier)
     else:
         node = operation.node.model_dump()
         identifier = node["id"] or new_id()
@@ -194,7 +257,11 @@ def apply(session, task, branch, operation, reason, *, actor):
             evidence.scope_checked(session, evidence_id, branch, (prior or {}).get("evidence_ids", []))
         nodes[identifier] = node
     _validate(nodes, identifier)
-    return _write(session, task, branch, head, nodes, reason, actor=actor, origin="map_edit")
+    action = "移除" if operation.action == "remove" else "保存"
+    reason = reason or f"{action}研究主题：{node['question']}"
+    run_change = {"run_id": run_id, "node_id": identifier, "action": operation.action,
+                  "question": node["question"], "status": node["status"]} if run_id else None
+    return _write(session, task, branch, head, nodes, reason, actor=actor, origin="map_edit", run_change=run_change)
 
 
 def edit(sessions, task_id, body):

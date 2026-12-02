@@ -127,7 +127,8 @@ def test_user_can_pin_and_clear_research_focus(client, services):
     assert completed["status"] == "completed", completed
     [messages] = provider.requests
     background = runtime_background(messages)["research"]
-    assert list(background["methods"]) == ["common", "product_design", "technical_research"]
+    assert background["phase_pinned"] is True
+    assert list(background["methods"]) == ["common", "investigation"]
     frozen = client.get(active).json()
     cleared = client.post(active + "/focus", json={
         **body, "operation_id": "clear", "pinned": False,
@@ -181,7 +182,7 @@ def test_assistant_changes_focus_in_run_only_as_a_separate_decision(client, serv
     assert current["head"]["state"]["active_capabilities"] == ["technical_research"]
     assert current["head"]["state"]["phase"] == "investigation"
     assert list(runtime_background(provider.requests[-1])["research"]["methods"]) == [
-        "common", "technical_research",
+        "common", "investigation",
     ]
 
 
@@ -211,7 +212,7 @@ def test_research_controls_pause_resume_and_cancel_the_same_run(client, services
     assert execute_run(run["id"], same["generation"], services=services) is None
 
 
-def test_product_design_method_is_preserved_after_compaction_and_resume(client, services):
+def test_active_stage_method_is_preserved_after_compaction_and_resume(client, services):
     from test_manual_compaction import SummaryProvider
 
     chat = client.post("/api/conversations", json={"title": "产品设计探索"}).json()["id"]
@@ -262,5 +263,182 @@ def test_product_design_method_is_preserved_after_compaction_and_resume(client, 
     assert observed["brief"]["goal"] == "明确企业知识助手的文档交接问题与首版验收目标"
     assert observed["research_revision_id"] == focus.json()["head"]["id"]
     assert observed["method_bundle_ref"] == focus.json()["head"]["state"]["method_bundle_ref"]
-    assert list(observed["methods"]) == ["common", "product_design"]
+    assert list(observed["methods"]) == ["common", "investigation"]
     assert any("早期讨论要求保留约束" in str(item.content) for item in messages)
+
+
+def test_workbench_v2_stage_projection_and_optional_focus(client):
+    chat, task = create_task(client)
+    route = f"/api/research-tasks/{task['id']}"
+    workbench = client.get(route).json()["workbench"]
+    assert workbench == client.get(f"/api/conversations/{chat}/research-task").json()["workbench"]
+    assert workbench["stage_prompts"]["version"] == 2
+    assert workbench["counts"]["map_nodes"] == 0
+    assert workbench["git"]["branch_name"] == "main"
+    focus = {
+        "operation_id": "stage-pin", "expected_control_version": task["control_version"],
+        "expected_revision_id": task["head"]["id"], "phase": "validation", "pinned": True,
+        "custom_instructions": "先核查固定材料",
+    }
+    assert client.post(route + "/focus", json={**focus, "skill_names": ["missing-skill"]}).status_code in (400, 422)
+    response = client.post(route + "/focus", json=focus)
+    assert response.status_code == 200, response.text
+    head = response.json()["head"]
+    assert head["state"]["phase_pinned"] is True
+    assert head["state"]["custom_instructions"] == focus["custom_instructions"]
+    assert head["reason"]
+
+
+
+def test_frozen_v1_methods_and_v2_stage_projection(client, services):
+    from types import SimpleNamespace
+
+    from knowledgeops_agent.app.conversations import fingerprint
+    from knowledgeops_agent.persistence.models import ResearchMethodBundle, ResearchRevision
+    from knowledgeops_agent.research.methods import for_state
+    from knowledgeops_agent.research.tools import set_research_focus
+
+    chat, task = create_task(client)
+    packet = {
+        "version": 1,
+        "methods": {name: "已冻结的" + name for name in (
+            "common", "exploration", "product_design", "technical_research", "experiment_analysis",
+        )},
+    }
+    with services.sessions.begin() as session:
+        identity = fingerprint(packet)
+        session.add(ResearchMethodBundle(id=identity, content=packet))
+        session.flush()
+        state = {**task["head"]["state"], "method_bundle_ref": identity, "active_capabilities": ["technical_research"]}
+        assert list(for_state(session, state)) == ["common", "exploration", "technical_research"]
+        assert list(for_state(session, {**state, "phase": "investigation"})) == ["common", "technical_research"]
+        session.get(ResearchRevision, task["head"]["id"]).state = state
+
+    run = submit(client, chat, "legacy-focus")
+    assert services.jobs.claim("legacy-focus", run_id=run["id"], generation=run["generation"])
+    context = SimpleNamespace(jobs=services.jobs, run_id=run["id"], root_id=run["id"], worker_id="legacy-focus")
+    set_research_focus.func(
+        phase="investigation", reason="保留旧任务的已选方法",
+        runtime=SimpleNamespace(context=context, tool_call_id="legacy-focus"),
+    )
+    state = client.get(f"/api/research-tasks/{task['id']}").json()["head"]["state"]
+    assert state["phase"] == "investigation" and state["active_capabilities"] == ["technical_research"]
+
+
+def test_focused_managed_skill_and_assistant_stage_lock(client, services, monkeypatch, tmp_path):
+    from langchain_core.messages import ToolMessage
+
+    from knowledgeops_agent.harness.skills.management import SkillManagement
+
+    root = tmp_path / "research-skills"
+    skill = root / "fixed-method"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text(
+        "---\nname: fixed-method\ndescription: 固定核对方法\n---\n逐条检查证据。\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("SKILLS_DIRECTORY", str(root))
+    SkillManagement(services.sessions, root).adopt_existing()
+    policy = ToolPolicyService(services.sessions)
+    policy.update(expected_revision=policy.get()["revision"], enabled={"builtin:set_research_focus": True})
+    def reject_resource_walk(*_args, **_kwargs):
+        pytest.fail("研发工作台不应递归读取技能资源")
+
+    (skill / "binary.dat").write_bytes(bytes([255, 0, 254]))
+    chat, task = create_task(client)
+    base = f"/api/research-tasks/{task['id']}"
+    with monkeypatch.context() as patch:
+        patch.setattr("knowledgeops_agent.harness.skills.packages._package_resources", reject_resource_walk)
+        assert client.get(base).json()["workbench"]["available_skills"] == [
+            {"name": "fixed-method", "description": "固定核对方法"},
+        ]
+    revise = f"{base}/branches/{task['main_branch_id']}/revisions"
+    fixed = client.post(revise, json={
+        "operation_id": "set-scope", "expected_revision_id": task["head"]["id"],
+        "expected_control_version": task["control_version"],
+        "changes": {"brief": {"scope": "真人已确认的范围"}}, "reason": "限制范围",
+    }).json()
+    body = {
+        "operation_id": "pin-stage", "expected_revision_id": fixed["head"]["id"],
+        "expected_control_version": task["control_version"], "phase": "validation",
+        "pinned": True, "skill_names": ["fixed-method"], "custom_instructions": "限定在固定资料。",
+    }
+    pinned = client.post(base + "/focus", json=body)
+    assert pinned.status_code == 200, pinned.text
+
+    class StageProvider(BriefReader):
+        def __init__(self, stages):
+            super().__init__()
+            self.stages = stages
+            self.followups = []
+
+        def stream(self, messages, **kwargs):
+            self.requests.append(messages)
+            self.followups.extend(message for message in messages if isinstance(message, ToolMessage))
+            index = len(self.requests) - 1
+            if index >= len(self.stages):
+                yield AIMessageChunk("本轮简报已核对。")
+                return
+            yield AIMessageChunk("", tool_call_chunks=[{
+                "name": "set_research_focus", "id": f"stage-{index}", "index": 0,
+                "args": json.dumps({
+                    "phase": self.stages[index], "reason": "已有固定证据",
+                    "scope": "不能覆盖已有文本", "constraints": "仅离线验证",
+                }, ensure_ascii=False),
+            }])
+
+    provider = StageProvider(["synthesis", "validation"])
+    services.gateway.enabled, services.gateway.client = True, provider
+    run = submit(client, chat, "locked-stage")
+    result = execute_run(run["id"], run["generation"], services=services, checkpointer=InMemorySaver())
+    assert result["status"] == "completed", result
+    assert any("锁定当前研发阶段" in str(message.content) for message in provider.followups)
+    state = client.get(base).json()["head"]["state"]
+    assert state["brief"]["scope"] == "真人已确认的范围"
+    assert state["brief"]["constraints"] == "仅离线验证"
+    assert state["phase"] == "validation"
+    background = runtime_background(provider.requests[0])["research"]
+    assert background["phase_pinned"] and background["custom_instructions"] == "限定在固定资料。"
+    assert background["focus_skills"] == [{
+        "name": "fixed-method", "description": "固定核对方法", "instructions_excerpt": "逐条检查证据。",
+    }]
+    assert list(background["methods"]) == ["common", "validation"]
+    summary = client.get(f"/api/runs/{run['id']}/summary").json()["research_changes"]
+    assert [item["filled_brief_fields"] for item in summary["focus_updates"]] == [["constraints"]]
+    current = client.get(base).json()
+    assert current["head"]["state"]["run_change"]["run_id"] == run["id"]
+    policy.update(expected_revision=policy.get()["revision"], skill_enabled={"fixed-method": False})
+    unlocked = {**body, "operation_id": "unlock", "expected_revision_id": current["head"]["id"],
+                "pinned": False, "phase": "exploration"}
+    assert client.post(base + "/focus", json=unlocked).status_code == 422
+    assert client.post(base + "/focus", json={**unlocked, "skill_names": []}).is_success
+    provider = StageProvider(["investigation", "validation", "synthesis"])
+    services.gateway.client = provider
+    run = submit(client, chat, "auto-stage")
+    result = execute_run(run["id"], run["generation"], services=services, checkpointer=InMemorySaver())
+    assert result["status"] == "completed", result
+    assert [runtime_background(request)["research"]["phase"] for request in provider.requests] == [
+        "exploration", "investigation", "validation", "synthesis",
+    ]
+    current = client.get(base).json()
+    assert current["head"]["state"]["run_change"]["run_id"] == run["id"]
+    commits = f"{base}/branches/{task['main_branch_id']}/commits"
+    preview = client.get(commits.removesuffix("/commits") + "/commit-preview").json()
+    commit = client.post(commits, json={
+        "operation_id": "commit-focus", "preview_hash": preview["preview_hash"], "message": "固定焦点",
+    })
+    assert commit.is_success, commit.text
+    fork = client.post(base + "/branches", json={
+        "operation_id": "fork-focus", "source_commit_id": commit.json()["id"], "name": "焦点分支",
+    })
+    assert fork.is_success, fork.text
+    brief = client.post(revise, json={
+        "operation_id": "update-brief-after-focus", "expected_revision_id": current["head"]["id"],
+        "expected_control_version": current["control_version"],
+        "changes": {"brief": {"key_decisions": "人工下一步"}}, "reason": "补充人工决定",
+    })
+    assert brief.is_success, brief.text
+    from knowledgeops_agent.persistence.models import ResearchRevision
+    with services.sessions() as session:
+        for revision_id in (fork.json()["head"]["id"], brief.json()["head"]["id"]):
+            assert "run_change" not in session.get(ResearchRevision, revision_id).state

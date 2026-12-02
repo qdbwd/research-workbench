@@ -1,6 +1,8 @@
 """提交固定成果，再由运行控制确认收尾，最终由用户验收。"""
 
-from sqlalchemy import select
+import re
+
+from sqlalchemy import or_, select
 
 from knowledgeops_agent.app.conversations import fingerprint, touch_messages
 from knowledgeops_agent.app.lifecycle.references import replace_references
@@ -9,13 +11,20 @@ from knowledgeops_agent.app.runs.control import lock_control
 from knowledgeops_agent.persistence.models import (
     ChatMessage,
     CommandExecution,
+    Conversation,
+    Evidence,
     FileOperation,
+    KnowledgeVersion,
     MCPCall,
+    OperationReceipt,
     ResearchBranch,
+    ResearchCommit,
     ResearchDelivery,
     ResearchRevision,
     ResearchTask,
     Run,
+    Source,
+    SourceSegment,
     SourceVersion,
     new_id,
 )
@@ -32,12 +41,29 @@ from knowledgeops_agent.research.service import (
 _STOPPABLE = ("queued", "running", "paused", "waiting_input", "waiting_children")
 
 
+def summary(session, row):
+    draft = session.get(OperationReceipt, f"research:delivery-draft-latest:{row.id}")
+    accepted = session.get(OperationReceipt, f"research:delivery-acceptance:{row.id}") if row.status == "accepted" else None
+    milestone = accepted.result["commit_id"] if accepted else None
+    if row.status == "accepted" and not milestone:
+        milestone = session.scalar(select(ResearchCommit.id).where(
+            ResearchCommit.branch_id == row.branch_id,
+            ResearchCommit.revision_id == row.source_revision_id,
+            ResearchCommit.snapshot["deliveries"].contains([{"id": row.id, "status": "accepted"}]),
+        ).order_by(ResearchCommit.number).limit(1))
+    return {
+        "id": row.id, "title": row.content["title"], "status": row.status,
+        "source_revision_id": row.source_revision_id, "acceptance_commit_id": milestone,
+        "knowledge_draft_id": draft.result["draft_id"] if draft else None,
+    }
+
+
 def view(session, row):
     branch = session.get(ResearchBranch, row.branch_id)
     return {
-        "id": row.id, "branch_id": row.branch_id, "source_revision_id": row.source_revision_id,
+        **summary(session, row), "branch_id": row.branch_id,
         "branch_name": branch.name, "branch_archived": branch.archived_at is not None,
-        "submit_run_id": row.submit_run_id, "status": row.status, "drain_state": row.drain_state,
+        "submit_run_id": row.submit_run_id, "drain_state": row.drain_state,
         "content": row.content, "blockers": row.blockers, "review_reason": row.review_reason,
         "evidence": evidence.views(session, row.content.get("evidence_ids", []), task_id=branch.task_id),
         "created_at": row.created_at.isoformat(),
@@ -78,10 +104,58 @@ def pending_for_run(session, root):
     return None
 
 
+def _materials(session, head, branch, evidence_ids, requested_ids):
+    if not requested_ids:
+        return []
+    index = {item["source_version_id"]: item for item in head.state.get("material_refs", [])}
+    binding = Run.input_data["research"]
+    seen_versions = (
+        select(SourceSegment.source_version_id)
+        .join(Evidence, Evidence.source_segment_id == SourceSegment.id)
+        .join(Run, Run.id == Evidence.root_id)
+        .where(or_(
+            Evidence.id.in_(evidence_ids),
+            (binding["task_id"].as_string() == branch.task_id)
+            & (binding["branch_id"].as_string() == branch.id),
+        ))
+    )
+    allowed = session.execute(
+        select(SourceVersion.id, Source.id, Source.title)
+        .join(Source, Source.id == SourceVersion.source_id)
+        .where(SourceVersion.status == "ready", Source.deleted_at.is_(None),
+               or_(SourceVersion.id.in_(index), SourceVersion.id.in_(seen_versions)))
+        .order_by(SourceVersion.id)
+    )
+    materials = {
+        version_id: index.get(version_id, {"source_id": source_id, "source_version_id": version_id, "title": title})
+        for version_id, source_id, title in allowed
+    }
+    diagnostics = []
+    for identifier in dict.fromkeys(requested_ids):
+        if identifier in materials:
+            continue
+        if session.get(KnowledgeVersion, identifier):
+            why = "知识库版本 (knowledge_version)，知识库依据只需放入 evidence_ids"
+        elif session.get(Evidence, identifier):
+            why = "证据记录 (evidence_id)，请放入 evidence_ids"
+        elif session.get(Source, identifier):
+            why = "材料主 ID (source_id)，请使用固定的资料版本 ID"
+        elif session.get(SourceVersion, identifier):
+            why = "资料版本未关联、未在当前分支读取、未就绪或已删除"
+        else:
+            why = "无法识别的资料版本 ID"
+        diagnostics.append(f"{identifier}（{why}）")
+    if diagnostics:
+        candidates = "、".join(list(materials)[:20]) or "无"
+        raise ValueError(f"成果包含不可用的 source_version_ids：{'；'.join(diagnostics)}。当前分支可用的 source_version_ids：{candidates}。")
+    return [materials[identifier] for identifier in dict.fromkeys(requested_ids)]
+
+
 def submit(jobs, run_id, worker_id, call_id, content):
     from knowledgeops_agent.research.execution import active_binding
     from knowledgeops_agent.research.experiments import cancel_branch
 
+    content = {**content, "source_version_ids": content.get("source_version_ids") or []}
     key = "research:delivery:" + fingerprint([run_id, call_id])
     request_hash = fingerprint(content)
     with jobs.sessions.begin() as session:
@@ -100,13 +174,7 @@ def submit(jobs, run_id, worker_id, call_id, content):
         identifiers = list(dict.fromkeys(content["evidence_ids"]))
         for identifier in identifiers:
             evidence.scope_checked(session, identifier, branch, pinned)
-        index = {item["source_version_id"]: item for item in head.state["material_refs"]}
-        materials = []
-        for identifier in dict.fromkeys(content["source_version_ids"]):
-            source = session.get(SourceVersion, identifier)
-            if identifier not in index or source is None or source.status != "ready":
-                raise ValueError("成果包含未关联或无法读取的资料版本。")
-            materials.append(index[identifier])
+        materials = _materials(session, head, branch, identifiers, content["source_version_ids"])
         if not identifiers and not content["limitations"]:
             raise ValueError("缺少固定依据时请具体说明依据不足的限制。")
         delivery_id = new_id()
@@ -250,11 +318,19 @@ def review(sessions, task_id, delivery_id, body, *, evolution=None):
             raise ResearchConflict("delivery_conflict", "待验收成果或研发状态已变化，请重新核对。", task=task, branch=branch)
         from knowledgeops_agent.persistence.models import utcnow
 
-        row.review_reason, row.reviewed_at = body.reason, utcnow()
+        row.review_reason = body.reason or "用户验收通过"
+        row.reviewed_at = utcnow()
+        acceptance_commit_id = None
         if body.action == "accept":
+            from knowledgeops_agent.research.commits import ensure_acceptance_commit
+
             for identifier in row.content.get("evidence_ids", []):
                 evidence.scope_checked(session, identifier, branch, row.content["evidence_ids"])
             row.status = "accepted"
+            acceptance_commit_id = ensure_acceptance_commit(session, task, branch, row).id
+            _save_receipt(session, f"research:delivery-acceptance:{row.id}", request_hash, {
+                "commit_id": acceptance_commit_id,
+            })
             if evolution is not None:
                 evolution.on_research_delivery_accepted(session, task.home_conversation_id, row.id)
         else:
@@ -264,9 +340,81 @@ def review(sessions, task_id, delivery_id, body, *, evolution=None):
             task.control_version += 1
         writing = session.get(ResearchBranch, task.writing_branch_id)
         head = session.get(ResearchRevision, writing.head_revision_id)
-        return _save_receipt(session, key, request_hash, {"task": task_view(task, head, writing), "delivery": view(session, row)})
+        return _save_receipt(session, key, request_hash, {
+            "task": task_view(task, head, writing), "delivery": view(session, row),
+            "acceptance_commit_id": acceptance_commit_id,
+        })
 
 
 def latest_for_branch(session, branch_id):
     return session.scalar(select(ResearchDelivery).where(ResearchDelivery.branch_id == branch_id)
                           .order_by(ResearchDelivery.created_at.desc(), ResearchDelivery.id.desc()).limit(1))
+
+
+
+def knowledge_draft(knowledge, task_id, delivery_id, body):
+    from knowledgeops_agent.knowledge.citations import EVIDENCE_LINK, EVIDENCE_URL, evidence_ids
+    from knowledgeops_agent.research.trial import run_trial_owner
+
+    key = "research:delivery-draft:" + fingerprint([task_id, delivery_id, body.operation_id])
+    request_hash = fingerprint(body.model_dump(exclude={"operation_id"}))
+    with knowledge.sessions.begin() as session:
+        lock_control(session)
+        row = session.get(ResearchDelivery, delivery_id)
+        if row is None:
+            raise KeyError("没有找到该研发成果。")
+        task, branch = for_task(session, task_id, row.branch_id)
+        if row.status != "accepted":
+            raise ResearchConflict("delivery_not_accepted", "只有已验收成果可以转为知识库草稿。")
+        conversation = session.get(Conversation, task.home_conversation_id) if task.home_conversation_id else None
+        if (conversation and conversation.trial_case is not None) or run_trial_owner(session, row.submit_run_id):
+            raise ResearchConflict("trial_delivery", "试用成果请保存在研发任务中，不能转为正式知识库草稿。")
+        prior = _read_receipt(session, key, request_hash)
+        if prior is not None:
+            return {**prior, "reused": True}
+
+        verified, citations, excerpts, excerpt_urls = set(), [], {}, {}
+        identifiers = row.content.get("evidence_ids", [])
+        content = row.content
+        markdown = (
+            f"## 核心诊断\n\n{content['diagnosis']}\n\n## 落地建议\n\n{content['recommendations']}\n\n"
+            f"## 已知局限\n\n{content['limitations'] or '未记录额外局限。'}"
+        )
+        for identifier in identifiers:
+            entry = evidence.scope_checked(session, identifier, branch, identifiers)
+            if session.get(Evidence, identifier) is not None:
+                verified.add(identifier)
+                citations.append(f"- [citation](/api/evidence/{identifier})")
+            else:
+                title = " ".join((entry.get("title") or "").splitlines()).strip() or "研究摘录"
+                label = re.sub(r"([\\\[\]])", r"\\\1", title)
+                url = excerpt_urls[identifier] = f"/research/{task_id}/evidence/{identifier}"
+                excerpts[identifier] = f"[{label}]({url})"
+
+        markdown = EVIDENCE_LINK.sub(lambda match: excerpts.get(match[1], match[0]), markdown)
+        for identifier, link in excerpts.items():
+            markdown = re.sub(
+                rf"\[citation\s*:\s*{re.escape(identifier)}\s*\]",
+                lambda _, replacement=link: replacement, markdown, flags=re.IGNORECASE,
+            )
+        markdown = EVIDENCE_URL.sub(lambda match: excerpt_urls.get(match[1], match[0]), markdown)
+        if set(evidence_ids(markdown)) - verified:
+            raise ResearchConflict("unlisted_evidence", "正文包含未在该成果固定的证据，请复核成果的引用。")
+        if citations:
+            markdown += "\n\n## 引用证据\n\n" + "\n".join(citations)
+        if excerpts:
+            markdown += "\n\n## 参考摘录\n\n" + "\n".join(f"- {link}" for link in excerpts.values())
+        draft = knowledge.create_draft(
+            root_id=row.submit_run_id, operations=[{
+                "action": "create", "title": body.title or content["title"], "body": markdown,
+                "summary": content["diagnosis"][:3000], "category": body.category, "tags": body.tags,
+            }], operation_key=key, independently_saved=True, extra_evidence=verified, session=session,
+        )
+        latest_key = f"research:delivery-draft-latest:{row.id}"
+        latest = session.get(OperationReceipt, latest_key)
+        pointer = {"draft_id": draft["id"]}
+        if latest is None:
+            _save_receipt(session, latest_key, request_hash, pointer)
+        else:
+            latest.request_hash, latest.result = request_hash, pointer
+        return _save_receipt(session, key, request_hash, {"draft": draft, "delivery_id": row.id, "reused": False})

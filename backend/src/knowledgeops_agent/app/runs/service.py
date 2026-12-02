@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Literal, cast
 from pydantic import BaseModel, Field
 from sqlalchemy import Table, and_, delete, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import object_session
+from sqlalchemy.orm import aliased, object_session
 
 from knowledgeops_agent.app.conversations import (
     conversation_summary,
@@ -207,6 +207,12 @@ class RunService:
         if session is not None:
             require_readable_run(session, run)
         control = session.get(RunControl, run.id) if session is not None else None
+        child_count = session.scalar(select(func.count()).select_from(Run).where(
+            Run.parent_id == run.id,
+        )) if session is not None and run.parent_id is None else 0
+        return self._view_fields(run, control, child_count)
+
+    def _view_fields(self, run, control, child_count):
         return {
             "id": run.id,
             "root_id": run.root_id,
@@ -240,9 +246,7 @@ class RunService:
             "cancel_requested": run.cancel_requested,
             "pause_requested": bool(control and control.pause_requested),
             "question_count": len(control.wait_spec.get("question_ids", [])) if control else 0,
-            "child_count": session.scalar(select(func.count()).select_from(Run).where(
-                Run.parent_id == run.id,
-            )) if session is not None and run.parent_id is None else 0,
+            "child_count": child_count,
             "tool_calls": run.tool_calls,
             "searches": run.searches,
             "active_ms": self._active_ms(run),
@@ -815,7 +819,14 @@ class RunService:
         limit: int = 20,
     ) -> dict:
         """运行列表提供独立的root/状态/类型过滤；当前活动任务不能从最近N条猜测。"""
-        query = visible_runs(select(Run)).where(Run.user_deleted_at.is_(None))
+        # 与单条读取的根运行/会话可见性一致，并在分页前以 SQL 统一过滤。
+        root = aliased(Run)
+        query = visible_runs(select(Run)).join(root, root.id == Run.root_id).outerjoin(
+            Conversation, Conversation.id == root.conversation_id,
+        ).where(
+            Run.user_deleted_at.is_(None), root.lifecycle_state != "deleted",
+            or_(root.conversation_id.is_(None), Conversation.deletion_state == "active"),
+        )
         if conversation_id:
             query = query.where(Run.conversation_id == conversation_id)
         if root_id:
@@ -826,9 +837,34 @@ class RunService:
             query = query.where(Run.status == status)
         if exclude_kind:
             query = query.where(Run.kind != exclude_kind)
+        from knowledgeops_agent.app.runs.outputs import output_counts
+
         with self.sessions() as session:
             rows, next_cursor = page_rows(session, query, Run, cursor=cursor, limit=limit)
-            return {"items": [self._view(run) for run in rows], "next_cursor": next_cursor}
+            if not rows:
+                return {"items": [], "next_cursor": next_cursor}
+            controls = {
+                row.run_id: row for row in session.scalars(select(RunControl).where(
+                    RunControl.run_id.in_([run.id for run in rows]),
+                ))
+            }
+            root_ids = [run.id for run in rows if run.parent_id is None]
+            children = {}
+            if root_ids:
+                children = {
+                    parent_id: count for parent_id, count in session.execute(select(Run.parent_id, func.count()).where(
+                        Run.parent_id.in_(root_ids),
+                    ).group_by(Run.parent_id))
+                }
+            counts = output_counts(session, rows)
+            return {
+                "items": [
+                    {**self._view_fields(run, controls.get(run.id), children.get(run.id, 0)),
+                     "output_counts": counts[run.id]}
+                    for run in rows
+                ],
+                "next_cursor": next_cursor,
+            }
 
     def claim(
         self, worker_id: str, *, run_id: str | None = None, generation: int | None = None

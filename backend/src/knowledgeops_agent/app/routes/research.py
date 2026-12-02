@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import Field
 
 from knowledgeops_agent.app.dependencies import svc
@@ -14,6 +14,7 @@ from knowledgeops_agent.research.contracts import (
     CommitAdoptionPreview,
     ControlAutonomy,
     ControlResearch,
+    DeliveryToKnowledgeDraft,
     EditResearchMap,
     ExperimentAction,
     ForkResearchCommit,
@@ -30,7 +31,7 @@ from knowledgeops_agent.research.contracts import (
     StartResearch,
     SwitchResearchWriteBranch,
 )
-from knowledgeops_agent.research.service import ResearchService
+from knowledgeops_agent.research.service import FocusSkillUnavailable, ResearchService
 
 router = APIRouter()
 
@@ -178,6 +179,11 @@ def refresh_delivery(task_id: str, delivery_id: str, request: Request):
     return deliveries.refresh_drain(dependencies.sessions, dependencies.jobs, task_id, delivery_id)
 
 
+@router.post("/api/research-tasks/{task_id}/deliveries/{delivery_id}/knowledge-draft", status_code=201)
+def delivery_knowledge_draft(task_id: str, delivery_id: str, body: DeliveryToKnowledgeDraft, request: Request):
+    return deliveries.knowledge_draft(svc(request).knowledge, task_id, delivery_id, body)
+
+
 @router.post("/api/research-tasks/{task_id}/deliveries/{delivery_id}/review")
 def review_delivery(task_id: str, delivery_id: str, body: ReviewDelivery, request: Request):
     from knowledgeops_agent.evolution.service import EvolutionService
@@ -193,7 +199,10 @@ def delete_research(task_id: str, body: ResearchCommand, request: Request):
 
 @router.post("/api/research-tasks/{task_id}/focus")
 def set_focus(task_id: str, body: SetResearchFocus, request: Request):
-    return service(request).set_focus(task_id, body)
+    try:
+        return service(request).set_focus(task_id, body)
+    except FocusSkillUnavailable as error:
+        raise HTTPException(422, detail=str(error)) from None
 
 
 @router.post("/api/research-tasks/{task_id}/control")

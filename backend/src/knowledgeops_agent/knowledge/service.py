@@ -10,6 +10,7 @@ import difflib
 import hashlib
 import json
 from collections.abc import Callable
+from contextlib import nullcontext
 from typing import Literal
 from uuid import UUID
 
@@ -216,6 +217,8 @@ class KnowledgeService:
         guard: Callable | None = None,
         workspace_paths: dict | None = None,
         independently_saved: bool = False,
+        extra_evidence: set[str] | None = None,
+        session=None,
     ) -> dict:
         """草稿和幂等标识同事务保存；工具恢复重放不能产生第二份待审核内容。
 
@@ -235,7 +238,8 @@ class KnowledgeService:
         changes = self._changes(root_id, operations)
         if operation_key is not None and not 1 <= len(operation_key) <= 200:
             raise ValueError("invalid idempotency key")
-        with self.sessions.begin() as session:
+        # 研发成果转换与其业务回执共用外层事务，不开启另一个持锁连接。
+        with (self.sessions.begin() if session is None else nullcontext(session)) as session:
             from knowledgeops_agent.app.runs.control import lock_control
             from knowledgeops_agent.research.trial import run_trial_owner
 
@@ -269,7 +273,7 @@ class KnowledgeService:
                     if existing.request_fingerprint != expected:
                         raise ValueError("idempotency key belongs to another draft request")
                     return self._draft_view(session, existing)
-            self._validate_changes(session, root_id, changes, require_prior_read)
+            self._validate_changes(session, root_id, changes, require_prior_read, extra_evidence)
             run = session.get(Run, root_id)
             draft = ChangeSet(
                 root_id=root_id,

@@ -1,0 +1,253 @@
+import '@testing-library/jest-dom/vitest';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
+import { afterEach, expect, it, vi } from 'vitest';
+import { ResearchFocus } from './ResearchFocus';
+import { ResearchChatPane } from './ResearchChatPane';
+import { ResearchPage } from './ResearchPage';
+import { EmbeddedResearchMap, ResearchMapPage } from './ResearchMapPage';
+import { EmbeddedResearchDeliveries } from './ResearchDeliveries';
+import type { ResearchTask } from './api';
+import type { ResearchMap } from './mapApi';
+
+const task: ResearchTask = {
+  id: 'task', title: '核对网关压测', status: 'open', home_conversation_id: 'chat',
+  control_version: 1, main_branch_id: 'branch', write_branch_id: 'branch', created_at: '2026-12-02',
+  head: {
+    id: 'rev', number: 2, reason: '更新证据', created_at: '2026-12-02', parent_revision_id: 'v1', branch_id: 'branch',
+    state: {
+      phase: 'investigation',
+      brief: { goal: '核对', scope: '已定范围', constraints: '', acceptance_criteria: '', key_decisions: '', blockers: '', next_action: '' },
+    },
+  },
+  workbench: {
+    counts: { map_nodes: 1, map_required_total: 1, map_required_resolved: 0, deliveries_total: 1, deliveries_pending: 1,
+      experiments_total: 1, experiments_pending: 0, commits_total: 0, branches_total: 1 },
+    git: { branch_name: 'main', latest_commit_number: null, latest_commit_message: null, latest_commit_id: null,
+      uncommitted_node_changes: 1, uncommitted_brief_changed: true, uncommitted_total: 2 },
+    available_skills: [{ name: 'deep-research', description: '受管深度调研' }],
+    stage_prompts: { version: 2, common: '共用段', exploration: '探索段', investigation: '调研段',
+      validation: '完整核查指令', synthesis: '综合段' },
+    autonomy: null, latest_delivery: null,
+  },
+};
+const node: ResearchMap['nodes'][number] = {
+  id: 'node', parent_id: null, required: true, question: '网关的限流阈值是多少？', status: 'investigating',
+  criteria: '核对固定样本', reason: '', conclusion: '当前为 100ms', details: '**固定原文**',
+  evidence_ids: [], related: [], evidence: [], diff_vs_baseline: 'added',
+  linked_experiments: [{ id: 'exp', question: '压测复核', status: 'completed', evidence_id: 'evidence', created_at: '2026-12-02' }],
+  linked_deliveries: [{ id: 'd1', title: '固定成果', status: 'submitted', source_revision_id: 'rev' }],
+};
+const map: ResearchMap = { revision_id: 'rev', number: 2, nodes: [node], baseline_kind: 'first_revision' };
+
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+it('locks a chosen stage, selects a managed skill and previews the frozen phase text before saving without a reason', async () => {
+  const fetch = vi.fn(async () => Response.json(task));
+  vi.stubGlobal('fetch', fetch);
+  const user = userEvent.setup();
+  render(<MemoryRouter><ResearchFocus task={task} onClose={vi.fn()} onRefresh={vi.fn()} onSaved={vi.fn()} /></MemoryRouter>);
+  const dialog = within(screen.getByRole('dialog'));
+  expect(dialog.getByRole('button', { name: /由助手自动推进/ })).toHaveAttribute('aria-pressed', 'true');
+  await user.click(dialog.getByRole('button', { name: /手动指定并锁定阶段/ }));
+  await user.click(dialog.getByRole('button', { name: /③ 验证核查/ }));
+  await user.click(dialog.getByRole('button', { name: /@deep-research/ }));
+  await user.type(dialog.getByRole('textbox', { name: /补充指令/ }), '先核对压测');
+  await user.click(dialog.getByRole('button', { name: /展开完整提示词/ }));
+  expect(dialog.getByText('完整核查指令')).toBeVisible();
+  expect(dialog.getByRole('button', { name: /收起完整提示词/ }).querySelector('svg')).toHaveClass('rotate-180');
+  expect(dialog.queryByText('共用段')).not.toBeInTheDocument();
+  expect(fetch).not.toHaveBeenCalled();
+  await user.click(dialog.getByRole('button', { name: '保存设置' }));
+  await waitFor(() => expect(fetch).toHaveBeenCalled());
+  expect(JSON.parse((fetch.mock.calls[0] as unknown as [string, RequestInit])[1].body as string)).toMatchObject({
+    phase: 'validation', pinned: true, skill_names: ['deep-research'], custom_instructions: '先核对压测',
+  });
+});
+
+it('shows the pinned stage and skill count in the conversation pane with bordered inactive tabs', async () => {
+  vi.stubGlobal('fetch', async () => Response.json(map));
+  const pinned = { ...task, head: { ...task.head, state: { ...task.head.state, phase_pinned: true, skill_names: ['deep-research'] } } };
+  render(<MemoryRouter><ResearchChatPane task={pinned} onChanged={vi.fn()} /></MemoryRouter>);
+  expect(screen.getByText('手动锁定 · 1 项聚焦技能')).toBeVisible();
+  expect(screen.queryByText(/专业方法/)).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '研发地图' })).toHaveClass('border-line', 'bg-white');
+});
+
+it('opens a deep-linked node in reading mode, switches to the graph, and saves without a change reason', async () => {
+  const posts: Record<string, unknown>[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
+    if (options?.method === 'POST') {
+      posts.push(JSON.parse(String(options.body)));
+      if (posts.length === 1) return Response.json({ detail: '地图已更新', code: 'map_conflict' }, { status: 409 });
+      return Response.json({ task, map });
+    }
+    if (url.endsWith('/map')) return Response.json(map);
+    if (url.includes('/revisions') || url.includes('/map/evidence')) return Response.json({ items: [] });
+    if (url.endsWith('/working-diff')) return Response.json({ difference: null });
+    return Response.json(task);
+  }));
+  const user = userEvent.setup();
+  render(<MemoryRouter><EmbeddedResearchMap taskId="task" initialNodeId="node" /></MemoryRouter>);
+  expect(await screen.findByRole('heading', { name: node.question })).toBeVisible();
+  expect(screen.queryByRole('form', { name: '编辑研究主题' })).not.toBeInTheDocument();
+  const status = screen.getByRole('combobox', { name: '快捷修改主题状态' });
+  await user.click(status);
+  expect(screen.getAllByRole('option')).toHaveLength(6);
+  await user.click(screen.getByRole('option', { name: '待复核' }));
+  await waitFor(() => expect(posts).toHaveLength(1));
+  expect(posts[0]).toMatchObject({
+    operation_id: expect.any(String), operation: { action: 'save', node: { id: node.id, status: 'needs_review' } },
+  });
+  expect(posts[0]).not.toHaveProperty('reason');
+  await screen.findByText('地图已更新');
+  await waitFor(() => expect(status).toBeEnabled());
+  await user.click(status);
+  await user.click(screen.getByRole('option', { name: '待复核' }));
+  await waitFor(() => expect(posts).toHaveLength(2));
+  expect(posts[1].operation_id).not.toBe(posts[0].operation_id);
+  expect(screen.getByRole('link', { name: /压测复核/ })).toHaveAttribute('href', '/research/task?tab=experiments&attempt=exp');
+  expect(screen.getByRole('link', { name: /固定成果/ })).toHaveAttribute('href', '/research/task?tab=deliveries&delivery=d1');
+  await user.click(screen.getByRole('button', { name: /展开 Markdown 原文/ }));
+  expect(screen.getByText('固定原文').tagName).toBe('STRONG');
+  await user.click(screen.getByRole('button', { name: '导图视图' }));
+  expect(within(screen.getByRole('region', { name: '研究拓扑导图' })).getByRole('button', { name: /限流阈值/ })).toHaveAttribute('aria-pressed', 'true');
+  await user.click(screen.getByRole('button', { name: '编辑主题' }));
+  const form = within(screen.getByRole('form', { name: '编辑研究主题' }));
+  await user.type(form.getByRole('textbox', { name: /^结论$/ }), '，待复核');
+  await user.click(form.getByRole('button', { name: '保存修改' }));
+  expect(posts[2]).toMatchObject({ reason: '', operation: { action: 'save' } });
+  await waitFor(() => expect(screen.queryByRole('form', { name: '编辑研究主题' })).not.toBeInTheDocument());
+});
+
+it('renders Markdown, accepts without a reason, and supports draft, download and fork plus restart', async () => {
+  let status = 'submitted';
+  let restarts = 0;
+  let reviews = 0;
+  const posts: { url: string; body: Record<string, unknown> }[] = [];
+  const initial = { ...task, status: 'awaiting_acceptance' };
+  const accepted = { ...task, status: 'completed', control_version: 2 };
+  const live = { ...task, status: 'open', write_branch_id: 'fork', control_version: 3 };
+  const blobUrl = vi.fn(() => 'blob:research-md');
+  vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL: blobUrl, revokeObjectURL: vi.fn() }));
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+  vi.stubGlobal('fetch', async (url: string, options?: RequestInit) => {
+    if (options?.method === 'POST') {
+      posts.push({ url, body: JSON.parse(String(options.body)) });
+      if (url.endsWith('/review')) {
+        if (reviews++ === 0) return Response.json({ detail: '成果状态已更新' }, { status: 409 });
+        status = 'accepted';
+        return Response.json({ task: accepted });
+      }
+      if (url.endsWith('/knowledge-draft')) return Response.json({ draft: { id: 'knowledge-draft' } });
+      if (url.endsWith('/branches')) return Response.json({ id: 'fork' });
+      if (url.endsWith('/restart')) {
+        if (restarts++ === 0) return Response.json({ message: '临时中断' }, { status: 503 });
+        return Response.json(live);
+      }
+    }
+    if (!url.endsWith('/deliveries')) return Response.json(status === 'accepted' ? accepted : initial);
+    return Response.json({ items: [{
+      id: 'd1', status, drain_state: 'settled', branch_id: 'branch', branch_name: 'main',
+      source_revision_id: 'rev', created_at: '2026-12-02', acceptance_commit_id: status === 'accepted' ? 'commit' : null,
+      content: { title: '固定成果', diagnosis: '**阈值核对**完毕', recommendations: '- 保留固定样例', materials: [] },
+      evidence: [], blockers: [],
+    }] });
+  });
+  const onChanged = vi.fn();
+  const user = userEvent.setup();
+  const view = (current: ResearchTask) => <MemoryRouter><EmbeddedResearchDeliveries task={current} onChanged={onChanged} /></MemoryRouter>;
+  const { rerender } = render(view(initial));
+  expect((await screen.findByText('阈值核对')).tagName).toBe('STRONG');
+  expect(screen.getByPlaceholderText('验收备注（可选，留空可直接点通过验收）')).toHaveAttribute('maxlength', '1000');
+  await user.click(screen.getByRole('button', { name: /通过验收/ }));
+  await screen.findByText('成果状态已更新');
+  await user.click(screen.getByRole('button', { name: /通过验收/ }));
+  await waitFor(() => expect(onChanged).toHaveBeenCalledWith(accepted));
+  expect(posts[0].body).not.toHaveProperty('reason');
+  expect(posts[1].body).not.toHaveProperty('reason');
+  expect(posts[1].body.operation_id).not.toBe(posts[0].body.operation_id);
+  rerender(view(accepted));
+  await user.click(await screen.findByRole('button', { name: /一键转为知识库草稿/ }));
+  expect(await screen.findAllByRole('link', { name: /前往审阅草稿/ })).toHaveLength(2);
+  await user.click(screen.getAllByRole('button', { name: /下载 .md/ }).at(-1)!);
+  expect(blobUrl).toHaveBeenCalledWith(expect.any(Blob));
+  await user.click(screen.getByRole('button', { name: /基于本次验收开启新一轮研发/ }));
+  const dialog = within(screen.getByRole('dialog'));
+  await user.type(dialog.getByRole('textbox', { name: '新分支名称' }), '复核阈值');
+  await user.click(dialog.getByRole('button', { name: '创建分支并开启新一轮' }));
+  expect(await dialog.findByText('分支已创建，点击重试继续开启新一轮')).toBeVisible();
+  expect(dialog.getByRole('textbox', { name: '新分支名称' })).toBeDisabled();
+  await user.click(dialog.getByRole('button', { name: '重试开启新一轮' }));
+  await waitFor(() => expect(onChanged).toHaveBeenCalledWith(live));
+  const forks = posts.filter(({ url }) => url.endsWith('/branches'));
+  expect(forks).toHaveLength(1);
+  expect(forks[0].body).toMatchObject({ source_commit_id: 'commit', name: '复核阈值' });
+  expect(posts.at(-1)?.body).toEqual(posts.at(-2)?.body);
+});
+
+
+
+it('selects a new URL anchor on the standalone map and clears an open editor on revision changes', async () => {
+  const second = { ...node, id: 'second', question: '下一项地图议题' };
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url.includes('/map/evidence')) return Response.json({ items: [] });
+    if (url.includes('/map')) return Response.json({ ...map, nodes: [node, second] });
+    if (url.includes('/revisions')) return Response.json({ items: [{ id: 'rev', number: 2, reason: '旧版' }] });
+    return Response.json(task);
+  });
+  const user = userEvent.setup();
+  render(<MemoryRouter initialEntries={['/research/task/map?node=node']}>
+    <Link to="/research/task/map?node=second">第二项深链</Link>
+    <Link to="/research/task/map?node=second&revision=rev">固定历史</Link>
+    <Routes><Route path="/research/:taskId/map" element={<ResearchMapPage />} /></Routes>
+  </MemoryRouter>);
+  const edit = await screen.findByRole('button', { name: '编辑主题' });
+  await user.click(edit);
+  expect(screen.getByRole('form', { name: '编辑研究主题' })).toBeVisible();
+  await user.click(screen.getByRole('link', { name: '第二项深链' }));
+  expect(await screen.findByRole('heading', { name: second.question })).toBeVisible();
+  expect(screen.queryByRole('form', { name: '编辑研究主题' })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '添加子主题' }));
+  expect(screen.getByRole('dialog')).toBeVisible();
+  await user.click(screen.getByRole('link', { name: '固定历史' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+});
+
+it.each([200, 404])('resolves brief progress after the run returns HTTP %i', async (status) => {
+  let done = false;
+  let resolveRun!: (result: Response) => void;
+  const pendingRun = new Promise<Response>((resolve) => { resolveRun = resolve; });
+  const messages: { content: string }[] = [];
+  vi.stubGlobal('fetch', async (url: string, options?: RequestInit) => {
+    if (url.endsWith('/messages') && options?.method === 'POST') {
+      messages.push(JSON.parse(String(options.body)));
+      return Response.json({ id: 'brief-run' });
+    }
+    if (url === '/api/runs/brief-run') return pendingRun;
+    if (done) return Response.json({
+      ...task,
+      head: {...task.head, id: 'filled', number: 3, state: {
+        ...task.head.state, brief: {...task.head.state.brief, constraints: '仅比较固定资料'},
+      }},
+    });
+    return Response.json(task);
+  });
+  const user = userEvent.setup();
+  render(<MemoryRouter initialEntries={['/research/task']}><Routes>
+    <Route path="/research/:taskId" element={<ResearchPage />} />
+  </Routes></MemoryRouter>);
+  const fill = await screen.findByRole('button', { name: '让助手补全空白项' });
+  expect(screen.getByText('已定范围')).toBeVisible();
+  await user.click(fill);
+  expect(await screen.findByRole('progressbar', { name: '助手正在补全空白项' })).toBeVisible();
+  expect(messages[0].content).toContain('保留已填写内容');
+  done = status === 200;
+  resolveRun(status === 200
+    ? Response.json({ status: 'completed' })
+    : Response.json({ detail: '补全运行已失效' }, { status }));
+  expect(await screen.findByText(status === 200 ? '仅比较固定资料' : '补全运行已失效')).toBeVisible();
+  expect(screen.getByText('已定范围')).toBeVisible();
+  expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+});

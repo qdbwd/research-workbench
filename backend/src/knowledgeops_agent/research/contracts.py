@@ -106,9 +106,11 @@ class ControlAutonomy(ResearchCommand):
 class SetResearchFocus(ResearchCommand):
     expected_revision_id: Identity
     phase: ResearchPhase
-    capabilities: list[ResearchCapability] = Field(max_length=3)
-    pinned: bool
-    reason: Annotated[str, Field(min_length=1, max_length=1000)]
+    capabilities: list[ResearchCapability] = Field(default_factory=list, max_length=3)
+    pinned: bool = False
+    custom_instructions: Annotated[str, Field(max_length=2000)] = ""
+    skill_names: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(default_factory=list, max_length=5)
+    reason: Annotated[str, Field(max_length=1000)] = ""
 
 
 class DeliveryContent(Input):
@@ -123,7 +125,20 @@ class DeliveryContent(Input):
 class ReviewDelivery(ResearchCommand):
     source_revision_id: Identity
     action: Literal["accept", "request_changes"]
-    reason: Annotated[str, Field(min_length=1, max_length=1000)]
+    reason: Annotated[str, Field(max_length=1000)] = ""
+
+    @model_validator(mode="after")
+    def require_revision_reason(self):
+        if self.action == "request_changes" and not self.reason:
+            raise ValueError("要求修订时请填写理由。")
+        return self
+
+
+class DeliveryToKnowledgeDraft(Input):
+    operation_id: OperationId
+    title: Annotated[str, Field(min_length=1, max_length=500)] | None = None
+    category: Annotated[str, Field(max_length=200)] = ""
+    tags: list[str] = Field(default_factory=list, max_length=30)
 
 
 ExperimentKey = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]+$", min_length=1, max_length=64)]
@@ -202,7 +217,7 @@ MapOperation = Annotated[SaveResearchNode | RemoveResearchNode, Field(discrimina
 
 class EditResearchMap(ResearchCommand):
     expected_revision_id: Identity
-    reason: Annotated[str, Field(min_length=1, max_length=1000)]
+    reason: Annotated[str, Field(max_length=1000)] = ""
     operation: MapOperation
 
 

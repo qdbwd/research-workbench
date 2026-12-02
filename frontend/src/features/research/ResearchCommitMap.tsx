@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, FileText, Map as MapIcon } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { Markdown } from '../../shared/ui/components';
 import { WorkbenchPanel } from '../../shared/ui/Workbench';
 import {
   nodeStatuses,
@@ -18,6 +19,7 @@ const mapChanges: Record<string, string> = {
   status: '状态',
   evidence: '证据',
   description: '内容',
+  modified: '有变更',
 };
 
 function statusPillClass(status: ResearchNode['status']) {
@@ -66,7 +68,7 @@ export function ResearchMapCanvas({
 
       return (
         <div key={node.id} className="min-w-0">
-          <div
+          <div data-map-node={node.id}
             className={`group flex items-start gap-2 rounded-xl border px-3.5 py-3 transition-colors ${
               isSelected
                 ? 'border-brand bg-[#eef5f2]'
@@ -81,7 +83,7 @@ export function ResearchMapCanvas({
                 aria-label={isCollapsed ? `展开子议题：${node.question}` : `收起子议题：${node.question}`}
                 aria-expanded={!isCollapsed}
                 onClick={() => toggleCollapse(node.id)}
-                className="mt-0.5 grid size-5 shrink-0 cursor-pointer place-items-center rounded-md border-0 bg-transparent text-muted hover:bg-black/5 hover:text-ink"
+                className="mt-0.5 grid size-5 shrink-0 cursor-pointer place-items-center rounded-md border border-line bg-white text-muted hover:bg-black/5 hover:text-ink"
               >
                 {isCollapsed ? (
                   <ChevronRight size={14} aria-hidden="true" />
@@ -98,7 +100,7 @@ export function ResearchMapCanvas({
               aria-pressed={isSelected}
               aria-label={[node.question, ...types.map((type) => mapChanges[type] ?? type)].join(' · ')}
               onClick={() => onSelect(node.id)}
-              className="min-w-0 flex-1 cursor-pointer border-0 bg-transparent p-0 text-left"
+              className="min-w-0 flex-1 cursor-pointer rounded-md border border-transparent bg-transparent p-0 text-left focus-visible:border-brand"
             >
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <span
@@ -138,17 +140,18 @@ export function ResearchMapCanvas({
                 </p>
               )}
 
-              {(evidenceCount > 0 || !node.required || children.length > 0) && (
+              {(evidenceCount > 0 || !node.required || children.length > 0 || node.linked_experiments?.length || node.linked_deliveries?.length) ? (
                 <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-muted">
                   {evidenceCount > 0 && (
                     <span className="inline-flex items-center gap-1 text-brand">
                       <FileText size={11} aria-hidden="true" /> {evidenceCount} 条固定证据
                     </span>
                   )}
+                  <MapNodeLinks node={node} />
                   {children.length > 0 && <span>{children.length} 个子议题</span>}
                   {!node.required && <span>可选探索</span>}
                 </div>
-              )}
+              ) : null}
             </button>
           </div>
 
@@ -185,6 +188,70 @@ export function ResearchMapCanvas({
       )}
     </section>
   );
+}
+
+function MapNodeLinks({ node }: { node: ResearchNode }) {
+  return <>
+    {!!node.linked_deliveries?.length && <span className="rounded-full border border-[#cde0d8] bg-[#eef5f2] px-2 py-0.5 text-brand">已入成果</span>}
+    {!!node.linked_experiments?.length && <span className="rounded-full border border-line bg-canvas px-2 py-0.5 text-control">🧪 {node.linked_experiments.length} 项实验</span>}
+  </>;
+}
+
+export function ResearchMapGraph({ nodes, taskTitle, changes, selectedId, onSelect }: {
+  nodes: ResearchNode[];
+  taskTitle: string;
+  changes: Map<string, string[]>;
+  selectedId?: string;
+  onSelect: (id: string) => void;
+}) {
+  const ids = new Set(nodes.map(({ id }) => id));
+  const byParent = new Map<string | null, ResearchNode[]>();
+  for (const node of nodes) {
+    const parent = node.parent_id && ids.has(node.parent_id) ? node.parent_id : null;
+    byParent.set(parent, [...(byParent.get(parent) ?? []), node]);
+  }
+  function branch(parent: string | null): ReactNode {
+    return byParent.get(parent)?.map((node) =>
+      <li key={node.id} data-map-node={node.id} className="grid min-w-0 gap-2">
+        <button type="button" aria-pressed={selectedId === node.id}
+          className={'flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-xl border p-3 text-left '
+            + (selectedId === node.id ? 'border-brand bg-[#eef5f2] ring-1 ring-brand' : 'border-line bg-white hover:border-brand')}
+          onClick={() => onSelect(node.id)}>
+          <span className="grid min-w-0 gap-1">
+            <span className="flex flex-wrap items-center gap-1 text-[11px]">
+              <span className={'rounded-full border px-2 py-0.5 ' + statusPillClass(node.status)}>{nodeStatuses[node.status]}</span>
+              <MapNodeLinks node={node} />
+              {(changes.get(node.id) ?? []).map((change) => <span key={change}
+                className="rounded-full border border-line bg-canvas px-2 py-0.5">{mapChanges[change] ?? change}</span>)}
+            </span>
+            <strong className="text-sm [overflow-wrap:anywhere]">{node.question}</strong>
+          </span>
+          <span aria-hidden="true" className="shrink-0 text-xs text-brand">查看 →</span>
+        </button>
+        {byParent.has(node.id) && <ul className="m-0 grid min-w-0 list-none gap-2 border-l border-[#cde0d8] pl-2 sm:ml-2 sm:pl-4">{branch(node.id)}</ul>}
+      </li>);
+  }
+  const required = nodes.filter((node) => node.required);
+  const resolved = required.filter((node) => node.status === 'resolved').length;
+  const linked = nodes.filter((node) => node.linked_deliveries?.length).length;
+  const withExperiments = nodes.filter((node) => node.linked_experiments?.length).length;
+  return <section className="scrollbar-subtle max-h-[68vh] min-w-0 overflow-auto rounded-xl border border-line bg-canvas p-4 md:p-5" aria-label="研究拓扑导图">
+    <div className="mb-3 flex flex-wrap justify-between gap-2 text-xs text-muted">
+      <span>轻量研究拓扑导图 · 点击节点查看详情</span>
+      <span className="font-mono">根节点 → {nodes.length} 子议题（{linked} 已入成果 · {withExperiments} 含实验）</span>
+    </div>
+    <div className="flex min-w-0 flex-col gap-3 py-2 sm:flex-row sm:items-center sm:gap-6">
+      <div className="min-w-0 shrink-0 rounded-xl border-2 border-brand bg-white p-3 shadow-xs sm:w-52">
+        <div className="text-[11px] font-semibold text-brand">研究总目标</div>
+        <div className="mt-1 text-[12.5px] font-semibold [overflow-wrap:anywhere]">{taskTitle}</div>
+        <div className="mt-1 text-[11px] text-muted">必答 {resolved}/{required.length} 已解决</div>
+      </div>
+      {nodes.length > 0
+        ? <ul className="m-0 grid min-w-0 flex-1 list-none gap-3 border-t-2 border-[#cde0d8] pt-3 sm:border-t-0 sm:border-l-2 sm:pt-0 sm:pl-6">{branch(null)}</ul>
+        : <p className="m-0 text-xs text-muted">研究地图还没有主题。</p>}
+    </div>
+  </section>;
+
 }
 
 export type CommitNodeActions = (
@@ -252,11 +319,7 @@ export function ResearchCommitMap({
           {focused.reason && (
             <p className="m-0 whitespace-pre-wrap text-xs text-control">{focused.reason}</p>
           )}
-          {focused.details && (
-            <p className="m-0 whitespace-pre-wrap text-xs text-ink [overflow-wrap:anywhere]">
-              {focused.details}
-            </p>
-          )}
+          {focused.details && <Markdown text={focused.details} />}
           {focused.evidence.map((item) =>
             renderEvidence ? (
               renderEvidence(item)

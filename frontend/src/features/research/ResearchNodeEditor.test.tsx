@@ -39,15 +39,15 @@ test.each([
     </>;
   }
   render(<Topics />);
-  expect(screen.getByRole('button', { name: '保存主题' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: '保存修改' })).toBeDisabled();
   const combo = () => screen.getByRole('combobox', { name: new RegExp('^' + label) });
   await user.click(combo());
   await user.click(screen.getByRole('option', { name: choice }));
-  expect(screen.getByRole('button', { name: '保存主题' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: '保存修改' })).toBeEnabled();
   await user.click(screen.getByRole('button', { name: '查看另一个主题' }));
   await user.click(screen.getByRole('button', { name: '返回原主题' }));
   expect(combo()).toHaveTextContent(choice);
   const form = screen.getByRole<HTMLFormElement>('form', { name: '编辑研究主题' });
   expect(new FormData(form).get(field)).toBe(value);
-  expect(screen.getByRole('button', { name: '保存主题' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: '保存修改' })).toBeEnabled();
 });

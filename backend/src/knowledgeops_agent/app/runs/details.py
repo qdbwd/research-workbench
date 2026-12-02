@@ -6,6 +6,7 @@ from urllib.parse import quote
 from sqlalchemy import case, func, select
 
 from knowledgeops_agent.app.lifecycle.access import require_readable_run
+from knowledgeops_agent.app.runs.outputs import research_changes
 from knowledgeops_agent.harness.tools.catalog import tool_options
 from knowledgeops_agent.persistence.models import (
     ChangeSet,
@@ -192,7 +193,7 @@ def task_details(sessions, run_id: str) -> dict:
             ]
         draft_rows = session.execute(select(
             ChangeSet.id, ChangeSet.operations[0]["title"].astext.label("title"), ChangeSet.status,
-        ).where(ChangeSet.id.in_(run.outcome.get("draft_ids", [])))
+        ).where(ChangeSet.id.in_(run.outcome.get("draft_ids") or []))
             .order_by(ChangeSet.created_at.desc(), ChangeSet.id).limit(51)).mappings().all()
         deliveries = [file_view(row) for row in session.scalars(select(DeliveredFile).where(
             DeliveredFile.root_id == run.id if run.parent_id is None else DeliveredFile.run_id == run.id,
@@ -208,6 +209,7 @@ def task_details(sessions, run_id: str) -> dict:
             "captured_sources": captured_sources,
             "screenshots": screenshots,
             "evolution_review": evolution_review,
+            "research_changes": research_changes(session, run),
         }
 
 
