@@ -4,10 +4,17 @@ import { messageOf, send, useResource } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
 import { Dialog } from '../../shared/ui/Dialog';
 import { Empty, ErrorBox, Loading, PageTitle } from '../../shared/ui/components';
-import { HelpHint } from '../../shared/ui/Workbench';
+import { useFeatureGuide } from '../../shared/ui/FeatureGuide';
+import { StatusPill } from '../../shared/ui/StatusPill';
+import { Plus } from 'lucide-react';
 import { AgentSettingsTabs } from '../tools/AgentSettingsTabs';
 import { EffectiveCapabilities } from '../tools/EffectiveCapabilities';
 import type { Role } from './SubagentFields';
+
+export function useSubagentGuide() {
+  return useFeatureGuide('子智能体说明',
+    '主智能体可把检索、查证等子任务交给只读角色并行处理。子智能体继承主任务模型，共享预算，受配置中的工具和技能上限约束。只有主智能体可委派。新任务使用新配置，停用或收窄权限会限制后续调用。');
+}
 
 function RoleCard({ row, changed }: { row: Role; changed: () => void }) {
   const [confirming, setConfirming] = useState(false);
@@ -31,45 +38,30 @@ function RoleCard({ row, changed }: { row: Role; changed: () => void }) {
     }
   }
   return (
-    <section
-      aria-label={row.display_name}
-      className="rounded-2xl border border-line bg-white p-6 max-md:p-4"
-    >
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="m-0 text-lg font-semibold">{row.display_name}</h2>
-          <p className="mb-0 mt-1 text-xs text-muted">{row.name}</p>
+    <section aria-label={row.display_name} className="min-w-0 rounded-xl border border-line bg-white px-5 py-4 transition-colors hover:border-[#cde0d8] max-md:px-4">
+      <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+        <div className="min-w-0 flex-1 space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="m-0 text-[15px] font-semibold [overflow-wrap:anywhere]">{row.display_name}</h2>
+            <code className="break-all rounded border border-line bg-white px-1.5 py-0.5 text-[11.5px] text-muted">{row.name}</code>
+            <StatusPill tone={row.enabled ? 'success' : 'neutral'}>{row.enabled ? '已启用' : '已停用'}</StatusPill>
+            <StatusPill>修订 {row.revision}</StatusPill>
+          </div>
+          <p className="m-0 text-[13px] text-control [overflow-wrap:anywhere]">{row.description}</p>
+          <p className="m-0 text-xs text-muted">
+            {(row.resolved_tools ?? row.tools).length} 项已选工具 · {row.skills.length} 项 Skills · 只读，共享主任务预算
+          </p>
         </div>
-        <span className="rounded-md bg-canvas px-2.5 py-1 text-xs text-muted">
-          {row.enabled ? '已启用' : '已停用'} · 修订 {row.revision}
-        </span>
-      </div>
-      <p className="text-sm">{row.description}</p>
-      <p className="text-xs text-muted">
-        {(row.resolved_tools ?? row.tools).length} 项已选工具 · {row.skills.length} 项 Skills
-      </p>
-      <div className="flex flex-wrap items-center gap-3">
-        <Link
-          className="button button-secondary"
-          to={`/subagents/${encodeURIComponent(row.id)}/edit`}
-        >
-          编辑配置
-        </Link>
-        <EffectiveCapabilities roleId={row.id} version={row.revision} />
-        <Button
-          className="button-quiet"
-          disabled={busy}
-          onClick={() => void act({ enabled: !row.enabled })}
-        >
-          {row.enabled ? '停用' : '启用'}
-        </Button>
-        <Button
-          className="button-quiet text-danger"
-          disabled={busy}
-          onClick={() => setConfirming(true)}
-        >
-          删除
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link className="button button-secondary button-compact" to={`/subagents/${encodeURIComponent(row.id)}/edit`}>
+            编辑配置
+          </Link>
+          <EffectiveCapabilities roleId={row.id} version={row.revision} compact />
+          <Button compact variant="secondary" disabled={busy} onClick={() => void act({ enabled: !row.enabled })}>
+            {row.enabled ? '停用' : '启用'}
+          </Button>
+          <Button compact variant="danger" disabled={busy} onClick={() => setConfirming(true)}>删除</Button>
+        </div>
       </div>
       <ErrorBox message={error} />
       {error && !confirming && (
@@ -120,6 +112,7 @@ function RoleCard({ row, changed }: { row: Role; changed: () => void }) {
 /** 历史直达链接继续可读；常规目录不再展开历史或内嵌长表单。 */
 export function SubagentsPage() {
   const [version, setVersion] = useState(0);
+  const guide = useSubagentGuide();
   const [search, setSearch] = useSearchParams();
   const result = useResource<Role[]>('/api/subagents', version);
   const historyId = search.get('history');
@@ -138,18 +131,20 @@ export function SubagentsPage() {
       <PageTitle title="智能体设置" />
       <AgentSettingsTabs />
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-1"><h2 className="m-0 text-lg font-semibold">子智能体</h2>
-          <HelpHint label="子智能体说明">角色只读、无递归，继承主任务的模型并共享预算，最多两个并发。新任务使用新配置；停用或收窄许可会影响后续调用。</HelpHint>
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="m-0 text-[17px] font-semibold">子智能体管理</h2>
+          {guide.trigger}
         </div>
         <div className="flex flex-wrap gap-2">
         <Button className="button-secondary" onClick={changed}>
           刷新
         </Button>
         <Link className="button" to="/subagents/new">
-          新建子Agent
+          <Plus size={16} aria-hidden="true" />新建子智能体
         </Link>
         </div>
       </div>
+      {guide.panel}
       <ErrorBox message={result.error} />
       {result.loading && <Loading />}
       {search.get('effective') && (
@@ -165,7 +160,7 @@ export function SubagentsPage() {
           新建并启用只读角色后，即可在任务中委派给该角色。
         </Empty>
       )}
-      <div className="grid gap-5 xl:grid-cols-2">
+      <div className="grid gap-3">
         {result.data?.map((row) => (
           <RoleCard key={`${row.id}:${row.revision}`} row={row} changed={changed} />
         ))}

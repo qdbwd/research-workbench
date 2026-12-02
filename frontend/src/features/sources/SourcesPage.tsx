@@ -1,8 +1,10 @@
 import { Select } from '../../shared/ui/Select';
+import { StatusPill } from '../../shared/ui/StatusPill';
+import { useFeatureGuide } from '../../shared/ui/FeatureGuide';
 import { Button } from '../../shared/ui/Button';
 import { useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { FileUp, FileText, ExternalLink, Search, Trash2 } from 'lucide-react';
+import { FileUp, FileText, ExternalLink, Search } from 'lucide-react';
 import { api, messageOf, send, useResource } from '../../shared/api/api';
 import { Badge, Empty, ErrorBox, Loading, PageTitle } from '../../shared/ui/components';
 import { Dialog } from '../../shared/ui/Dialog';
@@ -16,6 +18,8 @@ import { AssetDeletionDialog, AssetDeletionHistory } from './AssetDeletion';
 
 export function SourcesPage() {
   const { version, refresh } = useWorkspace();
+  const guide = useFeatureGuide('材料说明',
+    '保存上传的文件、粘贴文本和网页快照。原件与解析正文按固定版本保存，可在知识问答和研发工作台中引用。');
   const [search] = useSearchParams();
   const { state } = useLocation();
   const conversationId = search.get('conversation_id');
@@ -55,11 +59,12 @@ export function SourcesPage() {
   return (
     <>
       {conversationId && <BackLink to={`/chat/${conversationId}`}>返回聊天</BackLink>}
-      <PageTitle title={conversationId ? '会话材料' : '材料与来源'}>
+      <PageTitle title={conversationId ? '会话材料' : '材料与来源'} titleActions={guide.trigger}>
         {conversationId && <Link className="button button-secondary" to="/sources">查看材料库</Link>}
         <Button type="button" onClick={() => { setError(''); setImportKind('file'); }}><FileUp size={16} /> 导入材料</Button>
       </PageTitle>
-      <ErrorBox message={result.error} />
+      {guide.panel}
+      <ErrorBox message={(!importKind ? error : '') || result.error} />
       {importKind && <Dialog title="导入材料" busy={busy} onClose={() => setImportKind(null)}>
       <label className="mb-4">来源
         <Select value={importKind} disabled={busy} onValueChange={(nextValue) => { setError(''); setImportKind(nextValue as 'file' | 'text' | 'url'); }}>
@@ -69,7 +74,7 @@ export function SourcesPage() {
       <ErrorBox message={error} />
       {conversationId && <p className="text-sm text-control">材料导入本次会话。需要跨会话使用时，可在详情保存到材料库。</p>}
       {importKind === 'file' &&
-        <label className="upload-zone relative mb-5.5 min-h-[285px] cursor-pointer items-center justify-center gap-[15px] rounded-[10px] border border-dashed border-[#bacbaa] bg-[#f0f4e9] text-[#6b865b] max-md:min-h-[200px] [&>span]:text-[11px] [&>span]:text-[#93a482] [&>input]:max-w-[90%] [&>input]:border-0 [&>input]:bg-transparent [&>input]:p-[5px] [&>input]:text-[11px]">
+        <label className="upload-zone relative mb-5.5 min-h-[285px] cursor-pointer items-center justify-center gap-[15px] rounded-[10px] border border-dashed border-line bg-canvas text-control max-md:min-h-[200px] [&>span]:text-[11px] [&>span]:text-muted [&>input]:max-w-[90%] [&>input]:border-0 [&>input]:bg-transparent [&>input]:p-[5px] [&>input]:text-[11px]">
           <FileUp size={27} />
           <strong>{busy ? '正在导入…' : '上传学习材料'}</strong>
           <span>Markdown / TXT / PDF · 最大 10 MiB</span>
@@ -166,61 +171,47 @@ export function SourcesPage() {
           onChange={(event) => setQuery(event.target.value)} />
         <Search size={17} className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-control" />
       </div>
-      <h2 className="section-title my-4.5 text-[17px] [&>span]:ml-[5px] [&>span]:text-xs [&>span]:text-[#90a184]">
+      <h2 className="section-title my-4.5 text-[17px] [&>span]:ml-[5px] [&>span]:text-xs [&>span]:text-muted">
         {conversationId ? '本会话使用的材料' : '已保存来源'} <span>{visibleSources?.length ?? 0}</span>
       </h2>
       {result.error ? null : result.loading ? (
         <Loading />
       ) : visibleSources?.length ? (
-        <div className="list-cards grid gap-3">
+        <div className="grid gap-2.5">
           {visibleSources.map((source) => (
-            <div
-              className="list-card flex items-center gap-[17px] rounded-[9px] border border-line bg-white px-[23px] py-4.5 text-[#5c7057] hover:border-[#aec2a5] hover:no-underline max-md:flex-wrap max-md:gap-3 max-md:p-4 [&>div]:min-w-0 [&>div]:flex-1 [&_h3]:mt-0 [&_h3]:mb-[5px] [&_h3]:text-[#344c37] [&_h3]:[overflow-wrap:anywhere] max-md:[&_h3]:text-[13px] [&_p]:m-0 [&_p]:text-[11px] [&_p]:text-[#85917e] [&_p]:[overflow-wrap:anywhere] [&>span:last-child]:text-[11px] [&>span:last-child]:whitespace-nowrap max-md:[&>span:last-child]:hidden source-list-row [&>div]:min-w-0 [&>div]:flex-1 [&>div]:[overflow-wrap:anywhere]"
-              key={source.id}
-            >
-              <FileText size={20} />
-              <div>
-                <h3>
-                  {source.origin && /^https?:\/\//i.test(source.origin) ? (
-                    <a href={source.origin} target="_blank" rel="noreferrer noopener">
-                      {source.title} ↗
-                    </a>
-                  ) : (
-                    <Link to={`/sources/${source.id}${scopeQuery}`}>{source.title}</Link>
-                  )}
-                </h3>
-                <p>{source.origin || '本项目导入材料'}</p>
-                {source.kind === 'web' && (
-                  <Link className="mt-2 inline-flex text-xs" to={`/sources/${source.id}${scopeQuery}`}>
-                    查看已保存正文
-                  </Link>
-                )}
+            <article className="source-list-row flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-white p-4 transition-colors hover:border-[#cde0d8]"
+              key={source.id} aria-label={source.title}>
+              <div className="min-w-0 flex-1 max-md:basis-full">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="m-0 text-sm font-semibold [overflow-wrap:anywhere]">{source.title}</h3>
+                  <StatusPill>{source.kind === 'web' ? '网页' : source.kind === 'pdf' ? 'PDF 文档' :
+                    source.kind === 'text' ? '文本' : source.kind}</StatusPill>
+                </div>
+                <p className="m-0 mt-1 text-xs text-muted [overflow-wrap:anywhere]">{source.origin || '本项目导入材料'}</p>
               </div>
-              <span className="badge inline-flex items-center rounded-[5px] bg-[#edf1eb] px-[9px] py-[3px] text-[11px] leading-[1.6] whitespace-nowrap text-[#5f7765]">
-                {source.kind}
-              </span>
-              {conversationId ? (
-                source.independently_saved || source.ownership_known === false ? (
-                  <span className="text-xs text-muted">已独立保留</span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Link className="button button-secondary button-compact" to={`/sources/${source.id}${scopeQuery}`}>
+                  {source.kind === 'web' ? '查看已保存正文' : '查看原文'}
+                </Link>
+                {source.origin && /^https?:\/\//i.test(source.origin) &&
+                  <a className="button button-secondary button-compact" href={source.origin} target="_blank" rel="noreferrer noopener">
+                    打开原网页 ↗
+                  </a>}
+                {conversationId && (source.independently_saved || source.ownership_known === false ? (
+                  <StatusPill tone="success">已独立保留</StatusPill>
                 ) : (
-                  <Button type="button" className="secondary button-secondary" disabled={busy}
+                  <Button type="button" compact variant="secondary" disabled={busy}
                     onClick={async () => {
                       setBusy(true); setError('');
                       try { await send(`/api/sources/${source.id}/save`); refresh(); }
                       catch (failure) { setError(messageOf(failure)); }
                       finally { setBusy(false); }
                     }}>保存到材料库</Button>
-                )
-              ) : null}
-              <Button
-                type="button"
-                className="quiet button-quiet danger text-danger"
-                aria-label={`删除材料 ${source.title}`}
-                onClick={() => setRemoving(source)}
-              >
-                <Trash2 size={16} />
-              </Button>
-            </div>
+                ))}
+                <Button type="button" compact variant="danger" aria-label={`删除材料 ${source.title}`}
+                  onClick={() => setRemoving(source)}>删除</Button>
+              </div>
+            </article>
           ))}
         </div>
       ) : (
@@ -316,7 +307,7 @@ export function SourcePage() {
         <Badge status={source.status} />
         {!source.deleted && source.status === 'ready' && (source.independently_saved || savedId === source.id || source.ownership_known === false) &&
           <Link className="button button-secondary button-compact"
-            to={`/retrieval?tab=docs&asset=source:${encodeURIComponent(source.id)}`}>查看分块与向量 →</Link>}
+            to={`/retrieval?tab=docs&asset=source:${encodeURIComponent(source.id)}`}>查看分块与向量 ↗</Link>}
       </PageTitle>
       <ErrorBox message={saveError} />
       {source.independently_saved || savedId === source.id ? (

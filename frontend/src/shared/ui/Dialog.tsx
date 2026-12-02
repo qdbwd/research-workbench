@@ -11,6 +11,7 @@ export function Dialog({
   title,
   children,
   footer,
+  footerStart,
   onClose,
   busy = false,
   placement = 'center',
@@ -25,11 +26,12 @@ export function Dialog({
   title: string;
   children: ReactNode;
   footer?: ReactNode;
+  footerStart?: ReactNode;
   onClose: () => void;
   busy?: boolean;
   placement?: 'center' | 'side' | 'guide';
   scrollBody?: boolean;
-  size?: 'small' | 'narrow' | 'compact' | 'medium';
+  size?: 'small' | 'narrow' | 'compact' | 'medium' | 'wide';
   subtitle?: string;
   icon?: ReactNode;
   headerActions?: ReactNode;
@@ -109,7 +111,7 @@ export function Dialog({
           ? 'usage-guide-dialog inset-y-0 right-0 left-auto m-0 h-dvh max-h-none w-[min(448px,100%)] border-0 border-l'
           : placement === 'side'
           ? 'inset-y-0 right-0 left-auto m-0 h-dvh max-h-none w-[min(520px,100%)] rounded-l-2xl max-md:rounded-none'
-          : `inset-0 m-auto max-h-[90dvh] rounded-2xl max-md:max-h-[94dvh] ${size === 'small'
+          : `inset-0 m-auto max-h-[90dvh] rounded-2xl max-md:max-h-[94dvh] ${size === 'wide' ? 'w-[min(800px,calc(100%_-_24px))]' : size === 'small'
             ? 'w-[min(384px,calc(100%_-_20px))]' : size === 'compact'
               ? 'w-[min(576px,calc(100%_-_20px))]' : size === 'medium'
                 ? 'w-[min(672px,calc(100%_-_24px))]' : size === 'narrow'
@@ -117,12 +119,12 @@ export function Dialog({
       }`}
     >
       <header className={`flex shrink-0 items-center justify-between gap-4 border-b border-line max-md:px-4 ${
-        placement === 'guide' ? 'px-5 py-4' : size && size !== 'medium' ? 'px-5 py-3.5' : 'px-6 py-4'
+        placement === 'guide' ? 'px-5 py-4' : size && size !== 'medium' && size !== 'wide' ? 'px-5 py-3.5' : 'px-6 py-4'
       }`}>
         <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           {icon && <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-[#eef5f2] text-brand" aria-hidden="true">{icon}</span>}
           <div className="min-w-0">
-            <h2 id={titleId} className={`m-0 break-words font-semibold ${placement === 'guide' || size === 'medium' ? 'text-base' : size ? 'text-sm' : 'text-lg'}`}>{title}</h2>
+            <h2 id={titleId} className={`m-0 break-words font-semibold ${placement === 'guide' || size === 'medium' || size === 'wide' ? 'text-base' : size ? 'text-sm' : 'text-lg'}`}>{title}</h2>
             {subtitle && <p id={`${titleId}-description`} className="m-0 mt-0.5 text-[11px] text-muted">{subtitle}</p>}
           </div>
           {headerActions}
@@ -139,14 +141,15 @@ export function Dialog({
         </Button>
       </header>
       <div className={scrollBody
-        ? `scrollbar-subtle min-h-0 overflow-y-auto overscroll-contain max-md:px-4 ${placement === 'guide' ? 'grow p-5' : size === 'medium' ? 'p-6' : size === 'narrow' ? 'p-5' : size ? 'px-5 py-4' : 'px-6 py-5'} ${placement === 'side' ? 'grow' : ''}`
+        ? `scrollbar-subtle min-h-0 overflow-y-auto overscroll-contain max-md:px-4 ${placement === 'guide' ? 'grow p-5' : (size === 'medium' || size === 'wide') ? 'p-6' : size === 'narrow' ? 'p-5' : size ? 'px-5 py-4' : 'px-6 py-5'} ${placement === 'side' ? 'grow' : ''}`
         : 'flex min-h-0 flex-1 flex-col overflow-hidden'}>
         {children}
       </div>
       {footer && (
         <footer className={`flex shrink-0 flex-wrap items-center justify-end border-t border-line max-md:px-4 ${
-          size === 'medium' ? 'gap-2 bg-canvas px-6 py-3.5' : size ? 'gap-2 bg-canvas px-5 py-3' : 'gap-3 bg-white px-6 py-4'
+          (size === 'medium' || size === 'wide') ? 'gap-2 bg-canvas px-6 py-3.5' : size ? 'gap-2 bg-canvas px-5 py-3' : 'gap-3 bg-white px-6 py-4'
         }`}>
+          {footerStart && <div className="mr-auto text-xs text-control">{footerStart}</div>}
           {footer}
         </footer>
       )}

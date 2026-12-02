@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 
-const screenshots = '/workspace/artifacts/verification/tool-groups';
+const screenshots = (process.env.KNOWLEDGEOPS_VERIFICATION_DIR ?? '/workspace/artifacts/verification') + '/tool-groups';
 
 test('editable tool groups show real role impact, preserve explicit tools, and work in a narrow dialog', async ({
   page,

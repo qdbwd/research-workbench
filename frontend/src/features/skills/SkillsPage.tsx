@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Activity, BookOpen, Download, Search, Sparkles, Upload } from 'lucide-react';
+import { Upload } from 'lucide-react';
 import { messageOf, send, useResource } from '../../shared/api/api';
 import { useWorkspace } from '../../shared/state/workspace';
 import { Button } from '../../shared/ui/Button';
 import { Dialog } from '../../shared/ui/Dialog';
 import { Empty, ErrorBox, Loading, PageTitle } from '../../shared/ui/components';
-import { HelpHint } from '../../shared/ui/Workbench';
+import { useFeatureGuide } from '../../shared/ui/FeatureGuide';
+import { StatusPill } from '../../shared/ui/StatusPill';
 import {
   ProtectionBadge,
   ProtectionControls,
@@ -20,6 +21,11 @@ import type { SkillEntry } from './types';
 
 export function SkillsPage() {
   const { version, refresh } = useWorkspace();
+  const guide = useFeatureGuide('技能说明', [
+    '技能把常用方法与工作流程写成 Markdown。任务匹配时，助手会按需读取。',
+    '导入或启用技能不会安装依赖或授予工具权限。工具开关和命令审批独立生效。',
+    '可锁定核心技能以防止自动改写，也可在技能复盘中查看改进与回滚。',
+  ], ['什么是技能（Skill）？', '与工具权限的区别', '保护与回滚'], { flat: true });
   const [local, setLocal] = useState(0);
   const [includeArchived, setIncludeArchived] = useState(false);
   const viewVersion = String(version) + ':' + String(local);
@@ -148,43 +154,24 @@ export function SkillsPage() {
     <>
       <PageTitle title="智能体设置" />
       <AgentSettingsTabs />
-      <div className="mb-3 flex items-center gap-1">
-        <h2 className="m-0 text-lg font-semibold">技能</h2>
-        <HelpHint label="技能说明">
-          技能可以提供按需读取的任务方法，也可以附带脚本和参考资料。
-        </HelpHint>
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <h2 className="m-0 text-lg font-semibold">技能管理</h2>
+        {guide.trigger}
       </div>
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex w-full flex-wrap items-center gap-3 md:w-auto">
-          <div className="relative w-full max-w-72 text-control">
-            <input
-              aria-label="搜索技能"
-              type="search"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              className="min-w-0 bg-white pr-10"
-              placeholder="搜索名称或用途"
-            />
-            <Search
-              size={17}
-              className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2"
-            />
-          </div>
-          <label className="check flex-row items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={includeArchived}
-              onChange={(e) => setIncludeArchived(e.target.checked)}
-            />
+      {guide.panel}
+      <div className="mb-4 flex flex-col gap-3 md:flex-row md:flex-wrap md:items-center md:justify-between">
+        <div className="flex min-w-0 flex-1 items-center gap-3 md:min-w-[330px]">
+          <input aria-label="搜索技能" type="search" value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            className="min-w-0 max-w-xs flex-1 rounded-xl border-line px-3.5 py-2 text-[13px]" placeholder="搜索名称或用途" />
+          <label className="m-0 inline-flex shrink-0 cursor-pointer flex-row items-center gap-2 rounded-lg border border-line bg-canvas px-3 py-1.5 text-[12.5px] font-normal text-control hover:bg-[#f3f4f6]">
+            <input type="checkbox" className="size-4 shrink-0 accent-brand"
+              checked={includeArchived} onChange={(e) => setIncludeArchived(e.target.checked)} />
             显示已归档
           </label>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Link
-            className="button button-secondary"
-            to="/memories?tab=review&kind=skill"
-          >
-            <Sparkles size={16} aria-hidden="true" />
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <Link className="button button-secondary" to="/memories?tab=review&kind=skill">
             查看技能复盘
             <PendingCount count={pendingCount} />
           </Link>
@@ -195,7 +182,7 @@ export function SkillsPage() {
               setError('');
             }}
           >
-            <Upload size={16} />
+            <Upload size={16} aria-hidden="true" />
             导入技能
           </Button>
         </div>
@@ -218,81 +205,36 @@ export function SkillsPage() {
           导入 SKILL.md 或一个完整文件包即可开始。
         </Empty>
       )}
-      <div className="grid auto-rows-fr gap-4 md:grid-cols-2">
+      <div className="grid gap-3 md:grid-cols-2">
         {shown.map((skill) => (
-          <article
-            key={skill.name}
-            aria-label={skill.display_name}
-            className="flex min-w-0 flex-col rounded-xl border border-line bg-white p-5"
-          >
-            <div className="flex items-start justify-between gap-4">
-              <div className="min-w-0">
-                <h2 className="m-0 truncate text-base font-semibold" title={skill.display_name}>
-                  {skill.display_name}
-                </h2>
-                <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-control">
-                  <span className="break-all">
-                    {skill.name} · 修订 {skill.revision}
-                  </span>
-                  <ProtectionBadge level={skill.protection_level} />
-                </div>
+          <article key={skill.name} aria-label={skill.display_name}
+            className="flex min-w-0 flex-col gap-3 rounded-xl border border-line bg-white p-4">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="m-0 break-words text-[14.5px] font-semibold">{skill.display_name}</h2>
+                <code className="break-all text-[11.5px] text-muted">{skill.name}</code>
+                <StatusPill tone={skill.archived_at ? 'neutral' : !skill.available ? 'warning' : skill.enabled ? 'success' : 'neutral'}>
+                  {skill.archived_at ? '已归档' : !skill.available ? '不可用' : skill.enabled ? '已启用' : '已停用'}
+                </StatusPill>
+                <StatusPill>修订 {skill.revision}</StatusPill>
+                <ProtectionBadge level={skill.protection_level} />
               </div>
-              <label className="flex shrink-0 items-center gap-2 text-xs">
-                <input
-                  type="checkbox"
-                  aria-label={`启用技能：${skill.display_name}`}
-                  checked={skill.enabled}
-                  disabled={
-                    busy || catalog.loading || !skill.available || Boolean(skill.archived_at)
-                  }
-                  onChange={() => {
-                    setError('');
-                    if (skill.enabled) setConfirm({ skill, action: 'disable' });
-                    else void toggle(skill, true);
-                  }}
-                />
-                {skill.archived_at ? (
-                  <span className="rounded-full border border-line bg-canvas px-2 py-1">
-                    已归档
-                  </span>
-                ) : skill.enabled ? (
-                  '已启用'
-                ) : (
-                  '停用'
-                )}
-              </label>
+              <p className="m-0 mt-1 text-[12.5px] text-muted [overflow-wrap:anywhere]">
+                {skill.summary || skill.description}
+              </p>
             </div>
-            <p className="my-3 line-clamp-2 h-10 text-sm leading-5 text-control [overflow-wrap:anywhere]">
-              {skill.summary || skill.description}
-            </p>
-            <p className="mb-3 flex items-start gap-2 text-xs text-muted">
-              <Activity size={14} className="shrink-0" aria-hidden="true" />
-              {skill.telemetry && skill.telemetry.load_count > 0 ? (
-                <span>
-                  读取 {skill.telemetry.load_count} 次 · 成功 {skill.telemetry.success_run_count} ·
-                  失败 {skill.telemetry.failed_run_count}
-                  {skill.telemetry.correction_count > 0
-                    ? ' · 纠偏 ' + skill.telemetry.correction_count
-                    : ''}
-                  {skill.telemetry.last_used_at &&
-                    ' · 最近使用 ' +
-                      new Date(skill.telemetry.last_used_at).toLocaleDateString('zh-CN')}
-                </span>
-              ) : (
-                '尚无运行读取记录'
-              )}
-            </p>
             {skill.managed && (
-              <div className="mb-3 flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <ProtectionControls
                   level={skill.protection_level}
                   noun="技能"
+                  compact
                   disabled={busy || catalog.loading}
                   onChange={(level) => void changeSkill(skill, 'protection', level)}
                 />
                 <Button
                   type="button"
-                  className="button-quiet"
+                  variant="secondary" compact
                   disabled={
                     busy ||
                     catalog.loading ||
@@ -322,48 +264,34 @@ export function SkillsPage() {
                 {skill.unavailable_reason}
               </p>
             )}
-            <div className="mt-auto flex flex-wrap items-center gap-3 border-t border-line pt-3 text-sm">
-              <button
-                type="button"
-                className="inline-flex items-center gap-1 text-brand"
-                onClick={() => setDetail(skill)}
-              >
-                <BookOpen size={15} />
-                查看详情
-              </button>
-              <button
-                type="button"
-                className="text-brand disabled:opacity-40"
-                disabled={busy || !skill.managed || skill.protection_level === 'locked'}
-                title={skill.protection_level === 'locked' ? '请先解锁' : undefined}
-                onClick={() => {
-                  setError('');
-                  setEditor({ skill });
-                }}
-              >
-                更新
-              </button>
-              <button
-                type="button"
-                className="inline-flex items-center gap-1 text-brand disabled:opacity-40"
-                disabled={busy || !skill.managed}
-                onClick={() => void download(skill)}
-              >
-                <Download size={15} />
-                导出
-              </button>
-              <button
-                type="button"
-                className="ml-auto text-[#a44b40] disabled:opacity-40"
-                disabled={busy || !skill.managed || skill.protection_level === 'locked'}
-                title={skill.protection_level === 'locked' ? '请先解锁' : undefined}
-                onClick={() => {
-                  setError('');
-                  setConfirm({ skill, action: 'remove' });
-                }}
-              >
-                移除
-              </button>
+            <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5">
+              <span className="text-[11.5px] text-muted">
+                {skill.telemetry && skill.telemetry.load_count > 0 ? <>
+                  读取 {skill.telemetry.load_count} 次 · 成功 {skill.telemetry.success_run_count} · 失败 {skill.telemetry.failed_run_count}
+                  {skill.telemetry.correction_count > 0 && ' · 纠偏 ' + skill.telemetry.correction_count}
+                  {skill.telemetry.last_used_at && ' · 最近使用 ' + new Date(skill.telemetry.last_used_at).toLocaleDateString('zh-CN')}
+                </> : '尚无运行读取记录'}
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button type="button" compact variant="secondary" onClick={() => setDetail(skill)}>查看正文</Button>
+                <Button type="button" compact variant="secondary"
+                  disabled={busy || catalog.loading || !skill.available || Boolean(skill.archived_at)}
+                  onClick={() => {
+                    setError('');
+                    if (skill.enabled) setConfirm({ skill, action: 'disable' });
+                    else void toggle(skill, true);
+                  }}>{skill.enabled ? '停用' : '启用'}</Button>
+                <Button type="button" compact variant="secondary" disabled={busy || !skill.managed}
+                  onClick={() => void download(skill)}>导出</Button>
+                <Button type="button" compact variant="secondary"
+                  disabled={busy || !skill.managed || skill.protection_level === 'locked'}
+                  title={skill.protection_level === 'locked' ? '请先解锁' : undefined}
+                  onClick={() => { setError(''); setEditor({ skill }); }}>更新</Button>
+                <Button type="button" compact variant="danger"
+                  disabled={busy || !skill.managed || skill.protection_level === 'locked'}
+                  title={skill.protection_level === 'locked' ? '请先解锁' : undefined}
+                  onClick={() => { setError(''); setConfirm({ skill, action: 'remove' }); }}>移除</Button>
+              </div>
             </div>
             {!skill.managed && (
               <p className="mb-0 text-xs text-muted">部署接管尚未完成，包更新与移除暂不可用。</p>

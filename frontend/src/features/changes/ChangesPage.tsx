@@ -2,11 +2,11 @@ import { Select } from '../../shared/ui/Select';
 import { Button } from '../../shared/ui/Button';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { FileCheck2 } from 'lucide-react';
+import { StatusPill } from '../../shared/ui/StatusPill';
+import { useFeatureGuide } from '../../shared/ui/FeatureGuide';
 import { BackLink } from '../../shared/ui/Workbench';
-import { messageOf, send, usePagedResource, useResource } from '../../shared/api/api';
+import { messageOf, send, statusText, usePagedResource, useResource } from '../../shared/api/api';
 import {
-  Badge,
   ChangeReview,
   Empty,
   ErrorBox,
@@ -20,6 +20,8 @@ import { KnowledgeTabs } from '../knowledge/KnowledgeTabs';
 export function ChangesPage() {
   const { version } = useWorkspace();
   const [status, setStatus] = useState('pending');
+  const guide = useFeatureGuide('审阅说明',
+    '助手整理或修改知识库正文时会先生成草稿。你可以核对变更、编辑内容，确认发布后才会写入正式知识库。');
   const result = usePagedResource<ChangeSet>(`/api/changesets/page?status=${status}`, version);
   return (
     <>
@@ -29,7 +31,11 @@ export function ChangesPage() {
         </Link>
       </PageTitle>
       <KnowledgeTabs />
-      <p className="intro text-muted">在这里阅读草稿、修改内容并决定是否发布到知识库。</p>
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <h2 className="m-0 text-[15px] font-semibold">知识变更审阅</h2>
+        {guide.trigger}
+      </div>
+      {guide.panel}
       <label className="mb-5 max-w-xs">
         审阅状态
         <Select value={status} onValueChange={(nextValue) => setStatus(nextValue)}>
@@ -43,37 +49,40 @@ export function ChangesPage() {
       {result.loading && !result.data.length ? (
         <Loading />
       ) : result.data?.length ? (
-        <div className="list-cards grid gap-3">
-          {result.data.map((draft) => (
-            <Link
-              to={`/knowledge/reviews/${draft.id}`}
-              className="list-card flex items-center gap-[17px] rounded-[9px] border border-line bg-white px-[23px] py-4.5 text-[#5c7057] hover:border-[#aec2a5] hover:no-underline max-md:flex-wrap max-md:gap-3 max-md:p-4 [&>div]:min-w-0 [&>div]:flex-1 [&_h3]:mt-0 [&_h3]:mb-[5px] [&_h3]:text-[#344c37] [&_h3]:[overflow-wrap:anywhere] max-md:[&_h3]:text-[13px] [&_p]:m-0 [&_p]:text-[11px] [&_p]:text-[#85917e] [&_p]:[overflow-wrap:anywhere] [&>span:last-child]:text-[11px] [&>span:last-child]:whitespace-nowrap max-md:[&>span:last-child]:hidden"
-              key={draft.id}
-            >
-              <FileCheck2 size={21} />
-              <div>
-                <h3>
-                  {draft.content_removed
-                    ? '已删除文章的发布回执'
-                    : draft.operations[0]?.title || '知识维护变更'}
-                </h3>
-                <p>
-                  {draft.content_removed ? '正文已清理' : `${draft.operations.length} 篇文章`} ·
-                  修订 {draft.revision}
-                  {draft.proactive ? ' · 主动建议' : ''}
-                </p>
-              </div>
-              <Badge status={draft.status} />
-              <span>查看 →</span>
-            </Link>
-          ))}
+        <div className="grid gap-2.5">
+          {result.data.map((draft) => {
+            const pending = draft.status === 'draft' || draft.status === 'pending';
+            return (
+              <article className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-white p-4 transition-colors hover:border-[#cde0d8]" key={draft.id}>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="m-0 text-sm font-semibold [overflow-wrap:anywhere]">
+                      {draft.content_removed ? '已删除文章的发布回执' : draft.operations[0]?.title || '知识维护变更'}
+                    </h3>
+                    <StatusPill tone={pending ? 'warning' : draft.status === 'published' ? 'success' :
+                      draft.status === 'rejected' ? 'danger' : 'neutral'}>
+                      {pending ? '待审草稿' : statusText[draft.status] ?? draft.status}
+                    </StatusPill>
+                  </div>
+                  <p className="m-0 mt-1 text-xs text-muted">
+                    {draft.content_removed ? '正文已清理' : draft.operations.length + ' 篇文章'} · 修订 {draft.revision}
+                    {draft.proactive ? ' · 主动建议' : ''}
+                  </p>
+                </div>
+                <Link className="button button-secondary button-compact shrink-0" to={`/knowledge/reviews/${draft.id}`}>
+                  {pending ? '审阅草稿 ↗' : '查看记录 ↗'}
+                </Link>
+              </article>
+            );
+          })}
         </div>
       ) : (
         <Empty title="暂无知识变更">Agent 准备的草稿和你保存的编辑会显示在这里。</Empty>
       )}
       {result.next && (
         <Button
-          className="secondary button-secondary"
+          variant="secondary"
+          className="mt-4"
           disabled={result.loading}
           onClick={result.loadMore}
         >

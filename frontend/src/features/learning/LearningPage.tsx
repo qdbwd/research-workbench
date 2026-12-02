@@ -1,4 +1,8 @@
 import { Select } from '../../shared/ui/Select';
+import { Plus } from 'lucide-react';
+import { Dialog } from '../../shared/ui/Dialog';
+import { useFeatureGuide } from '../../shared/ui/FeatureGuide';
+import { StatusPill } from '../../shared/ui/StatusPill';
 import { Button } from '../../shared/ui/Button';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -59,6 +63,21 @@ const statuses: Record<string, string> = {
   awaiting_approval: '等待确认保存',
 };
 
+export function useLearningGuide(initiallyOpen = false) {
+  return useFeatureGuide('功能说明', [
+    '把长篇资料或专题拆成有序学习单元，通过整理、读者追问和审读沉淀为知识文章。',
+    '学习与整理用于系统掌握已有知识并形成笔记。研发工作台用于开放工程问题、方案取舍与实验验证。',
+    '默认由你审阅后再发布知识草稿。可以在任务配置中为已确认范围开启通过审读后自动保存。',
+  ], ['这是干嘛的？', '与研发工作台的区别', '安全与确认'], { initiallyOpen, flat: true });
+}
+
+function learningTone(status?: string) {
+  if (status === 'blocked' || status === 'dependency_blocked') return 'danger';
+  if (status === 'paused' || status === 'waiting' || status === 'awaiting_approval') return 'warning';
+  if (status === 'active' || status === 'completed' || status === 'published') return 'success';
+  return 'neutral';
+}
+
 type Collaboration = {
   id: string;
   unit_id: string;
@@ -105,7 +124,7 @@ function CollaborationPanel({ taskId }: { taskId: string }) {
     <section className="card mb-5.5 rounded-[11px] border border-line bg-white p-6.5 max-md:p-4.5">
       <h2>当前进展与协作记录</h2>
       <ErrorBox message={task.error || reports.error || advances.error} />
-      <Button className="quiet button-quiet" onClick={() => setTick((v) => v + 1)}>
+      <Button variant="secondary" compact onClick={() => setTick((v) => v + 1)}>
         刷新进展
       </Button>
       {task.data && (
@@ -115,12 +134,13 @@ function CollaborationPanel({ taskId }: { taskId: string }) {
       )}
       {task.data?.units.map((unit) => (
         <div
-          className="card mb-5.5 rounded-[11px] border border-line bg-white p-6.5 max-md:p-4.5"
+          className="mb-3 rounded-xl border border-line bg-white p-4"
           key={unit.key}
         >
-          <h3>
-            {unit.title} · {statuses[unit.status ?? 'pending'] ?? unit.status}
-          </h3>
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="m-0 break-words text-sm font-semibold">{unit.title}</h3>
+            <StatusPill tone={learningTone(unit.status)}>{statuses[unit.status ?? 'pending'] ?? unit.status}</StatusPill>
+          </div>
           <p>{unit.goal}</p>
           <p className="muted text-muted small text-xs">
             本单元累计：{unit.model_calls ?? 0} 次模型请求，{unit.tool_calls ?? 0} 次工具尝试，
@@ -133,7 +153,7 @@ function CollaborationPanel({ taskId }: { taskId: string }) {
                 {task.data?.conversation_available === false ? (
                   <span>第 {step.sequence} 次推进（原会话已删除）</span>
                 ) : (
-                  <Link to={`/runs/${step.run_id}`}>第 {step.sequence} 次推进</Link>
+                  <Link className="button button-secondary button-compact" to={`/runs/${step.run_id}`}>第 {step.sequence} 次推进</Link>
                 )}{' '}
                 · {statuses[step.status] ?? step.status}
                 {step.reason ? `：${step.reason}` : ''}
@@ -145,7 +165,7 @@ function CollaborationPanel({ taskId }: { taskId: string }) {
             </p>
           )}
           {unit.draft_id && (
-            <Link to={`/knowledge/reviews/${unit.draft_id}`}>查看草稿或保存结果</Link>
+            <Link className="button button-secondary button-compact" to={`/knowledge/reviews/${unit.draft_id}`}>查看草稿或保存结果</Link>
           )}
           {(reports.data ?? [])
             .filter((report) => report.unit_id === unit.id)
@@ -163,7 +183,7 @@ function CollaborationPanel({ taskId }: { taskId: string }) {
                       : '报告未通过程序检查'}
                 </p>
                 {report.child_run_id && task.data?.conversation_available !== false && (
-                  <Link to={`/runs/${report.child_run_id}`}>查看实际子任务</Link>
+                  <Link className="button button-secondary button-compact" to={`/runs/${report.child_run_id}`}>查看实际子任务</Link>
                 )}
                 <p>
                   已提供{' '}
@@ -237,8 +257,8 @@ function ConversationLearning({ conversationId }: { conversationId: string }) {
               {current.mode === 'interactive' ? '交互学习' : '委托整理'} ·{' '}
               {statuses[current.status] ?? current.status}
             </span>
-            <Link to={`/learning/${current.id}`}>框架、进展与运行控制</Link>
-            <Link to={`/learning-profiles?task_id=${current.id}`}>学习配置</Link>
+            <Link className="button button-secondary button-compact" to={`/learning/${current.id}`}>框架、进展与运行控制</Link>
+            <Link className="button button-secondary button-compact" to={`/learning-profiles?task_id=${current.id}`}>学习配置</Link>
           </div>
           {(rows.data?.length ?? 0) > 1 && (
             <label>
@@ -343,7 +363,7 @@ function TaskEditor({ task, changed }: { task: LearningTask; changed: () => void
         >
           切换到此任务并进入对话
         </Button>
-        <Link to={`/learning-profiles?task_id=${task.id}`}>学习配置与读者角色</Link>
+        <Link className="button button-secondary button-compact" to={`/learning-profiles?task_id=${task.id}`}>学习配置与读者角色</Link>
       </div>
       <section className="card mb-5.5 rounded-[11px] border border-line bg-white p-6.5 max-md:p-4.5">
         <h2>任务要求与初始框架</h2>
@@ -375,12 +395,13 @@ function TaskEditor({ task, changed }: { task: LearningTask; changed: () => void
         </label>
         {units.map((unit, index) => (
           <section
-            className="card mb-5.5 rounded-[11px] border border-line bg-white p-6.5 max-md:p-4.5"
+            className="mb-3 rounded-xl border border-line bg-white p-4"
             key={unit.key}
           >
-            <h3>
-              知识单元 {index + 1} · {statuses[unit.status ?? 'pending'] ?? unit.status}
-            </h3>
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <h3 className="m-0 text-sm font-semibold">知识单元 {index + 1}</h3>
+              <StatusPill tone={learningTone(unit.status)}>{statuses[unit.status ?? 'pending'] ?? unit.status}</StatusPill>
+            </div>
             <label>
               单元标题
               <input
@@ -417,7 +438,7 @@ function TaskEditor({ task, changed }: { task: LearningTask; changed: () => void
               </Select>
             </label>
             <Button
-              className="quiet button-quiet"
+              variant="secondary" compact
               disabled={busy}
               onClick={() => setUnits((rows) => rows.filter((row) => row.key !== unit.key))}
             >
@@ -425,7 +446,7 @@ function TaskEditor({ task, changed }: { task: LearningTask; changed: () => void
             </Button>
             {unit.stop_reason && <p>{unit.stop_reason}</p>}
             {unit.draft_id && (
-              <Link to={`/knowledge/reviews/${unit.draft_id}`}>查看草稿或保存结果</Link>
+              <Link className="button button-secondary button-compact" to={`/knowledge/reviews/${unit.draft_id}`}>查看草稿或保存结果</Link>
             )}
           </section>
         ))}
@@ -525,7 +546,7 @@ function TaskEditor({ task, changed }: { task: LearningTask; changed: () => void
             继续任务
           </Button>
           <Button
-            className="quiet button-quiet"
+            variant="secondary" compact
             disabled={busy || controlTask.status === 'cancelled'}
             onClick={() => void action('/cancel', { expected_revision: controlTask.revision })}
           >
@@ -539,7 +560,14 @@ function TaskEditor({ task, changed }: { task: LearningTask; changed: () => void
 
 export function LearningPage() {
   const { taskId } = useParams();
+  return <LearningPageContent key={taskId ?? 'list'} taskId={taskId} />;
+}
+
+function LearningPageContent({ taskId }: { taskId?: string }) {
+  const guide = useLearningGuide(!taskId);
   const [searchParams, setSearchParams] = useSearchParams();
+  // 从聊天进入时直接打开创建表单，并保留原会话绑定。
+  const [creating, setCreating] = useState(() => searchParams.has('conversation_id'));
   const navigate = useNavigate();
   const { version, refresh } = useWorkspace();
   const [tick, setTick] = useState(0);
@@ -557,8 +585,16 @@ export function LearningPage() {
   return (
     <>
       {taskId && <BackLink to="/learning">返回学习与整理</BackLink>}
-      <PageTitle title={detail.data?.title ?? '学习与整理'} />
-      <ErrorBox message={error || tasks.error || detail.error || conversations.error} />
+      <PageTitle title={detail.data?.title ?? '学习与整理'} titleActions={guide.trigger}>
+        {!taskId && <>
+          <Link className="button button-secondary button-compact" to="/learning-profiles">编辑通用学习配置</Link>
+          <Button compact onClick={() => { setError(''); setCreating(true); }}>
+            <Plus size={16} aria-hidden="true" />新建学习整理任务
+          </Button>
+        </>}
+      </PageTitle>
+      {guide.panel}
+      <ErrorBox message={(!creating ? error : '') || tasks.error || detail.error || conversations.error} />
       {(tasks.loading || detail.loading) && <Loading />}
       {taskId ? (
         detail.data && (
@@ -576,99 +612,110 @@ export function LearningPage() {
         )
       ) : (
         <>
-          <p>
-            推荐一个会话围绕一个学习任务；同一会话也可切换任务，聊天历史会保留。普通聊天不必创建任务。
-          </p>
-          <p>
-            <Link to="/learning-profiles">编辑通用学习配置</Link>
-          </p>
-          <form
-            className="card mb-5.5 rounded-[11px] border border-line bg-white p-6.5 max-md:p-4.5"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              setBusy(true);
-              setError('');
-              try {
-                const fingerprint = JSON.stringify([conversationId, title, goal, mode]);
-                if (pendingCreate.current.fingerprint !== fingerprint)
-                  pendingCreate.current = { fingerprint, key: crypto.randomUUID(), conversationId };
-                if (!pendingCreate.current.conversationId)
-                  pendingCreate.current.conversationId = (
-                    await send<Conversation>('/api/conversations', { title })
-                  ).id;
-                const task = await send<LearningTask>('/api/learning-tasks', {
-                  conversation_id: pendingCreate.current.conversationId,
-                  request_key: pendingCreate.current.key,
-                  title,
-                  goal,
-                  mode,
-                });
-                refresh();
-                navigate(`/learning/${task.id}`);
-              } catch (error) {
-                setError(messageOf(error));
-              } finally {
-                setBusy(false);
-              }
-            }}
-          >
-            <h2>新学习任务</h2>
-            <label>
-              会话
-              <Select value={conversationId} onValueChange={(nextValue) => {
-                const selected = nextValue;
-                setSearchParams((current) => {
-                  const next = new URLSearchParams(current);
-                  if (selected) next.set('conversation_id', selected);
-                  else next.delete('conversation_id');
-                  return next;
-                }, { replace: true });
-              }}>
-                <Select.Option value="">新建独立会话</Select.Option>
-                {conversationId && !listedConversation && <Select.Option value={conversationId}>当前会话</Select.Option>}
-                {conversations.data?.map((row) => (
-                  <Select.Option key={row.id} value={row.id}>
-                    {row.title}
-                  </Select.Option>
-                ))}
-              </Select>
-            </label>
-            <label>
-              任务标题
-              <input value={title} maxLength={300} onChange={(e) => setTitle(e.target.value)} />
-            </label>
-            <label>
-              想了解什么、用于什么
-              <textarea value={goal} maxLength={10000} onChange={(e) => setGoal(e.target.value)} />
-            </label>
-            <label>
-              模式
-              <Select value={mode} onValueChange={(nextValue) => setMode(nextValue)}>
-                <Select.Option value="interactive">交互学习</Select.Option>
-                <Select.Option value="delegated">委托整理</Select.Option>
-              </Select>
-            </label>
-            <Button disabled={busy || !title.trim() || !goal.trim()}>建立任务</Button>
-          </form>
+          {creating && <Dialog title="新建学习整理任务" busy={busy} onClose={() => setCreating(false)}>
+            <ErrorBox message={error} />
+            <form className="space-y-3"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (busy || !title.trim() || !goal.trim()) return;
+                setBusy(true);
+                setError('');
+                try {
+                  const fingerprint = JSON.stringify([conversationId, title, goal, mode]);
+                  if (pendingCreate.current.fingerprint !== fingerprint)
+                    pendingCreate.current = { fingerprint, key: crypto.randomUUID(), conversationId };
+                  if (!pendingCreate.current.conversationId)
+                    pendingCreate.current.conversationId = (
+                      await send<Conversation>('/api/conversations', { title })
+                    ).id;
+                  const task = await send<LearningTask>('/api/learning-tasks', {
+                    conversation_id: pendingCreate.current.conversationId,
+                    request_key: pendingCreate.current.key,
+                    title,
+                    goal,
+                    mode,
+                  });
+                  refresh();
+                  pendingCreate.current = { fingerprint: '', key: '', conversationId: '' };
+                  setTitle('');
+                  setGoal('');
+                  setMode('interactive');
+                  setCreating(false);
+                  navigate(`/learning/${task.id}`);
+                } catch (error) {
+                  setError(messageOf(error));
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              <label>
+                会话
+                <Select value={conversationId} onValueChange={(nextValue) => {
+                  const selected = nextValue;
+                  setSearchParams((current) => {
+                    const next = new URLSearchParams(current);
+                    if (selected) next.set('conversation_id', selected);
+                    else next.delete('conversation_id');
+                    return next;
+                  }, { replace: true });
+                }}>
+                  <Select.Option value="">新建独立会话</Select.Option>
+                  {conversationId && !listedConversation && <Select.Option value={conversationId}>当前会话</Select.Option>}
+                  {conversations.data?.map((row) => (
+                    <Select.Option key={row.id} value={row.id}>
+                      {row.title}
+                    </Select.Option>
+                  ))}
+                </Select>
+              </label>
+              <label>
+                任务标题
+                <input value={title} maxLength={300} onChange={(e) => setTitle(e.target.value)} />
+              </label>
+              <label>
+                想了解什么、用于什么
+                <textarea value={goal} maxLength={10000} onChange={(e) => setGoal(e.target.value)} />
+              </label>
+              <label>
+                模式
+                <Select value={mode} onValueChange={(nextValue) => setMode(nextValue)}>
+                  <Select.Option value="interactive">交互学习</Select.Option>
+                  <Select.Option value="delegated">委托整理</Select.Option>
+                </Select>
+              </label>
+              <Button disabled={busy || !title.trim() || !goal.trim()}>建立任务</Button>
+            </form>
+          </Dialog>}
           {conversationId && <ConversationLearning key={conversationId} conversationId={conversationId} />}
           {tasks.data?.length === 0 && (
             <Empty title="还没有学习任务">可先创建任务，再在对话中梳理框架。</Empty>
           )}
-          {tasks.data?.map((task) => (
-            <section
-              className="card mb-5.5 rounded-[11px] border border-line bg-white p-6.5 max-md:p-4.5"
-              key={task.id}
-            >
-              <Link to={`/learning/${task.id}`}>
-                <strong>{task.title}</strong>
-              </Link>
-              <p>
-                {task.mode === 'interactive' ? '交互学习' : '委托整理'} ·{' '}
-                {statuses[task.status] ?? task.status}
-              </p>
-              <p>{task.goal}</p>
-            </section>
-          ))}
+          <div className="grid gap-3">
+            {tasks.data?.map((task) => (
+              <section key={task.id} className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-white p-4">
+                <div className="min-w-0 flex-1 max-md:basis-full">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="m-0 text-[14.5px] font-semibold [overflow-wrap:anywhere]">{task.title}</h2>
+                    <StatusPill tone={learningTone(task.status)}>
+                      {statuses[task.status] ?? task.status}
+                      {!!task.units?.length && ' · ' + task.units.filter(unit => unit.status === 'published').length + '/' + task.units.length + ' 单元'}
+                    </StatusPill>
+                  </div>
+                  <p className="m-0 mt-1 text-xs text-muted">
+                    {task.mode === 'interactive' ? '交互学习' : '委托整理'} · {task.auto_publish ? '通过审读后自动保存' : '人工确认发布'}
+                  </p>
+                  <p className="m-0 mt-1 text-xs text-control [overflow-wrap:anywhere]">{task.goal}</p>
+                </div>
+                <div className="ml-auto flex flex-wrap items-center gap-2">
+                  <Button compact variant="secondary" disabled={tasks.loading} onClick={() => setTick(value => value + 1)}>刷新进展</Button>
+                  <Link className="button button-brand-outline button-compact" to={'/learning/' + task.id}>
+                    查看单元详情 ↗
+                  </Link>
+                </div>
+              </section>
+            ))}
+          </div>
         </>
       )}
     </>

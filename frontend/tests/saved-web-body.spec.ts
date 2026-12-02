@@ -2,13 +2,13 @@ import { test, expect } from '@playwright/test';
 
 test('saved web body has a separate full reader and no HTML download on desktop and mobile', async ({
   page,
-}) => {
+}, info) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/sources');
   const row = page
     .locator('.source-list-row')
-    .filter({ has: page.getByRole('link', { name: '网页阅读示例 ↗' }) });
-  await expect(row.getByRole('link', { name: '网页阅读示例 ↗' })).toHaveAttribute(
+    .filter({ has: page.getByRole('heading', { name: '网页阅读示例', exact: true }) });
+  await expect(row.getByRole('link', { name: '打开原网页 ↗' })).toHaveAttribute(
     'href',
     'https://example.org/reader',
   );
@@ -24,11 +24,11 @@ test('saved web body has a separate full reader and no HTML download on desktop 
   expect(
     (await page.request.get(`/api/source-versions/${source.version_id}/original`)).status(),
   ).toBe(410);
-  await page.screenshot({ path: '../artifacts/verification/increment-web-body-desktop.png' });
+  await page.screenshot({ path: info.outputPath('increment-web-body-desktop.png') });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByRole('heading', { name: '保存的网页正文' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-  await page.screenshot({ path: '../artifacts/verification/increment-web-body-mobile.png' });
+  await page.screenshot({ path: info.outputPath('increment-web-body-mobile.png') });
   await page.reload();
   await expect(page.getByRole('table')).toContainText('可以读取');
 });

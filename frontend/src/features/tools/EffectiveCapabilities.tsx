@@ -5,7 +5,7 @@ import { Button } from '../../shared/ui/Button';
 import { Dialog } from '../../shared/ui/Dialog';
 import { StatusPill } from '../../shared/ui/StatusPill';
 import { ErrorBox, Loading } from '../../shared/ui/components';
-import { capabilityName, type CapabilityChoice } from './CapabilitySelector';
+import { capabilityName, capabilitySummary, type CapabilityChoice } from './capabilities';
 import { CapabilityDetails } from './CapabilityDetails';
 
 type EffectiveTool = CapabilityChoice & {
@@ -24,10 +24,12 @@ export function EffectiveCapabilities({
   roleId,
   version = 0,
   initialOpen = false,
+  compact = false,
 }: {
   roleId?: string;
   version?: number;
   initialOpen?: boolean;
+  compact?: boolean;
 }) {
   const [open, setOpen] = useState(initialOpen);
   const [query, setQuery] = useState('');
@@ -41,17 +43,17 @@ export function EffectiveCapabilities({
   });
   if (roleId) params.set('role_id', roleId);
   const result = useResource<Preview>(open ? `/api/tools/effective?${params}` : null, version);
+  const term = query.trim().toLowerCase();
   const rows =
     result.data?.tools.filter(
       (item) =>
-        `${item.name} ${capabilityName(item)} ${item.description}`
-          .toLowerCase()
-          .includes(query.toLowerCase()) &&
+        [item.id, item.name, capabilityName(item), capabilitySummary(item), item.description]
+          .some(value => value?.toLowerCase().includes(term)) &&
         (filter === 'all' || item.available === (filter === 'available')),
     ) ?? [];
   return (
     <>
-      <Button type="button" className="secondary button-secondary" onClick={() => setOpen(true)}>
+      <Button type="button" variant="secondary" compact={compact} onClick={() => setOpen(true)}>
         查看有效工具
       </Button>
       {open && (
@@ -127,7 +129,7 @@ export function EffectiveCapabilities({
                       </StatusPill>
                     </div>
                     <p className="line-clamp-2 text-xs text-muted">
-                      {item.summary || item.description}
+                      {capabilitySummary(item)}
                     </p>
                     {item.unavailable_explanations?.map((reason) => (
                       <p className="text-xs text-[#965b26]" key={reason}>

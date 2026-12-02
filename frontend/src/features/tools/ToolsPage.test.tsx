@@ -63,10 +63,14 @@ function serve(conflict = false) {
             { id: 'skills', name: '技能读取', tool_ids: ['middleware:read_file'] },
           ],
         });
+      if (path === '/api/tools/groups' && init?.method === 'POST') {
+        policy = { ...policy, revision: policy.revision + 1 };
+        return Response.json({ id: 'review_group' }, { status: 201 });
+      }
       if (path === '/api/tools/policy' && init?.method === 'PATCH') {
         const body = JSON.parse(String(init.body));
         sent.push(body);
-        if (conflict) {
+        if (conflict || body.expected_revision !== policy.revision) {
           policy = { ...policy, revision: 1 };
           return Response.json({ detail: '工具策略修订已变化，请刷新' }, { status: 409 });
         }
@@ -149,7 +153,7 @@ it('shows imported but unavailable skills with reasons without enabling them', a
   const sent = serve();
   open();
   await userEvent.click(await screen.findByRole('button', { name: '管理全部 Skills' }));
-  const picker = within(screen.getByRole('dialog', { name: 'Skills' }));
+  const picker = within(screen.getByRole('dialog', { name: '全局 Skills 开关' }));
   expect(picker.getByRole('checkbox', { name: 'guided-learning' })).toBeChecked();
   expect(picker.getByRole('checkbox', { name: 'image-generation' })).toBeDisabled();
   expect(screen.getByText('尚未配置生成服务')).toBeVisible();
@@ -197,7 +201,7 @@ it('distinguishes default inheritance, explicit empty selection and selected gro
   open();
   let form = within(await screen.findByRole('form', { name: '工具策略配置' }));
   await userEvent.click(form.getByRole('button', { name: '配置选择' }));
-  await userEvent.click(form.getByRole('checkbox', { name: '继承默认本地工具选择' }));
+  await userEvent.click(form.getByRole('checkbox', { name: '继承全局默认本地工具选择' }));
   await userEvent.click(form.getByRole('button', { name: '完成配置' }));
   await userEvent.click(form.getByRole('button', { name: '保存工具配置' }));
   await waitFor(() =>
@@ -217,7 +221,7 @@ it('distinguishes default inheritance, explicit empty selection and selected gro
   await screen.findByText('当前配置修订 2');
   form = within(screen.getByRole('form', { name: '工具策略配置' }));
   await userEvent.click(form.getByRole('button', { name: '配置选择' }));
-  await userEvent.click(form.getByRole('checkbox', { name: '继承默认本地工具选择' }));
+  await userEvent.click(form.getByRole('checkbox', { name: '继承全局默认本地工具选择' }));
   await userEvent.click(form.getByRole('button', { name: '完成配置' }));
   await userEvent.click(form.getByRole('button', { name: '保存工具配置' }));
   await waitFor(() =>
@@ -276,3 +280,40 @@ it('does not offer a writable fallback when the policy cannot be loaded and retr
   await userEvent.click(screen.getByRole('button', { name: '重试加载配置' }));
   expect(await screen.findByRole('form', { name: '工具策略配置' })).toBeVisible();
 });
+
+it.each(['unchanged main-tool confirmation', 'reverted global-tool edit'])(
+  'uses the revision advanced by a tool group save after %s', async (path) => {
+    const sent = serve();
+    const user = userEvent.setup();
+    open();
+    const form = within(await screen.findByRole('form', { name: '工具策略配置' }));
+    if (path === 'unchanged main-tool confirmation') {
+      await user.click(form.getByRole('button', { name: '配置选择' }));
+      await user.click(screen.getByRole('button', { name: '完成配置' }));
+    } else {
+      for (const checked of [false, true]) {
+        await user.click(form.getByRole('button', { name: '管理全部工具' }));
+        const picker = within(screen.getByRole('dialog', { name: '全局工具开关' }));
+        const toggle = picker.getByRole('checkbox', { name: 'read_source' });
+        await user.click(toggle);
+        expect((toggle as HTMLInputElement).checked).toBe(checked);
+        await user.click(picker.getByRole('button', { name: '完成' }));
+      }
+    }
+    expect(form.getByRole('button', { name: '保存工具配置' })).toBeDisabled();
+    await user.click(form.getByRole('button', { name: '管理工具组' }));
+    await user.click(screen.getByRole('button', { name: '创建工具组' }));
+    const group = within(screen.getByRole('dialog', { name: '创建工具组' }));
+    await user.type(group.getByRole('textbox', { name: '工具组名称' }), '审查复验');
+    await user.click(group.getByRole('button', { name: '保存工具组' }));
+    await user.click(await screen.findByRole('button', { name: '关闭工具组' }));
+    await waitFor(() => expect(form.getByRole('button', { name: '管理全部工具' })).toBeEnabled());
+    await user.click(form.getByRole('button', { name: '管理全部工具' }));
+    await user.click(screen.getByRole('checkbox', { name: 'read_source' }));
+    await user.click(screen.getByRole('button', { name: '完成' }));
+    await user.click(form.getByRole('button', { name: '保存工具配置' }));
+    await waitFor(() => expect(sent).toEqual([
+      { expected_revision: 1, enabled: { 'builtin:read_source': false } },
+    ]));
+  },
+);

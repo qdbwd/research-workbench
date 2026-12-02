@@ -12,7 +12,7 @@ test('manage a complete skill through preview, read, enable, update, export and 
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto('/skills');
-  await expect(page.getByRole('heading', { name: '技能', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '技能管理', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '导入技能', exact: true }).click();
   let dialog = page.getByRole('dialog', { name: '导入技能', exact: true });
   await dialog.getByLabel('选择 SKILL.md 或 ZIP').setInputFiles({
@@ -36,10 +36,11 @@ test('manage a complete skill through preview, read, enable, update, export and 
   await expect(dialog).toHaveCount(0);
   let card = page.getByRole('article', { name, exact: true });
   await expect(card).toBeVisible();
-  const toggle = card.getByRole('checkbox', { name: `启用技能：${name}` });
-  await expect(toggle).not.toBeChecked();
-  await toggle.click();
-  await expect(toggle).toBeChecked();
+  const enable = card.getByRole('button', { name: '启用', exact: true });
+  const disable = card.getByRole('button', { name: '停用', exact: true });
+  await expect(card.getByText('已停用', { exact: true })).toBeVisible();
+  await enable.click();
+  await expect(card.getByText('已启用', { exact: true })).toBeVisible();
 
   const temporary = await mkdtemp(path.join(tmpdir(), 'knowledgeops-browser-skill-'));
   try {
@@ -67,8 +68,8 @@ test('manage a complete skill through preview, read, enable, update, export and 
     );
     await dialog.getByRole('button', { name: '确认更新' }).click();
     await expect(dialog).toHaveCount(0);
-    await expect(toggle).toBeChecked();
-    await card.getByRole('button', { name: '查看详情' }).click();
+    await expect(card.getByText('已启用', { exact: true })).toBeVisible();
+    await card.getByRole('button', { name: '查看正文' }).click();
     const detail = page.getByRole('dialog', { name, exact: true });
     await expect(detail.getByRole('heading', { name: '更新说明' })).toBeVisible();
     await expect(
@@ -78,11 +79,11 @@ test('manage a complete skill through preview, read, enable, update, export and 
     const downloaded = page.waitForEvent('download');
     await card.getByRole('button', { name: '导出', exact: true }).click();
     expect((await downloaded).suggestedFilename()).toBe(`${name}.zip`);
-    await toggle.click();
+    await disable.click();
     const disabling = page.getByRole('dialog', { name: '停用技能', exact: true });
     await expect(disabling.getByText(/已经读取它的任务/)).toBeVisible();
     await disabling.getByRole('button', { name: '确认停用技能' }).click();
-    await expect(toggle).not.toBeChecked();
+    await expect(card.getByText('已停用', { exact: true })).toBeVisible();
     await card.getByRole('button', { name: '移除', exact: true }).click();
     dialog = page.getByRole('dialog', { name: '移除技能', exact: true });
     await page.screenshot({ path: info.outputPath('skill-remove-mobile.png') });

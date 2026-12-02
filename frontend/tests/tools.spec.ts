@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 
-const evidenceDir = '/workspace/artifacts/verification/capability-management';
+const evidenceDir = (process.env.KNOWLEDGEOPS_VERIFICATION_DIR ?? '/workspace/artifacts/verification') + '/capability-management';
 test.beforeAll(async () => {
   await mkdir(evidenceDir, { recursive: true });
 });
@@ -118,7 +118,7 @@ test('compact tool settings retain conflict edits, empty selections, groups, and
   await expect(page.getByRole('checkbox', { name: '读取文件与技能', exact: true })).toBeChecked();
   await page.getByRole('button', { name: '完成', exact: true }).click();
   await form.getByRole('button', { name: '配置选择' }).click();
-  await form.getByRole('checkbox', { name: '继承默认本地工具选择' }).uncheck();
+  await form.getByRole('checkbox', { name: '继承全局默认本地工具选择' }).uncheck();
   await form.getByRole('button', { name: '完成配置' }).click();
   await form.getByRole('button', { name: '保存工具配置' }).click();
   await expect(form).toContainText(`当前配置修订 ${base + 3}`);
@@ -166,7 +166,7 @@ test('compact tool settings retain conflict edits, empty selections, groups, and
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await page.screenshot({ path: `${evidenceDir}/tools-mobile.png`, fullPage: true });
   await form.getByRole('button', { name: '配置选择' }).click();
-  await form.getByRole('checkbox', { name: '继承默认本地工具选择' }).check();
+  await form.getByRole('checkbox', { name: '继承全局默认本地工具选择' }).check();
   await form.getByRole('button', { name: '完成配置' }).click();
   await form.getByRole('button', { name: '保存工具配置' }).click();
   await expect(form).toContainText(`当前配置修订 ${base + 5}`);
@@ -184,7 +184,7 @@ test('role selections use the same picker and old preview URLs open the precise 
   page,
 }) => {
   await page.goto('/subagents');
-  await page.getByRole('link', { name: '新建子Agent', exact: true }).click();
+  await page.getByRole('link', { name: '新建子智能体', exact: true }).click();
   const form = page.getByRole('form', { name: '创建子Agent', exact: true });
   await form.getByLabel('稳定名称', { exact: true }).fill('browser-group-reviewer');
   await form.getByLabel('显示名称', { exact: true }).fill('工具组核对员');
@@ -238,7 +238,8 @@ test('role selections use the same picker and old preview URLs open the precise 
   ).toContainText('全局已关闭');
   await closePreview(page, true);
   await card.getByRole('button', { name: '停用', exact: true }).click();
-  await expect(card).toContainText('已停用 · 修订 3');
+  await expect(card.getByText('已停用', { exact: true })).toBeVisible();
+  await expect(card.getByText('修订 3', { exact: true })).toBeVisible();
   await card.getByRole('button', { name: '查看有效工具', exact: true }).click();
   await expect(page.getByRole('dialog', { name: '角色的有效工具' })).toContainText(
     '该角色已停用或删除',
@@ -267,7 +268,7 @@ test('skill full text and source resources are lazy, switches persist, and tool 
   page.on('request', (request) => requests.push(request.url()));
   await page.goto('/tools');
   await page.getByRole('button', { name: '管理全部 Skills' }).click();
-  const picker = page.getByRole('dialog', { name: 'Skills', exact: true });
+  const picker = page.getByRole('dialog', { name: '全局 Skills 开关', exact: true });
   await picker.getByRole('searchbox').fill('code-documentation');
   expect(requests.some((url) => url.includes('/api/skills/code-documentation'))).toBe(false);
   await picker.getByRole('button', { name: '查看代码文档详情' }).click();
@@ -314,7 +315,8 @@ test('skill full text and source resources are lazy, switches persist, and tool 
   await tools.getByRole('searchbox').fill('read_source');
   await tools.getByRole('button', { name: '查看读取材料正文详情' }).click();
   const tool = page.getByRole('dialog', { name: '读取材料正文', exact: true });
-  await expect(tool.getByRole('heading', { name: '参数定义' })).toBeVisible();
+  await expect(tool.getByRole('table')).toContainText('segment_id');
+  await tool.getByRole('button', { name: '查看原始 Schema' }).click();
   await expect(tool.locator('pre')).toContainText('segment_id');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await page.screenshot({ path: `${evidenceDir}/tool-detail-mobile.png`, fullPage: false });

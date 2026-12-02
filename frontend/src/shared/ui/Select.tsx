@@ -21,6 +21,7 @@ function collectOptions(children: ReactNode): OptionProps[] {
 type SelectProps = Pick<AriaAttributes, 'aria-label' | 'aria-labelledby' | 'aria-describedby' | 'aria-required'> & {
   children: ReactNode;
   className?: string;
+  valueLabel?: string;
   name?: string;
   id?: string;
   disabled?: boolean;
@@ -39,7 +40,7 @@ type SelectProps = Pick<AriaAttributes, 'aria-label' | 'aria-labelledby' | 'aria
 
 /** 焦点始终留在触发器，浮层用 top layer 跨过滚动容器和弹窗裁切。 */
 export function Select({
-  children, value, defaultValue, onValueChange, multiple, className = '', name, id, disabled, required, ...aria
+  children, value, defaultValue, onValueChange, multiple, className = '', valueLabel, name, id, disabled, required, ...aria
 }: SelectProps) {
   const listId = useId();
   const root = useRef<HTMLSpanElement>(null);
@@ -191,9 +192,9 @@ export function Select({
         if (open) setExpanded(false);
         else openMenu(event.currentTarget);
       }}>
-      <span className="min-w-0 truncate">{selections.length
+      <span className="min-w-0 truncate">{valueLabel ?? (selections.length
         ? selections.map(option => option.children).reduce((label, entry) => <>{label}、{entry}</>)
-        : '请选择'}</span>
+        : '请选择')}</span>
       <ChevronDown className="ui-select-chevron" strokeWidth={1.8} aria-hidden="true" />
     </button>
     {required && <input className="sr-only" tabIndex={-1} aria-hidden="true" required disabled={disabled}

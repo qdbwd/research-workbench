@@ -8,6 +8,7 @@ test('two units, genuine feedback, manual role document, review and pause resume
 }, testInfo) => {
   test.setTimeout(120000);
   await page.goto('/learning');
+  await page.getByRole('button', { name: '新建学习整理任务' }).click();
   await page.getByLabel('任务标题', { exact: true }).fill('两单元离线演示');
   await page.getByLabel('想了解什么、用于什么').fill('理解事务并形成两份带边界说明的学习笔记');
   await chooseSelect(page.getByRole('combobox', { name: /^模式/ }), 'delegated');
@@ -65,7 +66,8 @@ test('two units, genuine feedback, manual role document, review and pause resume
   task = await (await page.request.get(`/api/learning-tasks/${taskId}`)).json();
   expect(task.configuration.examples.value).toBe('使用SQL例子');
   const memories = await (await page.request.get('/api/memories')).json();
-  expect(memories.some((m: { content: string }) => m.content === '解释先给具体例子')).toBeTruthy();
+  // 新任务将长期记忆写入交给后台复盘。此处仅执行真人学习运行。
+  expect(memories.some((m: { content: string }) => m.content === '解释先给具体例子')).toBe(false);
   await page.goto(`/learning/${taskId}`);
   await page.getByRole('button', { name: '暂停任务', exact: true }).click();
   await expect(page.getByRole('button', { name: '继续任务', exact: true })).toBeEnabled();
@@ -132,7 +134,7 @@ test('two units, genuine feedback, manual role document, review and pause resume
         JSON.stringify(r.read_ranges) === JSON.stringify([[0, r.material_length]]),
     ),
   ).toBeTruthy();
-  await page.screenshot({ path: '../artifacts/verification/learning-browser.png', fullPage: true });
+  await page.screenshot({ path: testInfo.outputPath('learning-browser.png'), fullPage: true });
   await testInfo.attach('two-unit-evidence', {
     body: JSON.stringify({ task, reports }, null, 2),
     contentType: 'application/json',

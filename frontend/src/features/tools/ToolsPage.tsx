@@ -4,6 +4,7 @@ import { Navigate, useLocation, useSearchParams } from 'react-router-dom';
 import { messageOf, send, useResource } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
 import { ErrorBox, Loading, PageTitle } from '../../shared/ui/components';
+import { useFeatureGuide } from '../../shared/ui/FeatureGuide';
 import { Dialog } from '../../shared/ui/Dialog';
 import { SettingsRow } from '../../shared/ui/SettingsRow';
 import { BrowserSettingsRow } from './BrowserSettingsDialog';
@@ -11,7 +12,7 @@ import { AgentSettingsTabs } from './AgentSettingsTabs';
 import { ExecutionRules } from '../permissions/ExecutionRules';
 import { CapabilitySelector, type CapabilityChoice } from './CapabilitySelector';
 import { EffectiveCapabilities } from './EffectiveCapabilities';
-import { ToolGroupsPanel } from './ToolGroupsPage';
+import { ToolGroupsPanel, useToolGroupsGuide } from './ToolGroupsPage';
 
 type Tool = CapabilityChoice & { source: string; legacy_only?: boolean };
 type Group = CapabilityChoice & { tool_ids: string[] };
@@ -24,6 +25,13 @@ type Policy = {
   main_tool_groups: string[] | null;
   resolved_main_tools: string[] | null;
 };
+const mainFields = ['main_tools', 'main_tool_groups'] as const;
+
+function sameSelection(before: string[] | null, after: string[] | null) {
+  return before === after || (before !== null && after !== null &&
+    before.length === after.length && before.every((id, index) => id === after[index]));
+}
+
 type Skill = CapabilityChoice & {
   enabled?: boolean;
   available?: boolean;
@@ -50,15 +58,13 @@ function PolicyEditor({
 }) {
   const [saved, setSaved] = useState(currentPolicy);
   const [draft, setDraft] = useState(currentPolicy);
-  // 组编辑可能推进策略修订。干净的表单跟随新版，已有草稿保留原比较基线。
-  if (currentPolicy.revision !== saved.revision && draft === saved) {
-    setSaved(currentPolicy);
-    setDraft(currentPolicy);
-  }
-  const [selecting, setSelecting] = useState(false);
+  const [mainSelection, setMainSelection] = useState<Pick<Policy, 'main_tools' | 'main_tool_groups'> | null>(null);
+  const mainGuide = useFeatureGuide('配置说明',
+    '默认继承全局已启用的本地工具。取消继承后，可用工具组和单独工具细化主智能体的权限。MCP 许可在 MCP 页单独管理。');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const inherited = draft.main_tools === null && draft.main_tool_groups === null;
+  const mainInherited = mainSelection?.main_tools === null && mainSelection.main_tool_groups === null;
   const local = catalog.tools.filter((tool) => tool.source !== 'mcp');
   const patch: Record<string, unknown> = { expected_revision: saved.revision };
   const enabled = Object.fromEntries(
@@ -77,10 +83,15 @@ function PolicyEditor({
       .map((skill) => [skill.name, draft.skill_enabled?.[skill.name] ?? true]),
   );
   if (Object.keys(skillEnabled).length) patch.skill_enabled = skillEnabled;
-  for (const field of ['main_tools', 'main_tool_groups'] as const) {
-    if (JSON.stringify(draft[field]) !== JSON.stringify(saved[field])) patch[field] = draft[field];
+  for (const field of mainFields) {
+    if (!sameSelection(draft[field], saved[field])) patch[field] = draft[field];
   }
   const changed = Object.keys(patch).length > 1;
+  // 组编辑可能推进策略修订。干净的表单跟随新版，已有草稿保留原比较基线。
+  if (currentPolicy.revision !== saved.revision && !changed) {
+    setSaved(currentPolicy);
+    setDraft(currentPolicy);
+  }
   useEffect(() => {
     if (!changed) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
@@ -146,6 +157,7 @@ function PolicyEditor({
             disabled={busy || refreshing}
             buttonLabel="管理全部工具"
             triggerOnly
+            globalSwitch
             onChange={(selected) =>
               setDraft({
                 ...draft,
@@ -159,7 +171,9 @@ function PolicyEditor({
         </SettingsRow>
         <SettingsRow title="主智能体工具" description={inherited ? '继承默认本地工具选择' : '使用自定义工具选择'}
           icon={<Bot size={17} aria-hidden="true" />}>
-          <Button type="button" className="button-secondary" disabled={busy || refreshing} onClick={() => setSelecting(true)}>
+          <Button type="button" className="button-secondary" disabled={busy || refreshing} onClick={() => setMainSelection({
+            main_tools: draft.main_tools, main_tool_groups: draft.main_tool_groups,
+          })}>
             配置选择
           </Button>
           <EffectiveCapabilities version={currentPolicy.revision} />
@@ -175,7 +189,7 @@ function PolicyEditor({
         <SettingsRow title="全局技能开关" description={`已启用 ${skillOptions.filter((skill) => skill.status === '已启用').length} 项技能`}
           icon={<BookOpen size={17} aria-hidden="true" />}>
           <CapabilitySelector
-            title="Skills"
+            title="全局 Skills 开关"
             options={skillOptions}
             selected={skillOptions
               .filter((skill) => !skill.disabled && (draft.skill_enabled?.[skill.name] ?? true))
@@ -183,6 +197,7 @@ function PolicyEditor({
             disabled={busy || refreshing}
             buttonLabel="管理全部 Skills"
             triggerOnly
+            globalSwitch
             onChange={(selected) =>
               setDraft({
                 ...draft,
@@ -199,47 +214,50 @@ function PolicyEditor({
           />
         </SettingsRow>
       </section>
-      {selecting && (
-        <Dialog title="主智能体工具" onClose={() => setSelecting(false)}
-          footer={<Button type="button" onClick={() => setSelecting(false)}>完成配置</Button>}>
-          <label className="m-0 flex-row items-center gap-2 text-sm font-normal">
-            <input
-              type="checkbox"
-              checked={inherited}
-              disabled={busy || refreshing}
-              onChange={(event) =>
-                setDraft({
-                  ...draft,
-                  main_tools: event.target.checked ? null : [],
-                  main_tool_groups: event.target.checked ? null : [],
-                })
+      {mainSelection && (
+        <Dialog title="主智能体工具" size="narrow" onClose={() => setMainSelection(null)}
+          headerActions={mainGuide.trigger}
+          footer={<>
+            <Button type="button" variant="secondary" compact onClick={() => setMainSelection(null)}>取消</Button>
+            <Button type="button" compact disabled={busy || refreshing} onClick={() => {
+              if (mainFields.some(field => !sameSelection(draft[field], mainSelection[field]))) {
+                setDraft(current => ({ ...current, ...mainSelection }));
               }
+              setMainSelection(null);
+            }}>完成配置</Button>
+          </>}>
+          {mainGuide.panel}
+          <label className="m-0 mb-4 flex-row items-start gap-2.5 rounded-xl border border-line bg-canvas p-3.5">
+            <input type="checkbox" aria-labelledby="main-tool-inherit-label" checked={mainInherited}
+              className="mt-0.5 size-4 shrink-0 accent-brand" disabled={busy || refreshing}
+              onChange={(event) => setMainSelection({
+                main_tools: event.target.checked ? null : [],
+                main_tool_groups: event.target.checked ? null : [],
+              })}
             />
-            继承默认本地工具选择
+            <span>
+              <strong id="main-tool-inherit-label" className="block text-[13px] font-semibold">继承全局默认本地工具选择</strong>
+              <span className="mt-0.5 block text-xs font-normal text-muted">取消勾选后可自定义主智能体可用范围。两者都不选表示不使用本地工具。</span>
+            </span>
           </label>
-          <p className="text-xs text-muted">
-            {inherited
-              ? '使用默认选择，仍受全局开关和任务选项约束。'
-              : '工具组与单独工具合并；两者都不选表示不使用本地工具。MCP 许可单独管理。'}
-          </p>
-          {!inherited && (
-            <div className="grid grid-cols-2 gap-4 max-md:grid-cols-1">
-              <CapabilitySelector
-                title="工具组"
-                options={groups}
-                selected={draft.main_tool_groups ?? []}
-                disabled={busy || refreshing}
-                onChange={(main_tool_groups) => setDraft({ ...draft, main_tool_groups })}
-              />
-              <CapabilitySelector
-                title="单独工具"
-                options={local.filter((item) => !item.legacy_only)}
-                selected={draft.main_tools ?? []}
-                disabled={busy || refreshing}
-                onChange={(main_tools) => setDraft({ ...draft, main_tools })}
-              />
-            </div>
-          )}
+          <div className={'grid gap-3 ' + (mainInherited ? 'opacity-45' : '')}>
+            <CapabilitySelector
+              title="工具组"
+              options={groups}
+              selected={mainSelection.main_tool_groups ?? []}
+              disabled={mainInherited || busy || refreshing}
+              onChange={(main_tool_groups) => setMainSelection(current => current && { ...current, main_tool_groups })}
+            />
+            <CapabilitySelector
+              title="额外单独工具"
+              buttonLabel="选择单独工具"
+              options={local.filter((item) => !item.legacy_only)}
+              selected={mainSelection.main_tools ?? []}
+              disabled={mainInherited || busy || refreshing}
+              emptyText="未追加单独工具，使用所选工具组的并集。"
+              onChange={(main_tools) => setMainSelection(current => current && { ...current, main_tools })}
+            />
+          </div>
         </Dialog>
       )}
       <ErrorBox message={error} />
@@ -267,6 +285,7 @@ function ToolsManagement() {
   const location = useLocation();
   const [rules, setRules] = useState(false);
   const [groups, setGroups] = useState(false);
+  const groupsGuide = useToolGroupsGuide();
   const [catalogVersion, setCatalogVersion] = useState(0);
   const [dismissedFor, setDismissedFor] = useState<string>();
   const [version, setVersion] = useState(0);
@@ -306,8 +325,9 @@ function ToolsManagement() {
         />
       )}
       {groups && (
-        <Dialog title="管理工具组" onClose={() => setGroups(false)}
+        <Dialog title="管理工具组" size="wide" headerActions={groupsGuide.trigger} onClose={() => setGroups(false)}
           footer={<Button type="button" className="button-secondary" onClick={() => setGroups(false)}>关闭工具组</Button>}>
+          {groupsGuide.panel}
           <ToolGroupsPanel onChanged={() => setCatalogVersion((n) => n + 1)} />
         </Dialog>
       )}

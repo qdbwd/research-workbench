@@ -71,7 +71,7 @@ it('shows telemetry and honors lock and archive controls', async () => {
   );
   await userEvent.click(screen.getByRole('checkbox', { name: '显示已归档' }));
   expect(await screen.findByText('已归档')).toBeVisible();
-  expect(screen.getByRole('checkbox', { name: '启用技能：可复查方法' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: /^停用$/ })).toBeDisabled();
   await userEvent.click(screen.getByRole('button', { name: '恢复归档' }));
   await waitFor(() => expect(screen.getByRole('button', { name: '归档' })).toBeEnabled());
   expect(writes).toEqual([

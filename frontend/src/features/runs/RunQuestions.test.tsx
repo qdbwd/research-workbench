@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { RunQuestions } from './RunQuestions';
 import type { Run } from '../../shared/types/types';
@@ -88,4 +88,88 @@ it('URL continuation asks for acknowledgment without collecting credentials', as
   await userEvent.click(screen.getByRole('checkbox', { name: '我已在服务页面操作，继续核对' }));
   await userEvent.click(screen.getByRole('button', { name: '提交并继续' }));
   expect(posts).toEqual([{ expected_revision: 3, kind: 'mcp', value: { verify: { action: 'accept' } } }]);
+});
+
+it('numbers options, clears the selection on free input, and submits a decline with the revision', async () => {
+  const posts: unknown[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (_path: string, init?: RequestInit) => {
+    if (init?.method === 'POST') { posts.push(JSON.parse(String(init.body))); return Response.json({}); }
+    return Response.json([{ ...question, request: { ...question.request, options: ['初学者', '有经验', '两者都包括'] } }]);
+  }));
+  render(<RunQuestions run={run} refreshKey={1} onChanged={() => {}} />);
+  const first = await screen.findByRole('button', { name: '初学者' });
+  expect(first).toHaveTextContent(/^1/);
+  expect(screen.getByRole('button', { name: '有经验' })).toHaveTextContent(/^2/);
+  expect(screen.getByRole('button', { name: '两者都包括' })).toHaveTextContent(/^3/);
+  await userEvent.click(first);
+  const input = screen.getByRole('textbox', { name: '你的回答' });
+  expect(input).toHaveValue('');
+  await userEvent.type(input, '按章节区分');
+  expect(first).toHaveAttribute('aria-pressed', 'false');
+  await userEvent.click(screen.getByRole('button', { name: '暂不回答' }));
+  expect(posts).toEqual([{ expected_revision: 3, kind: 'decline', value: '' }]);
+});
+
+it('disables submit when free text is cleared after replacing an option', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json([question])));
+  const user = userEvent.setup();
+  render(<RunQuestions run={run} refreshKey={1} onChanged={() => {}} />);
+  const option = await screen.findByRole('button', { name: '初学者' });
+  await user.click(option);
+  const input = screen.getByRole('textbox', { name: '你的回答' });
+  await user.type(input, '自定义');
+  await user.clear(input);
+  expect(option).toHaveAttribute('aria-pressed', 'false');
+  expect(screen.getByRole('button', { name: '提交回答' })).toBeDisabled();
+});
+
+it('submits free text after replacing a selected option', async () => {
+  const posts: unknown[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (_path: string, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      posts.push(JSON.parse(String(init.body)));
+      return Response.json({});
+    }
+    return Response.json([question]);
+  }));
+  const user = userEvent.setup();
+  render(<RunQuestions run={run} refreshKey={1} onChanged={() => {}} />);
+  await user.click(await screen.findByRole('button', { name: '初学者' }));
+  await user.type(screen.getByRole('textbox', { name: '你的回答' }), '按章节分层');
+  await user.click(screen.getByRole('button', { name: '提交回答' }));
+  expect(posts).toEqual([{ expected_revision: 3, kind: 'text', value: '按章节分层' }]);
+});
+
+it('retains a conflict across a revision refresh, resets the draft and clears the error on retry', async () => {
+  let current = question;
+  const posts: unknown[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (_path: string, init?: RequestInit) => {
+    if (init?.method !== 'POST') return Response.json([current]);
+    posts.push(JSON.parse(String(init.body)));
+    if (posts.length === 1) {
+      current = { ...question, revision: 4, request: {
+        ...question.request, question: '还需要补充什么？', options: [],
+      } };
+      return Response.json({ detail: '问题修订已变化，请重新回答' }, { status: 409 });
+    }
+    return Response.json({});
+  }));
+  const user = userEvent.setup();
+  render(<RunQuestions run={run} refreshKey={1} onChanged={() => {}} />);
+  await user.type(await screen.findByRole('textbox', { name: '你的回答' }), '旧答案');
+  await user.click(screen.getByRole('button', { name: '提交回答' }));
+  await screen.findByRole('heading', { name: '还需要补充什么？' });
+  expect(screen.getByRole('alert')).toHaveTextContent('问题修订已变化，请重新回答');
+  const input = screen.getByRole('textbox', { name: '你的回答' });
+  expect(input).toHaveValue('');
+  expect(input).toHaveAttribute('placeholder', '输入你的回答或补充说明…');
+  const submit = screen.getByRole('button', { name: '提交回答' });
+  expect(submit).toBeDisabled();
+  await user.type(input, '新答案');
+  await user.click(submit);
+  await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+  expect(posts).toEqual([
+    { expected_revision: 3, kind: 'text', value: '旧答案' },
+    { expected_revision: 4, kind: 'text', value: '新答案' },
+  ]);
 });

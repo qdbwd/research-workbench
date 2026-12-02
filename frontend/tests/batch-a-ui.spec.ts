@@ -3,7 +3,8 @@ import { expect, test, type Page } from '@playwright/test';
 async function saveLayout(page: Page, name: string, width = 1440) {
   await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-  await page.screenshot({ path: `../artifacts/verification/exec09/screenshots/${name}-${width}.png`,
+  const evidenceDir = process.env.KNOWLEDGEOPS_VERIFICATION_DIR ?? '../artifacts/verification/exec09';
+  await page.screenshot({ path: `${evidenceDir}/screenshots/${name}-${width}.png`,
     fullPage: (await page.getByRole('dialog').count()) === 0, animations: 'disabled' });
 }
 

@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 
-const evidenceDir = '/workspace/artifacts/verification/subagent-management';
+const evidenceDir = (process.env.KNOWLEDGEOPS_VERIFICATION_DIR ?? '/workspace/artifacts/verification') + '/subagent-management';
 test.beforeAll(async () => {
   await mkdir(evidenceDir, { recursive: true });
 });
@@ -20,7 +20,7 @@ test('subagent configuration persists revisions, conflict recovery and deleted h
   await page.getByRole('link', { name: '子智能体', exact: true }).click();
   await expect(page.getByRole('form')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '查看历史', exact: true })).toHaveCount(0);
-  await page.getByRole('link', { name: '新建子Agent', exact: true }).click();
+  await page.getByRole('link', { name: '新建子智能体', exact: true }).click();
   await expect(page).toHaveURL(/\/subagents\/new$/);
   const form = page.getByRole('form', { name: '创建子Agent', exact: true });
   await form.getByLabel('稳定名称', { exact: true }).fill('browser-reviewer');
@@ -51,7 +51,8 @@ test('subagent configuration persists revisions, conflict recovery and deleted h
     enabled: true,
   });
   const card = page.getByRole('region', { name: '浏览器夹具核对员', exact: true });
-  await expect(card).toContainText('已启用 · 修订 1');
+  await expect(card.getByText('已启用', { exact: true })).toBeVisible();
+  await expect(card.getByText('修订 1', { exact: true })).toBeVisible();
   await page.reload();
   await expect(card).toBeVisible();
   await card.getByRole('link', { name: '编辑配置', exact: true }).click();
@@ -59,7 +60,8 @@ test('subagent configuration persists revisions, conflict recovery and deleted h
   await expect(editor.getByLabel('稳定名称')).toHaveAttribute('readonly', '');
   await editor.getByLabel('角色提示').fill('保存精确条件与引用，不扩展结论。');
   await editor.getByRole('button', { name: '保存配置', exact: true }).click();
-  await expect(card).toContainText('已启用 · 修订 2');
+  await expect(card.getByText('已启用', { exact: true })).toBeVisible();
+  await expect(card.getByText('修订 2', { exact: true })).toBeVisible();
   await card.getByRole('link', { name: '编辑配置', exact: true }).click();
   await editor.getByLabel('角色提示').fill('这段本地输入必须在冲突后保留');
   const competitorHttp = await page.request.patch(`/api/subagents/${created.id}`, {
@@ -81,7 +83,8 @@ test('subagent configuration persists revisions, conflict recovery and deleted h
   await expect(editor.getByLabel('用途说明')).toHaveValue('另一个窗口保存的用途说明');
   await editor.getByRole('button', { name: '取消', exact: true }).click();
   await card.getByRole('button', { name: '停用', exact: true }).click();
-  await expect(card).toContainText('已停用 · 修订 4');
+  await expect(card.getByText('已停用', { exact: true })).toBeVisible();
+  await expect(card.getByText('修订 4', { exact: true })).toBeVisible();
   await expect(page.getByRole('dialog', { name: '配置历史', exact: true })).toHaveCount(0);
   await page.goto(`/subagents?history=${created.id}`);
   const history = page.getByRole('dialog', { name: '配置历史', exact: true });
@@ -151,7 +154,7 @@ test('chat omits retired auxiliary toggle and persists the user-controlled deleg
   expect(saved.input).toMatchObject({ delegation: false });
   expect(saved.input).not.toHaveProperty('auxiliary');
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: '取消排队', exact: true }).click();
+  await page.getByRole('button', { name: '取消任务', exact: true }).click();
   await expect(page.getByText('已取消', { exact: true })).toBeVisible();
   const cancelled = await (await page.request.get(`/api/runs/${first.id}`)).json();
   expect(cancelled.status).toBe('cancelled');

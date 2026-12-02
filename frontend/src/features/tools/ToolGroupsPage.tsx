@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Layers3, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { api, messageOf, send, useResource } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
+import { useFeatureGuide } from '../../shared/ui/FeatureGuide';
+import { StatusPill } from '../../shared/ui/StatusPill';
 import { Dialog } from '../../shared/ui/Dialog';
 import { Empty, ErrorBox, Loading, PageTitle } from '../../shared/ui/components';
 import { CapabilitySelector, capabilityName } from './CapabilitySelector';
@@ -274,6 +276,11 @@ function GroupEditor({
   );
 }
 
+export function useToolGroupsGuide() {
+  return useFeatureGuide('工具组说明',
+    '把经常搭配使用的工具打包，供主智能体和各个子智能体选择。编辑或删除前可预览受影响的角色。');
+}
+
 export function ToolGroupsPanel({ onChanged }: { onChanged?: () => void }) {
   const [version, setVersion] = useState(0);
   const groups = useResource<ToolGroup[]>('/api/tools/groups', version);
@@ -291,74 +298,47 @@ export function ToolGroupsPanel({ onChanged }: { onChanged?: () => void }) {
   );
   return (
     <>
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
-        <p className="m-0 max-w-2xl text-sm text-muted">
-          把常一起使用的工具放在一个组中，供主智能体和子智能体选择。编辑前可查看对已配置角色的影响。
-        </p>
-        <Button
-          disabled={!catalog.data || Boolean(catalog.error)}
-          onClick={() => setEditing({ group: null, deleting: false })}
-        >
-          <Plus size={17} />
-          创建工具组
+      <div className="mb-4 flex items-center justify-between gap-3">
+        <input type="search" aria-label="搜索工具组" placeholder="搜索工具组或用途"
+          className="min-w-0 max-w-md flex-1 rounded-xl border-line px-3.5 py-2 text-[13px]"
+          value={query} onChange={(event) => setQuery(event.target.value)} />
+        <Button className="shrink-0" disabled={!catalog.data || Boolean(catalog.error)}
+          onClick={() => setEditing({ group: null, deleting: false })}>
+          <Plus size={16} aria-hidden="true" />创建工具组
         </Button>
       </div>
       <ErrorBox message={groups.error || catalog.error} />
       {(groups.loading || catalog.loading) && <Loading />}
       {(groups.error || catalog.error) && (
-        <Button className="secondary button-secondary" onClick={() => setVersion((n) => n + 1)}>
-          重试加载
-        </Button>
+        <Button variant="secondary" onClick={() => setVersion((n) => n + 1)}>重试加载</Button>
       )}
-      <label className="mb-5 block max-w-md">
-        <span className="sr-only">搜索工具组</span>
-        <input
-          type="search"
-          placeholder="搜索工具组或用途"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-        />
-      </label>
-      <div className="divide-y divide-line rounded-lg border border-line">
+      <div className="grid gap-3 md:grid-cols-2">
         {shown?.map((group) => (
-          <article
-            key={group.id}
-            aria-label={group.name}
-            className="min-w-0 px-4 py-3"
-          >
-            <div className="flex items-start gap-3">
-              <span className="rounded-lg bg-canvas p-2 text-brand">
-                <Layers3 size={19} />
-              </span>
+          <article key={group.id} aria-label={group.name}
+            className="min-w-0 space-y-3 rounded-xl border border-line bg-white p-4">
+            <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="min-w-0 flex-1">
-                <h2 className="m-0 text-base [overflow-wrap:anywhere]">{group.name}</h2>
-                <p className="mt-1 text-xs text-muted">{group.tool_ids.length} 项工具</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="m-0 text-sm font-semibold [overflow-wrap:anywhere]">{group.name}</h2>
+                  <StatusPill>{group.tool_ids.length} 项工具</StatusPill>
+                </div>
+                <p className="m-0 mt-1 text-[12.5px] text-muted">{group.description || '尚未填写用途说明。'}</p>
               </div>
-              <button
-                aria-label={`编辑${group.name}`}
-                onClick={() => setEditing({ group, deleting: false })}
-                className="rounded-lg p-2 text-muted hover:bg-canvas"
-              >
-                <Pencil size={16} />
-              </button>
-              <button
-                aria-label={`删除${group.name}`}
-                onClick={() => setEditing({ group, deleting: true })}
-                className="rounded-lg p-2 text-muted hover:bg-[#fff1ec] hover:text-[#8b3434]"
-              >
-                <Trash2 size={16} />
-              </button>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <Button type="button" compact variant="secondary" aria-label={'编辑' + group.name}
+                  onClick={() => setEditing({ group, deleting: false })}>编辑</Button>
+                <Button type="button" compact variant="danger" aria-label={'删除' + group.name}
+                  onClick={() => setEditing({ group, deleting: true })}>删除</Button>
+              </div>
             </div>
-            <p className="mt-1 min-h-10 text-sm text-muted">
-              {group.description || '尚未填写用途说明。'}
-            </p>
-            <CapabilitySelector
-              title={`${group.name}的工具`}
-              options={tools}
-              selected={group.tool_ids}
-              disabled={!catalog.data}
-              triggerOnly
-            />
+            <div className="flex items-center justify-between gap-2 border-t border-line pt-2">
+              <span className="min-w-0 truncate text-[11.5px] text-muted">
+                {group.tool_ids.slice(0, 2).map(id => tools.find(tool => tool.id === id)?.name ?? id).join(' · ')}
+                {group.tool_ids.length > 2 ? ' 等' : ''}
+              </span>
+              <CapabilitySelector title={group.name + '的工具'} options={tools} selected={group.tool_ids}
+                disabled={!catalog.data} triggerOnly compactTrigger buttonLabel="查看成员" />
+            </div>
           </article>
         ))}
       </div>
@@ -382,10 +362,12 @@ export function ToolGroupsPanel({ onChanged }: { onChanged?: () => void }) {
 
 /** 旧的直达地址保留，常规入口在智能体设置的弹窗。 */
 export function ToolGroupsPage() {
+  const guide = useToolGroupsGuide();
   return (
     <>
       <Link to="/tools" className="button button-secondary mb-4">← 返回智能体设置</Link>
-      <PageTitle title="工具组" />
+      <PageTitle title="工具组" titleActions={guide.trigger} />
+      {guide.panel}
       <ToolGroupsPanel />
     </>
   );

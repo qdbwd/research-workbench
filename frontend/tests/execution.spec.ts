@@ -24,11 +24,11 @@ test('approval survives refresh and continues the original command once; modes a
     tool_calls: 0,
   });
   await page.goto(`/chat/${conv.id}`);
-  await expect(page.getByRole('button', { name: '允许一次' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '仅本次批准' })).toBeVisible();
   await page.reload();
-  await expect(page.getByRole('button', { name: '允许一次' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '仅本次批准' })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('approval-desktop.png'), fullPage: true });
-  await page.getByRole('button', { name: '允许一次' }).click();
+  await page.getByRole('button', { name: '仅本次批准' }).click();
   await expect
     .poll(async () => (await (await page.request.get(`/api/runs/${run.id}`)).json()).status)
     .toBe('queued');
@@ -40,7 +40,8 @@ test('approval survives refresh and continues the original command once; modes a
     await (await page.request.get('/api/workspace/download?path=work/harness-marker.txt')).text(),
   ).toBe('marker');
   await page.reload();
-  await page.getByRole('combobox', { name: '执行权限' }).selectOption('auto_review');
+  await page.getByRole('button', { name: '执行权限' }).click();
+  await page.getByRole('option', { name: /^替我审批/ }).click();
   await expect
     .poll(
       async () =>
@@ -48,7 +49,8 @@ test('approval survives refresh and continues the original command once; modes a
           .permission_mode,
     )
     .toBe('auto_review');
-  await page.getByRole('combobox', { name: '思考强度' }).selectOption('low');
+  await page.getByRole('button', { name: '模型与思考强度' }).click();
+  await page.getByRole('radio', { name: '思考强度：低', exact: true }).click();
   await expect
     .poll(
       async () =>
@@ -57,11 +59,13 @@ test('approval survives refresh and continues the original command once; modes a
     )
     .toBe('low');
   await page.reload();
-  await expect(page.getByRole('combobox', { name: '执行权限' })).toHaveValue('auto_review');
-  await expect(page.getByRole('combobox', { name: '思考强度' })).toHaveValue('low');
+  await expect(page.getByRole('button', { name: '执行权限' })).toContainText('替我审批');
+  await page.getByRole('button', { name: '模型与思考强度' }).click();
+  await expect(page.getByRole('radio', { name: '思考强度：低', exact: true })).toBeChecked();
+  await page.keyboard.press('Escape');
   await page.getByRole('button', { name: '更多设置与材料' }).click();
   await page.getByRole('button', { name: '本次任务设置' }).click();
-  await page.getByRole('link', { name: '命令规则', exact: true }).click();
+  await page.getByRole('link', { name: '命令规则 ↗', exact: true }).click();
   await page.getByText('手动添加规则', { exact: true }).click();
   await chooseSelect(page.getByRole('combobox', { name: '作用域' }), 'session');
   await page.getByRole('button', { name: '保存命令规则' }).click();

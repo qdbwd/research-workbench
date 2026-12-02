@@ -146,17 +146,19 @@ export function Badge({ status }: { status: string }) {
 export function PageTitle({
   eyebrow,
   title,
+  titleActions,
   children,
 }: {
   eyebrow?: string;
   title: string;
+  titleActions?: ReactNode;
   children?: ReactNode;
 }) {
   return (
     <header className="page-title mb-6 flex flex-wrap items-center justify-between gap-3 max-md:mb-5">
       <div className="min-w-0">
         {eyebrow && <p className="mb-1 text-xs text-control">{eyebrow}</p>}
-        <h1 className="m-0 [overflow-wrap:anywhere]">{title}</h1>
+        <div className="flex flex-wrap items-center gap-2"><h1 className="m-0 [overflow-wrap:anywhere]">{title}</h1>{titleActions}</div>
       </div>
       {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
     </header>

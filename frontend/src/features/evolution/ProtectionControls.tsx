@@ -22,11 +22,13 @@ export function ProtectionControls({
   level = 'normal',
   noun,
   disabled,
+  compact,
   onChange,
 }: {
   level?: ProtectionLevel;
   noun: string;
   disabled?: boolean;
+  compact?: boolean;
   onChange: (level: ProtectionLevel) => void;
 }) {
   const locked = level === 'locked';
@@ -35,7 +37,7 @@ export function ProtectionControls({
       {!locked && (
         <Button
           type="button"
-          className="button-quiet"
+          variant="secondary" compact={compact} className={compact ? undefined : 'button-quiet'}
           disabled={disabled}
           onClick={() => onChange(level === 'pinned' ? 'normal' : 'pinned')}
         >
@@ -44,7 +46,7 @@ export function ProtectionControls({
       )}
       <Button
         type="button"
-        className="button-secondary"
+        variant="secondary" compact={compact}
         disabled={disabled}
         onClick={() => onChange(locked ? 'normal' : 'locked')}
       >

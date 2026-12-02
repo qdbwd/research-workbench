@@ -116,7 +116,7 @@ function open(path = '/subagents') {
 }
 async function createForm() {
   if (!screen.queryByRole('form', { name: '创建子Agent' }))
-    await userEvent.click(await screen.findByRole('link', { name: '新建子Agent' }));
+    await userEvent.click(await screen.findByRole('link', { name: '新建子智能体' }));
   return within(await screen.findByRole('form', { name: '创建子Agent' }));
 }
 async function fillCreate() {
@@ -193,16 +193,16 @@ it('opens a concise directory with optional templates and no forced role or inli
   open('/preferences');
   await userEvent.click(screen.getByRole('link', { name: '智能体设置' }));
   await userEvent.click(screen.getByRole('link', { name: '子智能体' }));
-  expect(await screen.findByRole('heading', { name: '子智能体', level: 2 })).toBeVisible();
+  expect(await screen.findByRole('heading', { name: '子智能体管理', level: 2 })).toBeVisible();
   expect(await screen.findByText('尚无子Agent配置')).toBeVisible();
   expect(screen.queryByRole('link', { name: '使用只读研究者模板' })).not.toBeInTheDocument();
   expect(screen.queryByRole('form')).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '查看历史' })).not.toBeInTheDocument();
-  screen.getByRole('button', { name: '子智能体说明' }).focus();
-  const help = screen.getByRole('tooltip');
-  expect(help).toHaveTextContent('只读、无递归');
-  expect(help).toHaveTextContent('继承主任务的模型');
-  expect(help).toHaveTextContent('新任务使用新配置');
+  const help = screen.getByRole('button', { name: '子智能体说明' });
+  await userEvent.click(help);
+  expect(help).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByText(/只读角色并行处理/)).toHaveTextContent('继承主任务模型，共享预算');
+  expect(screen.getByText(/新任务使用新配置/)).toBeVisible();
 });
 
 it('creates only explicitly selected tools and skills, with no implicit defaults', async () => {
@@ -352,7 +352,7 @@ it('shows list errors and prevents editing when the options catalog cannot load'
   retryList = true;
   await userEvent.click(screen.getByRole('button', { name: '刷新' }));
   expect(await screen.findByText('尚无子Agent配置')).toBeVisible();
-  await userEvent.click(screen.getByRole('link', { name: '新建子Agent' }));
+  await userEvent.click(screen.getByRole('link', { name: '新建子智能体' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('选项目录暂不可用');
   expect(screen.queryByRole('form')).not.toBeInTheDocument();
   retryOptions = true;

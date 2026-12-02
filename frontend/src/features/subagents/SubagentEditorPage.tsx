@@ -1,3 +1,4 @@
+import { useSubagentGuide } from './SubagentsPage';
 import { useCallback, useRef, useState } from 'react';
 import {
   useBeforeUnload,
@@ -218,6 +219,7 @@ function RoleEditor({
 }
 
 export function SubagentEditorPage() {
+  const guide = useSubagentGuide();
   const { definitionId } = useParams();
   const [search] = useSearchParams();
   const [version, setVersion] = useState(0);
@@ -246,7 +248,8 @@ export function SubagentEditorPage() {
   return (
     <>
       <BackLink to="/subagents">返回子智能体</BackLink>
-      <PageTitle title={definitionId ? '编辑子Agent' : '创建子Agent'} />
+      <PageTitle title={definitionId ? '编辑子Agent' : '创建子Agent'} titleActions={guide.trigger} />
+      {guide.panel}
       <p className="text-muted">
         设置角色的任务分工、提示与可用能力。子Agent保持只读，继承主任务模型并共享预算。
       </p>

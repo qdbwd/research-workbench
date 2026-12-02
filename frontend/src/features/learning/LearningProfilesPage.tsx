@@ -5,7 +5,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { api, messageOf, send, useResource } from '../../shared/api/api';
 import { ErrorBox, Loading, Markdown, PageTitle } from '../../shared/ui/components';
 import { DetailDialog } from '../../shared/ui/Workbench';
-import type { LearningTask } from './LearningPage';
+import { useLearningGuide, type LearningTask } from './LearningPage';
 
 type Profile = {
   id: string;
@@ -61,7 +61,7 @@ function TaskConfigurationEditor({ task, changed }: { task: LearningTask; change
             onChange={(event) => setValues({ ...values, [key]: event.target.value })}
           />
           {task.configuration?.[key]?.source.message_id && (
-            <Link to={`/chat/${task.conversation_id}`}>查看真实对话来源</Link>
+            <Link className="button button-secondary button-compact" to={`/chat/${task.conversation_id}`}>查看真实对话来源</Link>
           )}
         </label>
       ))}
@@ -118,7 +118,7 @@ function TaskConfigurationPanel({ taskId, onChanged }: { taskId: string; onChang
           }}
         />
       )}
-      <Button className="quiet button-quiet" onClick={() => setTick((value) => value + 1)}>
+      <Button variant="secondary" compact onClick={() => setTick((value) => value + 1)}>
         重新加载任务要求（放弃未保存修改）
       </Button>
     </>
@@ -265,13 +265,14 @@ function ProfileEditor({ profile, changed }: { profile: Profile; changed: () => 
       </p>
       <div className="row flex items-center gap-3 wrap flex-wrap">
         <Button
+          compact
           disabled={busy}
           onClick={() => void change('', { expected_revision: profile.revision, content }, 'PATCH')}
         >
           保存配置
         </Button>
         <Button
-          className="secondary button-secondary"
+          variant="secondary" compact
           disabled={busy}
           onClick={() =>
             void change(
@@ -283,11 +284,11 @@ function ProfileEditor({ profile, changed }: { profile: Profile; changed: () => 
         >
           {profile.enabled ? '停用配置' : '启用配置'}
         </Button>
-        <a href={`/api/learning-profiles/${profile.id}/export`} download>
+        <a className="button button-secondary button-compact" href={`/api/learning-profiles/${profile.id}/export`} download>
           导出人工配置
         </a>
         <Button
-          className="quiet button-quiet"
+          variant="secondary" compact
           onClick={async () => {
             try {
               const rows = await api<Profile[]>(`/api/learning-profiles/${profile.id}/history`);
@@ -348,7 +349,7 @@ function ProfileEditor({ profile, changed }: { profile: Profile; changed: () => 
           >
             确认应用导入
           </Button>
-          <Button className="quiet button-quiet" onClick={() => setPreview(null)}>
+          <Button variant="secondary" compact onClick={() => setPreview(null)}>
             放弃导入
           </Button>
         </div>
@@ -419,7 +420,7 @@ function ProfilePanel({ taskId, onChanged }: { taskId?: string; onChanged: () =>
           }}
         />
       )}
-      <Button className="quiet button-quiet" onClick={() => setTick((value) => value + 1)}>
+      <Button variant="secondary" compact onClick={() => setTick((value) => value + 1)}>
         重新加载配置（放弃未保存修改）
       </Button>
     </>
@@ -427,6 +428,7 @@ function ProfilePanel({ taskId, onChanged }: { taskId?: string; onChanged: () =>
 }
 
 export function LearningProfilesPage() {
+  const guide = useLearningGuide();
   const [params] = useSearchParams();
   const taskId = params.get('task_id') ?? undefined;
   const [tick, setTick] = useState(0);
@@ -437,7 +439,8 @@ export function LearningProfilesPage() {
   const refresh = () => setTick((value) => value + 1);
   return (
     <>
-      <PageTitle eyebrow="LEARNING / PROFILE" title="学习配置与读者角色" />
+      <PageTitle title="学习配置与读者角色" titleActions={guide.trigger} />
+      {guide.panel}
       <p>
         读者角色使用默认职责、通用学习配置、当前任务配置和相关记忆。它会帮助发现理解障碍，不代表真人同意或学习成果。
       </p>
@@ -450,14 +453,15 @@ export function LearningProfilesPage() {
           onChanged={refresh}
         />
       )}
-      <p>
-        <Link to={taskId ? `/learning/${taskId}` : '/learning'}>返回学习任务</Link> ·{' '}
-        <Link to="/memories">维护自动部分的记忆来源</Link>
-      </p>
+      <div className="mb-4 flex flex-wrap gap-2">
+        <Link className="button button-secondary button-compact" to={taskId ? `/learning/${taskId}` : '/learning'}>返回学习任务</Link>
+        <Link className="button button-secondary button-compact" to="/memories">维护自动部分的记忆来源</Link>
+      </div>
       {
         <section className="card mb-5.5 rounded-[11px] border border-line bg-white p-6.5 max-md:p-4.5">
           <h2>{taskId ? '本任务有效配置预览' : '通用有效配置预览'}</h2>
           <a
+            className="button button-secondary button-compact"
             href={`/api/learning-profiles/effective/export${taskId ? `?task_id=${encodeURIComponent(taskId)}` : ''}`}
             download
           >
@@ -490,7 +494,7 @@ export function LearningProfilesPage() {
               <ul>
                 {effective.data.automatic.map((row) => (
                   <li key={row.id}>
-                    {row.content} <Link to="/memories">来源记忆 · 修订 {row.revision}</Link>
+                    {row.content} <Link className="button button-secondary button-compact" to="/memories">来源记忆 · 修订 {row.revision}</Link>
                   </li>
                 ))}
               </ul>

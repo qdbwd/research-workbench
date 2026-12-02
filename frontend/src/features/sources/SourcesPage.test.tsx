@@ -45,7 +45,7 @@ it('offers original website and saved body separately without an HTML download',
       </Routes>
     </MemoryRouter>,
   );
-  expect(await screen.findByRole('link', { name: '网页示例 ↗' })).toHaveAttribute(
+  expect(await screen.findByRole('link', { name: '打开原网页 ↗' })).toHaveAttribute(
     'href',
     'https://example.org/docs',
   );
