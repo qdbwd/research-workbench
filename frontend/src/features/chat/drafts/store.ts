@@ -26,15 +26,17 @@ export type MessageBody = {
   rag_scope?: RagScope; collection_ids?: string[];
 };
 export type FollowupAnchor = { nodeId: string; revisionId: string | null };
+export type GuidanceTarget = { runId: string; generation: number };
 
 export type PendingSubmission = {
   id: string;
-  intent: 'send' | 'materials' | 'research';
+  intent: 'send' | 'materials' | 'research' | 'guidance';
   revision: number;
   data: DraftData;
   creation: { title: string; request_key: string; trial_case?: string; project_id?: string };
   body: MessageBody;
   followup?: FollowupAnchor;
+  guidance?: GuidanceTarget;
   needsSettings: boolean;
   stage: 'creation' | 'settings' | 'message';
   state: 'unknown' | 'not_accepted' | 'rejected';
@@ -216,7 +218,8 @@ export class DraftStore {
     });
   }
 
-  prepare(scope: string, expected: number, intent: PendingSubmission['intent'], context = '', followup?: FollowupAnchor) {
+  prepare(scope: string, expected: number, intent: PendingSubmission['intent'], context = '', followup?: FollowupAnchor,
+    guidance?: GuidanceTarget) {
     return transaction('readwrite', async (rows) => {
       const row = await this.load(rows, scope);
       this.writable(row);
@@ -224,6 +227,8 @@ export class DraftStore {
       if (row.revision !== expected || row.conflicts.length) throw new Error('请先处理草稿的不同版本。');
       const data = structuredClone(row.data);
       if (intent !== 'materials' && !data.content.trim()) throw new Error('请先填写消息。');
+      if (intent === 'guidance' && (!row.conversationId || !guidance))
+        throw new Error('未找到可恢复的暂停任务。');
       row.pending = { id: crypto.randomUUID(), intent, revision: row.revision, data,
         creation: {
           title: intent !== 'materials' ? data.content.trim().slice(0, 30) : '新对话', request_key: crypto.randomUUID(),
@@ -240,6 +245,7 @@ export class DraftStore {
           } : {}),
         },
         ...(intent === 'send' && followup ? { followup } : {}),
+        ...(intent === 'guidance' && guidance ? { guidance } : {}),
         needsSettings: !row.conversationId, stage: row.conversationId ? 'message' : 'creation',
         state: 'unknown', uncertain: false, error: '' };
       return this.put(rows, row);
@@ -277,7 +283,10 @@ export class DraftStore {
       if (row.deleted || row.pending?.id !== id) return row;
       const sent = row.pending;
       // 只退休实际发送的正文版本；保留当前会话已挂载的知识集，方便多轮连续追问。
-      if (sent.intent !== 'materials' && row.revision === sent.revision && sameDraft(row.data, sent.data)) {
+      if (sent.intent === 'guidance' && row.revision === sent.revision && sameDraft(row.data, sent.data)) {
+        row.data = { ...row.data, content: '' };
+        row.revision += 1;
+      } else if (sent.intent !== 'materials' && row.revision === sent.revision && sameDraft(row.data, sent.data)) {
         const keepMount = !sent.data.trialCase && !sent.data.researchMode;
         row.data = {
           ...row.data,

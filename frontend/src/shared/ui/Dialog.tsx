@@ -20,7 +20,6 @@ export function Dialog({
   subtitle,
   icon,
   headerActions,
-  closing = false,
   neutralBackdrop = false,
 }: {
   title: string;
@@ -29,13 +28,12 @@ export function Dialog({
   footerStart?: ReactNode;
   onClose: () => void;
   busy?: boolean;
-  placement?: 'center' | 'side' | 'guide';
+  placement?: 'center' | 'side';
   scrollBody?: boolean;
   size?: 'small' | 'narrow' | 'compact' | 'medium' | 'wide';
   subtitle?: string;
   icon?: ReactNode;
   headerActions?: ReactNode;
-  closing?: boolean;
   neutralBackdrop?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -62,9 +60,8 @@ export function Dialog({
     <dialog
       ref={ref}
       aria-labelledby={titleId}
-      data-closing={closing}
       onClick={event => {
-        if ((placement === 'guide' || neutralBackdrop) && !busy && event.target === event.currentTarget) onClose();
+        if (neutralBackdrop && !busy && event.target === event.currentTarget) onClose();
       }}
       aria-describedby={subtitle ? `${titleId}-description` : undefined}
       onCancel={(event) => {
@@ -105,11 +102,9 @@ export function Dialog({
         }
       }}
       className={`fixed max-w-none border border-line bg-white p-0 text-ink shadow-xl open:flex open:flex-col ${
-        placement === 'guide' ? '' : neutralBackdrop ? 'backdrop:bg-black/35 backdrop:backdrop-blur-[1px]' : 'backdrop:bg-[#102e27]/35'
+        neutralBackdrop ? 'backdrop:bg-black/35 backdrop:backdrop-blur-[1px]' : 'backdrop:bg-[#102e27]/35'
       } ${
-        placement === 'guide'
-          ? 'usage-guide-dialog inset-y-0 right-0 left-auto m-0 h-dvh max-h-none w-[min(448px,100%)] border-0 border-l'
-          : placement === 'side'
+        placement === 'side'
           ? 'inset-y-0 right-0 left-auto m-0 h-dvh max-h-none w-[min(520px,100%)] rounded-l-2xl max-md:rounded-none'
           : `inset-0 m-auto max-h-[90dvh] rounded-2xl max-md:max-h-[94dvh] ${size === 'wide' ? 'w-[min(800px,calc(100%_-_24px))]' : size === 'small'
             ? 'w-[min(384px,calc(100%_-_20px))]' : size === 'compact'
@@ -119,12 +114,12 @@ export function Dialog({
       }`}
     >
       <header className={`flex shrink-0 items-center justify-between gap-4 border-b border-line max-md:px-4 ${
-        placement === 'guide' ? 'px-5 py-4' : size && size !== 'medium' && size !== 'wide' ? 'px-5 py-3.5' : 'px-6 py-4'
+        size && size !== 'medium' && size !== 'wide' ? 'px-5 py-3.5' : 'px-6 py-4'
       }`}>
         <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           {icon && <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-[#eef5f2] text-brand" aria-hidden="true">{icon}</span>}
           <div className="min-w-0">
-            <h2 id={titleId} className={`m-0 break-words font-semibold ${placement === 'guide' || size === 'medium' || size === 'wide' ? 'text-base' : size ? 'text-sm' : 'text-lg'}`}>{title}</h2>
+            <h2 id={titleId} className={`m-0 break-words font-semibold ${size === 'medium' || size === 'wide' ? 'text-base' : size ? 'text-sm' : 'text-lg'}`}>{title}</h2>
             {subtitle && <p id={`${titleId}-description`} className="m-0 mt-0.5 text-[11px] text-muted">{subtitle}</p>}
           </div>
           {headerActions}
@@ -137,11 +132,11 @@ export function Dialog({
           variant="secondary"
           compact
         >
-          {placement === 'guide' ? '关闭' : <X size={15} strokeWidth={1.75} aria-hidden="true" />}
+          <X size={15} strokeWidth={1.75} aria-hidden="true" />
         </Button>
       </header>
       <div className={scrollBody
-        ? `scrollbar-subtle min-h-0 overflow-y-auto overscroll-contain max-md:px-4 ${placement === 'guide' ? 'grow p-5' : (size === 'medium' || size === 'wide') ? 'p-6' : size === 'narrow' ? 'p-5' : size ? 'px-5 py-4' : 'px-6 py-5'} ${placement === 'side' ? 'grow' : ''}`
+        ? `scrollbar-subtle min-h-0 overflow-y-auto overscroll-contain max-md:px-4 ${(size === 'medium' || size === 'wide') ? 'p-6' : size === 'narrow' ? 'p-5' : size ? 'px-5 py-4' : 'px-6 py-5'} ${placement === 'side' ? 'grow' : ''}`
         : 'flex min-h-0 flex-1 flex-col overflow-hidden'}>
         {children}
       </div>

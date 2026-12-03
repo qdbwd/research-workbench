@@ -21,6 +21,7 @@ import { EmbeddedResearchDeliveries } from './ResearchDeliveries';
 import { EmbeddedResearchExperiments } from './ResearchExperimentsPage';
 import { ResearchFocus } from './ResearchFocus';
 import { EmbeddedResearchMap } from './ResearchMapPage';
+import { ResearchConversationControl } from './ResearchConversation';
 import {
   displayResearchTitle,
   isNewerResearchTask,
@@ -456,11 +457,12 @@ function CurrentResearch({
   }
 
   const chat = task.home_conversation_id ? '/chat/' + encodeURIComponent(task.home_conversation_id) : null;
-  const commitLabel = git?.latest_commit_number ? `C${git.latest_commit_number}` : 'V1';
+  const commitLabel = git?.latest_commit_short_hash ? `#${git.latest_commit_short_hash}` : '未封存';
   const changes = git?.uncommitted_total ?? 0;
+  const cleanWorktree = Boolean(counts?.commits_total && changes === 0);
   const tabBadges = {
     brief: null, map: counts?.map_nodes, experiments: counts?.experiments_total,
-    commits: git?.latest_commit_number ? commitLabel : null,
+    commits: git?.latest_commit_short_hash ? commitLabel : null,
     deliveries: counts?.deliveries_pending ? `${counts.deliveries_pending} 待验收` : counts?.deliveries_total,
   };
   const permit = workbench?.autonomy;
@@ -493,17 +495,21 @@ function CurrentResearch({
               </span>
               {confirmation && <span role="status" className="font-medium text-brand">简报已保存</span>}
             </div>
-            <h1 className="m-0 text-xl font-semibold text-ink [overflow-wrap:anywhere]">{task.title}</h1>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="relative flex flex-wrap items-center gap-2 max-md:w-full">
             {autonomy && <span className={'inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium ' + permitTone}>
               <span className={'size-2 rounded-full bg-current ' + (autonomy === 'active' ? 'animate-pulse motion-reduce:animate-none' : '')} />
               {(permitText[autonomy] ?? autonomy) + activeBudget}
             </span>}
-            {chat && <Link to={chat} className="button button-secondary text-xs">回到对话 ↗</Link>}
+            <ResearchConversationControl task={task} onRefresh={onRefresh}
+              onChanged={(snapshot) => { remember(snapshot); onRefresh(); }} />
+            {task.status === 'open' && <Button className="button-secondary button-compact text-xs text-brand" onClick={() => setAdjusting(task.head.state.phase)}>
+              阶段纠偏与任务偏好
+            </Button>}
             {!editing && <ResearchControls task={task} onChanged={(snapshot) => { remember(snapshot); onRefresh(); }} />}
           </div>
         </div>
+        <h1 className="m-0 text-[17px] font-semibold text-ink [overflow-wrap:anywhere]">{task.title}</h1>
 
         {task.status === 'completed' && latest?.status === 'accepted' && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#cde0d8] bg-[#eef5f2] px-4 py-3 text-xs text-brand">
@@ -525,9 +531,6 @@ function CurrentResearch({
               </span>
               <span className="text-muted">助手根据证据收敛情况推进阶段</span>
             </div>
-            {task.status === 'open' && <Button className="button-secondary text-xs text-brand" onClick={() => setAdjusting(task.head.state.phase)}>
-              阶段纠偏与任务偏好
-            </Button>}
           </div>
           <div className="grid gap-2 md:grid-cols-4">
             {phases.map((phase, index) => {
@@ -566,11 +569,7 @@ function CurrentResearch({
               role="tab"
               aria-selected={active}
               onClick={() => selectTab(id)}
-              className={`relative inline-flex cursor-pointer items-center gap-1.5 rounded-t-lg border border-b-2 bg-transparent px-3.5 py-2.5 text-sm whitespace-nowrap transition-colors ${
-                active
-                  ? 'border-brand font-semibold text-brand'
-                  : 'border-line font-medium text-muted hover:text-ink'
-              }`}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 border-b-2 border-transparent px-3 py-2 text-sm text-control whitespace-nowrap transition-colors hover:text-ink aria-selected:border-brand aria-selected:font-semibold aria-selected:text-brand"
             >
               {label}
               {tabBadges[id] != null && <span className={id === 'deliveries' && counts?.deliveries_pending
@@ -625,12 +624,12 @@ function CurrentResearch({
             <WorkbenchPanel title="工作区与提交状态">
               <p className="m-0 text-xs text-control">{git?.latest_commit_message ?? '尚无正式提交'}</p>
               <p className="my-2 text-xs text-muted">
-                {git?.uncommitted_node_changes ?? 0} 处议题变更
-                {git?.uncommitted_brief_changed ? ' · 简报有变更' : ''}
+                {cleanWorktree ? '工作区干净' : changes ? `${changes} 处未提交变更` : '待首次封存'}
               </p>
               <div className="flex flex-wrap gap-2">
-                <Link to="?tab=commits" className="button button-secondary button-compact text-xs">查看 Diff</Link>
-                <Link to="?tab=commits&action=save" className="button button-compact text-xs">保存正式提交</Link>
+                <Link to="?tab=commits" className="button button-secondary button-compact text-xs">查看工作区变更</Link>
+                {cleanWorktree ? <Button compact disabled>封存快照</Button>
+                  : <Link to="?tab=commits&action=save" className="button button-compact text-xs">封存快照</Link>}
               </div>
             </WorkbenchPanel>
             <WorkbenchPanel title={`固定锚定资料（${task.head.state.material_refs?.length ?? 0} 份）`}>
@@ -661,6 +660,7 @@ function CurrentResearch({
           key={task.id + (params.get('action') ?? '')}
           task={task}
           startSave={params.get('action') === 'save'}
+          onRefresh={onRefresh}
           onChanged={(next) => {
             remember(next);
             onRefresh();

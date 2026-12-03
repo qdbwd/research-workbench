@@ -53,3 +53,12 @@ Tailwind 通过官方 `@tailwindcss/vite` 插件参与开发与生产构建，�
 动态状态必须选择完整、可静态扫描的类名。例如 Badge 在几个固定颜色组合中选择，不拼接 `bg-${color}`。新增样式沿用 760px/1100px 的 `md`/`lg` 断点。入口排除组件测试，避免夹具里的类名进入产品样式。
 
 在本项目 dev 容器的 `/workspace/frontend` 执行 `npm run build`、`npm run lint`、`npm test`。浏览器回归沿用隔离服务，覆盖聊天底栏、全文阅读和各管理页桌面/窄屏布局；见 `tests/chat-reader.spec.ts`、`tests/layout.spec.ts`、`tests/styles.spec.ts`。参考：[Vite 官方接入](https://tailwindcss.com/docs/installation/using-vite)、[主题变量](https://tailwindcss.com/docs/theme)、[Preflight](https://tailwindcss.com/docs/preflight)。
+
+
+### 组件美学分层规范
+
+- 独立操作区使用共享的四档边框按钮（主操作、次操作、轻量操作、危险操作），独立链接操作可复用对应按钮样式。
+- 弹出菜单和下拉选项由外层圆角容器提供边框与阴影。内部行等宽左对齐，使用背景区分悬停、焦点和选中状态。
+- 任务卡片的暂停、恢复、停止和回到对话在顶栏右上角横排，空间不足时换行。左侧展示一个当前状态徽标。
+- 聊天中已完成的助手消息尾部用一行呈现复制、分支、任务详情和完成时间。异常、取消和中断保留状态和停止原因。
+- 交互选择和折叠使用共享组件。禁止原生 `<select>`、`<details>` 和彩色 emoji，图标沿用单色细线样式。

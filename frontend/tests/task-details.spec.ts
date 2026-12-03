@@ -104,7 +104,7 @@ test('diagnostic navigation never duplicates task activity or leaks it into chat
     await expect(activity).toHaveCount(1);
     await expect(diagnostics).toHaveCount(0);
   }
-  await page.getByRole('link', { name: '回到对话 →', exact: true }).click();
+  await page.getByRole('link', { name: '回到对话', exact: true }).click();
   await expect(page).toHaveURL(chatPath);
   await expect(activity).toHaveCount(0);
   await expect(diagnostics).toHaveCount(0);

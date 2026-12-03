@@ -3,20 +3,27 @@
 from sqlalchemy import func, select
 
 from knowledgeops_agent.persistence.models import (
+    Conversation,
     ResearchBranch,
     ResearchCommit,
     ResearchDelivery,
     ResearchExperiment,
 )
-from knowledgeops_agent.research import autonomy, deliveries, focus_skills, maps, methods
+from knowledgeops_agent.research import autonomy, commits, deliveries, focus_skills, maps, methods
 
 
 def project(session, task, head, branch):
     commit, base, _ = maps.baseline(session, branch, head)
-    before = maps.load(session, base) if base else {}
     nodes = maps.load(session, head)
-    node_changes = sum(before.get(key) != nodes.get(key) for key in before.keys() | nodes.keys())
-    brief_changed = head.state.get("brief") != base.state.get("brief") if base else bool(head.state.get("brief"))
+    assets = commits._asset_snapshot(session, task, branch, head)
+    initial_assets = {"material_refs": base.state.get("material_refs", []), "knowledge_refs": [],
+                      "experiments": [], "deliveries": []}
+    before = {"revision": {"state": base.state}, "map": {"nodes": list(maps.load(session, base).values())},
+              **(commit.snapshot if commit else initial_assets)}
+    after = {"revision": {"state": head.state}, "map": {"nodes": list(nodes.values())}, **assets}
+    difference = commits.workspace_difference(session, commit, before, after)
+    node_changes = len(difference["map"]["changes"])
+    brief_changed = difference["brief_changed"]
     delivery_total, delivery_pending = session.execute(select(
         func.count(), func.count().filter(ResearchDelivery.status.in_(("finalizing", "blocked", "submitted"))),
     ).where(ResearchDelivery.branch_id == branch.id, ResearchDelivery.status != "superseded")).one()
@@ -35,7 +42,9 @@ def project(session, task, head, branch):
         for phase in methods.PHASES
     }
     latest = deliveries.latest_for_branch(session, branch.id)
+    conversation = session.get(Conversation, task.home_conversation_id) if task.home_conversation_id else None
     return {
+        "home_conversation_title": conversation.title if conversation else None,
         "counts": {
             "map_nodes": len(nodes), "map_required_total": len(required),
             "map_required_resolved": sum(node["status"] == "resolved" for node in required),
@@ -47,9 +56,10 @@ def project(session, task, head, branch):
         "git": {
             "branch_name": branch.name, "latest_commit_id": commit.id if commit else None,
             "latest_commit_number": commit.number if commit else None,
+            "latest_commit_short_hash": commit.snapshot_hash[:7] if commit else None,
             "latest_commit_message": commit.message if commit else None,
             "uncommitted_node_changes": node_changes, "uncommitted_brief_changed": brief_changed,
-            "uncommitted_total": node_changes + int(brief_changed),
+            "uncommitted_total": node_changes + len(difference["brief_diff"]) + len(difference["assets"]),
         },
         "autonomy": autonomy.view(autonomy.latest(session, task.id, branch.id)),
         "latest_delivery": deliveries.summary(session, latest) if latest else None,

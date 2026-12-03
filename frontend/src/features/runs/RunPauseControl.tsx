@@ -6,7 +6,9 @@ import type { Run } from '../../shared/types/types';
 import { ErrorBox } from '../../shared/ui/components';
 
 /** 聊天和详情共用持久暂停入口；关闭页面不会改变运行状态。 */
-export function RunPauseControl({ run, onChanged }: { run: Run; onChanged: () => void }) {
+export function RunPauseControl({ run, onChanged, toolbar = false, onError }: {
+  run: Run; onChanged: () => void; toolbar?: boolean; onError?: (message: string) => void;
+}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   if (
@@ -19,14 +21,16 @@ export function RunPauseControl({ run, onChanged }: { run: Run; onChanged: () =>
     return null;
   const paused = run.status === 'paused';
   const pending = !paused && run.pause_requested;
-  return (
-    <div>
+  const button = (
       <Button
-        className="quiet button-quiet small shrink-0 whitespace-nowrap text-xs"
+        className={toolbar
+          ? 'button-secondary button-compact shrink-0 whitespace-nowrap border-[#cde0d8] bg-[#eef5f2] text-xs text-brand'
+          : 'quiet button-quiet small shrink-0 whitespace-nowrap text-xs'}
         disabled={busy || pending || run.cancel_requested}
         onClick={async () => {
           setBusy(true);
           setError('');
+          onError?.('');
           try {
             await send(
               `/api/runs/${run.id}/${paused ? 'resume' : 'pause'}`,
@@ -34,16 +38,16 @@ export function RunPauseControl({ run, onChanged }: { run: Run; onChanged: () =>
             );
             onChanged();
           } catch (error) {
-            setError(messageOf(error));
+            if (onError) onError(messageOf(error));
+            else setError(messageOf(error));
           } finally {
             setBusy(false);
           }
         }}
       >
         {paused ? <Play size={12} /> : <Pause size={12} />}
-        {pending ? '正在收尾暂停…' : paused ? '继续任务' : '暂停任务'}
+        {pending ? '正在收尾暂停…' : paused ? toolbar && run.kind === 'agent' ? '恢复任务' : '继续任务' : '暂停任务'}
       </Button>
-      <ErrorBox message={error} />
-    </div>
   );
+  return toolbar ? button : <div>{button}<ErrorBox message={error} /></div>;
 }

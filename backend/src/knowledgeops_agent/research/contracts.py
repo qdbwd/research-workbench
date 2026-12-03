@@ -61,8 +61,26 @@ class ControlResearch(ResearchCommand):
 
 class SaveResearchCommit(Input):
     operation_id: OperationId
-    message: Annotated[str, Field(min_length=1, max_length=1000)]
+    message: Annotated[str, Field(max_length=1000)] = ""
     preview_hash: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+
+
+class RestoreResearchCommit(ResearchCommand):
+    expected_revision_id: Identity
+    commit_id: Identity | None = None
+
+
+class BindResearchConversation(ResearchCommand):
+    mode: Literal["new", "existing"]
+    conversation_id: Identity | None = None
+    branch_id: Identity | None = None
+    title: Annotated[str, Field(max_length=300)] | None = None
+
+    @model_validator(mode="after")
+    def require_matching_conversation(self):
+        if (self.mode == "existing") != (self.conversation_id is not None):
+            raise ValueError("关联已有会话时必须提供会话编号。")
+        return self
 
 
 class ForkResearchCommit(Input):

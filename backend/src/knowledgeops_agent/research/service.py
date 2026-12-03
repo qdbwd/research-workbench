@@ -1,6 +1,6 @@
 """研究状态的持久化边界。真人变更与回执同事务，不触发执行。"""
 
-from sqlalchemy import func, select, tuple_, update
+from sqlalchemy import func, or_, select, tuple_, update
 
 from knowledgeops_agent.app.conversations import fingerprint, touch_messages
 from knowledgeops_agent.app.lifecycle.asset_references import (
@@ -16,6 +16,7 @@ from knowledgeops_agent.persistence.models import (
     Conversation,
     OperationReceipt,
     ResearchBranch,
+    ResearchExperiment,
     ResearchRevision,
     ResearchTask,
     Run,
@@ -25,6 +26,7 @@ from knowledgeops_agent.persistence.models import (
     utcnow,
 )
 from knowledgeops_agent.research.contracts import (
+    BindResearchConversation,
     BriefPatch,
     ControlResearch,
     ResearchCommand,
@@ -177,6 +179,43 @@ def _conversation(session, identity):
     return conversation
 
 
+def trial_conversation_id(session, task):
+    if task.home_conversation_id:
+        conversation = session.get(Conversation, task.home_conversation_id)
+        return conversation.id if conversation and conversation.trial_case else None
+    # 历史任务可能已通过删除会话或启动新研究解除绑定，保留其试用来源隔离。
+    return session.scalar(select(Conversation.id).join(
+        OperationReceipt, OperationReceipt.result["home_conversation_id"].as_string() == Conversation.id,
+    ).where(
+        Conversation.trial_case.is_not(None), OperationReceipt.result["id"].as_string() == task.id,
+        or_(OperationReceipt.operation_key.startswith("research:create:"), OperationReceipt.operation_key.startswith("research:start:")),
+    ).limit(1))
+
+
+def _conversation_busy(session, conversation_id):
+    from knowledgeops_agent.research.commits import unsettled_run
+
+    return session.scalar(select(Run.id).where(
+        Run.conversation_id == conversation_id, unsettled_run(),
+    ).limit(1)) is not None
+
+
+def _require_idle_research(session, task):
+    from knowledgeops_agent.research import experiments
+    from knowledgeops_agent.research.commits import _unsettled
+
+    pending = select(ResearchBranch.id).where(ResearchBranch.task_id == task.id, or_(
+        ResearchBranch.pending_delivery_id.is_not(None),
+        select(ResearchExperiment.id).where(
+            ResearchExperiment.branch_id == ResearchBranch.id,
+            ResearchExperiment.status.in_((*experiments.PENDING, *experiments.IN_FLIGHT)),
+        ).exists(),
+    ))
+    if (task.home_conversation_id and _conversation_busy(session, task.home_conversation_id)
+            or _unsettled(session, task.id) or session.scalar(pending.limit(1))):
+        raise ResearchConflict("task_busy", "研发任务仍有运行、实验或成果在处理，请稍后重试。")
+
+
 def _new_task(session, conversation_id, title, brief, material_refs=()):
     task = ResearchTask(
         id=new_id(), title=title, home_conversation_id=conversation_id,
@@ -324,6 +363,98 @@ class ResearchService:
             receipt = session.get(OperationReceipt, "research:start:" + fingerprint([conversation_id, operation_id]))
             return {"state": "accepted", "task": receipt.result} if receipt else {"state": "not_accepted"}
 
+    def unbind_conversation(self, task_id: str, body: ResearchCommand):
+        from knowledgeops_agent.research.autonomy import invalidate
+
+        key = "research:conversation-unbind:" + fingerprint([task_id, body.operation_id])
+        request_hash = fingerprint(body.expected_control_version)
+        with self.sessions.begin() as session:
+            lock_control(session)
+            prior = _read_receipt(session, key, request_hash)
+            if prior is not None:
+                return prior
+            task = session.get(ResearchTask, task_id, with_for_update=True)
+            if task is None or task.deleted_at is not None:
+                raise KeyError("没有找到该研发任务。")
+            branch = session.get(ResearchBranch, task.writing_branch_id)
+            if task.control_version != body.expected_control_version:
+                raise ResearchConflict("control_conflict", "任务状态已变化，请重新核对后解除。", task=task, branch=branch)
+            if task.home_conversation_id:
+                _require_idle_research(session, task)
+                invalidate(session, task.id, "研发会话已解除绑定。")
+                task.home_conversation_id = None
+                task.control_version += 1
+            head = session.get(ResearchRevision, branch.head_revision_id)
+            return _save_receipt(session, key, request_hash, task_view(task, head, branch))
+
+    def bind_conversation(self, task_id: str, body: BindResearchConversation):
+        from knowledgeops_agent.research.autonomy import invalidate
+        from knowledgeops_agent.research.commits import require_fresh_fork
+
+        key = "research:conversation-bind:" + fingerprint([task_id, body.operation_id])
+        request_hash = fingerprint(body.model_dump(exclude={"operation_id"}))
+        with self.sessions.begin() as session:
+            lock_control(session)
+            prior = _read_receipt(session, key, request_hash)
+            if prior is not None:
+                return prior
+            task = session.get(ResearchTask, task_id, with_for_update=True)
+            if task is None or task.deleted_at is not None:
+                raise KeyError("没有找到该研发任务。")
+            current = session.get(ResearchBranch, task.writing_branch_id)
+            if task.control_version != body.expected_control_version:
+                raise ResearchConflict("control_conflict", "任务状态已变化，请重新核对后关联。", task=task, branch=current)
+            _require_idle_research(session, task)
+            if trial_conversation_id(session, task):
+                raise ResearchConflict("trial_task", "试用研发任务无法转移到普通会话。")
+            branch = session.get(ResearchBranch, body.branch_id) if body.branch_id else current
+            if branch is None or branch.task_id != task.id:
+                raise KeyError("没有找到该任务的研发分支。")
+            require_writable_branch(branch)
+            head = session.get(ResearchRevision, branch.head_revision_id)
+            switching = branch.id != current.id
+            reopening = body.branch_id is not None and task.status in {"completed", "closed"}
+            if reopening:
+                require_fresh_fork(session, task, branch, head)
+            elif switching and task.status != "open":
+                raise ResearchConflict("task_unavailable", "当前任务状态不允许切换写入分支。", task=task, branch=current)
+
+            if body.mode == "new":
+                title = body.title or f"{task.title} · {branch.name}"[:100]
+                conversation = Conversation(title=title)
+                session.add(conversation)
+                session.flush()
+            else:
+                conversation = _conversation(session, body.conversation_id)
+                if conversation.archived_at is not None or conversation.trial_case:
+                    raise ResearchConflict("conversation_unavailable", "已归档或试用会话不能关联研发任务。")
+                bound = session.scalar(select(ResearchTask).where(
+                    ResearchTask.id != task.id, ResearchTask.home_conversation_id == conversation.id,
+                ).with_for_update())
+                if bound is not None:
+                    if bound.deleted_at is None and bound.status not in {"completed", "closed"}:
+                        raise ResearchConflict("conversation_bound", "该会话已关联其他进行中的研发任务。")
+                    _require_idle_research(session, bound)
+                    invalidate(session, bound.id, "研发会话已关联其他任务。")
+                    bound.home_conversation_id = None
+                    bound.control_version += 1
+                    # 唯一约束立即校验，需先释放旧任务指针再写入当前任务。
+                    session.flush()
+                if _conversation_busy(session, conversation.id):
+                    raise ResearchConflict("task_busy", "目标会话仍有运行在处理，请稍后重试。")
+            invalidate(session, task.id, "研发会话关联已更新。")
+            task.home_conversation_id = conversation.id
+            if body.branch_id is not None and (task.status == "open" or reopening):
+                task.write_branch_id = None if branch.id == task.main_branch_id else branch.id
+                task.write_version += 1
+            if reopening:
+                task.status = "open"
+            task.control_version += 1
+            return _save_receipt(session, key, request_hash, {
+                "task": task_view(task, head, branch),
+                "conversation": {"id": conversation.id, "title": conversation.title},
+            })
+
     def switch_write_branch(self, task_id: str, body: SwitchResearchWriteBranch):
         key = "research:write-branch:" + fingerprint([task_id, body.operation_id])
         request_hash = fingerprint(body.model_dump(exclude={"operation_id"}))
@@ -372,7 +503,7 @@ class ResearchService:
             task.control_version += 1
             from knowledgeops_agent.research.execution import apply_control
 
-            apply_control(session, self.jobs or RunService(self.sessions), task, branch, body.action)
+            apply_control(session, self.jobs or RunService(self.sessions), task, body.action)
             head = session.get(ResearchRevision, branch.head_revision_id)
             return _save_receipt(session, key, request_hash, task_view(task, head, branch))
 
@@ -398,8 +529,7 @@ class ResearchService:
                 task.control_version += 1
                 from knowledgeops_agent.research.execution import apply_control
 
-                branch = session.get(ResearchBranch, task.writing_branch_id)
-                apply_control(session, self.jobs or RunService(self.sessions), task, branch, "cancel")
+                apply_control(session, self.jobs or RunService(self.sessions), task, "cancel")
             return _save_receipt(session, key, request_hash, {"id": task.id, "deleted": True})
 
     def set_focus(self, task_id: str, body: SetResearchFocus):

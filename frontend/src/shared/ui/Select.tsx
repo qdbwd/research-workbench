@@ -5,7 +5,7 @@ import {
 import { Check, ChevronDown } from 'lucide-react';
 import { createPortal } from 'react-dom';
 
-type OptionProps = { value: string | number; disabled?: boolean; children: ReactNode };
+type OptionProps = { value: string | number; disabled?: boolean; group?: string; children: ReactNode };
 
 /** 选项保留 JSX 的条件与列表表达方式，由 Select 统一绘制。 */
 const Option: (props: OptionProps) => null = () => null;
@@ -21,7 +21,7 @@ function collectOptions(children: ReactNode): OptionProps[] {
 type SelectProps = Pick<AriaAttributes, 'aria-label' | 'aria-labelledby' | 'aria-describedby' | 'aria-required'> & {
   children: ReactNode;
   className?: string;
-  valueLabel?: string;
+  valueLabel?: ReactNode;
   name?: string;
   id?: string;
   disabled?: boolean;
@@ -122,8 +122,8 @@ export function Select({
   }, [open]);
 
   useEffect(() => {
-    if (open && active >= 0) menu.current?.children[active]?.scrollIntoView?.({ block: 'nearest' });
-  }, [active, open]);
+    if (open && active >= 0) menu.current?.ownerDocument.getElementById(`${listId}-${active}`)?.scrollIntoView?.({ block: 'nearest' });
+  }, [active, listId, open]);
 
   function choose(index: number) {
     const option = options[index];
@@ -179,6 +179,24 @@ export function Select({
     }
   }
 
+  const groups: { name?: string; entries: { option: OptionProps; index: number }[] }[] = [];
+  options.forEach((option, index) => {
+    const last = groups.at(-1);
+    if (last && last.name === option.group) last.entries.push({ option, index });
+    else groups.push({ name: option.group, entries: [{ option, index }] });
+  });
+
+  function renderOption({ option, index }: { option: OptionProps; index: number }) {
+    return <span key={`${option.value}-${index}`} id={`${listId}-${index}`}
+      role="option" data-value={option.value} aria-selected={selections.includes(option)} aria-disabled={option.disabled || undefined}
+      className="ui-select-option" data-active={index === active}
+      onPointerDown={event => event.preventDefault()}
+      onClick={event => { event.preventDefault(); choose(index); }}>
+      <span className="min-w-0 break-words">{option.children}</span>
+      {selections.includes(option) && <Check size={14} className="shrink-0 text-brand" aria-hidden="true" />}
+    </span>;
+  }
+
   return <span ref={root} className={`ui-select ${className}`} data-open={open}>
     {name && selections.filter(option => !option.disabled).map(option =>
       <input key={option.value} type="hidden" name={name} value={option.value} disabled={disabled} />)}
@@ -207,14 +225,12 @@ export function Select({
     {popupHost && createPortal(<span ref={menu} id={listId} role="listbox" aria-multiselectable={multiple}
       aria-hidden={!open} inert={!open} popover={supportsPopover ? 'manual' : undefined}
       className="ui-select-menu scrollbar-subtle" data-open={open}>
-      {options.map((option, index) => <span key={`${option.value}-${index}`} id={`${listId}-${index}`}
-        role="option" data-value={option.value} aria-selected={selections.includes(option)} aria-disabled={option.disabled || undefined}
-        className="ui-select-option" data-active={index === active}
-        onPointerDown={event => event.preventDefault()}
-        onClick={event => { event.preventDefault(); choose(index); }}>
-        <span className="min-w-0 break-words">{option.children}</span>
-        {selections.includes(option) && <Check size={14} className="shrink-0 text-brand" aria-hidden="true" />}
-      </span>)}
+      {groups.map(({ name, entries }) => name
+        ? <span role="group" aria-label={name} key={entries[0].index} className="block border-line [&+&]:mt-1 [&+&]:border-t [&+&]:pt-1">
+            <span aria-hidden="true" className="block px-2.5 py-1 text-[11px] font-semibold text-muted">{name}</span>
+            {entries.map(renderOption)}
+          </span>
+        : entries.map(renderOption))}
     </span>, popupHost)}
   </span>;
 }

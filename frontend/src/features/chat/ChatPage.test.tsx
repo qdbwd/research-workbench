@@ -2,7 +2,7 @@
 import '@testing-library/jest-dom/vitest';
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { ChatPage } from './ChatPage';
@@ -43,7 +43,7 @@ it('reloads knowledge collections when the workspace version changes', async () 
   const mount = screen.getByRole('button', { name: '挂载知识库' });
   await waitFor(() => expect(mount).toBeEnabled());
   await userEvent.click(mount);
-  await userEvent.click(screen.getByRole('button', { name: '按知识集多选' }));
+  await userEvent.click(screen.getByRole('button', { name: /按知识集多选…/ }));
   await screen.findByText('原知识集');
 
   name = '更新后的知识集';
@@ -118,7 +118,8 @@ it('ignores background evolution_review runs in chat footer and keeps mounted co
   render(<MemoryRouter initialEntries={['/chat/chat-1']}><Routes>
     <Route path="/chat/:conversationId" element={<ChatPage />} />
   </Routes></MemoryRouter>);
-  expect(await screen.findByText(/8 步工具/)).toBeVisible();
+  expect(await screen.findByRole('link', { name: '任务详情' })).toBeVisible();
+  expect(screen.queryByText(/8 步工具/)).not.toBeInTheDocument();
   expect(screen.queryByText('evolution_review')).not.toBeInTheDocument();
   expect(runPageUrls.length).toBeGreaterThanOrEqual(3);
   expect(runPageUrls.every((url) => url.includes('exclude_kind=evolution_review'))).toBe(true);
@@ -126,10 +127,24 @@ it('ignores background evolution_review runs in chat footer and keeps mounted co
   const mount = screen.getByRole('button', { name: '挂载知识库' });
   await waitFor(() => expect(mount).toBeEnabled());
   await user.click(mount);
-  await user.click(screen.getByRole('button', { name: '按知识集多选' }));
+  await user.click(screen.getByRole('button', { name: /按知识集多选…/ }));
   await user.click(await screen.findByLabelText(/支付专题/));
+  let restoreFocus: FrameRequestCallback | undefined;
+  const frame = vi.spyOn(window, 'requestAnimationFrame').mockImplementationOnce((callback) => {
+    restoreFocus = callback;
+    return 1;
+  });
+  try {
+    await user.click(screen.getByRole('button', { name: '应用所选知识集' }));
+  } finally {
+    frame.mockRestore();
+  }
 
   const input = screen.getByRole('textbox', { name: '发送给研发助手的消息' });
+  await user.click(input);
+  expect(restoreFocus).toBeDefined();
+  act(() => restoreFocus?.(performance.now()));
+  expect(input).toHaveFocus();
   await user.type(input, '第一轮提问');
   await sendMessage(user);
   await waitFor(() => expect(bodies).toHaveLength(1));
@@ -641,8 +656,9 @@ it('shows deleted mounted collection as removable stale chip so users can clear 
   const mount = await screen.findByRole('button', { name: '挂载知识库' });
   await waitFor(() => expect(mount).toBeEnabled());
   await user.click(mount);
-  await user.click(screen.getByRole('button', { name: '按知识集多选' }));
+  await user.click(screen.getByRole('button', { name: /按知识集多选…/ }));
   await user.click(await screen.findByText('临时知识集'));
+  await user.click(screen.getByRole('button', { name: '应用所选知识集' }));
   expect(await screen.findByRole('button', { name: '移除挂载 临时知识集' })).toBeVisible();
 
   // 模拟后台删除该知识集后刷新工作区
@@ -801,6 +817,7 @@ it('auto-clears unread state once upon opening an active conversation and shows 
     tool_calls: 2,
     active_ms: 4200,
     created_at: '2026-11-29T10:00:00Z',
+    finished_at: '2026-11-29T10:00:04Z',
   };
   configureFetch(async (url, options) => {
     if (url === '/api/conversations?include_archived=true') return Response.json([conv]);
@@ -812,7 +829,10 @@ it('auto-clears unread state once upon opening an active conversation and shows 
     if (url.startsWith('/api/runs/page?conversation_id=unread-chat&roots_only=true&exclude_kind=evolution_review')) {
       return Response.json({ items: [finishedRun], next_cursor: null });
     }
-    if (url.includes('/messages/page')) return Response.json({ items: [], total: 0, revision: 1, start: 0, older_cursor: null, newer_cursor: null });
+    if (url.includes('/messages/page')) return Response.json({
+      items: [{ id: 'reply', run_id: finishedRun.id, role: 'assistant', content: '已核对查询结果', created_at: finishedRun.created_at }],
+      total: 1, revision: 1, start: 0, older_cursor: null, newer_cursor: null,
+    });
     return Response.json(url.includes('/page') ? { items: [], next_cursor: null } : []);
   });
 
@@ -828,6 +848,12 @@ it('auto-clears unread state once upon opening an active conversation and shows 
   const detailLink = await screen.findByRole('link', { name: '任务详情' });
   expect(detailLink).toHaveAttribute('href', '/runs/run-done-1');
   expect(screen.queryByRole('link', { name: '任务详情 →' })).not.toBeInTheDocument();
+  const footer = within(screen.getByLabelText('回复操作'));
+  expect(footer.getByRole('button', { name: '复制回复' })).toBeVisible();
+  expect(footer.getByRole('button', { name: '分支到新聊天' })).toBeVisible();
+  expect(footer.getByRole('link', { name: '任务详情' })).toBe(detailLink);
+  await waitFor(() => expect(footer.getByText(/^\d{2}:\d{2}$/)).toHaveAttribute('datetime', finishedRun.finished_at));
+  expect(screen.queryByText('已结束', { exact: true })).not.toBeInTheDocument();
 });
 
 it('waits for ApplicationActivity snapshot before locking auto-read', async () => {

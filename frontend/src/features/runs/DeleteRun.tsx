@@ -4,8 +4,12 @@ import { Trash2 } from 'lucide-react';
 import type { Run } from '../../shared/types/types';
 import { Button } from '../../shared/ui/Button';
 import { AssetDeletionDialog, AssetDeletionHistory } from '../sources/AssetDeletion';
+import { runTitle } from './runPresentation';
 
-export function DeleteRunButton({ run, leave = false }: { run: Pick<Run, 'id' | 'task' | 'parent_id' | 'user_deleted_at'>; leave?: boolean }) {
+export function DeleteRunButton({ run, leave = false }: {
+  run: Pick<Run, 'id' | 'task' | 'parent_id' | 'user_deleted_at' | 'origin'> & Partial<Pick<Run, 'input'>>;
+  leave?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
   if (run.parent_id || run.user_deleted_at) return null;
@@ -13,7 +17,7 @@ export function DeleteRunButton({ run, leave = false }: { run: Pick<Run, 'id' | 
     <>
       <Button
         type="button" variant="danger" compact
-        aria-label={`删除运行：${run.task.slice(0, 90)}`}
+        aria-label={`删除运行：${runTitle(run, 90)}`}
         onClick={() => setOpen(true)}
       >
         <Trash2 size={15} />
@@ -23,7 +27,7 @@ export function DeleteRunButton({ run, leave = false }: { run: Pick<Run, 'id' | 
         <AssetDeletionDialog
           kind="run"
           identity={run.id}
-          title={run.task}
+          title={runTitle(run)}
           onClose={() => setOpen(false)}
           onDeleted={leave ? () => navigate('/runs') : undefined}
         />

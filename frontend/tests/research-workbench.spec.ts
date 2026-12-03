@@ -1,4 +1,3 @@
-import { chooseSelect } from './choose-select';
 import { expect, test } from '@playwright/test';
 
 test('autonomous research starts only after confirming the brief and cumulative limits', async ({ page }, info) => {
@@ -101,6 +100,13 @@ test('research map compares fixed versions and adopts one conclusion into a new 
   await expect(page.getByRole('heading', { level: 1, name: '查清正确候选丢在哪一环' })).toBeVisible();
   await canvas.getByRole('button', { name: /^正确片段是否被截断/ }).press('Enter');
   const original = await (await page.request.get(root)).json();
+  const branch = `/api/research-tasks/${task.id}/branches/${task.main_branch_id}`;
+  const preview = await (await page.request.get(branch + '/commit-preview')).json();
+  const baseResponse = await page.request.post(branch + '/commits', {
+    data: { operation_id: 'map-compare-baseline', preview_hash: preview.preview_hash, message: '固定初步假设' },
+  });
+  expect(baseResponse.status()).toBe(201);
+  const baseline = await baseResponse.json();
   const edit = page.getByRole('form', { name: '编辑研究主题' });
   await expect(edit).toHaveCount(0);
   await page.getByRole('button', { name: '编辑主题', exact: true }).click();
@@ -140,17 +146,26 @@ test('research map compares fixed versions and adopts one conclusion into a new 
   expect(saveBox.y).toBeGreaterThanOrEqual(reasonBox.y + reasonBox.height);
   await page.screenshot({ path: info.outputPath('research-map-inline-narrow.png'), fullPage: true });
   await page.setViewportSize(desktop);
-  await page.getByRole('button', { name: '版本对比', exact: true }).click();
-  await expect(page.getByLabel('起始版本')).toHaveAttribute('data-value', original.revision_id);
-  await expect(page.getByLabel('对照版本')).toHaveAttribute('data-value', changed.revision_id);
-  await expect(page.getByRole('form', { name: '编辑研究主题' })).toHaveCount(0);
-  await page.getByRole('button', { name: '预览采纳历史结论' }).click();
-  const adoption = page.getByRole('dialog', { name: '采纳历史结论' });
+  await expect(page.getByRole('combobox', { name: '自动保存历史' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /查看变更 Diff/ })).toHaveCount(0);
+  await page.getByRole('button', { name: /处未提交变更/ }).click();
+  await expect(page.getByRole('tab', { name: /^分支与提交/ })).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('button', { name: '全分支 A/B 对比' }).click();
+  const left = page.getByRole('combobox', { name: '左侧版本' });
+  const right = page.getByRole('combobox', { name: '右侧版本' });
+  await expect(left).toHaveAttribute('data-value', baseline.id);
+  await expect(right).toHaveAttribute('data-value', 'head:' + task.main_branch_id);
+  await page.getByRole('button', { name: '互换', exact: true }).click();
+  await expect(right).toHaveAttribute('data-value', baseline.id);
+  const adoptionSource = page.getByRole('button', { name: '采纳右侧 →', exact: true });
+  await adoptionSource.click();
+  const adoption = page.getByRole('dialog', { name: '采纳固定提交的节点' });
+  await adoption.getByRole('button', { name: '生成采纳预览' }).click();
   await expect(adoption.getByText('初步假设是截断。', { exact: true })).toBeVisible();
   await adoption.getByLabel('采纳理由').fill('保留原始假设继续验证');
   await adoption.getByRole('button', { name: '确认采纳' }).click();
   await expect(adoption).toHaveCount(0);
-  await expect(page.getByLabel('对照版本')).toHaveAttribute('data-value', changed.revision_id);
+  await expect(right).toHaveAttribute('data-value', baseline.id);
   const latest = await (await page.request.get(root)).json();
   expect(latest.revision_id).not.toEqual(changed.revision_id);
   expect(latest.nodes.find((node: { id: string }) => node.id === focusId))
@@ -172,7 +187,7 @@ test('research focus can lock a stage and preview the approved prompt', async ({
   await expect(dialog.getByRole('button', { name: /助手自动推进/ })).toHaveAttribute('aria-pressed', 'true');
   await dialog.getByRole('button', { name: /调研拆解/ }).click();
   await dialog.getByRole('button', { name: /手动指定并锁定阶段/ }).click();
-  await dialog.getByRole('button', { name: /@deep-research$/ }).click();
+  await expect(dialog.getByRole('button', { name: /@deep-research$/ })).toHaveCount(0);
   await dialog.getByLabel(/本任务补充指令/).fill('先检查用户交接流程');
   await dialog.getByRole('button', { name: /展开完整提示词/ }).click();
   await expect(dialog.getByText(/【阶段定位：调研拆解/)).toBeVisible();
@@ -182,7 +197,7 @@ test('research focus can lock a stage and preview the approved prompt', async ({
   await page.reload();
   await page.getByRole('button', { name: '阶段纠偏与任务偏好' }).click();
   await expect(dialog.getByRole('button', { name: /调研拆解/ })).toHaveAttribute('aria-pressed', 'true');
-  await expect(dialog.getByRole('button', { name: /@deep-research$/ })).toHaveAttribute('aria-pressed', 'true');
+  await expect(dialog.getByLabel(/本任务补充指令/)).toHaveValue('先检查用户交接流程');
   await expect(dialog.getByRole('button', { name: /手动指定并锁定阶段/ })).toHaveAttribute('aria-pressed', 'true');
 });
 
@@ -302,7 +317,9 @@ test('existing chat opens a persistent research brief, history and conflict reco
   await expect(page.getByText('仅覆盖工程文档', { exact: true })).toBeVisible();
   await page.getByRole('tab', { name: /^研究地图/ }).click();
   const revisions = await (await page.request.get(workbench.replace('/research/', '/api/research-tasks/') + '/branches/' + saved.head.branch_id + '/revisions')).json();
-  await chooseSelect(page.getByRole('combobox', { name: '自动保存历史' }), revisions.items.find((item: { number: number }) => item.number === 1).id);
+  const fixed = revisions.items.find((item: { number: number }) => item.number === 1).id;
+  await page.goto(workbench + '?tab=map&revision=' + encodeURIComponent(fixed));
+  await expect(page.getByText(/冻结研究地图快照/)).toBeVisible();
   await page.getByRole('link', { name: '查看固定简报' }).click();
   await expect(page.getByRole('heading', { name: '固定修订 1' })).toBeVisible();
   await expect(page.getByText('仅覆盖工程文档', { exact: true })).toHaveCount(0);
@@ -313,7 +330,7 @@ test('existing chat opens a persistent research brief, history and conflict reco
     fullPage: true,
   });
   await page.setViewportSize({ width: 390, height: 900 });
-  await expect(page.getByRole('link', { name: /回到对话/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^已关联会话/ })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await page.screenshot({
     path: info.outputPath('research-brief-mobile.png'),

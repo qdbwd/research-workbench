@@ -1,6 +1,5 @@
 import { useId, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { ArrowUpRight, ChevronDown } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
 import { ApiError, messageOf, send } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
 import { Dialog } from '../../shared/ui/Dialog';
@@ -48,7 +47,6 @@ export function ResearchFocus({ task, initialPhase, onClose, onSaved, onRefresh 
   const [phase, setPhase] = useState(initialPhase ?? current.phase);
   const [pinned, setPinned] = useState(current.phase_pinned ?? false);
   const [instructions, setInstructions] = useState(current.custom_instructions ?? '');
-  const [skills, setSkills] = useState(current.skill_names ?? []);
   const [expanded, setExpanded] = useState(false);
   const [help, setHelp] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -57,14 +55,11 @@ export function ResearchFocus({ task, initialPhase, onClose, onSaved, onRefresh 
   const attempt = useRef<{ signature: string; id: string } | null>(null);
   const methods = task.workbench?.stage_prompts;
   const text = methods?.[phase];
-  const available = task.workbench?.available_skills ?? [];
-  const availableNames = new Set(available.map(({ name }) => name));
 
   async function save() {
     if (busy || stale) return;
     const body = {
       phase, pinned, custom_instructions: instructions.trim(),
-      skill_names: skills.filter((name) => availableNames.has(name)),
       ...(methods?.version === 1 && current.active_capabilities?.length
         ? { capabilities: current.active_capabilities } : {}),
       expected_revision_id: task.head.id,
@@ -140,25 +135,10 @@ export function ResearchFocus({ task, initialPhase, onClose, onSaved, onRefresh 
           </div>
         </section>
         <section className="grid gap-2 border-t border-line pt-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <label htmlFor={formId + '-instructions'} className="m-0 text-[13px] font-semibold">2. 本任务补充指令（可选）</label>
-            <Link to="/skills" className="button button-secondary button-compact text-xs">前往管理全部技能 <ArrowUpRight size={12} /></Link>
-          </div>
+          <label htmlFor={formId + '-instructions'} className="m-0 text-[13px] font-semibold">2. 本任务补充指令（可选）</label>
           <textarea id={formId + '-instructions'} rows={3} maxLength={2000} value={instructions} disabled={busy}
             placeholder="只写本次任务的特殊约束或侧重，例如：优先核对生产压测原始数据。"
             onChange={(event) => setInstructions(event.target.value)} />
-          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="可选技能">
-            {available.map(({ name, description }) => {
-              const chosen = skills.includes(name);
-              return <Button key={name} type="button" title={description} aria-pressed={chosen}
-                disabled={busy || (!chosen && skills.filter((item) => availableNames.has(item)).length >= 5)}
-                className={`button-secondary button-compact rounded-full text-xs ${chosen ? 'border-brand bg-[#eef5f2] text-brand' : ''}`}
-                onClick={() => setSkills(chosen ? skills.filter((item) => item !== name) : [...skills, name])}>
-                {chosen ? '✓' : '+'} @{name}
-              </Button>;
-            })}
-            {available.length === 0 && <span className="text-xs text-muted">暂无已启用的受管技能</span>}
-          </div>
         </section>
         <ErrorBox message={error} />
       </form>

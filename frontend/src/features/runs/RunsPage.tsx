@@ -1,11 +1,12 @@
 import { Button } from '../../shared/ui/Button';
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
-import { RotateCcw } from 'lucide-react';
-import { messageOf, send, terminal, useResource } from '../../shared/api/api';
+import { ArrowUpRight, RotateCcw, Square } from 'lucide-react';
+import { messageOf, send, statusText, terminal, useResource } from '../../shared/api/api';
 import { RunPauseControl } from './RunPauseControl';
 import { Badge, ErrorBox, Loading, Markdown, PageTitle } from '../../shared/ui/components';
 import { BackLink } from '../../shared/ui/Workbench';
+import { StatusPill } from '../../shared/ui/StatusPill';
 import type { Budgets, Run } from '../../shared/types/types';
 import { ExecutionApprovals } from '../permissions/ExecutionApprovals';
 import { RunQuestions } from './RunQuestions';
@@ -13,9 +14,8 @@ import { RunChildren } from './RunChildren';
 import { TaskActivity } from './TaskActivity';
 import { RunDiagnostics } from './RunDiagnostics';
 import { useRunDetails } from './useRunDetails';
-import { RunOutcome } from './RunOutcome';
 import { DeleteRunButton, RemovedRun } from './DeleteRun';
-import { runKindLabels } from './runPresentation';
+import { isAutomaticResearch, runKindLabels, runTitle } from './runPresentation';
 
 
 export { ActivityRunsPage as RunsPage } from '../activity/ActivityRunsPage';
@@ -119,6 +119,7 @@ export function RunPage() {
   const { runId } = useParams();
   const { result, refresh, key, detailsKey } = useRunDetails(runId);
   const [error, setError] = useState('');
+  const [stopping, setStopping] = useState(false);
   const [viewTab, setViewTab] = useState<'overview' | 'diagnostics'>('overview');
   useEffect(() => {
     setViewTab('overview');
@@ -148,7 +149,7 @@ export function RunPage() {
           <DeleteRunButton run={run} leave />
         </PageTitle>
         <section className="card mb-5.5 rounded-[11px] border border-line bg-white p-6.5 max-md:p-4.5">
-          <h2>{run.task}</h2>
+          <h2>{runTitle(run)}</h2>
           <Badge status={run.status} />
           <p className="notice border-l-[3px] border-[#c0a76b] bg-[#f5f0e0] px-4 py-3 text-[13px] [overflow-wrap:anywhere]">
             完整执行详情已过期或正在清理，无法原地恢复或导出完整轨迹。下方保留简短结果，聊天和独立文档仍可继续使用。
@@ -164,6 +165,8 @@ export function RunPage() {
         <TaskActivity key={`activity:${run.id}`} run={run} refreshKey={detailsKey} />
       </>
     );
+  const tone = ['paused', 'waiting_input', 'waiting_children'].includes(run.status) ? 'warning'
+    : ['completed', 'running'].includes(run.status) ? 'success' : terminal(run.status) ? 'danger' : 'neutral';
   return (
     <>
       <BackLink to="/runs">返回运行记录</BackLink>
@@ -178,25 +181,40 @@ export function RunPage() {
       <ErrorBox message={error || result.error} />
       {run.status === 'queued' && <RunBlocking runId={run.id} />}
       <section className="mb-5 min-w-0 rounded-xl border border-line bg-white p-5 max-md:p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line pb-3 text-xs">
           <div className="flex flex-wrap items-center gap-2">
-            <Badge status={run.status} />
-            {run.outcome.kind &&
-              run.outcome.kind !== run.kind &&
-              run.outcome.kind !== run.status && (
-                <RunOutcome run={run} refreshKey={detailsKey} />
-              )}
-            <span className="rounded bg-canvas px-2 py-1 text-control">{runKindLabels[run.kind]}</span>
-            <time dateTime={run.created_at} className="text-muted">{new Date(run.created_at).toLocaleString()}</time>
+            <StatusPill tone={tone}>{statusText[run.status] ?? run.status}</StatusPill>
+            <span className="rounded-full border border-line bg-canvas px-2 py-0.5 text-control">
+              {isAutomaticResearch(run) ? '自主研发推进' : runKindLabels[run.kind]}
+            </span>
+            <time dateTime={run.created_at} className="text-muted">{new Date(run.created_at).toLocaleString('zh-CN')}</time>
           </div>
-          <div className="flex flex-wrap items-center gap-3">
-            {run.conversation_id && <Link to={`/chat/${run.conversation_id}`}>回到对话 →</Link>}
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5" role="group" aria-label="运行操作">
+            <RunPauseControl key={run.id} run={run} onChanged={refresh} toolbar onError={setError} />
+            {!terminal(run.status) && <Button type="button" variant="secondary" compact
+              className="border-[#f5c2c0] bg-[#fef2f2] text-xs text-danger" disabled={stopping || run.cancel_requested}
+              onClick={async () => {
+                setStopping(true);
+                setError('');
+                try {
+                  await send(`/api/runs/${run.id}/cancel`);
+                  refresh();
+                } catch (failure) {
+                  setError(messageOf(failure));
+                } finally { setStopping(false); }
+              }}>
+              <Square size={12} aria-hidden="true" /> 停止本次任务
+            </Button>}
+            {run.conversation_id && <Link className="button button-secondary button-compact text-xs" to={`/chat/${run.conversation_id}`}>
+              回到对话 <ArrowUpRight size={13} aria-hidden="true" />
+            </Link>}
             {run.outcome.source_id && (
-              <Link to={`/sources/${run.outcome.source_id}`}>查看来源材料 →</Link>
+              <Link className="button button-secondary button-compact text-xs" to={`/sources/${run.outcome.source_id}`}>查看来源材料 →</Link>
             )}
           </div>
         </div>
-        <h2 className="my-4 text-[17px] font-semibold whitespace-pre-wrap [overflow-wrap:anywhere]">{run.task}</h2>
+        <h2 className="mt-3.5 mb-1 text-[17px] font-semibold whitespace-pre-wrap [overflow-wrap:anywhere]">{runTitle(run)}</h2>
+        {run.input?.research?.branch_name && <p className="mt-0 mb-3.5 text-xs text-muted">分支 {run.input.research.branch_name}</p>}
         <div className="grid grid-cols-2 gap-2 md:grid-cols-4 [&>div]:min-w-0 [&>div]:rounded-lg [&>div]:bg-canvas [&>div]:px-3 [&>div]:py-2 [&_strong]:block [&_strong]:text-xl [&_strong]:font-semibold [&_strong]:text-brand [&_small]:text-xs [&_small]:font-normal [&_small]:text-control [&_span]:text-xs [&_span]:text-muted">
             <div>
               <strong>
@@ -233,22 +251,6 @@ export function RunPage() {
             停止原因：{run.stop_reason}
           </p>
         )}
-        <RunPauseControl run={run} onChanged={refresh} />
-        {!terminal(run.status) && (
-          <Button
-            className="secondary button-secondary"
-            onClick={async () => {
-              try {
-                await send(`/api/runs/${run.id}/cancel`);
-                refresh();
-              } catch (error) {
-                setError(messageOf(error));
-              }
-            }}
-          >
-            停止本次任务
-          </Button>
-        )}
       </section>
       <div className="mb-4 inline-flex max-w-full flex-wrap rounded-xl border border-line bg-white p-1 text-xs font-medium" role="tablist" aria-label="任务视图">
         <button
@@ -279,6 +281,7 @@ export function RunPage() {
           <RunChildren run={run} refreshKey={key} onChanged={refresh} />
           {terminal(run.status) &&
             run.status !== 'completed' &&
+            run.resumable !== false &&
             !run.parent_id &&
             !['waiting_approval', 'execution_unknown'].includes(run.outcome.kind ?? '') && (
               <ResumeControls key={`${run.id}:${run.generation}`} run={run} onChanged={refresh} />

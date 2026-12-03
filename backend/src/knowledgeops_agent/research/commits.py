@@ -1,15 +1,19 @@
 """用户建立正式提交，分支从固定提交继承。自动修订仍是工作进展。"""
 
-from sqlalchemy import and_, or_, select
-from sqlalchemy.orm import aliased
+from collections import defaultdict
+
+from sqlalchemy import and_, literal, or_, select
+from sqlalchemy.orm import aliased, defer
 
 from knowledgeops_agent.app.conversations import fingerprint
 from knowledgeops_agent.app.lifecycle.asset_references import replace_asset_references
 from knowledgeops_agent.app.runs.children import HUMAN_WAIT, OPEN
 from knowledgeops_agent.app.runs.control import lock_control
 from knowledgeops_agent.persistence.models import (
+    Evidence,
     KnowledgeDocument,
     KnowledgeVersion,
+    OperationReceipt,
     ResearchBranch,
     ResearchCommit,
     ResearchDelivery,
@@ -31,6 +35,7 @@ from knowledgeops_agent.research.service import (
     require_writable_branch,
     revision_view,
     task_view,
+    trial_conversation_id,
 )
 
 
@@ -61,11 +66,56 @@ def _latest(session, branch):
                           .order_by(ResearchCommit.number.desc()).limit(1))
 
 
-def _branch_view(session, branch):
-    latest = _latest(session, branch)
+def _fork_source(session, branch):
+    if not branch.fork_commit_id:
+        return None
+    source = session.get(ResearchCommit, branch.fork_commit_id)
+    source_branch = session.get(ResearchBranch, source.branch_id)
+    return {"branch_name": source_branch.name, "commit_id": source.id, "short_hash": source.snapshot_hash[:7]}
+
+
+def _summaries(session, branches):
+    """一次读取各分支的快照索引和验收标签，详情正文按需读取。"""
+    branch_ids = [branch.id for branch in branches]
+    rows = list(session.scalars(
+        select(ResearchCommit).options(defer(ResearchCommit.snapshot))
+        .where(ResearchCommit.branch_id.in_(branch_ids))
+        .order_by(ResearchCommit.branch_id, ResearchCommit.number.desc())
+    ))
+    latest_for_revision = {}
+    for row in rows:
+        latest_for_revision.setdefault((row.branch_id, row.revision_id), row.id)
+    tags = defaultdict(list)
+    for delivery_id, branch_id, revision_id, title, commit_id in session.execute(
+        select(
+            ResearchDelivery.id, ResearchDelivery.branch_id, ResearchDelivery.source_revision_id,
+            ResearchDelivery.content["title"].as_string(), OperationReceipt.result["commit_id"].as_string(),
+        ).outerjoin(OperationReceipt, OperationReceipt.operation_key == (
+            literal("research:delivery-acceptance:") + ResearchDelivery.id
+        )).where(ResearchDelivery.branch_id.in_(branch_ids), ResearchDelivery.status == "accepted")
+        .order_by(ResearchDelivery.created_at, ResearchDelivery.id)
+    ):
+        # 历史成果可能缺少回执；同修订只选最新匹配的快照，避免重复展示标签。
+        commit_id = commit_id or latest_for_revision.get((branch_id, revision_id))
+        if commit_id:
+            tags[commit_id].append({"id": delivery_id, "title": title})
+    fork_sources = {branch.id: _fork_source(session, branch) for branch in branches}
+    summaries = defaultdict(list)
+    for row in rows:
+        summaries[row.branch_id].append(_summary(row, fork_sources[row.branch_id], tags[row.id]))
+    return summaries
+
+
+def _branch_view(session, branch, commits=None):
+    commits = _summaries(session, [branch])[branch.id] if commits is None else commits
+    latest = commits[0] if commits else None
     return {
         "id": branch.id, "name": branch.name, "fork_commit_id": branch.fork_commit_id,
-        "latest_commit_id": latest.id if latest else None,
+        "latest_commit_id": latest["id"] if latest else None,
+        "short_hash": latest["short_hash"] if latest else None,
+        "fork_source": latest["fork_source"] if latest else _fork_source(session, branch),
+        "accepted_delivery_ids": latest["accepted_delivery_ids"] if latest else [],
+        "commits": commits,
         "archived_at": branch.archived_at.isoformat() if branch.archived_at else None,
         "head": revision_view(session.get(ResearchRevision, branch.head_revision_id)),
     }
@@ -74,10 +124,11 @@ def _branch_view(session, branch):
 def branches(sessions, task_id):
     with sessions() as session:
         task = _task(session, task_id)
-        rows = session.scalars(select(ResearchBranch).where(ResearchBranch.task_id == task.id)
-                               .order_by((ResearchBranch.id != task.main_branch_id), ResearchBranch.name, ResearchBranch.id))
+        rows = list(session.scalars(select(ResearchBranch).where(ResearchBranch.task_id == task.id)
+                    .order_by((ResearchBranch.id != task.main_branch_id), ResearchBranch.name, ResearchBranch.id)))
+        summaries = _summaries(session, rows)
         return {"main_branch_id": task.main_branch_id, "control_version": task.control_version,
-                "items": [_branch_view(session, row) for row in rows]}
+                "items": [_branch_view(session, row, summaries[row.id]) for row in rows]}
 
 
 def _branch_runs(task_id, branch_id=None):
@@ -89,10 +140,18 @@ def _branch_runs(task_id, branch_id=None):
     return query
 
 
+def unsettled_run():
+    return or_(Run.status.in_(OPEN), and_(Run.status == "interrupted", Run.outcome["kind"].astext.in_(HUMAN_WAIT)))
+
+
 def _unsettled(session, task_id, branch_id=None):
-    return session.scalar(_branch_runs(task_id, branch_id).where(
-        or_(Run.status.in_(OPEN), and_(Run.status == "interrupted", Run.outcome["kind"].astext.in_(HUMAN_WAIT))),
-    ).limit(1))
+    return session.scalar(_branch_runs(task_id, branch_id).where(unsettled_run()).limit(1))
+
+
+def require_fresh_fork(session, task, branch, head):
+    if (not branch.fork_commit_id or branch.id == task.writing_branch_id or head.origin != "fork"
+            or session.scalar(_branch_runs(task.id, branch.id).limit(1))):
+        raise ResearchConflict("branch_not_new", "请从要继承的固定提交创建一个新分支。")
 
 
 def archive(sessions, task_id, branch_id, body):
@@ -153,9 +212,7 @@ def restart(sessions, task_id, branch_id, body):
             raise ResearchConflict("task_unavailable", "请从保有原会话的已取消或已验收任务开始新一轮。")
         _conversation(session, task.home_conversation_id)
         head = session.get(ResearchRevision, branch.head_revision_id)
-        if (not branch.fork_commit_id or branch.id == task.writing_branch_id or head.origin != "fork"
-                or session.scalar(_branch_runs(task.id, branch.id).limit(1))):
-            raise ResearchConflict("branch_not_new", "请从要继承的固定提交创建一个新分支。")
+        require_fresh_fork(session, task, branch, head)
         if _unsettled(session, task.id):
             raise ResearchConflict("branch_busy", "上一轮运行仍在收尾，请等待停止后再开始。")
         # 重开将改变任务的工作范围，旧分支仍存的许可也不得跨控制版本续用。
@@ -192,14 +249,22 @@ def _asset_snapshot(session, task, branch, revision):
             "evidence": [{"evidence_id": identity} for identity in row.content.get("evidence_ids", [])],
             "created_at": row.created_at.isoformat(),
         })
-    knowledge = base.get("knowledge_refs", [])
-    if not inherited and task.home_conversation_id:
-        knowledge = [{"knowledge_version_id": row.id, "title": row.title, "version": row.number}
-                     for row in session.scalars(select(KnowledgeVersion)
-                     .join(KnowledgeDocument, KnowledgeDocument.id == KnowledgeVersion.document_id)
-                     .where(KnowledgeDocument.trial_conversation_id == task.home_conversation_id)
-                     .order_by(KnowledgeVersion.title, KnowledgeVersion.id))]
-    return {"material_refs": revision.state.get("material_refs", []), "knowledge_refs": knowledge,
+    known = {item["knowledge_version_id"]: item for item in base.get("knowledge_refs", [])}
+    evidence_ids = [ref["evidence_id"] for ref in revision.state.get("provenance_refs", []) if ref.get("evidence_id")]
+    trial_id = trial_conversation_id(session, task) if not inherited else None
+    if evidence_ids or trial_id:
+        knowledge_sources = [KnowledgeVersion.id.in_(select(Evidence.knowledge_version_id).where(
+            Evidence.id.in_(evidence_ids), Evidence.knowledge_version_id.is_not(None),
+        ))]
+        if trial_id:
+            knowledge_sources.append(KnowledgeDocument.trial_conversation_id == trial_id)
+        for row in session.execute(
+            select(KnowledgeVersion.id, KnowledgeVersion.title, KnowledgeVersion.number)
+            .join(KnowledgeDocument, KnowledgeDocument.id == KnowledgeVersion.document_id)
+            .where(or_(*knowledge_sources)).order_by(KnowledgeVersion.title, KnowledgeVersion.id)
+        ):
+            known[row.id] = {"knowledge_version_id": row.id, "title": row.title, "version": row.number}
+    return {"material_refs": revision.state.get("material_refs", []), "knowledge_refs": list(known.values()),
             "experiments": experiments, "deliveries": deliveries}
 
 
@@ -207,15 +272,19 @@ def _snapshot_view(session, revision, assets):
     return {"revision": revision_view(revision), "map": maps._map_view(session, revision), **assets}
 
 
-def _summary(row):
+def _summary(row, fork_source, accepted_deliveries):
     return {"id": row.id, "branch_id": row.branch_id, "revision_id": row.revision_id,
             "parent_commit_id": row.parent_commit_id, "number": row.number, "message": row.message,
-            "created_at": row.created_at.isoformat()}
+            "created_at": row.created_at.isoformat(), "short_hash": row.snapshot_hash[:7],
+            "fork_source": fork_source, "accepted_delivery_ids": [item["id"] for item in accepted_deliveries],
+            "accepted_deliveries": accepted_deliveries}
 
 
 def _view(session, row):
+    branch = session.get(ResearchBranch, row.branch_id)
+    summary = next(item for item in _summaries(session, [branch])[branch.id] if item["id"] == row.id)
     revision = session.get(ResearchRevision, row.revision_id)
-    return {**_summary(row), "snapshot_hash": row.snapshot_hash,
+    return {**summary, "snapshot_hash": row.snapshot_hash,
             "snapshot": _snapshot_view(session, revision, row.snapshot)}
 
 
@@ -234,9 +303,13 @@ def preview(sessions, task_id, branch_id):
         task = _task(session, task_id)
         branch = _branch(session, task, branch_id)
         require_writable_branch(branch)
-        _, parent, revision, assets, digest = _preview(session, task, branch)
+        last, parent, revision, assets, digest = _preview(session, task, branch)
+        snapshot = _snapshot_view(session, revision, assets)
+        _, difference = _working_difference(session, branch, revision, snapshot, last)
+        has_changes = last is None or _has_changes(difference)
         return {"parent_commit_id": parent, "preview_hash": fingerprint([digest, task.control_version]),
-                "snapshot": _snapshot_view(session, revision, assets)}
+                "snapshot": snapshot, "difference": difference, "has_changes": has_changes,
+                "auto_message": _auto_message(difference) if has_changes else ""}
 
 
 def save(sessions, task_id, branch_id, body):
@@ -253,7 +326,13 @@ def save(sessions, task_id, branch_id, body):
         last, parent, revision, assets, digest = _preview(session, task, branch)
         if body.preview_hash != fingerprint([digest, task.control_version]):
             raise ResearchConflict("commit_conflict", "研究进展或资产已变化，请重新预览。", task=task, branch=branch)
-        row = _save_snapshot(session, branch, last, parent, revision, assets, digest, body.message)
+        _, difference = _working_difference(
+            session, branch, revision, _snapshot_view(session, revision, assets), last,
+        )
+        if last is not None and not _has_changes(difference):
+            raise ResearchConflict("nothing_to_commit", "工作区与最新快照一致，没有可提交的新变更。")
+        row = _save_snapshot(session, branch, last, parent, revision, assets, digest,
+                             body.message or _auto_message(difference))
         return _save_receipt(session, key, request_hash, _view(session, row))
 
 
@@ -273,11 +352,18 @@ def ensure_acceptance_commit(session, task, branch, delivery):
     """调用者持控制锁，先落定验收状态，再读取不可变提交所需的资产。"""
     session.flush()
     last, parent, revision, assets, digest = _preview(session, task, branch)
-    if last and last.revision_id == delivery.source_revision_id and any(
-        item["id"] == delivery.id and item["status"] == "accepted"
-        for item in last.snapshot.get("deliveries", [])
-    ):
-        return last
+    if last and last.revision_id == delivery.source_revision_id:
+        # 只投影本次验收标记。未收尾的成果状态或同期资产变化仍须另立里程碑。
+        before = _snapshot_view(session, session.get(ResearchRevision, last.revision_id), {
+            **last.snapshot,
+            "deliveries": [
+                {**item, "status": delivery.status, "review_reason": delivery.review_reason}
+                if item["id"] == delivery.id and item["status"] == "submitted" else item
+                for item in last.snapshot.get("deliveries", [])
+            ],
+        })
+        if not _has_changes(_compare(before, _snapshot_view(session, revision, assets))):
+            return last
     return _save_snapshot(
         session, branch, last, parent, revision, assets, digest,
         f"验收里程碑：{delivery.content['title']}",
@@ -287,9 +373,7 @@ def ensure_acceptance_commit(session, task, branch, delivery):
 def history(sessions, task_id, branch_id):
     with sessions() as session:
         branch = _branch(session, _task(session, task_id), branch_id)
-        rows = session.scalars(select(ResearchCommit).where(ResearchCommit.branch_id == branch.id)
-                               .order_by(ResearchCommit.number.desc()))
-        return {"items": [_summary(row) for row in rows]}
+        return {"items": _summaries(session, [branch])[branch.id]}
 
 
 def get(sessions, task_id, branch_id, commit_id):
@@ -319,17 +403,73 @@ def fork(sessions, task_id, body):
         return _save_receipt(session, key, request_hash, _branch_view(session, branch))
 
 
+_BRIEF_LABELS = {
+    "goal": "目标", "scope": "范围", "constraints": "约束", "acceptance_criteria": "验收标准",
+    "key_decisions": "关键决策", "blockers": "阻塞问题", "next_action": "下一步行动",
+}
+_STAGE_FIELDS = {
+    "phase": ("研发阶段", "exploration"), "phase_pinned": ("阶段锁定", False),
+    "custom_instructions": ("补充指令", ""), "active_capabilities": ("研发方法", []),
+    "skill_names": ("补充技能", []), "capability_override": ("固定研发方法", None),
+}
+_ASSET_FIELDS = (
+    ("material_refs", "source_version_id", "materials", "项资料"),
+    ("knowledge_refs", "knowledge_version_id", "knowledge", "项知识"),
+    ("experiments", "id", "experiments", "项实验"),
+    ("deliveries", "id", "deliveries", "项成果"),
+)
+
+
+def _field_changes(before, after):
+    a, b = (side["revision"]["state"] for side in (before, after))
+    left, right = a.get("brief", {}), b.get("brief", {})
+    labels = {**_BRIEF_LABELS, **{key: key for key in sorted((left.keys() | right.keys()) - _BRIEF_LABELS.keys())}}
+    fields = [(key, label, left.get(key, ""), right.get(key, "")) for key, label in labels.items()]
+    fields.extend((key, label, a.get(key, default), b.get(key, default))
+                  for key, (label, default) in _STAGE_FIELDS.items())
+    return [{"field": key, "label": label, "before": old, "after": new}
+            for key, label, old, new in fields if old != new]
+
+
 def _compare(before, after):
-    assets = []
-    for key, identifier in (("material_refs", "source_version_id"), ("knowledge_refs", "knowledge_version_id"),
-                            ("experiments", "id"), ("deliveries", "id")):
-        left, right = ({item[identifier]: item for item in side[key]} for side in (before, after))
+    groups = {}
+    for key, identifier, category, _ in _ASSET_FIELDS:
+        changes = []
+        left, right = ({item[identifier]: item for item in side.get(key, [])} for side in (before, after))
         for identity in sorted(left.keys() | right.keys()):
             a, b = left.get(identity), right.get(identity)
             if a != b:
-                assets.append({"kind": key, "id": identity, "before": a, "after": b})
-    return {"map": maps.diff_maps(before["map"], after["map"]), "assets": assets,
-            "brief_changed": before["revision"]["state"]["brief"] != after["revision"]["state"]["brief"]}
+                changes.append({"kind": key, "id": identity, "before": a, "after": b})
+        groups[category] = changes
+    return {
+        "map": maps.diff_maps(before["map"], after["map"]),
+        "brief_diff": _field_changes(before, after),
+        "brief_changed": before["revision"]["state"]["brief"] != after["revision"]["state"]["brief"],
+        "assets": [change for changes in groups.values() for change in changes],
+        **groups,
+    }
+
+
+def _has_changes(difference):
+    return bool(difference["brief_diff"] or difference["map"]["changes"] or difference["assets"])
+
+
+def _auto_message(difference):
+    parts = []
+    if difference["brief_diff"]:
+        parts.append(f"更新 {len(difference['brief_diff'])} 项简报")
+    map_changes = difference["map"]["changes"]
+    map_added = sum("added" in change["types"] for change in map_changes)
+    map_removed = sum("removed" in change["types"] for change in map_changes)
+    groups = [("议题", map_added, len(map_changes) - map_added - map_removed, map_removed)]
+    for _, _, category, label in _ASSET_FIELDS:
+        changes = difference[category]
+        added = sum(change["before"] is None for change in changes)
+        removed = sum(change["after"] is None for change in changes)
+        groups.append((label, added, len(changes) - added - removed, removed))
+    parts.extend(f"{verb} {count} {label}" for label, *counts in groups
+                 for verb, count in zip(("新增", "更新", "移除"), counts, strict=True) if count)
+    return "快照：" + " · ".join(parts or ["建立初始快照"])
 
 
 def _parents(session, row):
@@ -338,13 +478,65 @@ def _parents(session, row):
         row = session.get(ResearchCommit, row.parent_commit_id) if row.parent_commit_id else None
 
 
+def _comparison_side(session, task, identity):
+    if identity.startswith("head:"):
+        branch = _branch(session, task, identity.removeprefix("head:"))
+        last, parent, revision, assets, _ = _preview(session, task, branch)
+        ancestor = last or (session.get(ResearchCommit, parent) if parent else None)
+        commit = None
+    else:
+        commit = ancestor = _commit(session, task, identity)
+        branch = _branch(session, task, commit.branch_id)
+        revision = session.get(ResearchRevision, commit.revision_id)
+        assets = commit.snapshot
+    return ancestor, {
+        "id": identity, "branch_id": branch.id, "branch_name": branch.name,
+        "commit_id": commit.id if commit else None, "short_hash": commit.snapshot_hash[:7] if commit else None,
+        "snapshot": _snapshot_view(session, revision, assets),
+    }
+
+
 def compare(sessions, task_id, before, after):
-    with sessions() as session:
+    with sessions.begin() as session:
+        if before.startswith("head:") or after.startswith("head:"):
+            lock_control(session)
         task = _task(session, task_id)
-        left, right = (_commit(session, task, identity) for identity in (before, after))
-        parent_ids = set(_parents(session, left))
-        common = next((identity for identity in _parents(session, right) if identity in parent_ids), None)
-        return {"common_commit_id": common, **_compare(_view(session, left)["snapshot"], _view(session, right)["snapshot"])}
+        left_ancestor, left = _comparison_side(session, task, before)
+        right_ancestor, right = _comparison_side(session, task, after)
+        parent_ids = set(_parents(session, left_ancestor))
+        common = next((identity for identity in _parents(session, right_ancestor) if identity in parent_ids), None)
+        return {"common_commit_id": common, "before": left, "after": right,
+                **_compare(left["snapshot"], right["snapshot"])}
+
+
+def _working_difference(session, branch, revision, snapshot, last):
+    baseline = last or (session.get(ResearchCommit, branch.fork_commit_id) if branch.fork_commit_id else None)
+    if baseline is None:
+        _, first, _ = maps.baseline(session, branch, revision)
+        initial_assets = {"material_refs": first.state.get("material_refs", []), "knowledge_refs": [],
+                          "experiments": [], "deliveries": []}
+        before = _snapshot_view(session, first, initial_assets)
+    else:
+        before = _snapshot_view(session, session.get(ResearchRevision, baseline.revision_id), baseline.snapshot)
+    return baseline, workspace_difference(session, baseline, before, snapshot)
+
+
+def workspace_difference(session, baseline, before, after):
+    if baseline:
+        prior_deliveries = before.get("deliveries", [])
+        accepted = {delivery["id"]: delivery for delivery in after.get("deliveries", [])
+                    if delivery["status"] == "accepted"}
+        projected = []
+        for delivery in prior_deliveries:
+            current = accepted.get(delivery["id"])
+            if current and delivery["status"] == "submitted":
+                receipt = session.get(OperationReceipt, f"research:delivery-acceptance:{delivery['id']}")
+                if receipt and receipt.result.get("commit_id") == baseline.id:
+                    # 验收回执是固定快照上的标签，其状态与评语以外的资产改动仍要参与比较。
+                    delivery = {**delivery, "status": current["status"], "review_reason": current.get("review_reason")}
+            projected.append(delivery)
+        before = {**before, "deliveries": projected}
+    return _compare(before, after)
 
 
 def working_diff(sessions, task_id, branch_id):
@@ -352,17 +544,61 @@ def working_diff(sessions, task_id, branch_id):
         lock_control(session)
         task = _task(session, task_id)
         branch = _branch(session, task, branch_id)
-        last, parent, revision, assets, _ = _preview(session, task, branch)
-        baseline = last or (session.get(ResearchCommit, parent) if parent else None)
-        if baseline is None:
-            _, first, _ = maps.baseline(session, branch, revision)
-            initial_assets = {"material_refs": first.state.get("material_refs", []), "knowledge_refs": [],
-                              "experiments": [], "deliveries": []}
-            before = _snapshot_view(session, first, initial_assets)
-        else:
-            before = _view(session, baseline)["snapshot"]
+        last, _, revision, assets, _ = _preview(session, task, branch)
+        baseline, difference = _working_difference(
+            session, branch, revision, _snapshot_view(session, revision, assets), last,
+        )
         return {
             "base_commit_id": baseline.id if baseline else None,
             "base_commit_number": baseline.number if baseline else None,
-            "difference": _compare(before, _snapshot_view(session, revision, assets)),
+            "base_short_hash": baseline.snapshot_hash[:7] if baseline else None,
+            "has_changes": last is None or _has_changes(difference),
+            "difference": difference,
         }
+
+
+def restore(sessions, task_id, branch_id, body):
+    key = "research:restore:" + fingerprint([task_id, branch_id, body.operation_id])
+    request_hash = fingerprint(body.model_dump(exclude={"operation_id"}))
+    with sessions.begin() as session:
+        lock_control(session)
+        prior = _read_receipt(session, key, request_hash)
+        if prior is not None:
+            return prior
+        task = _task(session, task_id)
+        branch = _branch(session, task, branch_id)
+        require_writable_branch(branch)
+        if task.control_version != body.expected_control_version:
+            raise ResearchConflict("control_conflict", "任务状态已变化，请重新核对后恢复。", task=task, branch=branch)
+        if branch.head_revision_id != body.expected_revision_id:
+            raise ResearchConflict("revision_conflict", "工作区已变化，请重新核对后恢复。", task=task, branch=branch)
+        if task.status != "open":
+            raise ResearchConflict("task_unavailable", "当前任务状态不允许恢复工作区。", task=task, branch=branch)
+        if (
+            branch.pending_delivery_id or _unsettled(session, task.id, branch.id)
+            or experiment_service.blockers(session, branch.id, include_approved=True)
+        ):
+            raise ResearchConflict("branch_busy", "该分支仍有运行、已批准或在途实验，或成果在收尾，请处理后再恢复。")
+        if body.commit_id:
+            target = _commit(session, task, body.commit_id)
+        else:
+            target = _latest(session, branch)
+            if target is None and branch.fork_commit_id:
+                target = _commit(session, task, branch.fork_commit_id)
+        if target is None:
+            raise ResearchConflict("no_commit", "该分支还没有可恢复的固定快照。")
+
+        head = session.get(ResearchRevision, branch.head_revision_id)
+        source = session.get(ResearchRevision, target.revision_id)
+        fields = {"brief", "map_ref", "provenance_refs", "node_adoptions", "adopted_from", *_STAGE_FIELDS,
+                  "capability_source", "capability_reason"}
+        # 地图与其采纳记录、阶段与其固定方法一起恢复；资产记录仍由原分支持有。
+        state = {key: value for key, value in head.state.items() if key not in fields}
+        state.update({key: value for key, value in source.state.items() if key in fields})
+        if any(head.state["brief"].get(key, "") != state["brief"].get(key, "") for key in autonomy.SCOPE_KEYS):
+            autonomy.invalidate(session, task.id, "工作区恢复了研究范围，请核对后重新授权。", branch_id=branch.id)
+        restored = _append(session, branch, state, parent=head,
+                           reason=f"恢复到固定快照 #{target.snapshot_hash[:7]}", origin="restore")
+        writing = _branch(session, task, task.writing_branch_id)
+        current = restored if writing.id == branch.id else session.get(ResearchRevision, writing.head_revision_id)
+        return _save_receipt(session, key, request_hash, task_view(task, current, writing))

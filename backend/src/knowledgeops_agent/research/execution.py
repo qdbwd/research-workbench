@@ -82,11 +82,70 @@ def guard(session, root, active_ms=None, *, check_permit=True):
             active_permit(session, root, active_ms)
 
 
-def apply_control(session, jobs, task, branch, action):
+def check_resume_binding(session, jobs, run):
+    from knowledgeops_agent.research import autonomy
+
+    binding = run.input_data["research"]
+    branch = active_binding(session, binding)
+    permit = autonomy.active_permit(session, run, jobs._active_ms(run))
+    if permit and (
+        permit.task_id != branch.task_id or permit.branch_id != branch.id
+        or not autonomy._available(permit)
+        or not autonomy._matches_scope(session, permit, session.get(ResearchRevision, branch.head_revision_id))
+    ):
+        raise RunStopped("研发授权范围或剩余额度已变化。")
+
+
+def paused_runs_for_resume(session, task, *, exclude_run_id=None):
+    """调用者持控制锁。只要同一研发仍有根运行收尾，就不能切回研究开放态。"""
+    query = select(Run).where(
+        Run.parent_id.is_(None),
+        Run.lifecycle_state == "active",
+        Run.input_data["research"]["task_id"].as_string() == task.id,
+        Run.status.in_(["running", "paused"]),
+    )
+    if exclude_run_id is not None:
+        query = query.where(Run.id != exclude_run_id)
+    runs = session.scalars(query.order_by(Run.id)).all()
+    if any(run.status == "running" for run in runs):
+        raise ValueError("研发仍在安全边界收尾，请等运行暂停后再继续。")
+    return runs
+
+
+def resume_paused_runs(session, jobs, task, runs):
+    """任务恢复与合法兄弟入队同事务，过期兄弟不能继续占住会话暂停屏障。"""
+    from knowledgeops_agent.research.autonomy import apply_control as control_permit
+
+    control_permit(session, task, "resume")
+    session.flush()
+    before_pause = task.control_version - 2  # 暂停与恢复各推进一次。
+    for run in runs:
+        binding = run.input_data["research"]
+        if (run.cancel_requested or run.conversation_id != task.home_conversation_id
+                or binding.get("review_only") or binding["control_version"] != before_pause):
+            jobs.cancel(run.id, session=session)
+            continue
+        # 先在外层事务刷入前序取消，保存点只负责当前兄弟运行。
+        session.flush()
+        try:
+            # 过期绑定、耗尽额度或不可恢复的安全点只撤回这条兄弟运行。
+            with session.begin_nested():
+                run.input_data = {
+                    **run.input_data, "research": {**binding, "control_version": task.control_version},
+                }
+                check_resume_binding(session, jobs, run)
+                jobs.resume(run.id, session=session)
+        except (RunStopped, ValueError):
+            jobs.cancel(run.id, session=session)
+
+
+def apply_control(session, jobs, task, action):
     """在研究状态和回执的事务内使用原 Run 控制，避免跨事务留下半暂停。"""
     from knowledgeops_agent.research.autonomy import apply_control as control_permit
 
-    permits = control_permit(session, task, action)
+    if action == "resume":
+        return resume_paused_runs(session, jobs, task, paused_runs_for_resume(session, task))
+    control_permit(session, task, action)
     withdrawn = []
     if action in {"pause", "cancel"}:
         from knowledgeops_agent.research.experiments import cancel_branch
@@ -109,22 +168,6 @@ def apply_control(session, jobs, task, branch, action):
         elif action == "pause":
             if run.status != "interrupted":
                 jobs.pause(run.id, session=session)
-        elif action == "resume":
-            if run.status == "running":
-                raise ValueError("研发仍在安全边界收尾，请等运行暂停后再继续。")
-            if run.status != "paused":
-                continue
-            binding = run.input_data["research"]
-            owner = branch if binding["branch_id"] == branch.id else session.get(ResearchBranch, binding["branch_id"])
-            permit = permits.get(binding.get("permit_id"))
-            exhausted = permit is not None and permit.status == "exhausted"
-            if exhausted or owner is None or binding["research_revision_id"] != owner.head_revision_id:
-                jobs.cancel(run.id, session=session)
-                continue
-            run.input_data = {
-                **run.input_data, "research": {**binding, "control_version": task.control_version},
-            }
-            jobs.resume(run.id, session=session)
     if withdrawn:
         from knowledgeops_agent.research.deliveries import advance
 

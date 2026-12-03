@@ -5,6 +5,8 @@ import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ResearchFocus } from './ResearchFocus';
 import { ResearchChatPane } from './ResearchChatPane';
+import { ResearchConversationControl, ResearchConversationDialog } from './ResearchConversation';
+import { ResearchDockLip } from './ResearchDockLip';
 import { ResearchPage } from './ResearchPage';
 import { EmbeddedResearchMap, ResearchMapPage } from './ResearchMapPage';
 import { EmbeddedResearchDeliveries } from './ResearchDeliveries';
@@ -43,7 +45,72 @@ const map: ResearchMap = { revision_id: 'rev', number: 2, nodes: [node], baselin
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-it('locks a chosen stage, selects a managed skill and previews the frozen phase text before saving without a reason', async () => {
+it('uses the chosen branch for a clean conversation and supports unbinding from the header menu', async () => {
+  const changed = vi.fn();
+  const switched = { ...task, home_conversation_id: 'fresh', write_branch_id: 'alternative', control_version: 2 };
+  const fetch = vi.fn(async (url: string) => Response.json(url.endsWith('/conversation/bind')
+    ? { task: switched, conversation: { id: 'fresh', title: '干净会话' } }
+    : url.endsWith('/conversation/unbind') ? { ...task, home_conversation_id: null, control_version: 2 }
+      : [{ id: 'chat', title: '现用会话' }]));
+  vi.stubGlobal('fetch', fetch);
+  const user = userEvent.setup();
+  const first = render(<MemoryRouter><ResearchConversationControl task={task} onChanged={changed} onRefresh={vi.fn()} /></MemoryRouter>);
+  await user.click(await screen.findByRole('button', { name: /已关联会话.*现用会话/ }));
+  const unbind = screen.getByRole('menuitem', { name: /解除会话关联/ });
+  expect(unbind).toHaveClass('text-danger', 'hover:bg-[#fef2f2]');
+  expect(unbind).not.toHaveClass('text-ink');
+  await user.click(unbind);
+  await user.click(screen.getByRole('button', { name: '解除关联' }));
+  await waitFor(() => expect(changed).toHaveBeenCalledWith(expect.objectContaining({ home_conversation_id: null })));
+  first.unmount();
+  render(<MemoryRouter><ResearchConversationDialog task={task} intent="new" branchId="alternative"
+    onClose={vi.fn()} onChanged={changed} /></MemoryRouter>);
+  await user.click(screen.getByRole('button', { name: '新开会话' }));
+  await waitFor(() => expect(changed).toHaveBeenCalledWith(switched));
+  const options = (fetch.mock.calls as unknown as [string, RequestInit][]).find(([url]) => url.endsWith('/conversation/bind'))![1];
+  expect(JSON.parse(String(options.body))).toMatchObject({ mode: 'new', branch_id: 'alternative', expected_control_version: 1 });
+});
+
+it('switches the dock branch and presents deliverables and unbinding as full-row menu actions', async () => {
+  const changed = vi.fn();
+  const switched = { ...task, write_branch_id: 'alternative', write_branch_name: '替代路线', write_version: 2 };
+  const fetch = vi.fn(async (url: string) => Response.json(url.endsWith('/branches') ? { items: [
+    { id: 'branch', name: 'main', archived_at: null },
+    { id: 'alternative', name: '替代路线', archived_at: null },
+    { id: 'archived', name: '旧线路', archived_at: 'date' },
+  ] } : switched));
+  vi.stubGlobal('fetch', fetch);
+  const user = userEvent.setup();
+  render(<MemoryRouter><ResearchDockLip task={task} onOpenPanel={vi.fn()} onChanged={changed} /></MemoryRouter>);
+  await user.click(screen.getByRole('button', { name: /切换写入分支/ }));
+  const selected = await screen.findByRole('menuitemradio', { checked: true });
+  expect(selected).toHaveClass('bg-[#eef5f2]', 'text-brand', 'hover:bg-[#eef5f2]');
+  expect(selected).not.toHaveClass('text-ink');
+  await user.click(screen.getByRole('menuitemradio', { name: '替代路线' }));
+  await waitFor(() => expect(changed).toHaveBeenCalledWith(switched));
+  await user.click(screen.getByRole('button', { name: '更多研发操作' }));
+  const menu = within(screen.getByRole('menu', { name: '更多研发操作' }));
+  expect(menu.getByRole('menuitem', { name: '研发成果' })).not.toHaveClass('border');
+  expect(menu.getByRole('menuitem', { name: '解除会话关联' })).toHaveClass('w-full', 'text-danger', 'hover:bg-[#fef2f2]');
+  const cancel = menu.getByRole('menuitem', { name: '取消任务' });
+  expect(cancel).toHaveClass('text-danger', 'hover:bg-[#fef2f2]');
+  expect(cancel).not.toHaveClass('text-ink', 'hover:bg-[#f3f4f6]');
+});
+
+it('allows an ended task to restart only from a fresh unarchived fork in the dock', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ items: [
+    { id: 'branch', name: 'main', head: task.head },
+    { id: 'used', name: '已使用分叉', fork_commit_id: 'base', head: { ...task.head, number: 2 } },
+    { id: 'fresh', name: '新分叉', fork_commit_id: 'base', head: { ...task.head, number: 1 } },
+  ] })));
+  const user = userEvent.setup();
+  render(<MemoryRouter><ResearchDockLip task={{ ...task, status: 'completed' }} onOpenPanel={vi.fn()} onChanged={vi.fn()} /></MemoryRouter>);
+  await user.click(screen.getByRole('button', { name: /切换写入分支/ }));
+  expect(await screen.findByRole('menuitemradio', { name: '已使用分叉' })).toBeDisabled();
+  expect(screen.getByRole('menuitemradio', { name: '新分叉' })).toBeEnabled();
+});
+
+it('locks a chosen stage and previews the frozen phase text without offering managed skill buttons', async () => {
   const fetch = vi.fn(async () => Response.json(task));
   vi.stubGlobal('fetch', fetch);
   const user = userEvent.setup();
@@ -52,7 +119,7 @@ it('locks a chosen stage, selects a managed skill and previews the frozen phase 
   expect(dialog.getByRole('button', { name: /由助手自动推进/ })).toHaveAttribute('aria-pressed', 'true');
   await user.click(dialog.getByRole('button', { name: /手动指定并锁定阶段/ }));
   await user.click(dialog.getByRole('button', { name: /③ 验证核查/ }));
-  await user.click(dialog.getByRole('button', { name: /@deep-research/ }));
+  expect(dialog.queryByRole('button', { name: /@deep-research/ })).not.toBeInTheDocument();
   await user.type(dialog.getByRole('textbox', { name: /补充指令/ }), '先核对压测');
   await user.click(dialog.getByRole('button', { name: /展开完整提示词/ }));
   expect(dialog.getByText('完整核查指令')).toBeVisible();
@@ -62,7 +129,7 @@ it('locks a chosen stage, selects a managed skill and previews the frozen phase 
   await user.click(dialog.getByRole('button', { name: '保存设置' }));
   await waitFor(() => expect(fetch).toHaveBeenCalled());
   expect(JSON.parse((fetch.mock.calls[0] as unknown as [string, RequestInit])[1].body as string)).toMatchObject({
-    phase: 'validation', pinned: true, skill_names: ['deep-research'], custom_instructions: '先核对压测',
+    phase: 'validation', pinned: true, custom_instructions: '先核对压测',
   });
 });
 
@@ -250,4 +317,19 @@ it.each([200, 404])('resolves brief progress after the run returns HTTP %i', asy
   expect(await screen.findByText(status === 200 ? '仅比较固定资料' : '补全运行已失效')).toBeVisible();
   expect(screen.getByText('已定范围')).toBeVisible();
   expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+});
+
+it('uses five underline tabs in the full workbench and retains the pending delivery badge', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json(task)));
+  render(<MemoryRouter initialEntries={['/research/task']}><Routes>
+    <Route path="/research/:taskId" element={<ResearchPage />} />
+  </Routes></MemoryRouter>);
+  const tabs = within(await screen.findByRole('tablist', { name: '研发工作台视图' }));
+  expect(tabs.getAllByRole('tab')).toHaveLength(5);
+  const active = tabs.getByRole('tab', { name: '简报与方法', selected: true });
+  expect(active).toHaveClass('border-b-2', 'aria-selected:border-brand');
+  const pending = tabs.getByRole('tab', { name: /研发成果/, selected: false });
+  expect(pending).toHaveClass('border-transparent');
+  expect(pending).not.toHaveClass('border', 'border-line');
+  expect(within(pending).getByText('1 待验收')).toHaveClass('bg-[#b45309]');
 });

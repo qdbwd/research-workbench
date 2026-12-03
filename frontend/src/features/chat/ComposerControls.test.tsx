@@ -113,8 +113,14 @@ it('mounts the library or selected collections and disables mounting for a trial
   expect(all).toHaveClass('bg-[#e3f1e8]', 'text-brand');
   expect(all).toHaveTextContent('✓');
   expect(screen.getByRole('button', { name: /按需检索/, pressed: false })).not.toHaveTextContent('✓');
-  await userEvent.click(screen.getByRole('button', { name: '按知识集多选' }));
+  await userEvent.click(screen.getByRole('button', { name: /按知识集多选…/ }));
+  expect(screen.getByRole('dialog', { name: '按知识集多选挂载' })).toBeVisible();
+  await userEvent.type(screen.getByRole('searchbox', { name: '搜索知识集名称' }), '不存在');
+  expect(screen.queryByRole('checkbox', { name: /运维规范/ })).not.toBeInTheDocument();
+  await userEvent.clear(screen.getByRole('searchbox', { name: '搜索知识集名称' }));
   await userEvent.click(screen.getByRole('checkbox', { name: /运维规范/ }));
+  expect(onChange).toHaveBeenLastCalledWith('all', []);
+  await userEvent.click(screen.getByRole('button', { name: '应用所选知识集' }));
   expect(onChange).toHaveBeenLastCalledWith('collections', ['ops']);
   rerender(<MemoryRouter><ComposerControls {...props} knowledgeMount={{ ...mount, trial: true }} /></MemoryRouter>);
   expect(screen.getByRole('button', { name: '挂载知识库' })).toBeDisabled();

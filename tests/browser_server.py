@@ -6,6 +6,7 @@
 
 import os
 import shutil
+import signal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
@@ -262,7 +263,7 @@ def main():
                     services.gateway.enabled = False
 
             @app.post("/api/__offline/research-delivery/{run_id}")
-            def execute_research_delivery_offline(run_id: str, with_evidence: bool = False):
+            def execute_research_delivery_offline(run_id: str, with_evidence: bool = False, map_node_id: str | None = None):
                 import json
 
                 from fixtures.execution_provider import ExecutionProvider
@@ -272,7 +273,22 @@ def main():
                 diagnosis = "正确材料可能在截断时被移除。"
 
                 class DeliveryProvider(ExecutionProvider):
+                    resolved = False
+
                     def stream(self, messages, **kwargs):
+                        if map_node_id and evidence_ids and not self.resolved:
+                            self.resolved = True
+                            yield AIMessageChunk("", tool_call_chunks=[{
+                                "name": "update_research_map", "id": "browser-fixed-map-node", "index": 0,
+                                "args": json.dumps({
+                                    "action": "save", "node_id": map_node_id, "status": "resolved",
+                                    "reason": "核对固定压测记录后完成验证。",
+                                    "node_reason": "验证窗口在固定证据的限流范围以内。",
+                                    "conclusion": "固定压测已核对。" + "按渠道对照恢复时间并核验限流窗口。" * 12,
+                                    "evidence_ids": evidence_ids,
+                                }, ensure_ascii=False),
+                            }])
+                            return
                         yield AIMessageChunk("", tool_call_chunks=[{
                             "name": "submit_research_delivery", "id": "browser-research-result", "index": 0,
                             "args": json.dumps({
@@ -949,13 +965,21 @@ def main():
                 log_level="warning",
             )
     finally:
-        if jobs is not None:
-            jobs.close_mcp_sessions()
-        engine.dispose()
-        with admin.begin() as connection:
-            connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
-        admin.dispose()
+        try:
+            if jobs is not None:
+                jobs.close_mcp_sessions()
+        finally:
+            engine.dispose()
+            with admin.begin() as connection:
+                connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+            admin.dispose()
+
+
+def _terminate(_signum, _frame):
+    # Uvicorn 退出时会重新抛出收到的信号，让 Python 展开 finally 回收测试 schema。
+    raise SystemExit(0)
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, _terminate)
     main()

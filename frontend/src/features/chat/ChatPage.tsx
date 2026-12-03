@@ -1,17 +1,20 @@
 import { Button } from '../../shared/ui/Button';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Archive, ArchiveRestore, FileText, ArrowDown, Check, Copy, FlaskConical, GitFork, MessageSquare, Trash2, X } from 'lucide-react';
+import { Archive, ArchiveRestore, FileText, ArrowDown, Check, Copy, FlaskConical, GitFork, MessageSquare, Pause, Trash2, X } from 'lucide-react';
 import {
   ApiError,
   messageOf,
   send,
+  terminal,
   usePagedResource,
   useResource,
 } from '../../shared/api/api';
 import type { CollectionPage } from '../../shared/api/api';
 import { Badge, Empty, ErrorBox, Loading, Markdown } from '../../shared/ui/components';
 import { returnLinkState } from '../../shared/ui/Workbench';
+import { Dialog } from '../../shared/ui/Dialog';
+import { StatusPill } from '../../shared/ui/StatusPill';
 import type {
   ChangeSet,
   Conversation,
@@ -38,6 +41,7 @@ import { RunPauseControl } from '../runs/RunPauseControl';
 import { RunQuestions } from '../runs/RunQuestions';
 import { RunChildren } from '../runs/RunChildren';
 import { RunOutcome } from '../runs/RunOutcome';
+import { runTitle } from '../runs/runPresentation';
 import { useMessageHistory } from './useMessageHistory';
 import { ChatEvidencePane, useNarrowChatPane } from './ChatEvidencePane';
 import type { EvidenceTab } from './ChatEvidencePane';
@@ -156,8 +160,9 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
   const openedResearchTab = useRef<HTMLButtonElement>(null);
   const [controlledResearch, setControlledResearch] = useState<ResearchTask | null>(null);
   const loadedResearch = conversationId && research.data?.home_conversation_id === conversationId ? research.data : null;
-  const researchTask = loadedResearch && controlledResearch?.id === loadedResearch.id
+  const currentResearch = loadedResearch && controlledResearch?.id === loadedResearch.id
     && isNewerResearchTask(controlledResearch, loadedResearch) ? controlledResearch : loadedResearch;
+  const researchTask = currentResearch?.home_conversation_id === conversationId ? currentResearch : null;
   const hasResearchTab = Boolean(!archived && !checkingArchive && researchTask && researchTab?.taskId === researchTask.id);
   const showResearch = hasResearchTab && researchTab?.selected;
   function selectResearchTab(selected: boolean) {
@@ -278,6 +283,12 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
   const waitingChildren = useResource<CollectionPage<Run>>(
     conversationId
       ? `/api/runs/page?conversation_id=${conversationId}&roots_only=true&status=waiting_children&exclude_kind=evolution_review`
+      : null,
+    version,
+  );
+  const paused = useResource<CollectionPage<Run>>(
+    conversationId
+      ? `/api/runs/page?conversation_id=${conversationId}&roots_only=true&status=paused&exclude_kind=evolution_review`
       : null,
     version,
   );
@@ -464,16 +475,17 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
       setBusy(false);
     }
   }
+  const pausedRun = (paused.data?.items ?? []).find((run) => run.kind === 'agent' && run.status === 'paused' && !run.cancel_requested)
+    ?? runs.data.find((run) => run.kind === 'agent' && run.status === 'paused' && !run.cancel_requested);
+  const [abandonRun, setAbandonRun] = useState<Run | null>(null);
+  const guidanceTooLong = Boolean(pausedRun && Array.from(content.trim()).length > 20000);
   const submitDisabled =
     busy ||
     archived ||
     checkingArchive ||
-    settingBusy ||
-    Boolean(conversationId && (!defaults.data || defaults.loading)) ||
+    (!pausedRun && (settingBusy || Boolean(conversationId && (!defaults.data || defaults.loading || paused.loading)))) ||
     !content.trim() ||
-    loadingFollowup ||
-    researchGoalInvalid ||
-    Boolean(researchMode && researchBound) ||
+    (pausedRun ? guidanceTooLong : loadingFollowup || researchGoalInvalid || Boolean(researchMode && researchBound)) ||
     !composerState.ready ||
     (!composerState.persisted && !composerState.saving) ||
     Boolean(composerState.storageError) ||
@@ -486,8 +498,12 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
     setBusy(true);
     setError('');
     try {
-      composerSession.edit({ reasoning: chosenReasoning, permission: chosenPermission });
       following.current = true;
+      if (pausedRun) {
+        await composerSession.submit('guidance', '', undefined, { runId: pausedRun.id, generation: pausedRun.generation });
+        return;
+      }
+      composerSession.edit({ reasoning: chosenReasoning, permission: chosenPermission });
       const context = followupNode
         ? [
           '【追问地图议题】', '节点 ID：' + followupNode.id, '主题：' + followupNode.question,
@@ -505,7 +521,8 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
   }
   // 分别查询 running/waiting 时，任务可能正处于两次响应之间的 queued 阶段。
   // 过滤后台 evolution_review 复盘运行，避免覆盖主回答的工具时间线与失败状态。
-  const userRuns = runs.data.filter((run) => !['evolution_review', 'conversation_fork'].includes(run.kind));
+  const userRuns = (pausedRun && !runs.data.some((run) => run.id === pausedRun.id) ? [pausedRun, ...runs.data] : runs.data)
+    .filter((run) => !['evolution_review', 'conversation_fork'].includes(run.kind));
   const interactiveRuns = archived || checkingArchive ? [] : userRuns;
   const runsById = useMemo(
     () => new Map(runs.data.map((item) => [item.id, item])),
@@ -514,9 +531,11 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
   const active =
     running.data?.items?.find((run) => run.kind !== 'evolution_review') ??
     waitingChildren.data?.items?.find((run) => run.kind !== 'evolution_review') ??
-    userRuns.find((run) => ['running', 'waiting_children', 'queued'].includes(run.status));
+    userRuns.find((run) => ['running', 'waiting_children'].includes(run.status)) ??
+    (pausedRun ? undefined : userRuns.find((run) => run.status === 'queued'));
   const guideTarget =
-    (active?.kind === 'agent' ? active : undefined) ??
+    pausedRun ??
+    (active?.kind === 'agent' && active.status !== 'queued' ? active : undefined) ??
     userRuns.find(
       (run) =>
         run.kind === 'agent' &&
@@ -524,7 +543,7 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
           (run.status === 'interrupted' && run.outcome.kind === 'waiting_approval')),
     );
   const hasQueued = userRuns.some((run) => run.status === 'queued');
-  const latestExecution = userRuns.find((run) => run.kind !== 'research_start');
+  const latestExecution = userRuns.find((run) => run.kind !== 'research_start' && run.outcome.kind !== 'guidance');
   const activeResearch = guideTarget?.input?.research;
   const workingElsewhere = researchTask && activeResearch?.task_id === researchTask.id
     && activeResearch.branch_id !== (researchTask.write_branch_id ?? researchTask.main_branch_id);
@@ -532,6 +551,14 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
     .map((message) => [message.run_id, message.id]));
   const pending =
     drafts.data?.filter((draft) => ['draft', 'approved'].includes(draft.status)) ?? [];
+  const detailClass = 'inline-flex items-center rounded-full border border-line bg-white px-2.5 py-0.5 text-[11px] font-medium text-control transition-colors hover:bg-canvas hover:text-ink hover:no-underline';
+  const timeLabel = (value: string) => new Date(value).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const exception = (run: Run) => terminal(run.status) && run.status !== 'completed' && <p className="m-0 text-xs text-danger">
+    <Badge status={run.status} /> {run.stop_reason}
+  </p>;
+  function detail(runId: string) {
+    return <Link to={`/runs/${runId}`} state={returnToChat} className={detailClass}>任务详情</Link>;
+  }
   return (
     <div className="flex min-h-0 w-full flex-1 flex-col overflow-hidden">
     {hasResearchTab && <div className="flex shrink-0 gap-1 border-b border-line bg-white px-3 py-1.5" role="tablist" aria-label="工作区标签页"
@@ -598,7 +625,9 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
               <Empty title="这段对话还没有消息">{archived ? '恢复会话后可以继续对话。' : '在下方写下问题，或关联材料开始整理。'}</Empty>
             )}
             {messages.data?.map((message) => {
-              const outputs = runsById.get(message.run_id)?.output_counts;
+              const run = runsById.get(message.run_id);
+              const outputs = run?.output_counts;
+              const replyTime = run?.finished_at ?? run?.created_at ?? message.created_at;
               return message.role === 'user' ? (
                 <article
                   className="message user mt-4 mb-5 flex flex-col items-end"
@@ -610,6 +639,7 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
                     <Markdown text={message.content} onOpenEvidence={openEvidence} />
                   </div>
                   <div className="message-label mt-1.5 mr-1 flex items-center gap-2 text-[11px] text-muted">
+                    {run?.outcome.kind === 'guidance' && <StatusPill tone="success">补充约束</StatusPill>}
                     <span>
                       {new Date(message.created_at).toLocaleTimeString([], {
                         hour: '2-digit',
@@ -638,21 +668,13 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
                   data-message-id={message.id}
                   aria-label={anchor === message.id ? '搜索命中的消息' : undefined}
                 >
-                  <div className="message-label mb-2.5 flex justify-between text-xs font-semibold text-brand [&>span]:text-[10px] [&>span]:font-normal [&>span]:text-muted">
-                    研发助手
-                    <span className="ml-auto">
-                      {new Date(message.created_at).toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                    </span>
-                  </div>
+                  <div className="message-label mb-2.5 text-xs font-semibold text-brand">研发助手</div>
                   {message.run_id && active?.id !== message.run_id && runsById.get(message.run_id)?.kind !== 'conversation_fork' && (
                     <RunProcessTrace runId={message.run_id} run={runsById.get(message.run_id)} />
                   )}
                   <Markdown text={message.content} onOpenEvidence={openEvidence} />
-                  {outputs && lastReplies.get(message.run_id) === message.id && <RunOutputSummaryCard runId={message.run_id} counts={outputs} />}
-                  <div className="mt-1 flex items-center gap-1 text-muted">
+                  {outputs && lastReplies.get(message.run_id) === message.id && <RunOutputSummaryCard runId={message.run_id} counts={outputs} showDetails={false} />}
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-muted" aria-label="回复操作">
                     <button type="button" title="复制回复" aria-label="复制回复"
                       className="grid size-7 cursor-pointer place-items-center rounded-lg border border-line hover:bg-[#f3f4f6] hover:text-ink"
                       onClick={() => void copyMessage(message.id, message.content)}>
@@ -665,7 +687,10 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
                       onClick={() => void forkFromMessage(message.id)}>
                       <GitFork size={15} strokeWidth={1.75} aria-hidden="true" />
                     </button>
+                    {message.run_id && detail(message.run_id)}
+                    <time className="ml-1 text-[11px]" dateTime={replyTime}>{timeLabel(replyTime)}</time>
                   </div>
+                  {lastReplies.get(message.run_id) === message.id && run && exception(run)}
                   {forkError?.id === message.id && <ErrorBox message={forkError.message} />}
                 </article>
               );
@@ -685,7 +710,7 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
                 >
                   <div className="row flex items-center gap-3 between justify-between">
                     <span>
-                      <Badge status={run.status} /> {run.task.slice(0, 80)}
+                      <Badge status={run.status} /> {runTitle(run, 80)}
                     </span>
                     <RunPauseControl run={run} onChanged={refresh} />
                   </div>
@@ -729,29 +754,15 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
             {interactiveRuns
               .filter((run) => run.status === 'queued' && run.id !== active?.id)
               .map((run) => (
-                <p className="muted text-muted small text-xs" key={run.id}>
-                  排队任务：{run.task.slice(0, 80)} · <Link to={`/runs/${run.id}`}>查看</Link>
-                  <Button
-                    className="quiet button-quiet small text-xs"
-                    disabled={busy}
-                    onClick={async () => {
-                      setBusy(true);
-                      setError('');
-                      try {
-                        await send(`/api/runs/${run.id}/cancel`, {});
-                        refresh();
-                      } catch (error) {
-                        setError(messageOf(error));
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
-                  >
-                    取消排队
-                  </Button>
+                <div className="my-2.5 flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-canvas px-3 py-2 text-xs" key={run.id}>
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <StatusPill>排队中</StatusPill>
+                    <Link className="truncate font-medium text-ink" to={`/runs/${run.id}`} state={returnToChat}>{runTitle(run, 80)}</Link>
+                  </div>
+                  <div className="ml-auto flex shrink-0 flex-wrap items-center gap-1.5">
                   {guideTarget && (
                     <Button
-                      className="quiet button-quiet small text-xs"
+                      className="button-secondary button-compact border-[#cde0d8] bg-[#eef5f2] text-xs text-brand"
                       disabled={busy}
                       onClick={async () => {
                         setBusy(true);
@@ -769,38 +780,44 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
                         }
                       }}
                     >
-                      引导当前任务
+                      立即引导当前任务
                     </Button>
                   )}
-                </p>
+                  <Button
+                    className="button-secondary button-compact text-xs"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      setError('');
+                      try {
+                        await send(`/api/runs/${run.id}/cancel`, {});
+                        refresh();
+                      } catch (error) {
+                        setError(messageOf(error));
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    取消排队
+                  </Button>
+                  </div>
+                </div>
               ))}
             {userRuns
-              .filter((run) => run.outcome.kind === 'guidance')
+              .filter((run) => run.outcome.kind === 'guidance' && !messages.data?.some((message) => message.run_id === run.id))
               .map((run) => (
                 <p className="muted text-muted small text-xs" key={run.id}>
-                  已转为引导：{run.task.slice(0, 80)} ·{' '}
+                  已转为引导 ·{' '}
                   <Link to={`/runs/${run.outcome.target_root_id}`}>查看投递记录</Link>
                 </p>
               ))}
-            {!active && latestExecution && (
-              <div className="run-summary mt-2.5 mb-5 flex flex-wrap items-center gap-[9px] text-xs [&>p]:m-0 [&>p]:w-full [&>p]:text-[#8c594b]">
-                <Badge status={latestExecution.status} />
-                {latestExecution.outcome.kind !== latestExecution.status && (
-                  <RunOutcome run={latestExecution} refreshKey={version} />
-                )}
-                {(latestExecution.tool_calls > 0 || latestExecution.active_ms > 0) && <span>
-                  {latestExecution.tool_calls} 步工具 · {(latestExecution.active_ms / 1000).toFixed(1)}s
-                </span>}
-                <Link
-                  to={`/runs/${latestExecution.id}`}
-                  state={returnToChat}
-                  className="inline-flex items-center rounded-full border border-line bg-white px-2.5 py-0.5 text-[11px] font-medium text-control transition-colors hover:bg-canvas hover:text-ink hover:no-underline"
-                >
-                  任务详情
-                </Link>
-                {latestExecution.stop_reason && <p>{latestExecution.stop_reason}</p>}
-              </div>
-            )}
+            {!active && latestExecution && !lastReplies.has(latestExecution.id) && terminal(latestExecution.status) &&
+              <div className="mt-2.5 mb-5 flex flex-wrap items-center gap-2 text-xs">
+                {exception(latestExecution)}
+                {latestExecution.outcome.kind === 'draft_ready' && <RunOutcome run={latestExecution} refreshKey={version} />}
+                {detail(latestExecution.id)}
+              </div>}
             {pending.map((draft) => (
               <Link
                 className="draft-link my-3.5 flex items-center gap-[15px] rounded-lg border border-[#d8e1d0] bg-[#f8faf1] px-5 py-4.5 text-[#52673f] [&>span:nth-child(2)]:flex-1 [&_strong]:block [&_small]:mt-1 [&_small]:block [&_small]:text-[11px] [&_small]:text-[#879375] [&>span:last-child]:text-xs"
@@ -871,6 +888,26 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
           </div>
         ) : <>
         {!checkingArchive && <ComposerRecovery state={composerState} session={composerSession} />}
+        {abandonRun && abandonRun.conversation_id === conversationId && <Dialog title="放弃暂停并新开对话？"
+          size="small" busy={busy} onClose={() => setAbandonRun(null)}
+          footer={<>
+            <Button type="button" variant="secondary" onClick={() => setAbandonRun(null)}>返回</Button>
+            <Button type="button" disabled={busy} onClick={async () => {
+              setBusy(true);
+              setError('');
+              try {
+                await send(`/api/runs/${abandonRun.id}/cancel`, {});
+                setAbandonRun(null);
+                refresh();
+                if (activeConversation.current === conversationId) navigate('/');
+              } catch (failure) {
+                setAbandonRun(null);
+                setError(messageOf(failure));
+              } finally { setBusy(false); }
+            }}>停止并新开对话</Button>
+          </>}>
+          <p className="m-0 text-sm text-control">将停止这次暂停的运行。原会话保留消息和草稿。</p>
+        </Dialog>}
         {followupId && <div className="mb-2 flex min-w-0 items-center gap-2 rounded-xl border border-[#cde0d8] bg-[#eef5f2] px-3 py-1.5 text-xs text-brand">
           <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
             {followupNode ? '追问地图议题：' + followupNode.question : loadingFollowup ? '正在读取地图议题…' : '无法读取该地图议题'}
@@ -902,7 +939,7 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
                       void chooseProject(project.id);
                     }} />}
                   {showResearchLip && researchTask && <ResearchDockLip ref={strip} key={researchTask.id} task={researchTask}
-                    isRunning={Boolean(active && active.status === 'running')}
+                    isRunning={Boolean(active && active.status === 'running')} trial={isTrial}
                     workingElsewhereBranch={workingElsewhere ? (activeResearch?.branch_name ?? '原分支') : null}
                     onOpenPanel={() => selectResearchTab(true)} onChanged={researchChanged} />}
                 </div>
@@ -918,7 +955,17 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
                   void submit();
                 }}
               >
+        {!checkingArchive && pausedRun && <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#cde0d8] bg-[#eef5f2] px-3 py-2 text-xs text-brand">
+          <span className="flex min-w-0 flex-1 items-center gap-1.5" role="status">
+            <Pause size={14} className="shrink-0" aria-hidden="true" />
+            <span><strong>任务已暂停</strong> · 发送消息将作为补充约束（Guidance）直接注入原任务并自动恢复执行</span>
+          </span>
+          <Button type="button" variant="secondary" compact disabled={busy} onClick={() => setAbandonRun(pausedRun)}>
+            放弃暂停，改开新任务
+          </Button>
+        </div>}
           {!checkingArchive && !researchMode && <MountedKnowledgeChips {...knowledgeMount} />}
+          {guidanceTooLong && <p role="alert" className="my-1 text-xs text-danger">补充约束最多 20000 字，当前输入已保留。</p>}
           <label className="sr-only" htmlFor="message">
             发送给研发助手的消息
           </label>

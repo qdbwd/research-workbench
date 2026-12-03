@@ -2,7 +2,7 @@ import { api, ApiError, messageOf } from '../../../shared/api/api';
 import { clearComposerDraft, readComposerDraft } from '../composerDraft';
 import { dispatchSubmission, reconcileSubmission } from './submission';
 import { DraftStore, emptyDraft, sameDraft } from './store';
-import type { DraftData, DraftRecord, FollowupAnchor, PendingSubmission } from './store';
+import type { DraftData, DraftRecord, FollowupAnchor, GuidanceTarget, PendingSubmission } from './store';
 
 type Change = { namespace: string; scope?: string; conversationId?: string; deleted?: boolean; writer?: string };
 const eventName = 'knowledgeops:draft-change';
@@ -212,7 +212,8 @@ export class ComposerSession {
     });
   }
 
-  submit = async (intent: PendingSubmission['intent'] = 'send', context = '', followup?: FollowupAnchor) => {
+  submit = async (intent: PendingSubmission['intent'] = 'send', context = '', followup?: FollowupAnchor,
+    guidance?: GuidanceTarget) => {
     if (this.state.busy) return;
     this.publish({ busy: true, error: '' });
     const epoch = this.editEpoch;
@@ -226,7 +227,7 @@ export class ComposerSession {
           this.apply(saved, true);
           this.publish({ persisted: !saved.conflicts.length, storageError: '' });
         }
-        const value = await this.store.prepare(this.state.record.scope, this.state.record.revision, intent, context, followup);
+        const value = await this.store.prepare(this.state.record.scope, this.state.record.revision, intent, context, followup, guidance);
         this.apply(value, true);
         this.notify();
         return value;

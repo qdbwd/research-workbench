@@ -1,15 +1,14 @@
 import { Select } from '../../shared/ui/Select';
 import { useEffect, useRef, useState } from 'react';
-import { GitCompareArrows, Map as MapIcon, Plus } from 'lucide-react';
+import { FlaskConical, GitBranch, Map as MapIcon, Plus } from 'lucide-react';
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { ApiError, messageOf, send, useResource } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
 import { ErrorBox, Markdown } from '../../shared/ui/components';
 import { StatusPill } from '../../shared/ui/StatusPill';
 import { BackLink, returnLinkState, WorkbenchHeading, WorkbenchPanel } from '../../shared/ui/Workbench';
-import { displayResearchTitle, researchApi, researchPath, revisionSuffix, type ResearchTask, type RevisionSummary } from './api';
-import { nodeStatuses, type AdoptionPreview, type MapComparison, type ResearchMap, type ResearchNode } from './mapApi';
-import { ResearchAdoption } from './ResearchAdoption';
+import { displayResearchTitle, researchApi, researchPath, revisionSuffix, type ResearchTask } from './api';
+import { nodeStatuses, type ResearchMap, type ResearchNode } from './mapApi';
 import { ResearchMapCanvas, ResearchMapGraph } from './ResearchCommitMap';
 import { ResearchNodeEditor, type ResearchNodeDraft } from './ResearchNodeEditor';
 
@@ -65,7 +64,7 @@ function NodeDetail({ node, version, nodes, onSelect, metadataOnly = false, retu
         {node.linked_experiments?.map((experiment) => <Link key={experiment.id}
           className="button button-secondary mb-1 flex justify-start text-left text-xs"
           to={researchPath(taskId) + '?tab=experiments&attempt=' + encodeURIComponent(experiment.id)}>
-          🧪 {experiment.question} · {experiment.status === 'completed' ? '已完成' : experiment.status}
+          <FlaskConical size={13} className="shrink-0" aria-hidden="true" /> {experiment.question} · {experiment.status === 'completed' ? '已完成' : experiment.status}
         </Link>)}
         {!node.linked_experiments?.length && <p className="m-0 text-xs text-muted">暂无关联实验。</p>}
       </section>
@@ -93,87 +92,41 @@ function NodeDetail({ node, version, nodes, onSelect, metadataOnly = false, retu
   </article>;
 }
 
-function comparisonTree(diff: MapComparison, changedOnly: boolean) {
-  const combined = new Map(diff.after.nodes.map(node => [node.id, node]));
-  for (const removed of diff.before.nodes) {
-    if (!combined.has(removed.id)) combined.set(removed.id, removed);
-  }
-  const visible = new Set(diff.changes.map(item => item.id));
-  if (changedOnly) {
-    for (const id of [...visible]) {
-      let parent = combined.get(id)?.parent_id;
-      while (parent && !visible.has(parent)) {
-        visible.add(parent);
-        parent = combined.get(parent)?.parent_id;
-      }
-    }
-  }
-  return [...combined.values()].filter(node => !changedOnly || visible.has(node.id));
-}
-
-function ResearchMapScreen({ taskId, query, setQuery, initialNodeId, onChanged, embedded = false }: {
+function ResearchMapScreen({ taskId, query, setQuery, initialNodeId, onChanged, onShowVersions, embedded = false }: {
   taskId: string; query: URLSearchParams; setQuery: (next: Record<string, string>) => void;
-  initialNodeId?: string; onChanged?: () => void; embedded?: boolean;
+  initialNodeId?: string; onChanged?: () => void; onShowVersions?: () => void; embedded?: boolean;
 }) {
-  const comparing = query.has('before') && query.has('after');
-  const workingDiffMode = query.get('diff') === '1';
   const [view, setView] = useState<'tree' | 'graph'>('tree');
   const mapArea = useRef<HTMLDivElement>(null);
   const anchor = query.get('node') ?? initialNodeId;
-  const before = query.get('before') ?? '';
-  const after = query.get('after') ?? '';
   const fixed = query.get('revision');
   const [refresh, setRefresh] = useState(0);
   const [selectedId, setSelected] = useState(anchor);
   const [edit, setEdit] = useState<{ node: ResearchNode | null; remove?: boolean; inline?: boolean; parentId?: string } | null>(null);
   const [drafts, setDrafts] = useState<Record<string, ResearchNodeDraft>>({});
   const [editorNonce, setEditorNonce] = useState(0);
-  const [adoption, setAdoption] = useState<AdoptionPreview | null>(null);
-  const [previewBusy, setPreviewBusy] = useState(false);
   const [statusSaving, setStatusSaving] = useState(false);
   const statusOperation = useRef<{ signature: string; id: string } | null>(null);
   const [error, setError] = useState('');
-  const [onlyChanges, setOnlyChanges] = useState(true);
   const base = researchApi(taskId);
   const task = useResource<ResearchTask>(base, refresh);
-  const map = useResource<ResearchMap>(comparing ? null : base + '/map' + (
+  const map = useResource<ResearchMap>(base + '/map' + (
     fixed ? `?revision_id=${encodeURIComponent(fixed)}` : ''
   ), refresh);
   const branch = task.data?.write_branch_id ?? task.data?.main_branch_id;
-  const versions = useResource<{ items: RevisionSummary[] }>(
-    branch ? base + revisionSuffix(branch) + '?limit=100' : null, refresh,
-  );
-  const diff = useResource<MapComparison>(comparing
-    ? `${base}/map/compare?before=${encodeURIComponent(before)}&after=${encodeURIComponent(after)}`
-    : null);
-  const working = useResource<{ difference: { map: MapComparison } | null }>(
-    branch && workingDiffMode && !fixed && !comparing ? `${base}/branches/${encodeURIComponent(branch)}/working-diff` : null, refresh,
-  );
-  const workingMap = working.data?.difference?.map;
-  const currentNodes = map.data?.nodes ?? [];
-  const currentById = new Map(currentNodes.map((node) => [node.id, node]));
-  const activeDiff = diff.data ?? (workingDiffMode && workingMap?.after.revision_id === map.data?.revision_id ? workingMap : undefined);
-  const differences = new Map(activeDiff?.changes.map(row => [row.id, row.types]));
-  for (const node of currentNodes) {
-    if (!activeDiff && node.diff_vs_baseline && node.diff_vs_baseline !== 'unchanged') {
+  const nodes = map.data?.nodes ?? [];
+  const currentById = new Map(nodes.map((node) => [node.id, node]));
+  const differences = new Map<string, string[]>();
+  for (const node of nodes) {
+    if (node.diff_vs_baseline && node.diff_vs_baseline !== 'unchanged')
       differences.set(node.id, [node.diff_vs_baseline]);
-    }
   }
-  const nodes = activeDiff
-    ? comparisonTree(activeDiff, onlyChanges).map((node) => currentById.get(node.id) ?? node)
-    : currentNodes;
-  const selected = nodes.find(node => node.id === selectedId) ??
-    (activeDiff ? nodes.find(node => differences.has(node.id)) : null) ?? nodes[0];
-  const selectedBefore = activeDiff?.before.nodes.find(node => node.id === selected?.id);
-  const selectedAfter = activeDiff?.after.nodes.find(node => node.id === selected?.id);
+  const selected = nodes.find(node => node.id === selectedId) ?? nodes[0];
   const adopted = selected ? map.data?.node_adoptions?.[selected.id] : undefined;
-  const editable = !fixed && !comparing && !workingDiffMode && task.data?.status === 'open' && task.data.head.id === map.data?.revision_id;
-  const removed = selected ? differences.get(selected.id)?.includes('removed') : false;
+  const editable = !fixed && task.data?.status === 'open' && task.data.head.id === map.data?.revision_id;
   const draftKey = branch && selected ? branch + ':' + selected.id : '';
   const draft = drafts[draftKey];
-  const inline = editable && !removed && Boolean(edit?.inline && edit.node?.id === selected?.id);
-  const isDiff = comparing || workingDiffMode;
-  const baselineLabel = map.data?.baseline_commit ? 'C' + map.data.baseline_commit.number : 'V1';
+  const inline = editable && Boolean(edit?.inline && edit.node?.id === selected?.id);
 
   useEffect(() => {
     setSelected(anchor);
@@ -181,7 +134,7 @@ function ResearchMapScreen({ taskId, query, setQuery, initialNodeId, onChanged, 
   }, [anchor]);
   useEffect(() => {
     setEdit(null);
-  }, [fixed, comparing, workingDiffMode]);
+  }, [fixed]);
   useEffect(() => {
     if (!anchor || !map.data?.nodes.some((node) => node.id === anchor)) return;
     const target = [...(mapArea.current?.querySelectorAll<HTMLElement>('[data-map-node]') ?? [])]
@@ -203,15 +156,9 @@ function ResearchMapScreen({ taskId, query, setQuery, initialNodeId, onChanged, 
     setEditorNonce(value => value + 1);
   }
 
-  function chooseVersions(left: string, right: string) {
-    setQuery({ before: left, after: right });
-    setError('');
-  }
-
   function afterWrite() {
     setRefresh(value => value + 1);
     setEdit(null);
-    setAdoption(null);
     onChanged?.();
   }
 
@@ -245,35 +192,20 @@ function ResearchMapScreen({ taskId, query, setQuery, initialNodeId, onChanged, 
     }
   }
 
-  async function preview() {
-    if (!task.data || !selectedBefore || previewBusy) return;
-    setPreviewBusy(true);
-    setError('');
-    try {
-      setAdoption(await send<AdoptionPreview>(base + '/map/adoption-preview', {
-        source_revision_id: before, node_id: selectedBefore.id,
-        expected_revision_id: task.data.head.id,
-        expected_control_version: task.data.control_version,
-      }));
-    } catch (failure) {
-      setError(messageOf(failure));
-      setRefresh(value => value + 1);
-    } finally {
-      setPreviewBusy(false);
-    }
-  }
-
-  function versionOptions() {
-    return versions.data?.items.map(row => <Select.Option key={row.id} value={row.id}>V{row.number} · {row.reason}</Select.Option>);
-  }
-
   const location = useLocation();
   const returnToMap = returnLinkState(location, '返回研究地图');
-  const required = currentNodes.filter((item) => item.required);
+  const required = nodes.filter((item) => item.required);
   const resolvedCount = required.filter((item) => item.status === 'resolved').length;
   const workbench = task.data?.workbench;
   const latest = workbench?.latest_delivery;
   const git = workbench?.git;
+  const dirty = git?.uncommitted_total ?? 0;
+  const ref = git?.latest_commit_short_hash ?? map.data?.baseline_commit?.short_hash;
+  const statusClass = 'button button-secondary button-compact text-xs ' + (dirty
+    ? 'border-[#fde68a] bg-[#fffbeb] text-[#92400e]' : 'border-[#cde0d8] bg-[#eef5f2] text-brand');
+  const statusLabel = <><GitBranch size={13} aria-hidden="true" />
+    {git?.branch_name ?? task.data?.write_branch_name ?? 'main'} · {ref ? '#' + ref : '未封存'}
+    {dirty ? ' + ' + dirty + ' 处未提交变更' : ref ? ' · 工作区干净' : ' · 待首次封存'} <span aria-hidden="true">↗</span></>;
   const chat = task.data?.home_conversation_id;
   const shortTitle = task.data ? displayResearchTitle(task.data.title, 36) : '研发工作台';
 
@@ -283,10 +215,9 @@ function ResearchMapScreen({ taskId, query, setQuery, initialNodeId, onChanged, 
     <header className="mb-3 grid gap-3 rounded-xl border border-line bg-white p-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="rounded-full border border-line bg-canvas px-2.5 py-1 font-mono text-control">
-            {git?.branch_name ?? task.data?.write_branch_name ?? 'main'} · {baselineLabel}
-            {!!git?.uncommitted_total && ' + ' + git.uncommitted_total + ' 处未提交变更'}
-          </span>
+          {!fixed && (onShowVersions
+            ? <Button type="button" className={statusClass} onClick={onShowVersions}>{statusLabel}</Button>
+            : <Link className={statusClass} to={researchPath(taskId) + '?tab=commits'}>{statusLabel}</Link>)}
           <span className="rounded-full border border-[#cde0d8] bg-[#eef5f2] px-2.5 py-1 text-brand">
             必答议题 {resolvedCount}/{required.length} 已解决
           </span>
@@ -297,12 +228,10 @@ function ResearchMapScreen({ taskId, query, setQuery, initialNodeId, onChanged, 
             <Button type="button" className={view === 'tree' ? 'button-compact' : 'button-secondary button-compact'} aria-pressed={view === 'tree'} onClick={() => setView('tree')}>列表树</Button>
             <Button type="button" className={view === 'graph' ? 'button-compact' : 'button-secondary button-compact'} aria-pressed={view === 'graph'} onClick={() => setView('graph')}>导图视图</Button>
           </div>
-          {!isDiff && !fixed && <Button type="button" className="button-secondary text-xs text-brand" onClick={() => setQuery({ diff: '1' })}>
-            <GitCompareArrows size={14} aria-hidden="true" /> 查看变更 Diff（vs {baselineLabel}）
-          </Button>}
           {fixed && <>
-            {branch && versions.data?.items.some(({ id }) => id === fixed) &&
-              <Link className="button button-secondary text-xs" to={researchPath(taskId) + revisionSuffix(branch) + '/' + encodeURIComponent(fixed)}>
+            {map.data?.branch_id &&
+              <Link className="button button-secondary text-xs"
+                to={researchPath(taskId) + revisionSuffix(map.data.branch_id) + '/' + encodeURIComponent(fixed)}>
                 查看固定简报
               </Link>}
             <Button type="button" className="button-secondary text-xs" onClick={() => setQuery({})}>返回当前工作区</Button>
@@ -312,19 +241,6 @@ function ResearchMapScreen({ taskId, query, setQuery, initialNodeId, onChanged, 
           </Button>}
         </div>
       </div>
-      {!isDiff && <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs text-muted">自动保存历史</span>
-        <Select aria-label="自动保存历史" value={fixed ?? ''} onValueChange={(revision) => setQuery(revision ? { revision } : {})}>
-          <Select.Option value="">当前工作区进展（最新）</Select.Option>
-          {fixed && !versions.data?.items.some(({ id }) => id === fixed) &&
-            <Select.Option value={fixed}>固定修订 V{map.data?.number ?? '—'}</Select.Option>}
-          {versionOptions()}
-        </Select>
-        {!fixed && !!versions.data?.items.length && <Button type="button" className="button-secondary button-compact text-xs" onClick={() => {
-          const available = versions.data?.items;
-          if (available?.length) chooseVersions(available[1]?.id ?? available[0].id, available[0].id);
-        }}>版本对比</Button>}
-      </div>}
     </header>
     {latest && !fixed && <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#cde0d8] bg-[#eef5f2] px-3.5 py-3 text-xs text-brand">
       <span><strong>当前成果锚点</strong> · {latest.title}</span>
@@ -332,61 +248,24 @@ function ResearchMapScreen({ taskId, query, setQuery, initialNodeId, onChanged, 
         {latest.status === 'submitted' ? '查看并验收成果 ↗' : '查看研发成果 ↗'}
       </Link>
     </div>}
-    {isDiff && <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl border border-[#cde0d8] bg-[#eef5f2] px-3.5 py-3 text-xs text-brand">
-      <strong>Git Diff 模式</strong>
-      {workingDiffMode && <span>{baselineLabel} → HEAD · {activeDiff?.changes.length ?? 0} 处议题变更</span>}
-      {workingDiffMode && <label className="m-0 flex flex-row items-center gap-1.5"><input type="checkbox" checked={onlyChanges}
-        onChange={(event) => setOnlyChanges(event.target.checked)} /> 只看差异</label>}
-      <Button type="button" className="button-secondary button-compact ml-auto text-xs" onClick={() => setQuery({})}>退出 Diff</Button>
-    </div>}
-    {comparing && <div className="mb-5 grid items-end gap-3 rounded-xl border border-line bg-white p-4 sm:grid-cols-[1fr_1fr_auto]">
-      <label className="grid min-w-0 gap-1.5 text-sm font-semibold">起始版本
-        <Select value={before} onValueChange={(nextValue) => chooseVersions(nextValue, after)}>{versionOptions()}</Select>
-      </label>
-      <label className="grid min-w-0 gap-1.5 text-sm font-semibold">对照版本
-        <Select value={after} onValueChange={(nextValue) => chooseVersions(before, nextValue)}>{versionOptions()}</Select>
-      </label>
-      <label className="flex items-center gap-2 py-2 text-sm"><input type="checkbox" checked={onlyChanges}
-        onChange={event => setOnlyChanges(event.target.checked)} /> 只看差异</label>
-    </div>}
-    <ErrorBox message={error || task.error || map.error || diff.error || versions.error || working.error} />
-    {view === 'graph' && task.data && !map.loading && !diff.loading && <div ref={mapArea} className="mb-4 min-w-0">
+    <ErrorBox message={error || task.error || map.error} />
+    {view === 'graph' && task.data && !map.loading && <div ref={mapArea} className="mb-4 min-w-0">
       <ResearchMapGraph nodes={nodes} taskTitle={task.data.title} changes={differences}
         selectedId={selected?.id} onSelect={chooseNode} />
     </div>}
     <div className={selected && view === 'tree' ? 'grid items-start gap-5 lg:grid-cols-[340px_minmax(0,1fr)]' : 'grid items-start gap-5'}>
-      {(view === 'tree' || map.loading || diff.loading) && <WorkbenchPanel title={isDiff ? '主题差异' : '研究主题'}
+      {(view === 'tree' || map.loading) && <WorkbenchPanel title="研究主题"
         description={map.data ? '版本 ' + map.data.number : undefined}>
-        <div ref={mapArea}>
-          {task.data && !map.loading && !diff.loading && <ResearchMapCanvas nodes={nodes} taskTitle={shortTitle}
-            changes={differences} selectedId={selected?.id} onSelect={chooseNode} />}
+        <div ref={mapArea} className="-mx-5 md:-mx-6">
+          {task.data && !map.loading && <ResearchMapCanvas nodes={nodes} taskTitle={shortTitle}
+            className="px-5 md:px-6" changes={differences} selectedId={selected?.id} onSelect={chooseNode} />}
         </div>
-        {(map.loading || diff.loading) && <p className="flex items-center gap-2 text-sm text-control">
+        {(map.loading) && <p className="flex items-center gap-2 text-sm text-control">
           <MapIcon size={16} aria-hidden="true" />
           正在读取地图…
         </p>}
-        {!map.loading && !diff.loading && isDiff && !nodes.length && <p className="mt-2 flex items-center gap-2 text-sm text-control">
-          <MapIcon size={16} aria-hidden="true" />
-          所选版本没有地图差异。
-        </p>}
       </WorkbenchPanel>}
-      {selected && <WorkbenchPanel title={isDiff ? '版本详情' : '主题详情'}>
-        {isDiff && activeDiff ? <>
-          {selectedBefore && selectedAfter && selectedBefore.parent_id !== selectedAfter.parent_id && <p className="mb-4 text-sm text-control">
-            {activeDiff.before.nodes.find(node => node.id === selectedBefore.parent_id)?.question ?? '顶层主题'}
-            {' → '}
-            {activeDiff.after.nodes.find(node => node.id === selectedAfter.parent_id)?.question ?? '顶层主题'}
-          </p>}
-          <div className="grid gap-4 md:grid-cols-2">
-            <div className="min-w-0 rounded-xl border border-line p-4"><NodeDetail node={selectedBefore}
-              version={activeDiff.before.number} nodes={activeDiff.before.nodes} returnState={returnToMap} /></div>
-            <div className="min-w-0 rounded-xl border border-line p-4"><NodeDetail node={selectedAfter}
-              version={activeDiff.after.number} nodes={activeDiff.after.nodes} returnState={returnToMap} /></div>
-          </div>
-          {comparing && task.data?.status === 'open' && selectedBefore?.conclusion && before !== task.data.head.id &&
-            <Button type="button" className="button-secondary mt-4" disabled={previewBusy} onClick={() => void preview()}>预览采纳历史结论</Button>}
-        </> : <>
-          {removed && <p className="mb-2 text-xs font-medium text-danger">已删除 · 历史详情</p>}
+      {selected && <WorkbenchPanel title="主题详情">
           <div className="sticky top-0 z-10 mb-3 flex flex-wrap items-center gap-1.5 rounded-lg border border-line bg-white p-2">
             {editable && !inline && <>
               <Select aria-label="快捷修改主题状态" value={selected.status} disabled={statusSaving || map.loading || task.loading}
@@ -420,7 +299,6 @@ function ResearchMapScreen({ taskId, query, setQuery, initialNodeId, onChanged, 
               onSaved={() => { clearDraft(); afterWrite(); }} onClose={() => { clearDraft(); setEdit(null); }}
               onConflict={() => setRefresh(value => value + 1)} />
           </div>}
-        </>}
       </WorkbenchPanel>}
     </div>
     {edit && !edit.inline && task.data && map.data && <ResearchNodeEditor task={task.data} map={map.data} node={edit.node}
@@ -430,13 +308,6 @@ function ResearchMapScreen({ taskId, query, setQuery, initialNodeId, onChanged, 
         afterWrite();
       }}
       onClose={() => setEdit(null)} onConflict={() => setRefresh(value => value + 1)} />}
-    {adoption && task.data && <ResearchAdoption task={task.data} preview={adoption}
-      onClose={() => setAdoption(null)} onSaved={afterWrite} />}
-    {comparing && task.data && after !== task.data.head.id && <p className="mt-4 text-sm text-control">
-      对照保留当前所选版本。{' '}
-      {embedded ? <button type="button" className="button button-secondary button-compact" onClick={() => chooseVersions(before, task.data!.head.id)}>将右侧切换到最新进展</button>
-        : <Link to={`?before=${encodeURIComponent(before)}&after=${encodeURIComponent(task.data.head.id)}`}>将右侧切换到最新进展</Link>}
-    </p>}
   </div>;
 }
 
@@ -457,5 +328,6 @@ export function EmbeddedResearchMap({ taskId, initialNodeId, workbenchQuery, onW
   const [query, setQuery] = useState<Record<string, string>>({});
   const effective = workbenchQuery ?? new URLSearchParams(query);
   return <ResearchMapScreen key={taskId} taskId={taskId}
-    query={effective} setQuery={onWorkbenchQuery ?? setQuery} initialNodeId={initialNodeId} onChanged={onChanged} embedded />;
+    query={effective} setQuery={onWorkbenchQuery ?? setQuery} initialNodeId={initialNodeId} onChanged={onChanged}
+    onShowVersions={onWorkbenchQuery ? () => onWorkbenchQuery({ tab: 'commits' }) : undefined} embedded />;
 }

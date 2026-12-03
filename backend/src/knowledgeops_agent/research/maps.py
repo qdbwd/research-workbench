@@ -56,7 +56,7 @@ def _map_view(session, revision, nodes=None):
     branch = session.get(ResearchBranch, revision.branch_id)
     by_id = {item["id"]: item for item in evidence.views(session, identifiers, task_id=branch.task_id)}
     return {
-        "revision_id": revision.id, "number": revision.number,
+        "revision_id": revision.id, "branch_id": revision.branch_id, "number": revision.number,
         "node_adoptions": revision.state.get("node_adoptions", {}),
         "nodes": [_node_view(node, by_id) for node in
                   sorted(nodes.values(), key=lambda node: (node["question"], node["id"]))],
@@ -132,6 +132,7 @@ def _workbench_map(session, branch, head):
         )
     result["baseline_commit"] = {
         "id": commit.id, "number": commit.number, "message": commit.message, "revision_id": commit.revision_id,
+        "short_hash": commit.snapshot_hash[:7],
     } if commit else None
     result["baseline_kind"] = kind
     return result
@@ -195,8 +196,15 @@ def _validate(nodes, edited_id):
         targets = [edge["target_id"] for edge in node["related"]]
         if len(set(targets)) != len(targets) or any(target == identifier or target not in nodes for target in targets):
             raise ValueError("请调整关联主题。关联目标必须存在、互不重复且不能指向自己。")
-        if node["status"] == "resolved" and not (node["reason"] and node["conclusion"] and node["evidence_ids"]):
-            raise ValueError("解决节点前请提供结论、判断理由和已核对证据。")
+        if node["status"] == "resolved":
+            missing_fields = [
+                field for field, value in (
+                    ("conclusion", (node["conclusion"] or "").strip()), ("node_reason", (node["reason"] or "").strip()),
+                    ("evidence_ids", node["evidence_ids"]),
+                ) if not value
+            ]
+            if missing_fields:
+                raise ValueError(f"解决节点前请补齐：{'、'.join(missing_fields)}。")
 
     # 必要子主题被重开时，把受影响的上层判断置为待复核，保留旧结论和历史。
     missing = [node for node in nodes.values() if node["status"] != "resolved" and node["required"]]

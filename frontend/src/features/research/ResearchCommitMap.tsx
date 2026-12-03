@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { ChevronDown, ChevronRight, FileText, Map as MapIcon } from 'lucide-react';
+import { ChevronDown, ChevronRight, FileText, FlaskConical, Map as MapIcon } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Markdown } from '../../shared/ui/components';
 import { WorkbenchPanel } from '../../shared/ui/Workbench';
@@ -35,12 +35,14 @@ export function ResearchMapCanvas({
   changes,
   selectedId,
   onSelect,
+  className = '',
 }: {
   nodes: ResearchNode[];
   taskTitle: string;
   changes: Map<string, string[]>;
   selectedId?: string;
   onSelect: (id: string) => void;
+  className?: string;
 }) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const byParent = new Map<string | null, ResearchNode[]>();
@@ -167,7 +169,7 @@ export function ResearchMapCanvas({
 
   return (
     <section
-      className="scrollbar-subtle max-h-[68vh] min-w-0 overflow-auto"
+      className={'scrollbar-subtle max-h-[68vh] min-w-0 overflow-auto ' + className}
       aria-label="研发地图"
       tabIndex={0}
     >
@@ -193,7 +195,8 @@ export function ResearchMapCanvas({
 function MapNodeLinks({ node }: { node: ResearchNode }) {
   return <>
     {!!node.linked_deliveries?.length && <span className="rounded-full border border-[#cde0d8] bg-[#eef5f2] px-2 py-0.5 text-brand">已入成果</span>}
-    {!!node.linked_experiments?.length && <span className="rounded-full border border-line bg-canvas px-2 py-0.5 text-control">🧪 {node.linked_experiments.length} 项实验</span>}
+    {!!node.linked_experiments?.length && <span className="inline-flex items-center gap-1 rounded-full border border-line bg-canvas px-2 py-0.5 text-control">
+      <FlaskConical size={12} aria-hidden="true" /> {node.linked_experiments.length} 项实验</span>}
   </>;
 }
 

@@ -9,8 +9,20 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 
+from knowledgeops_agent.app.conversations import fingerprint, touch_messages
+from knowledgeops_agent.app.lifecycle.access import require_readable_run
+from knowledgeops_agent.app.runs.control import lock_control
 from knowledgeops_agent.harness.sandbox.receipts import invalidate_prepared_files
-from knowledgeops_agent.persistence.models import ChatMessage, MessageDelivery, RunEvent, TaskGrant
+from knowledgeops_agent.persistence.models import (
+    ChatMessage,
+    Conversation,
+    MessageDelivery,
+    OperationReceipt,
+    Run,
+    RunEvent,
+    TaskGrant,
+    new_id,
+)
 
 
 def view(delivery: MessageDelivery) -> dict:
@@ -25,6 +37,41 @@ def view(delivery: MessageDelivery) -> dict:
         "status": delivery.status,
         "result": delivery.result,
     }
+
+
+def _route(jobs, session, target, source, message, *, activity_at=None) -> dict:
+    from knowledgeops_agent.app.runs.questions import invalidate_inputs
+    from knowledgeops_agent.persistence.models import ExecutionAction
+
+    target.authority_epoch += 1
+    invalidate_inputs(session, root_id=target.id)
+    for action in session.scalars(select(ExecutionAction).where(
+        ExecutionAction.root_id == target.id,
+        ExecutionAction.status.in_(["pending", "reviewing", "approved"]),
+    )):
+        action.status = "invalidated"
+    invalidate_prepared_files(session, root_id=target.id, reason="新的用户引导撤回原文件操作")
+    delivery = MessageDelivery(
+        message_id=message.id, source_run_id=source.id, target_root_id=target.id,
+        target_generation=target.generation, authority_epoch=target.authority_epoch,
+        user_sequence=message.user_sequence,
+    )
+    session.add(delivery)
+    session.flush()
+    touch_messages(session, source.conversation_id, activity_at=activity_at)
+    # 来源不会运行。目标的写入许可等待新的真人引导解释后决定。
+    session.execute(delete(TaskGrant).where(TaskGrant.root_id.in_([target.id, source.id])))
+    source.status, source.cancel_requested = "cancelled", True
+    source.stop_reason = "消息已转为当前运行的引导，不再作为独立任务执行"
+    source.finished_at = jobs.now()
+    source.outcome = {
+        "kind": "guidance", "delivery_id": delivery.id, "target_root_id": target.id,
+        "target_generation": target.generation,
+    }
+    result = view(delivery)
+    jobs._event(session, source, "guidance_routed", result)
+    jobs._event(session, target, "guidance_pending", result)
+    return result
 
 
 def request_guidance(jobs, queued_id: str, *, target_id: str, target_generation: int) -> dict:
@@ -68,49 +115,9 @@ def request_guidance(jobs, queued_id: str, *, target_id: str, target_generation:
         )
         if message is None:
             raise ValueError("原始真人消息缺失")
-        target.authority_epoch += 1
-        from knowledgeops_agent.app.runs.questions import invalidate_inputs
-        from knowledgeops_agent.persistence.models import ExecutionAction
-
         was_waiting_input = target.status == "waiting_input"
         was_waiting_children = target.status == "waiting_children"
-        invalidate_inputs(session, root_id=target.id)
-
-        for action in session.scalars(
-            select(ExecutionAction).where(
-                ExecutionAction.root_id == target.id,
-                ExecutionAction.status.in_(["pending", "reviewing", "approved"]),
-            )
-        ):
-            action.status = "invalidated"
-        invalidate_prepared_files(session, root_id=target.id, reason="新的用户引导撤回原文件操作")
-        delivery = MessageDelivery(
-            message_id=message.id,
-            source_run_id=queued_id,
-            target_root_id=target.id,
-            target_generation=target.generation,
-            authority_epoch=target.authority_epoch,
-            user_sequence=message.user_sequence,
-        )
-        session.add(delivery)
-        session.flush()
-        from knowledgeops_agent.app.conversations import touch_messages
-
-        touch_messages(session, queued.conversation_id)
-        # 原任务不再执行，不能保留它自己的direct。目标root的许可先挂起，等待新指令解释。
-        session.execute(delete(TaskGrant).where(TaskGrant.root_id.in_([target.id, queued.id])))
-        queued.status, queued.cancel_requested = "cancelled", True
-        queued.stop_reason = "消息已转为当前运行的引导，不再作为独立任务执行"
-        queued.finished_at = jobs.now()
-        queued.outcome = {
-            "kind": "guidance",
-            "delivery_id": delivery.id,
-            "target_root_id": target.id,
-            "target_generation": target_generation,
-        }
-        jobs._event(session, queued, "guidance_routed", view(delivery))
-        jobs._event(session, target, "guidance_pending", view(delivery))
-        result = view(delivery)
+        result = _route(jobs, session, target, queued, message)
     if waiting:
         from knowledgeops_agent.harness.permissions.approvals import queue_after_decisions
 
@@ -124,6 +131,105 @@ def request_guidance(jobs, queued_id: str, *, target_id: str, target_generation:
 
         ChildRuns(jobs).wake_for_guidance(target_id)
     return result
+
+
+def _resume_research(session, jobs, run, binding):
+    from knowledgeops_agent.app.runs.service import RunStopped
+    from knowledgeops_agent.persistence.models import ResearchTask
+    from knowledgeops_agent.research.execution import (
+        check_resume_binding,
+        paused_runs_for_resume,
+        resume_paused_runs,
+    )
+
+    unavailable = "研发状态、简报或授权已变化。请放弃这次暂停，或在新会话下继续。"
+    task = session.get(ResearchTask, binding["task_id"], with_for_update=True)
+    if task is None or task.deleted_at is not None or task.home_conversation_id != run.conversation_id:
+        raise ValueError(unavailable)
+    if task.status == "paused":
+        # 只接受暂停前的写入上下文。不得将旧版本或审阅模式悄悄升级为写入。
+        if binding.get("review_only") or task.control_version != binding["control_version"] + 1:
+            raise ValueError(unavailable)
+        siblings = paused_runs_for_resume(session, task, exclude_run_id=run.id)
+        task.status, task.control_version = "open", task.control_version + 1
+        run.input_data = {
+            **run.input_data, "research": {**binding, "control_version": task.control_version},
+        }
+        resume_paused_runs(session, jobs, task, siblings)
+    try:
+        check_resume_binding(session, jobs, run)
+    except RunStopped as exc:
+        raise ValueError(f"{exc} {unavailable}") from exc
+
+
+def _resume_key(run_id: str, request_key: str) -> str:
+    return "run:guide-and-resume:" + fingerprint([run_id, request_key])
+
+
+def guide_and_resume_receipt(jobs, run_id: str, request_key: str) -> dict:
+    with jobs.sessions() as session:
+        require_readable_run(session, session.get(Run, run_id))
+        if session.get(OperationReceipt, _resume_key(run_id, request_key)) is not None:
+            return {"state": "accepted", "run_id": run_id}
+        return {"state": "not_accepted"}
+
+
+def guide_and_resume(jobs, ledger, run_id: str, *, request_key: str, expected_generation: int, message: str) -> dict:
+    """旧代次失效、恢复外盒与新代次的引导在一个控制事务内提交。"""
+    from knowledgeops_agent.app.lifecycle.references import replace_references
+    from knowledgeops_agent.app.runs.service import GUIDED_RESUME_GENERATION
+
+    key = _resume_key(run_id, request_key)
+    request_hash = fingerprint([expected_generation, message])
+    with jobs.sessions.begin() as session:
+        lock_control(session)
+        prior = session.get(OperationReceipt, key)
+        if prior is not None:
+            require_readable_run(session, session.get(Run, run_id))
+            if prior.request_hash != request_hash:
+                raise ValueError("同一个操作编号已用于不同的引导请求。")
+            return prior.result
+        run = jobs._locked(session, run_id)
+        if (run.parent_id or run.kind != "agent" or run.status != "paused" or run.cancel_requested
+                or run.generation != expected_generation):
+            raise ValueError("运行状态或代次已变化，请刷新后重新引导。")
+        conversation = session.get(Conversation, run.conversation_id, with_for_update=True) if run.conversation_id else None
+        if conversation is None or conversation.deletion_state != "active" or conversation.archived_at is not None:
+            raise ValueError("只有未归档会话中的暂停运行可以引导并恢复。")
+        usage = ledger.summary(run.id)
+        # 不申请新额度。独立账本与运行预算共同限制原有剩余额度。
+        limit = min(run.budgets["model_requests"], usage["root_limit"] or run.budgets["model_requests"])
+        if usage["root_used"] >= limit:
+            raise ValueError("原任务剩余模型请求额度不足，不能引导并恢复。")
+        if binding := run.input_data.get("research"):
+            _resume_research(session, jobs, run, binding)
+        resumed = jobs.resume(run.id, session=session, invalidate_pending_guidance=True)
+        run.outcome = {**run.outcome, GUIDED_RESUME_GENERATION: resumed["generation"]}
+
+        identifier = new_id()
+        created_at = jobs.now()
+        conversation.user_sequence += 1
+        source = Run(
+            id=identifier, root_id=identifier, checkpoint_id=identifier, conversation_id=conversation.id,
+            conversation_sequence=conversation.user_sequence, task=message, budgets=dict(run.budgets),
+            status="cancelled", created_at=created_at,
+        )
+        session.add(source)
+        session.flush()
+        user = ChatMessage(
+            conversation_id=conversation.id, run_id=source.id, role="user", content=message,
+            user_sequence=conversation.user_sequence, created_at=created_at,
+        )
+        session.add(user)
+        session.flush()
+        replace_references(session, "message", user.id, message)
+        jobs._event(session, source, "guidance_received", {
+            "publication_context": jobs._freeze_publication_context(session, user, run.learning_task_id),
+        })
+        delivery = _route(jobs, session, run, source, user, activity_at=created_at)
+        result = {"run_id": run.id, "generation": resumed["generation"], "status": "queued", "guidance": delivery}
+        session.add(OperationReceipt(operation_key=key, request_hash=request_hash, result=result))
+        return result
 
 
 def deliveries(jobs, root_id: str) -> list[dict]:
@@ -172,12 +278,12 @@ def pending_payload(jobs, delivery: dict) -> dict:
     """每条真实原话独立解释；默认模式来自本root已应用决定，不从模型历史恢复。"""
     with jobs.sessions() as session:
         message = session.get(ChatMessage, delivery["message_id"])
-        queued = session.scalar(
+        received = session.scalar(
             select(RunEvent).where(
-                RunEvent.run_id == delivery["source_run_id"], RunEvent.kind == "queued"
+                RunEvent.run_id == delivery["source_run_id"], RunEvent.kind.in_(["queued", "guidance_received"]),
             )
         )
-        frozen = queued.data.get("publication_context", {}) if queued else {}
+        frozen = received.data.get("publication_context", {}) if received else {}
         events = list(
             session.scalars(
                 select(RunEvent)

@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import { afterEach, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import type { Run } from '../../shared/types/types';
@@ -111,6 +111,50 @@ it('streams collapsible reasoning and preserves multi-step tool timeline without
   await user.click(screen.getByRole('button', { name: '思考过程' }));
   expect(screen.getByTestId('reasoning-stream')).toBeVisible();
   expect(screen.getByLabelText('实时执行进度')).toHaveClass('border');
+});
+
+it('follows reasoning at the bottom, preserves a manual scroll and separates model steps', () => {
+  vi.stubGlobal('EventSource', FakeEventSource);
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json([])));
+  render(<MemoryRouter><LiveRunPanel initial={baseRun} onChanged={vi.fn()} /></MemoryRouter>);
+  const source = FakeEventSource.instances[0];
+  let sequence = 0;
+  function emit(kind: string, data = {}) {
+    act(() => source.emit('progress', { sequence: ++sequence, kind, data }));
+  }
+  emit('model_started');
+  emit('reasoning_delta', { text: '检查初始证据' });
+  const stream = screen.getByTestId('reasoning-stream');
+  let height = 500;
+  let scrollTop = 0;
+  Object.defineProperties(stream, {
+    scrollHeight: { get: () => height },
+    clientHeight: { get: () => 180 },
+    scrollTop: {
+      get: () => scrollTop,
+      set: (position: number) => { scrollTop = Math.min(position, height - 180); },
+    },
+  });
+
+  emit('reasoning_delta', { text: '并检查剩余证据' });
+  expect(stream.scrollTop).toBe(320);
+  expect(within(stream).queryByRole('separator')).not.toBeInTheDocument();
+  stream.scrollTop = 20;
+  fireEvent.scroll(stream);
+  height = 600;
+  emit('model_started');
+  emit('model_started');
+  expect(within(stream).queryByRole('separator')).not.toBeInTheDocument();
+  emit('reasoning_delta', { text: '复核第二次推理' });
+  expect(stream.scrollTop).toBe(20);
+  expect(within(stream).getAllByRole('separator')).toHaveLength(1);
+
+  stream.scrollTop = height - 180;
+  fireEvent.scroll(stream);
+  height = 700;
+  emit('reasoning_delta', { text: '并补齐结论' });
+  expect(stream.scrollTop).toBe(520);
+  expect(within(stream).getAllByRole('separator')).toHaveLength(1);
 });
 
 it.each([false, true])('streams full Markdown and honors manual reasoning choice: %s', async (manual) => {

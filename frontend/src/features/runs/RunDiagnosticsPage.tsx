@@ -5,6 +5,7 @@ import { BackLink } from '../../shared/ui/Workbench';
 import { RunDiagnostics } from './RunDiagnostics';
 import { useRunDetails } from './useRunDetails';
 import { RemovedRun } from './DeleteRun';
+import { runTitle } from './runPresentation';
 
 /** 独立路由拥有诊断的完整生命周期，离页后卸载记录并中止未完成请求。 */
 export function RunDiagnosticsPage() {
@@ -35,7 +36,7 @@ export function RunDiagnosticsPage() {
           <div className="flex min-w-0 flex-wrap items-start gap-2">
             <Badge status={run.status} />
             <p className="m-0 min-w-0 flex-1 whitespace-pre-wrap text-sm text-control [overflow-wrap:anywhere]">
-              {run.task}
+              {runTitle(run)}
             </p>
           </div>
           <RunDiagnostics key={`diagnostics:${run.id}`} run={run} refreshKey={detailsKey} />

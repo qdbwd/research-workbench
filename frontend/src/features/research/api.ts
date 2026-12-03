@@ -1,4 +1,5 @@
 import type { Brief } from './ResearchBrief';
+import { send } from '../../shared/api/api';
 
 export const researchPhases = {
   exploration: '探索澄清',
@@ -56,6 +57,7 @@ export type ResearchTask = ResearchSummary & {
   write_version?: number;
   head: ResearchRevision;
   workbench?: {
+    home_conversation_title?: string | null;
     counts: {
       map_nodes: number; map_required_total: number; map_required_resolved: number;
       deliveries_total: number; deliveries_pending: number;
@@ -64,6 +66,7 @@ export type ResearchTask = ResearchSummary & {
     };
     git: {
       branch_name: string; latest_commit_id: string | null; latest_commit_number: number | null;
+      latest_commit_short_hash?: string | null;
       latest_commit_message: string | null; uncommitted_node_changes: number;
       uncommitted_brief_changed: boolean; uncommitted_total: number;
     };
@@ -108,3 +111,20 @@ export const researchApi = (id: string) => `/api/research-tasks/${encodeURICompo
 export const researchPath = (id: string) => `/research/${encodeURIComponent(id)}`;
 export const revisionSuffix = (branch: string) =>
   `/branches/${encodeURIComponent(branch)}/revisions`;
+
+type ConversationBinding = {
+  mode: 'new' | 'existing';
+  branch_id?: string;
+  conversation_id?: string;
+  title?: string;
+};
+
+export function bindResearchConversation(task: ResearchTask, operationId: string, options: ConversationBinding) {
+  return send<{ task: ResearchTask; conversation: { id: string; title: string } }>(researchApi(task.id) + '/conversation/bind',
+    { ...options, operation_id: operationId, expected_control_version: task.control_version });
+}
+
+export function unbindResearchConversation(task: ResearchTask, operationId: string) {
+  return send<ResearchTask>(researchApi(task.id) + '/conversation/unbind',
+    { operation_id: operationId, expected_control_version: task.control_version });
+}

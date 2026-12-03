@@ -17,12 +17,15 @@ client = research_client
 services = research_services
 
 
-@pytest.mark.parametrize(("action", "delivery_status", "task_status", "switch_branch"), [
-    ("accept", "accepted", "completed", False),
-    ("request_changes", "changes_requested", "open", False),
-    ("accept", "accepted", "open", True),
+@pytest.mark.parametrize(("action", "delivery_status", "task_status", "switch_branch", "precommit"), [
+    ("accept", "accepted", "completed", False, False),
+    ("accept", "accepted", "completed", False, True),
+    ("request_changes", "changes_requested", "open", False, False),
+    ("accept", "accepted", "open", True, False),
 ])
-def test_review_fixed_delivery_and_stop_autonomy(client, services, action, delivery_status, task_status, switch_branch):
+def test_review_fixed_delivery_and_stop_autonomy(
+    client, services, action, delivery_status, task_status, switch_branch, precommit,
+):
     chat, task = create_task(client)
     base = f"/api/research-tasks/{task['id']}"
     policy = ToolPolicyService(services.sessions)
@@ -69,9 +72,22 @@ def test_review_fixed_delivery_and_stop_autonomy(client, services, action, deliv
     assert len(provider.requests) == 1
     messages = client.get(f"/api/conversations/{chat}/messages").json()
     assert sum("待验收" in row["content"] for row in messages if row["role"] == "assistant") == 1
+    [posted] = [row["content"] for row in messages if row["role"] == "assistant"]
+    assert "先核实正确候选进入最终上下文的比例。" in posted
+    assert "固定问题集，逐步追踪检索、截断和生成环节。" in posted
     [delivery] = client.get(base + "/deliveries").json()["items"]
     current = client.get(base).json()
     assert delivery["status"] == "submitted"
+    commit_route = f"{base}/branches/{delivery['branch_id']}/commits"
+    manual = None
+    if precommit:
+        preview = client.get(commit_route.rsplit("/", 1)[0] + "/commit-preview").json()
+        saved = client.post(commit_route, json={
+            "operation_id": "save-before-review", "message": "固定待验收成果", "preview_hash": preview["preview_hash"],
+        })
+        assert saved.status_code == 201, saved.text
+        manual = saved.json()
+    count_before_review = len(client.get(commit_route).json()["items"])
     if switch_branch:
         assert current["status"] == "open"
         assert current["write_branch_id"] == fork.json()["id"]
@@ -114,12 +130,35 @@ def test_review_fixed_delivery_and_stop_autonomy(client, services, action, deliv
     if action == "accept":
         milestone_id = reviewed.json()["acceptance_commit_id"]
         assert milestone_id == reviewed.json()["delivery"]["acceptance_commit_id"]
-        commit_route = f"{base}/branches/{delivery['branch_id']}/commits"
         milestone = client.get(f"{commit_route}/{milestone_id}").json()
-        assert milestone["message"] == f"验收里程碑：{delivery['content']['title']}"
-        assert any(item["id"] == delivery["id"] and item["status"] == "accepted"
-                   for item in milestone["snapshot"]["deliveries"])
-        assert sum(item["id"] == milestone_id for item in client.get(commit_route).json()["items"]) == 1
+        history = client.get(commit_route).json()["items"]
+        tag = {"id": delivery["id"], "title": delivery["content"]["title"]}
+        assert milestone["accepted_delivery_ids"] == [delivery["id"]]
+        assert milestone["accepted_deliveries"] == [tag]
+        assert history[0]["accepted_deliveries"] == [tag]
+        if manual is not None:
+            assert milestone_id == manual["id"]
+            assert milestone["snapshot"] == manual["snapshot"]
+            assert len(history) == count_before_review
+            branch_route = commit_route.rsplit("/", 1)[0]
+            preview = client.get(branch_route + "/commit-preview").json()
+            assert preview["has_changes"] is False
+            assert client.get(branch_route + "/working-diff").json()["has_changes"] is False
+            assert client.get(base).json()["workbench"]["git"]["uncommitted_total"] == 0
+            assert client.post(commit_route, json={
+                "operation_id": "duplicate-after-review", "preview_hash": preview["preview_hash"],
+            }).json()["code"] == "nothing_to_commit"
+            comparison = client.get(base + "/commit-comparison", params={
+                "before": milestone_id, "after": "head:" + delivery["branch_id"],
+            }).json()
+            assert [(item["before"]["status"], item["after"]["status"]) for item in comparison["deliveries"]] == [
+                ("submitted", "accepted"),
+            ]
+        else:
+            assert milestone["message"] == f"验收里程碑：{delivery['content']['title']}"
+            assert any(item["id"] == delivery["id"] and item["status"] == "accepted"
+                       for item in milestone["snapshot"]["deliveries"])
+            assert len(history) == count_before_review + 1
         saved = client.post(draft_route, json={"operation_id": "save"})
         assert saved.status_code == 201, saved.text
         draft = saved.json()["draft"]
@@ -171,6 +210,104 @@ def test_review_fixed_delivery_and_stop_autonomy(client, services, action, deliv
         assert sent.json()["input"]["research"]["branch_id"] == branch_id
         assert not sent.json()["input"]["research"].get("permit_id")
 
+
+
+@pytest.mark.parametrize(("attempt_status", "delivery_status"), [
+    ("running", "finalizing"),
+    ("unknown", "blocked"),
+])
+def test_acceptance_creates_clean_milestone_after_precommit_during_drain(
+    client, services, attempt_status, delivery_status,
+):
+    from test_research_execution import submit
+
+    from knowledgeops_agent.persistence.models import ResearchExperiment, new_id
+    from knowledgeops_agent.research.deliveries import submit as submit_delivery
+
+    chat, task = create_task(client)
+    root = submit(client, chat)
+    assert services.jobs.claim("delivery", run_id=root["id"], generation=root["generation"])
+    experiment_id = new_id()
+    with services.sessions.begin() as session:
+        session.add(ResearchExperiment(
+            id=experiment_id, branch_id=task["main_branch_id"], source_revision_id=task["head"]["id"],
+            source_control_version=task["control_version"], propose_run_id=root["id"],
+            specification={"question": "核对边界", "script": "fixed-test-script"}, status=attempt_status,
+        ))
+    prepared = submit_delivery(services.jobs, root["id"], "delivery", "prepare", {
+        "title": "待收尾的固定成果", "diagnosis": "核对原始设置。", "recommendations": "应用修正。",
+        "limitations": "固定离线样本", "evidence_ids": [],
+    })
+    services.jobs.finish(root["id"], "delivery")
+    base = f"/api/research-tasks/{task['id']}"
+    branch = f"{base}/branches/{task['main_branch_id']}"
+    [pending] = client.get(base + "/deliveries").json()["items"]
+    assert pending["status"] == delivery_status
+    preview = client.get(branch + "/commit-preview").json()
+    saved = client.post(branch + "/commits", json={
+        "operation_id": "save-during-drain", "preview_hash": preview["preview_hash"],
+    })
+    assert saved.status_code == 201, saved.text
+    manual = saved.json()
+    assert manual["revision_id"] == prepared["source_revision_id"]
+    assert manual["snapshot"]["deliveries"][0]["status"] == delivery_status
+
+    with services.sessions.begin() as session:
+        session.get(ResearchExperiment, experiment_id).status = "cancelled"
+    refreshed = client.post(f"{base}/deliveries/{pending['id']}/refresh")
+    assert refreshed.status_code == 200 and refreshed.json()["status"] == "submitted", refreshed.text
+    current = client.get(base).json()
+    reviewed = client.post(f"{base}/deliveries/{pending['id']}/review", json={
+        "operation_id": "accept-when-settled", "action": "accept", "reason": "数据已核对。",
+        "source_revision_id": pending["source_revision_id"], "expected_control_version": current["control_version"],
+    })
+    assert reviewed.status_code == 200, reviewed.text
+    milestone_id = reviewed.json()["acceptance_commit_id"]
+    assert milestone_id != manual["id"]
+    [latest, original] = client.get(branch + "/commits").json()["items"]
+    assert [latest["id"], original["id"]] == [milestone_id, manual["id"]]
+    assert original["accepted_delivery_ids"] == []
+    assert latest["accepted_delivery_ids"] == [pending["id"]]
+    milestone = client.get(f"{branch}/commits/{milestone_id}").json()
+    assert milestone["snapshot"]["deliveries"][0]["status"] == "accepted"
+    assert milestone["snapshot"]["experiments"][0]["status"] == "cancelled"
+    assert client.get(branch + "/working-diff").json()["has_changes"] is False
+    assert client.get(branch + "/commit-preview").json()["has_changes"] is False
+    assert client.get(base).json()["workbench"]["git"]["uncommitted_total"] == 0
+
+
+def test_delivery_publishes_bounded_chat_summary_with_fixed_citations(client, services):
+    from test_research_execution import submit
+
+    from knowledgeops_agent.persistence.models import AssetReference
+    from knowledgeops_agent.research.deliveries import submit as submit_delivery
+
+    chat, task = create_task(client)
+    root = submit(client, chat)
+    assert services.jobs.claim("delivery", run_id=root["id"], generation=root["generation"])
+    source = services.sources.import_text("固定离线材料", "核对固定压测事实。", conversation_id=chat)
+    observed = services.sources.read_segment(source["segments"][0]["id"], root_id=root["id"])
+    citation = f"[citation](/api/evidence/{observed['id']})"
+    prepared = submit_delivery(services.jobs, root["id"], "delivery", "prepare", {
+        "title": "核对压测结论",
+        "diagnosis": "核心诊断第一条。\n\n```text\n" + "诊" * 850 + "\n```\n\n" + citation + "诊" * 850,
+        "recommendations": "落地建议第一条。" + "建" * 900,
+        "limitations": "固定离线样本", "evidence_ids": [observed["id"]],
+    })
+    services.jobs.finish(root["id"], "delivery")
+    messages = client.get(f"/api/conversations/{chat}/messages").json()
+    [entry] = [message for message in messages if message["role"] == "assistant"]
+    assert entry["id"] == prepared["delivery_id"]
+    body = entry["content"]
+    assert len(body) <= 1200 and "…" in body
+    assert "```" not in body
+    assert "核心诊断精要" in body and "核心诊断第一条。" in body
+    assert "落地建议精要" in body and "落地建议第一条。" in body
+    assert citation in body
+    assert f"[查看研发成果](/research/{task['id']}?delivery={entry['id']})" in body
+    assert "[固定研究版本](" in body
+    with services.sessions() as session:
+        assert session.get(AssetReference, ("message", entry["id"], f"source_version:{source['version_id']}"))
 
 
 def test_material_scope_cross_run_draft_map_links_and_bulk_outputs(client, services):

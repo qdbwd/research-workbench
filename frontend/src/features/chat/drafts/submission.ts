@@ -39,6 +39,14 @@ export async function reconcileSubmission(store: SubmissionStore, scope: string,
       }
       if (receipt.state !== 'not_accepted') throw new Error('暂时无法确认是否受理，请重新核对。');
     }
+    if (pending.intent === 'guidance' && pending.guidance) {
+      const path = `/api/runs/${encodeURIComponent(pending.guidance.runId)}/guide-and-resume-receipt`;
+      const receipt = await http.get<Receipt>(`${path}?request_key=${encodeURIComponent(pending.body.request_key)}`);
+      if (receipt.state === 'accepted' && receipt.run_id === pending.guidance.runId)
+        return store.complete(scope, pending.id, receipt.run_id);
+      if (receipt.state !== 'not_accepted') throw new Error('暂时无法确认引导是否受理，请重新核对。');
+      return store.updatePending(scope, pending.id, { state: 'not_accepted', uncertain: false, error: '' });
+    }
     if (pending.intent === 'research') {
       const path = `/api/conversations/${row.conversationId}/research-task/start-receipt`;
       const receipt = await http.get<ResearchReceipt>(`${path}?operation_id=${encodeURIComponent(pending.body.request_key)}`);
@@ -59,10 +67,16 @@ export async function reconcileSubmission(store: SubmissionStore, scope: string,
     if (pending.intent === 'materials' && !row.pending?.needsSettings) return store.complete(scope, pending.id);
     return store.updatePending(scope, pending.id, { state: 'not_accepted', error: '' });
   } catch (failure) {
-    if (failure instanceof ApiError && failure.status === 404 && row.conversationId) {
-      // 回执/设置的 404 表示会话不可读，不通过创建新身份绕过删除。
-      await store.removeConversation(row.conversationId);
-      return store.read(scope);
+    if (failure instanceof ApiError && failure.status === 404) {
+      if (pending.intent === 'guidance') {
+        return store.updatePending(scope, pending.id, { state: 'rejected', uncertain: false,
+          error: '原暂停任务已不存在或已删除，请返回编辑后重新发送。' });
+      }
+      if (row.conversationId) {
+        // 回执/设置的 404 表示会话不可读，不通过创建新身份绕过删除。
+        await store.removeConversation(row.conversationId);
+        return store.read(scope);
+      }
     }
     return store.updatePending(scope, pending.id, { state: 'unknown', uncertain: true,
       error: `暂时无法核对提交结果：${messageOf(failure)}` });
@@ -107,6 +121,14 @@ export async function dispatchSubmission(store: SubmissionStore, scope: string, 
       if (!task.id) throw new Error('研发启动响应缺少任务身份。');
       return store.complete(scope, id);
     }
+    if (pending.intent === 'guidance') {
+      if (!pending.guidance) throw new Error('引导请求缺少暂停任务。');
+      const { runId, generation } = pending.guidance;
+      const accepted = await http.post<{ run_id: string }>(`/api/runs/${encodeURIComponent(runId)}/guide-and-resume`,
+        { request_key: pending.body.request_key, expected_generation: generation, message: pending.body.content.trim() });
+      if (accepted.run_id !== runId) throw new Error('引导响应缺少任务身份。');
+      return store.complete(scope, id, runId);
+    }
     const accepted = await http.post<{ id: string }>(`/api/conversations/${row.conversationId}/messages`, pending.body);
     if (!accepted.id) throw new Error('发送响应缺少任务身份。');
     return store.complete(scope, id, accepted.id);
@@ -114,7 +136,8 @@ export async function dispatchSubmission(store: SubmissionStore, scope: string, 
     // 首次请求的明确参数/权限拒绝可回到编辑；曾有丢失响应时继续保护原身份。
     const rejected = !pending?.uncertain && failure instanceof ApiError
       && ([400, 403, 404, 422].includes(failure.status)
-        || (pending?.intent === 'research' && failure.code === 'conversation_bound'));
+        || (pending?.intent === 'research' && failure.code === 'conversation_bound')
+        || (pending?.intent === 'guidance' && [409, 410].includes(failure.status)));
     return store.updatePending(scope, id, { state: rejected ? 'rejected' : 'unknown', uncertain: !rejected,
       error: rejected ? messageOf(failure) : `提交结果尚未确认，请核对原请求：${messageOf(failure)}` });
   }

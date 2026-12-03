@@ -39,9 +39,10 @@ export type ResearchNode = {
 
 export type ResearchMap = {
   revision_id: string;
+  branch_id?: string;
   number: number;
   nodes: ResearchNode[];
-  baseline_commit?: { id: string; number: number; message: string; revision_id: string } | null;
+  baseline_commit?: { id: string; number: number; message: string; revision_id: string; short_hash?: string } | null;
   baseline_kind?: 'commit' | 'first_revision' | 'none';
   node_adoptions?: Record<string, { research_commit_id: string; research_revision_id: string; node_id: string }>;
 };

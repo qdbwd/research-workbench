@@ -1,6 +1,6 @@
 """真人授权、跨 Run 预算，以及由已完成根运行触发的有限续跑。"""
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from knowledgeops_agent.app.conversations import fingerprint
 from knowledgeops_agent.app.runs.control import lock_control
@@ -200,6 +200,12 @@ def _schedule(session, jobs, task, permit, action, request_key):
 
     conversation = session.get(Conversation, task.home_conversation_id)
     binding = admit(session, conversation.id)
+    history = Run.input_data["research"]
+    # 从同一授权下的自动 Run 固定轮次。已保留的编号优先补足清理过的历史。
+    count, previous_round = session.execute(select(
+        func.count(), func.max(history["automatic_round"].as_integer()),
+    ).where(Run.origin == "automatic", history["permit_id"].as_string() == permit.id)).one()
+    binding = {**binding, "task_title": task.title, "automatic_round": max(count, previous_round or 0) + 1}
     identifier = new_id()
     run = Run(
         id=identifier, root_id=identifier, checkpoint_id=identifier, conversation_id=conversation.id,

@@ -69,7 +69,7 @@ test('diagnostics collapses simple runs and shows translated events, adjacent du
   await expect(payload).toHaveCount(0);
 });
 
-test('tool and command guides, animated select and global drawer work on desktop and mobile', async ({ page }) => {
+test('tool and command guides and animated select work on desktop and mobile without a global drawer', async ({ page }) => {
   await page.goto('/tools');
   await page.getByRole('button', { name: '配置浏览器' }).click();
   const browser = page.getByRole('dialog', { name: '动态浏览器取证配置' });
@@ -109,15 +109,7 @@ test('tool and command guides, animated select and global drawer work on desktop
   await expect(select).toHaveAttribute('aria-expanded', 'false');
   await page.keyboard.press('Escape');
 
-  await page.getByRole('button', { name: '使用指南', exact: true }).click();
-  const drawer = page.getByRole('dialog', { name: 'Research Workbench 使用指南' });
-  await expect(drawer.getByRole('heading', { level: 3 })).toHaveCount(4);
-  await expect(drawer).toHaveCSS('transition-duration', '0.24s');
-  await saveLayout(page, 'guide', 390);
-  await saveLayout(page, 'guide');
-  await page.keyboard.press('Escape');
-  await expect(drawer).toHaveCount(0);
-  await expect(page.getByRole('button', { name: '使用指南', exact: true })).toBeFocused();
+  await expect(page.getByRole('button', { name: '使用指南', exact: true })).toHaveCount(0);
 });
 
 test('run type filter and both safe cleanup previews use real eligible and protected records', async ({ page }) => {

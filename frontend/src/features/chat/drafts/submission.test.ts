@@ -29,6 +29,71 @@ it('reconciles a lost accepted response without posting again or clearing newer 
   expect(receipt.lastAccepted?.runId).toBe('original-run');
 });
 
+it('reconciles durable direct guidance by its original key and protects newer input', async () => {
+  const store = new DraftStore(crypto.randomUUID());
+  let row = await store.open({ conversationId: 'paused-chat' });
+  row = await store.save(row.scope, row.revision, { ...emptyDraft(), content: ' 补充约束 ', selected: ['source'] }, 'one');
+  row = await store.prepare(row.scope, row.revision, 'guidance', '', undefined, { runId: 'paused-run', generation: 7 });
+  const key = row.pending!.body.request_key;
+  const http = { get: vi.fn().mockResolvedValue({ state: 'accepted', run_id: 'paused-run' }),
+    post: vi.fn().mockRejectedValue(new TypeError('response lost')) };
+  await dispatchSubmission(store, row.scope, true, http);
+  await store.save(row.scope, row.revision, { ...row.data, content: '稍后再发送' }, 'one');
+  const completed = await reconcileSubmission(new DraftStore(store.namespace), row.scope, http);
+  expect(http.post).toHaveBeenCalledExactlyOnceWith('/api/runs/paused-run/guide-and-resume',
+    { message: '补充约束', expected_generation: 7, request_key: key });
+  expect(http.get).toHaveBeenCalledExactlyOnceWith('/api/runs/paused-run/guide-and-resume-receipt?request_key=' + key);
+  expect(completed.pending).toBeNull();
+  expect(completed.data).toMatchObject({ content: '稍后再发送', selected: ['source'] });
+});
+
+async function preparedGuidance() {
+  const store = new DraftStore(crypto.randomUUID());
+  const draft = await store.open({ conversationId: 'paused-chat' });
+  const edited = await store.save(draft.scope, draft.revision, { ...emptyDraft(), content: '保留补充约束' }, 'one');
+  const row = await store.prepare(edited.scope, edited.revision, 'guidance', '', undefined,
+    { runId: 'paused-run', generation: 7 });
+  return { store, row };
+}
+
+it('clears guidance uncertainty after a negative receipt so a definite retry conflict returns to editing', async () => {
+  const { store, row } = await preparedGuidance();
+  const http = {
+    get: vi.fn().mockResolvedValue({ state: 'not_accepted' }),
+    post: vi.fn().mockRejectedValueOnce(new TypeError('response lost')).mockRejectedValue(new ApiError('暂停代次已变化', 409)),
+  };
+  expect((await dispatchSubmission(store, row.scope, true, http)).pending).toMatchObject({ state: 'unknown', uncertain: true });
+
+  const checked = await reconcileSubmission(store, row.scope, http);
+  expect(checked.pending).toMatchObject({ state: 'not_accepted', uncertain: false });
+  expect(http.post).toHaveBeenCalledTimes(1);
+  const rejected = await dispatchSubmission(store, row.scope, false, http);
+  expect(rejected.pending).toMatchObject({ state: 'rejected', uncertain: false });
+  expect(http.post.mock.calls[1][1]).toMatchObject({ request_key: row.pending?.body.request_key, expected_generation: 7 });
+  const editable = await store.releaseRejected(row.scope, row.pending!.id);
+  expect(editable.pending).toBeNull();
+  expect(editable.data.content).toBe('保留补充约束');
+});
+
+it('releases guidance back to editing when the target run receipt returns 404', async () => {
+  const { store, row } = await preparedGuidance();
+  const http = {
+    get: vi.fn().mockRejectedValue(new ApiError('运行不存在', 404)),
+    post: vi.fn().mockRejectedValue(new TypeError('response lost')),
+  };
+  await dispatchSubmission(store, row.scope, true, http);
+  const rejected = await reconcileSubmission(new DraftStore(store.namespace), row.scope, http);
+  expect(rejected.pending).toMatchObject({
+    state: 'rejected', uncertain: false, error: '原暂停任务已不存在或已删除，请返回编辑后重新发送。',
+  });
+  expect(rejected.deleted).toBe(false);
+  const editable = await store.releaseRejected(row.scope, row.pending!.id);
+  expect(editable.pending).toBeNull();
+  expect(editable.conversationId).toBe('paused-chat');
+  expect(editable.data.content).toBe('保留补充约束');
+  expect(http.post).toHaveBeenCalledTimes(1);
+});
+
 it('recovers creation identity after reload, and only explicit continuation sends the frozen message', async () => {
   const { store, row } = await prepared();
   const http = {

@@ -24,7 +24,7 @@ export default defineConfig({
   ],
   webServer: [
     {
-      command: 'cd /workspace && uv run --locked python tests/browser_server.py',
+      command: 'cd /workspace && exec /workspace/.venv/bin/python tests/browser_server.py',
       url: 'http://127.0.0.1:8001/api/health',
       reuseExistingServer: false,
       // Windows 源码挂载下冷导入并初始化隔离数据库，预留启动时间而非放宽断言。

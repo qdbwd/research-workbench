@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Activity, ChevronDown, ChevronRight, Square } from 'lucide-react';
 import { api, messageOf, send, terminal } from '../../shared/api/api';
@@ -7,7 +7,7 @@ import { Button } from '../../shared/ui/Button';
 import type { Guidance, Run, RunEvent } from '../../shared/types/types';
 import { LiveToolSteps, type TimelineStep } from './LiveToolSteps';
 import { RunPauseControl } from './RunPauseControl';
-import { formatDuration, runKindLabels } from './runPresentation';
+import { formatDuration, isAutomaticResearch, runKindLabels, runTitle } from './runPresentation';
 
 const TOOL_LABELS: Record<string, string> = {
   list_materials: '查看材料列表',
@@ -143,7 +143,7 @@ export function LiveRunPanel({
   const [activity, setActivity] = useState(
     initial.status === 'waiting_children' ? '等待子任务结果' : '等待执行',
   );
-  const [reasoning, setReasoning] = useState('');
+  const [reasoning, setReasoning] = useState<string[]>([]);
   const [showReasoning, setShowReasoning] = useState(true);
   const [reasoningDuration, setReasoningDuration] = useState<number>();
   const [steps, setSteps] = useState<TimelineStep[]>([]);
@@ -153,17 +153,26 @@ export function LiveRunPanel({
   const [guidance, setGuidance] = useState<Guidance[]>([]);
   const seenSequences = useRef<Set<number>>(new Set());
   const userToggledReasoning = useRef(false);
+  const reasoningStream = useRef<HTMLDivElement>(null);
+  const followReasoning = useRef(true);
   const inline = variant === 'inline';
+
+  useLayoutEffect(() => {
+    const element = reasoningStream.current;
+    if (element && followReasoning.current) element.scrollTop = element.scrollHeight;
+  }, [reasoning, showReasoning]);
 
   useEffect(() => {
     seenSequences.current = new Set();
-    setReasoning('');
+    setReasoning([]);
+    followReasoning.current = true;
     setShowReasoning(true);
     setReasoningDuration(undefined);
     setSteps([]);
     setPartial('');
     userToggledReasoning.current = false;
     let firstReasoningAt: number | undefined;
+    let nextReasoningStep = false;
     let hasStreamedAnswer = false;
     const source = new EventSource(`/api/runs/${initial.id}/events`);
     source.addEventListener('progress', (message: MessageEvent) => {
@@ -174,6 +183,7 @@ export function LiveRunPanel({
       }
       setConnection('');
       if (event.kind === 'model_started') {
+        nextReasoningStep = true;
         setActivity('正在阅读与决策');
         setPartial('');
       }
@@ -182,7 +192,11 @@ export function LiveRunPanel({
         if (chunk) {
           firstReasoningAt ??= eventTime(event);
           setActivity('正在思考与规划');
-          setReasoning((value) => value + chunk);
+          const startsStep = nextReasoningStep;
+          nextReasoningStep = false;
+          // 模型没有发出思考片段时不生成空分隔段。
+          setReasoning((prior) => startsStep || !prior.length
+            ? [...prior, chunk] : [...prior.slice(0, -1), prior.at(-1)! + chunk]);
         }
       }
       if (event.kind === 'model_finished') {
@@ -352,7 +366,7 @@ export function LiveRunPanel({
         <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
           {inline ? <strong className="text-[#45644a]">研发助手</strong> : <>
             <Activity size={16} aria-hidden="true" />
-            <strong>{run.input?.research ? '研发自主推进' : runKindLabels[run.kind]}</strong>
+            <strong>{isAutomaticResearch(run) ? runTitle(run, 36) : runKindLabels[run.kind]}</strong>
             <Badge status={run.status} />
           </>}
           <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full bg-[#e7f1e8] px-2 py-0.5 text-[11px] text-brand">
@@ -387,7 +401,7 @@ export function LiveRunPanel({
         </div>
       </div>
 
-      {reasoning && (
+      {reasoning.length > 0 && (
         <div className="mt-2">
           <button
             type="button"
@@ -408,8 +422,15 @@ export function LiveRunPanel({
             <div
               className="reasoning-stream scrollbar-subtle mt-1 ml-2 max-h-[180px] overflow-y-auto overscroll-contain border-l-2 border-[#c9dac5] pl-3.5 text-xs leading-relaxed whitespace-pre-wrap text-control [overflow-wrap:anywhere]"
               data-testid="reasoning-stream"
+              ref={reasoningStream}
+              onScroll={({ currentTarget: element }) => {
+                followReasoning.current = element.scrollHeight - element.clientHeight - element.scrollTop <= 32;
+              }}
             >
-              {reasoning}
+              {reasoning.map((text, index) => <Fragment key={index}>
+                {index > 0 && <hr className="my-2 border-0 border-t border-line" />}
+                <div>{text}</div>
+              </Fragment>)}
             </div>
           )}
         </div>

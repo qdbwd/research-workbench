@@ -284,11 +284,11 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, restartAttempts }:
         </div>
         <ErrorBox message={snapshot.error} />
         <div className="grid gap-2 md:grid-cols-3">
-          {snapshot.data?.nodes.map((node) => <Link key={node.id} className="grid min-w-0 gap-1 rounded-lg border border-line bg-white p-2.5 text-xs hover:border-brand hover:no-underline"
+          {snapshot.data?.nodes.map((node) => <Link key={node.id} className="flex min-w-0 flex-col items-start gap-1.5 rounded-lg border border-line bg-white p-2.5 text-xs hover:border-brand hover:no-underline"
             to={readingPath + '&node=' + encodeURIComponent(node.id)}>
             <span className="w-fit rounded-full border border-line bg-canvas px-2 py-0.5 text-brand">{nodeStatuses[node.status]}</span>
             <strong className="[overflow-wrap:anywhere]">{node.question} <ArrowUpRight size={12} className="inline" /></strong>
-            <span className="text-muted [overflow-wrap:anywhere]">{node.conclusion || node.criteria}</span>
+            <span className="line-clamp-4 text-muted [overflow-wrap:anywhere]">{node.conclusion || node.criteria}</span>
           </Link>)}
         </div>
         {!snapshot.data?.nodes.length && !snapshot.error && <span className="text-xs text-control">{snapshot.loading ? '正在读取快照…' : '此快照没有研究议题。'}</span>}

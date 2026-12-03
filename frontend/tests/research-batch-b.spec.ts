@@ -1,12 +1,20 @@
 import { expect, test, type Page } from '@playwright/test';
 
-const outputDirectory = '/workspace/artifacts/verification/exec11/screenshots';
+const outputDirectory = '/workspace/artifacts/verification/exec12/screenshots';
 const goal = '支付网关高可用架构压测与容灾方案调研';
 const question = '下游通道超时级联雪崩熔断阈值';
 
+test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
+
 async function capture(page: Page, label: string, width: number) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.screenshot({ path: outputDirectory + '/' + label + '-' + width + '.png', fullPage: !await page.getByRole('dialog').count(), animations: 'disabled' });
+  await page.screenshot({
+    path: outputDirectory + '/' + label + '-' + width + '.png',
+    fullPage: !await page.getByRole('dialog').count(),
+    animations: 'disabled',
+    // Keep the map's native scroll track without letting the page scrollbar shrink the PNG.
+    style: 'html { scrollbar-width: none } html::-webkit-scrollbar { display: none }',
+  });
 }
 
 for (const width of [1440, 390]) {
@@ -40,10 +48,27 @@ for (const width of [1440, 390]) {
       } },
     } });
     expect(sibling.ok(), await sibling.text()).toBe(true);
+    let head = (await sibling.json()).map.revision_id;
+    for (let index = 1; index <= 9; index++) {
+      const added = await request.post(api + '/map', { data: {
+        operation_id: 'exec12-scroll-node-' + index,
+        expected_control_version: task.control_version, expected_revision_id: head,
+        operation: { action: 'save', node: {
+          question: '压测核对主题 ' + index, criteria: '核对故障触发条件和恢复窗口',
+          conclusion: '整理固定压测结果，比较日常流量与峰值窗口。',
+        } },
+      } });
+      expect(added.ok(), await added.text()).toBe(true);
+      head = (await added.json()).map.revision_id;
+    }
 
     await page.goto(research);
     const tabs = page.getByRole('tablist', { name: '研发工作台视图' });
     await expect(tabs.getByRole('tab')).toHaveCount(5);
+    const selectedTab = tabs.getByRole('tab', { selected: true });
+    await expect(selectedTab).toHaveCSS('border-top-width', '0px');
+    await expect(selectedTab).toHaveCSS('border-left-width', '0px');
+    await expect(selectedTab).toHaveCSS('border-bottom-color', 'rgb(34, 93, 77)');
     await expect(page.getByRole('region', { name: '研发阶段进展' })).toBeVisible();
     await expect(page.getByRole('button', { name: '让助手补全空白项' })).toBeEnabled();
     await capture(page, 'workbench-brief', width);
@@ -53,7 +78,7 @@ for (const width of [1440, 390]) {
     await expect(focus.getByRole('button', { name: /助手自动推进/ })).toHaveAttribute('aria-pressed', 'true');
     await focus.getByRole('button', { name: /手动指定并锁定阶段/ }).click();
     await focus.getByRole('button', { name: /验证核查/ }).click();
-    await focus.getByRole('button', { name: /@deep-research$/ }).click();
+    await expect(focus.getByRole('button', { name: /@deep-research$/ })).toHaveCount(0);
     await focus.getByLabel(/本任务补充指令/).fill('优先核对生产前压测原始数据。');
     await capture(page, 'stage-preferences', width);
     await focus.getByRole('button', { name: /展开完整提示词/ }).click();
@@ -65,9 +90,9 @@ for (const width of [1440, 390]) {
     await tabs.getByRole('tab', { name: /^独立实验/ }).click();
     await expect(page.getByRole('heading', { name: '实验尝试' })).toBeVisible();
     await tabs.getByRole('tab', { name: /^分支与提交/ }).click();
-    await expect(page.getByText('V1 → HEAD', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: new RegExp(question) }).click();
-    await expect(page.locator('strong', { hasText: '压测摘录' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /当前工作区相对.*初始进展/ })).toBeVisible();
+    await expect(page.getByRole('region', { name: /研究地图议题/ }).getByText(question, { exact: true })).toBeVisible();
+    await expect(page.getByText(/压测摘录.*记录了限流恢复时间/)).toBeVisible();
     await capture(page, 'commit-working-diff', width);
 
     await page.goto(research + '?tab=map&node=' + nodeId);
@@ -78,6 +103,12 @@ for (const width of [1440, 390]) {
     await expect(page.getByText('压测摘录', { exact: true })).toBeVisible();
     const quickStatus = page.getByRole('combobox', { name: '快捷修改主题状态' });
     await expect(quickStatus).toBeVisible();
+    const tree = page.getByRole('region', { name: '研发地图', exact: true });
+    const treePanel = page.getByRole('heading', { name: '研究主题', exact: true }).locator('..');
+    await expect.poll(() => tree.evaluate((element) => element.scrollHeight - element.clientHeight)).toBeGreaterThan(0);
+    const treeBounds = (await tree.boundingBox())!;
+    const panelBounds = (await treePanel.boundingBox())!;
+    expect(panelBounds.x + panelBounds.width - treeBounds.x - treeBounds.width).toBeLessThanOrEqual(2);
     await capture(page, 'map-reading-tree', width);
     await quickStatus.click();
     await page.getByRole('option', { name: '待复核', exact: true }).click();
@@ -129,13 +160,23 @@ for (const width of [1440, 390]) {
     expect(acceptedRun).toBeDefined();
     await page.unroute(messageRoute);
     const run = acceptedRun!;
-    const executed = await request.post('/api/__offline/research-delivery/' + run.id + '?with_evidence=true');
+    const executed = await request.post('/api/__offline/research-delivery/' + run.id + '?with_evidence=true&map_node_id=' + nodeId);
     expect((await executed.json()).outcome?.kind).toBe('research_delivery');
 
     const summaryUrl = '/api/runs/' + run.id + '/summary';
     let requests = 0;
     page.on('request', (event) => { if (event.url().endsWith(summaryUrl)) requests++; });
     await page.goto('/chat/' + conversation.id);
+    const reply = page.getByRole('article').filter({ hasText: '核心诊断精要' });
+    await expect(reply.getByText('落地建议精要', { exact: true })).toBeVisible();
+    await expect(reply.getByText('固定压测结论', { exact: true })).toBeVisible();
+    await expect(reply.getByText('复核候选与最终上下文，再决定是否重排。', { exact: true })).toBeVisible();
+    await expect(reply.getByRole('link', { name: '固定压测样本' })).toBeVisible();
+    await expect(reply.getByRole('link', { name: '查看研发成果', exact: true })).toBeVisible();
+    await expect(reply.getByRole('link', { name: '固定研究版本', exact: true })).toBeVisible();
+    if (width === 390) await reply.getByText('核心诊断精要', { exact: true })
+      .evaluate((element) => element.scrollIntoView({ block: 'start', behavior: 'instant' }));
+    await capture(page, 'chat-delivery-conclusions', width);
     const card = page.getByRole('region', { name: '本次产出与变更' });
     await expect(card).toContainText('1 份研发成果');
     expect(requests).toBe(0);
@@ -144,6 +185,11 @@ for (const width of [1440, 390]) {
     await expect(card.getByRole('link', { name: /查看并验收/ })).toBeVisible();
     expect(requests).toBe(1);
     await capture(page, 'chat-output-expanded', width);
+    await card.getByRole('button', { name: '预览简摘' }).click();
+    await expect(card.getByText('核心诊断简摘', { exact: true })).toBeVisible();
+    await expect(card.locator('strong', { hasText: '固定压测结论' })).toBeVisible();
+    await expect(card.getByRole('link', { name: '固定压测样本' })).toBeVisible();
+    await capture(page, 'chat-delivery-diagnosis', width);
     await card.getByRole('link', { name: /查看并验收/ }).click();
     const report = page.getByRole('article').filter({ has: page.getByRole('heading', { name: '定位检索与生成故障' }) });
     await expect(report.locator('strong', { hasText: '固定压测结论' })).toBeVisible();
@@ -155,11 +201,18 @@ for (const width of [1440, 390]) {
     await evidence.getByRole('button', { name: '关闭同页溯源' }).click({ timeout: 8000 });
     await report.getByRole('button', { name: /查看支撑本成果的研究地图快照/ }).click();
     await expect(report.getByText('冻结研究地图快照 · 只读')).toBeVisible();
+    const snapshot = report.getByRole('link', { name: new RegExp(question) });
+    await expect(snapshot).toHaveCSS('display', 'flex');
+    await expect(snapshot).toHaveCSS('align-items', 'flex-start');
+    await expect(snapshot.getByText('已解决', { exact: true })).toBeVisible();
+    await expect(snapshot.getByText(/^固定压测已核对/)).toHaveCSS('-webkit-line-clamp', '4');
+    await capture(page, 'delivery-map-snapshot', width);
     await report.getByRole('link', { name: /在研究地图中打开只读视图/ }).click();
     await expect(page.getByText(/冻结研究地图快照.*只读/)).toBeVisible();
     await expect(page.getByRole('button', { name: '编辑主题' })).toHaveCount(0);
     await page.goBack();
     await expect(report.getByRole('button', { name: /通过验收/ })).toBeVisible();
+    await expect(tabs.getByText('1 待验收', { exact: true })).toHaveCSS('background-color', 'rgb(180, 83, 9)');
     const acceptNote = report.getByPlaceholder('验收备注（可选，留空可直接点通过验收）');
     await expect(acceptNote).toBeVisible();
     await capture(page, 'delivery-review', width);
@@ -173,7 +226,8 @@ for (const width of [1440, 390]) {
     await capture(page, 'delivery-accepted', width);
     await tabs.getByRole('tab', { name: /^分支与提交/ }).click();
     await expect(page.getByRole('button', { name: /验收里程碑.*定位检索/ })).toBeVisible();
-    await expect(page.getByText('C1 → HEAD', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: '封存快照', exact: true })).toBeDisabled();
+    await expect(page.getByText('✓ 工作区干净', { exact: true })).toBeVisible();
     await capture(page, 'commit-acceptance', width);
     await tabs.getByRole('tab', { name: /^研发成果/ }).click();
     await expect(report.getByRole('button', { name: /一键转为知识库草稿/ })).toBeVisible();

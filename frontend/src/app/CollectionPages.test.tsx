@@ -15,6 +15,16 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('keeps the sidebar navigation without a global usage guide drawer', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url === '/api/client-state'
+    ? { namespace: 'sidebar-test', contract_version: 1 } : url.includes('/page') ? { items: [], next_cursor: null } : [])));
+  const { default: App } = await import('./App');
+  const view = render(<App />);
+  expect(await screen.findByRole('link', { name: '研发工作台' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: '使用指南' })).not.toBeInTheDocument();
+  view.unmount();
+});
+
 it.each([
   ['queued', 'running'], ['queued', 'completed'], ['waiting_children', 'completed'],
 ])(

@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 
 from knowledgeops_agent.app.runs.service import Budgets
 from knowledgeops_agent.memory.service import MemoryCategory, MemorySlot, ProtectionLevel
+from knowledgeops_agent.research.contracts import OperationId
 
 
 class InputModel(BaseModel):
@@ -46,6 +47,12 @@ class ConversationForkInput(InputModel):
 class GuidanceInput(InputModel):
     target_root_id: str = Field(min_length=1, max_length=120)
     target_generation: int = Field(ge=1)
+
+
+class GuideAndResumeInput(InputModel):
+    request_key: OperationId
+    expected_generation: int = Field(strict=True, ge=1)
+    message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20000)]
 
 
 class PreferenceInput(InputModel):

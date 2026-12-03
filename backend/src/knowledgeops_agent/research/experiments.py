@@ -178,10 +178,11 @@ def cancel_branch(session, branch_id, message):
         _cancel(row, message)
 
 
-def blockers(session, branch_id):
+def blockers(session, branch_id, *, include_approved=False):
+    statuses = (*IN_FLIGHT, "approved") if include_approved else IN_FLIGHT
     return [{"kind": "experiment", "id": row.id, "status": row.status}
             for row in session.scalars(select(ResearchExperiment).where(
-                ResearchExperiment.branch_id == branch_id, ResearchExperiment.status.in_(IN_FLIGHT),
+                ResearchExperiment.branch_id == branch_id, ResearchExperiment.status.in_(statuses),
             ))]
 
 

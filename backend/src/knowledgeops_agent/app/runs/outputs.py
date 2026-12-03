@@ -116,6 +116,15 @@ def research_changes(session, run):
     delivery = session.scalar(select(ResearchDelivery).where(
         ResearchDelivery.branch_id == binding["branch_id"], ResearchDelivery.submit_run_id == run.id,
     ).order_by(ResearchDelivery.created_at.desc(), ResearchDelivery.id.desc()).limit(1))
+    delivery_view = None
+    if delivery is not None:
+        diagnosis = delivery.content.get("diagnosis") or ""
+        excerpt = diagnosis.strip()
+        delivery_view = {
+            "id": delivery.id, "title": delivery.content["title"], "status": delivery.status,
+            "source_revision_id": delivery.source_revision_id,
+            "diagnosis_excerpt": excerpt if len(excerpt) <= 260 else excerpt[:259] + "…",
+        }
     attempts = session.scalars(select(ResearchExperiment).where(
         ResearchExperiment.branch_id == binding["branch_id"], ResearchExperiment.propose_run_id == run.id,
     ).order_by(ResearchExperiment.created_at, ResearchExperiment.id))
@@ -123,8 +132,7 @@ def research_changes(session, run):
         "task_id": binding["task_id"], "branch_id": binding["branch_id"],
         "branch_name": branch.name if branch else binding.get("branch_name", ""),
         "map_updates": map_updates, "focus_updates": focus_updates,
-        "delivery": {"id": delivery.id, "title": delivery.content["title"], "status": delivery.status,
-                     "source_revision_id": delivery.source_revision_id} if delivery else None,
+        "delivery": delivery_view,
         "experiments": [
             {"id": row.id, "question": row.specification["question"], "status": row.status}
             for row in attempts

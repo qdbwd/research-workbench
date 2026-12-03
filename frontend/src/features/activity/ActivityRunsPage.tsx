@@ -8,6 +8,7 @@ import { Select } from '../../shared/ui/Select';
 import { StatusPill } from '../../shared/ui/StatusPill';
 import { Badge, Empty, ErrorBox, Loading, PageTitle } from '../../shared/ui/components';
 import { DeleteRunButton } from '../runs/DeleteRun';
+import { runTitle } from '../runs/runPresentation';
 import { AssetDeletionHistory } from '../sources/AssetDeletion';
 import { ManagementActivity, useApplicationActivity } from './ApplicationActivity';
 
@@ -58,7 +59,7 @@ function RunList({ view, runType }: { view: View; runType: RunType }) {
             <StatusPill square tone={run.kind.startsWith('research') ? 'success' : 'neutral'}>
               {run.kind === 'evolution_review' ? '后台复盘' : kinds[run.kind] ?? run.kind}
             </StatusPill>
-            <strong className="min-w-0 break-words text-[13px]">{run.task}</strong>
+            <strong className="min-w-0 break-words text-[13px]">{runTitle(run)}</strong>
             <time className="text-xs text-muted" dateTime={run.created_at}>{new Date(run.created_at).toLocaleString()}</time>
             {run.status === 'completed' ? <span className="text-xs text-muted">已完成</span> : <Badge status={run.status} />}
             {run.unread && <StatusPill tone="success">新结果</StatusPill>}

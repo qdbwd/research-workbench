@@ -77,6 +77,26 @@ const emptySummary = {
   deliveries_truncated: false,
 };
 
+it('keeps paused controls in the header and presents automatic research with one current status', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/api/runs/root') return Response.json({ ...completedRun, status: 'paused', origin: 'automatic',
+      task: '研发协调器依据用户已确认的授权安排本次工作。内部指令',
+      input: { research: { branch_name: 'main', task_title: '支付网关评审', automatic_round: 2 } },
+      outcome: { kind: 'queued' } });
+    if (url.endsWith('/summary')) return Response.json(emptySummary);
+    return Response.json([]);
+  }));
+  renderRun();
+  expect(await screen.findByRole('heading', { name: '研发自主推进 · 第 2 轮（支付网关评审）' })).toBeVisible();
+  const actions = within(screen.getByRole('group', { name: '运行操作' }));
+  expect(actions.getByRole('button', { name: '恢复任务' })).toBeEnabled();
+  expect(actions.getByRole('button', { name: '停止本次任务' })).toBeEnabled();
+  expect(actions.getByRole('link', { name: '回到对话' })).toHaveAttribute('href', '/chat/conversation');
+  expect(screen.getAllByText('已暂停', { exact: true })).toHaveLength(1);
+  expect(screen.queryByText('排队中', { exact: true })).not.toBeInTheDocument();
+  expect(screen.queryByText(/内部指令/)).not.toBeInTheDocument();
+});
+
 it('never duplicates task activity after repeated diagnostics or leaves it in the conversation', async () => {
   vi.stubGlobal(
     'fetch',
@@ -99,7 +119,7 @@ it('never duplicates task activity after repeated diagnostics or leaves it in th
     await screen.findByRole('region', { name: '任务产出与活动' });
     expect(screen.getAllByRole('region', { name: '任务产出与活动' })).toHaveLength(1);
   }
-  await userEvent.click(screen.getByRole('link', { name: '回到对话 →' }));
+  await userEvent.click(screen.getByRole('link', { name: '回到对话' }));
   await screen.findByRole('heading', { name: '会话正文' });
   expect(screen.queryByRole('region', { name: '任务产出与活动' })).not.toBeInTheDocument();
 });

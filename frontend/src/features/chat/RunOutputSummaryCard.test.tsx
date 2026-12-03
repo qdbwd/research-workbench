@@ -38,11 +38,12 @@ it('resolves a bare citation to its fixed title and hides only an incomplete str
 });
 
 it('opens the output card lazily once and links to frozen delivery, research node, brief and draft', async () => {
-  const fetch = vi.fn(async () => Response.json({
+  const fetch = vi.fn(async (url: string) => url === '/api/evidence/evidence-1'
+    ? Response.json({ title: '网关压测样本' }) : Response.json({
     drafts: [{ id: 'draft-1', title: '可审知识草稿', status: 'draft' }], deliveries: [],
     research_changes: {
       task_id: 'task-1', branch_name: 'main',
-      delivery: { id: 'delivery-1', title: '固定成果', status: 'submitted' },
+      delivery: { id: 'delivery-1', title: '固定成果', status: 'submitted', diagnosis_excerpt: '**需验证网关超时边界**。参见 [citation](/api/evidence/evidence-1)。' },
       map_updates: [{ revision_id: 'rev-4', node_id: 'node-1', question: '阈值是多少？', action: 'save', status: 'investigating' }],
       focus_updates: [{ revision_id: 'rev-3', phase: 'validation', filled_brief_fields: ['scope'] }],
       experiments: [],
@@ -60,12 +61,18 @@ it('opens the output card lazily once and links to frozen delivery, research nod
   await user.click(card.getByRole('button', { name: '展开' }));
   expect(await card.findByText('待验收成果')).toHaveClass('bg-[#fef3c7]');
   expect(await card.findByRole('link', { name: '查看并验收 ↗' })).toHaveAttribute('href', '/research/task-1?tab=deliveries&delivery=delivery-1');
+  expect(card.queryByText('需验证网关超时边界')).not.toBeInTheDocument();
+  await user.click(card.getByRole('button', { name: '预览简摘' }));
+  expect(card.getByText('需验证网关超时边界', { selector: 'strong' })).toBeVisible();
+  expect(await card.findByRole('link', { name: '网关压测样本' })).toBeVisible();
+  await user.click(card.getByRole('button', { name: '收起简摘' }));
+  expect(card.queryByText('需验证网关超时边界')).not.toBeInTheDocument();
   expect(card.getByRole('link', { name: /阈值是多少/ })).toHaveAttribute('href', '/research/task-1?tab=map&node=node-1');
   expect(card.getByRole('link', { name: '查看简报 ↗' })).toHaveAttribute('href', '/research/task-1');
   expect(card.getByRole('link', { name: '审阅草稿 ↗' })).toHaveAttribute('href', '/knowledge/reviews/draft-1');
   await user.click(card.getByRole('button', { name: '收起' }));
   expect(card.queryByRole('link', { name: '审阅草稿 ↗' })).not.toBeInTheDocument();
   await user.click(card.getByRole('button', { name: '展开' }));
-  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch.mock.calls.filter(([url]) => url === '/api/runs/run-1/summary')).toHaveLength(1);
   expect(fetch).toHaveBeenCalledWith('/api/runs/run-1/summary', expect.anything());
 });

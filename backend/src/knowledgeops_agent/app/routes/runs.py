@@ -15,10 +15,12 @@ from knowledgeops_agent.app.dependencies import svc
 from knowledgeops_agent.app.runs.children import ChildRuns
 from knowledgeops_agent.app.runs.details import run_process, task_details, tool_call_details
 from knowledgeops_agent.app.runs.events import iter_run_events
+from knowledgeops_agent.app.runs.guidance import guide_and_resume, guide_and_resume_receipt
 from knowledgeops_agent.app.runs.questions import QuestionAnswer, RunQuestions
 from knowledgeops_agent.app.runs.service import Budgets
 from knowledgeops_agent.app.schemas import (
     GuidanceInput,
+    GuideAndResumeInput,
     ResumeInput,
 )
 from knowledgeops_agent.harness.mcp.calls import MCPCalls
@@ -208,6 +210,22 @@ def guide(run_id: str, body: GuidanceInput, request: Request):
     return svc(request).jobs.guide(
         run_id, target_id=body.target_root_id, target_generation=body.target_generation
     )
+
+
+@router.post("/api/runs/{run_id}/guide-and-resume", status_code=202)
+def resume_with_guidance(run_id: str, body: GuideAndResumeInput, request: Request):
+    dependencies = svc(request)
+    return guide_and_resume(
+        dependencies.jobs, dependencies.gateway.ledger, run_id,
+        request_key=body.request_key, expected_generation=body.expected_generation, message=body.message,
+    )
+
+
+@router.get("/api/runs/{run_id}/guide-and-resume-receipt")
+def resume_with_guidance_receipt(
+    run_id: str, request_key: Annotated[str, Query(min_length=1, max_length=200)], request: Request,
+):
+    return guide_and_resume_receipt(svc(request).jobs, run_id, request_key)
 
 
 @router.post("/api/runs/{run_id}/cancel")

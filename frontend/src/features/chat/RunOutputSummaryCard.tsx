@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { messageOf, send, useResource } from '../../shared/api/api';
 import type { RunOutputCounts } from '../../shared/types/types';
 import { Button } from '../../shared/ui/Button';
-import { ErrorBox } from '../../shared/ui/components';
+import { ErrorBox, Markdown } from '../../shared/ui/components';
 import { StatusPill } from '../../shared/ui/StatusPill';
 import { briefFields } from '../research/ResearchBrief';
 import { researchPath, researchPhases, type ResearchPhase } from '../research/api';
@@ -22,7 +22,7 @@ type RunOutputs = {
     branch_name: string;
     map_updates: { revision_id: string; node_id: string; action: 'save' | 'remove'; question: string; status: keyof typeof nodeStatuses; reason: string }[];
     focus_updates: { revision_id: string; phase: ResearchPhase; filled_brief_fields: string[]; reason: string }[];
-    delivery: { id: string; title: string; status: string } | null;
+    delivery: { id: string; title: string; status: string; diagnosis_excerpt?: string } | null;
     experiments: { id: string; question: string; status: string }[];
   } | null;
 };
@@ -38,9 +38,11 @@ const sectionClass = 'grid min-w-0 gap-2 rounded-xl border border-line bg-white 
 const pillClass = 'inline-flex w-fit rounded-full border border-[#cde0d8] bg-[#eef5f2] px-2 py-0.5 text-[11px] font-medium text-brand';
 const textLink = 'button button-secondary button-compact text-xs';
 
-export function RunOutputSummaryCard({ runId, counts }: { runId: string; counts: RunOutputCounts }) {
+export function RunOutputSummaryCard({ runId, counts, showDetails = true }: { runId: string; counts: RunOutputCounts; showDetails?: boolean }) {
   const panel = useId();
+  const diagnosis = useId();
   const [open, setOpen] = useState(false);
+  const [showDiagnosis, setShowDiagnosis] = useState(false);
   const [requested, setRequested] = useState(false);
   const [retry, setRetry] = useState(0);
   const [saving, setSaving] = useState<string | null>(null);
@@ -77,7 +79,7 @@ export function RunOutputSummaryCard({ runId, counts }: { runId: string; counts:
         <span className="text-xs text-control">{labels.join(' · ')}</span>
       </div>
       <div className="flex flex-wrap gap-1.5">
-        <Link to={'/runs/' + encodeURIComponent(runId)} className={textLink}>任务详情 <ArrowUpRight size={12} aria-hidden="true" /></Link>
+        {showDetails && <Link to={'/runs/' + encodeURIComponent(runId)} className={textLink}>任务详情 <ArrowUpRight size={12} aria-hidden="true" /></Link>}
         <Button type="button" title={open ? '收起产出' : '展开产出'} className="button-secondary button-compact text-xs text-brand"
           aria-expanded={open} aria-controls={panel} onClick={toggle}>
           {open ? '收起' : '展开'} <ChevronDown size={13} aria-hidden="true" className={open ? 'rotate-180' : ''} />
@@ -88,16 +90,27 @@ export function RunOutputSummaryCard({ runId, counts }: { runId: string; counts:
       {loading && !data && <p role="status" className="m-0 text-xs text-control">正在读取本次产出…</p>}
       <ErrorBox message={readError || error} />
       {readError && <Button className={textLink + ' justify-self-start'} onClick={() => setRetry(retry + 1)}>重试读取</Button>}
-      {workbench && task?.delivery && <section className={sectionClass}>
+      {workbench && task?.delivery && <section data-pending={task.delivery.status === 'submitted'} className={sectionClass + ' data-[pending=true]:border-[#fde68a]'}>
         <div className="flex flex-wrap items-center gap-2">
           <StatusPill tone={task.delivery.status === 'submitted' ? 'warning' : 'success'}>
             {task.delivery.status === 'submitted' ? '待验收成果' : '研发成果'}
           </StatusPill>
           <strong className="text-sm [overflow-wrap:anywhere]">{task.delivery.title}</strong>
-          <Link className="button button-compact ml-auto text-xs" to={workbench + '?tab=deliveries&delivery=' + encodeURIComponent(task.delivery.id)}>
+          {task.delivery.diagnosis_excerpt && <Button type="button" variant="secondary" compact
+            className="ml-auto text-xs" aria-expanded={showDiagnosis} aria-controls={diagnosis} onClick={() => setShowDiagnosis(!showDiagnosis)}>
+            {showDiagnosis ? '收起简摘' : '预览简摘'} <ChevronDown size={13} aria-hidden="true" className={showDiagnosis ? 'rotate-180' : ''} />
+          </Button>}
+          <Link className={`button button-compact text-xs ${task.delivery.diagnosis_excerpt ? '' : 'ml-auto'}`} to={workbench + '?tab=deliveries&delivery=' + encodeURIComponent(task.delivery.id)}>
             {task.delivery.status === 'submitted' ? '查看并验收 ↗' : '查看成果 ↗'}
           </Link>
         </div>
+        {task.delivery.diagnosis_excerpt && <div id={diagnosis} hidden={!showDiagnosis}
+          className="border-t border-line pt-2 text-xs text-control">
+          <strong className="text-ink">核心诊断简摘</strong>
+          {open && showDiagnosis && <div className="mt-1 [&>.markdown]:text-xs [&>.markdown]:leading-relaxed">
+            <Markdown text={task.delivery.diagnosis_excerpt} />
+          </div>}
+        </div>}
       </section>}
       {workbench && !!task?.map_updates.length && <section className={sectionClass}>
         <div className="flex flex-wrap items-center gap-2">

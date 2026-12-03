@@ -270,3 +270,343 @@ def test_unarchive_branch_restores_active_without_reviving_permits_or_switching_
     })
     assert switched_back.status_code == 200, switched_back.text
     assert switched_back.json()['write_branch_id'] == main_id
+
+
+def _start_snapshot_task(client):
+    chat = client.post('/api/conversations', json={'title': '快照验证'}).json()
+    route = f"/api/conversations/{chat['id']}"
+    task = client.post(route + '/research-task', json={'operation_id': 'start', 'goal': '验证方案'}).json()
+    base = f"/api/research-tasks/{task['id']}"
+    return route, task, base, f"{base}/branches/{task['main_branch_id']}"
+
+
+def _save_snapshot(client, branch, operation_id, **fields):
+    preview = client.get(branch + '/commit-preview').json()
+    response = client.post(branch + '/commits', json={
+        'operation_id': operation_id, 'preview_hash': preview['preview_hash'], **fields,
+    })
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def _update_snapshot_scope(client, branch, task, scope, operation):
+    response = client.post(branch + '/revisions', json={
+        'operation_id': operation, 'expected_revision_id': task['head']['id'],
+        'expected_control_version': task['control_version'], 'changes': {'brief': {'scope': scope}},
+        'reason': '校准研究范围',
+    })
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def test_snapshot_preview_rejects_empty_commit_and_generates_message(client):
+    _, task, base, branch = _start_snapshot_task(client)
+    assert client.get(branch + '/working-diff').json()['has_changes'] is True
+    first = _save_snapshot(client, branch, 'base', message='手动摘要')
+    assert first['message'] == '手动摘要'
+    assert first['short_hash'] == first['snapshot_hash'][:7]
+    initial = client.get(branch + '/commit-preview').json()
+    assert initial['has_changes'] is False
+    assert client.get(branch + '/working-diff').json()['has_changes'] is False
+    empty = client.post(branch + '/commits', json={
+        'operation_id': 'empty', 'preview_hash': initial['preview_hash'],
+    })
+    assert empty.status_code == 409 and empty.json()['code'] == 'nothing_to_commit'
+    _update_snapshot_scope(client, branch, task, '扩大试点范围', 'update')
+    changed = client.get(branch + '/commit-preview').json()
+    assert changed['has_changes'] is True
+    second = _save_snapshot(client, branch, 'automatic')
+    assert second['message'] == changed['auto_message']
+    assert '简报' in second['message']
+    branch_row = client.get(base + '/branches').json()['items'][0]
+    assert [item['short_hash'] for item in branch_row['commits']] == [second['short_hash'], first['short_hash']]
+
+
+def test_snapshot_comparison_swaps_head_and_commit_across_branches(client):
+    _, task, base, branch = _start_snapshot_task(client)
+    first = _save_snapshot(client, branch, 'base', message='主分支起点')
+    forked = client.post(base + '/branches', json={
+        'operation_id': 'fork', 'source_commit_id': first['id'], 'name': '对照',
+    }).json()
+    assert forked['fork_source'] == {'branch_name': 'main', 'commit_id': first['id'], 'short_hash': first['short_hash']}
+    fork = f"{base}/branches/{forked['id']}"
+    _update_snapshot_scope(client, fork, {**task, 'head': forked['head']}, '子分支范围', 'scope')
+    head_id = f"head:{forked['id']}"
+    compare = base + '/commit-comparison'
+    forward = client.get(compare, params={'before': first['id'], 'after': head_id})
+    reverse = client.get(compare, params={'before': head_id, 'after': first['id']})
+    assert forward.status_code == reverse.status_code == 200
+    left, right = forward.json(), reverse.json()
+    assert left['common_commit_id'] == right['common_commit_id'] == first['id']
+    assert left['before'] == right['after'] and left['after'] == right['before']
+    assert left['after']['id'] == head_id and left['after']['short_hash'] is None
+    assert left['before']['snapshot']['revision']['id'] == first['revision_id']
+    assert left['brief_diff'] == [{'field': 'scope', 'label': '范围', 'before': '', 'after': '子分支范围'}]
+    assert right['brief_diff'][0]['before'] == '子分支范围'
+    assert right['brief_diff'][0]['after'] == ''
+
+
+def test_snapshot_diff_projects_all_four_asset_kinds():
+    from knowledgeops_agent.research.commits import _compare
+
+    before = {'revision': {'state': {'brief': {}, 'phase': 'exploration'}}, 'map': {'nodes': []},
+              'experiments': [{'id': 'exp', 'receipt': {'value': 1}}], 'deliveries': [],
+              'material_refs': [{'source_version_id': 'material'}], 'knowledge_refs': []}
+    after = {**before, 'revision': {'state': {'brief': {}, 'phase': 'validation'}},
+             'experiments': [{'id': 'exp', 'receipt': {'value': 2}}], 'deliveries': [{'id': 'delivery'}],
+             'material_refs': [], 'knowledge_refs': [{'knowledge_version_id': 'knowledge'}]}
+    diff = _compare(before, after)
+    assert diff['brief_diff'][0]['field'] == 'phase'
+    assert diff['experiments'][0]['before']['receipt']['value'] == 1
+    assert diff['experiments'][0]['after']['receipt']['value'] == 2
+    assert diff['materials'][0]['after'] is None
+    assert diff['knowledge'][0]['before'] is None
+    assert diff['deliveries'][0]['after'] == {'id': 'delivery'}
+
+
+def test_restore_appends_and_keeps_later_history(client, services):
+    from knowledgeops_agent.persistence.models import (
+        ResearchDelivery,
+        ResearchExperiment,
+        ResearchPermit,
+    )
+
+    _, task, base, branch = _start_snapshot_task(client)
+    first = _save_snapshot(client, branch, 'base', message='基线')
+    changed = _update_snapshot_scope(client, branch, task, '后续固定范围', 'change')
+    second = _save_snapshot(client, branch, 'second', message='后续快照')
+    with services.sessions.begin() as session:
+        session.add(ResearchExperiment(
+            id='later-experiment', branch_id=task['main_branch_id'], source_revision_id=changed['head']['id'],
+            source_control_version=changed['control_version'], propose_run_id='fixed-run', specification={},
+            status='completed', receipt={'observations': '实验回执'},
+        ))
+        session.add(ResearchDelivery(
+            id='later-delivery', branch_id=task['main_branch_id'], source_revision_id=changed['head']['id'],
+            submit_run_id='fixed-run', status='changes_requested', drain_state='settled',
+            content={'title': '后续交付', 'diagnosis': '固定诊断', 'recommendations': '验证建议'},
+        ))
+        session.add(ResearchPermit(
+            id='restore-permit', task_id=task['id'], branch_id=task['main_branch_id'],
+            scope_revision_id=changed['head']['id'], status='active', budgets={}, usage={},
+        ))
+    body = {'operation_id': 'restore', 'expected_control_version': changed['control_version'],
+            'expected_revision_id': changed['head']['id'], 'commit_id': first['id']}
+    result = client.post(branch + '/restore', json=body)
+    assert result.status_code == 200, result.text
+    restored = result.json()
+    assert restored['head']['origin'] == 'restore'
+    assert restored['head']['parent_revision_id'] == changed['head']['id']
+    assert restored['head']['state']['brief']['scope'] == ''
+    assert client.post(branch + '/restore', json=body).json() == restored
+    stale = client.post(branch + '/restore', json={**body, 'operation_id': 'stale'})
+    assert stale.status_code == 409 and stale.json()['code'] == 'revision_conflict'
+    with services.sessions() as session:
+        assert session.get(ResearchPermit, 'restore-permit').status == 'revoked'
+        assert session.get(ResearchExperiment, 'later-experiment').receipt == {'observations': '实验回执'}
+        assert session.get(ResearchDelivery, 'later-delivery').content['diagnosis'] == '固定诊断'
+    discard = client.post(branch + '/restore', json={
+        'operation_id': 'discard', 'expected_control_version': restored['control_version'],
+        'expected_revision_id': restored['head']['id'],
+    })
+    assert discard.status_code == 200, discard.text
+    assert discard.json()['head']['state']['brief']['scope'] == '后续固定范围'
+    assert [row['id'] for row in client.get(branch + '/commits').json()['items']] == [second['id'], first['id']]
+    stopped = client.post(base + '/control', json={
+        'operation_id': 'pause', 'action': 'pause',
+        'expected_control_version': discard.json()['control_version'],
+    }).json()
+    blocked = client.post(branch + '/restore', json={
+        'operation_id': 'closed', 'expected_control_version': stopped['control_version'],
+        'expected_revision_id': stopped['head']['id'],
+    })
+    assert blocked.status_code == 409 and blocked.json()['code'] == 'task_unavailable'
+
+
+def test_unbind_preserves_chat_history_and_new_conversation_uses_selected_branch(client, services):
+    from knowledgeops_agent.persistence.models import ResearchPermit
+
+    chat, task, base, branch = _start_snapshot_task(client)
+    fixed = _save_snapshot(client, branch, 'base', message='基线')
+    forked = client.post(base + '/branches', json={
+        'operation_id': 'fork', 'source_commit_id': fixed['id'], 'name': '复核',
+    }).json()
+    with services.sessions.begin() as session:
+        session.add(ResearchPermit(
+            id='unbind-permit', task_id=task['id'], branch_id=task['main_branch_id'],
+            scope_revision_id=task['head']['id'], status='active', budgets={}, usage={},
+        ))
+    old_messages = client.get(chat + '/messages').json()
+    unbind = base + '/conversation/unbind'
+    command = {'operation_id': 'unbind', 'expected_control_version': task['control_version']}
+    response = client.post(unbind, json=command)
+    assert response.status_code == 200, response.text
+    detached = response.json()
+    assert detached['home_conversation_id'] is None
+    assert client.post(unbind, json=command).json() == detached
+    assert client.get(chat + '/research-task').json() is None
+    assert client.get(chat + '/messages').json() == old_messages
+    with services.sessions() as session:
+        assert session.get(ResearchPermit, 'unbind-permit').status == 'revoked'
+    bind = base + '/conversation/bind'
+    command = {'operation_id': 'bind', 'expected_control_version': detached['control_version'],
+               'mode': 'new', 'branch_id': forked['id']}
+    response = client.post(bind, json=command)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert client.post(bind, json=command).json() == result
+    assert result['task']['write_branch_id'] == forked['id']
+    assert result['task']['write_version'] == task['write_version'] + 1
+    new_chat = f"/api/conversations/{result['conversation']['id']}"
+    assert client.get(new_chat + '/messages').json() == []
+    assert client.get(new_chat + '/research-task').json()['id'] == task['id']
+
+
+def test_conversation_binding_rejects_busy_trial_archived_and_owned_targets(client, services):
+    from knowledgeops_agent.persistence.models import Conversation, utcnow
+
+    chat, task, base, branch = _start_snapshot_task(client)
+    fixed = _save_snapshot(client, branch, 'base', message='基线')
+    queued = client.post(chat + '/messages', json={'request_key': 'busy', 'content': '等待运行'}).json()
+    command = {'operation_id': 'undo', 'expected_control_version': task['control_version']}
+    blocked = client.post(base + '/conversation/unbind', json=command)
+    assert blocked.status_code == 409 and blocked.json()['code'] == 'task_busy'
+    restore = client.post(branch + '/restore', json={
+        **command, 'expected_revision_id': queued['input']['research']['research_revision_id'],
+        'commit_id': fixed['id'],
+    })
+    assert restore.status_code == 409 and restore.json()['code'] == 'branch_busy'
+    services.jobs.cancel(queued['id'])
+
+    trial = client.post('/api/conversations', json={'trial_case': 'operations-pilot-v1'}).json()['id']
+    archived = client.post('/api/conversations', json={'title': '已归档会话'}).json()['id']
+    with services.sessions.begin() as session:
+        session.get(Conversation, archived).archived_at = utcnow()
+    occupied_route, _, _, _ = _start_snapshot_task(client)
+    target = client.post('/api/conversations', json={'title': '目标会话'}).json()['id']
+    bind = base + '/conversation/bind'
+    target_run = client.post(f'/api/conversations/{target}/messages', json={
+        'request_key': 'target-busy', 'content': '目标会话仍在执行',
+    }).json()
+    busy = client.post(bind, json={**command, 'mode': 'existing', 'conversation_id': target})
+    assert busy.status_code == 409 and busy.json()['code'] == 'task_busy'
+    assert client.get(chat + '/research-task').json()['id'] == task['id']
+    services.jobs.cancel(target_run['id'])
+    for conversation_id, code in [(trial, 'conversation_unavailable'), (archived, 'conversation_unavailable'),
+                                  (occupied_route.split('/')[-1], 'conversation_bound')]:
+        response = client.post(bind, json={
+            **command, 'operation_id': conversation_id, 'mode': 'existing', 'conversation_id': conversation_id,
+        })
+        assert response.status_code == 409 and response.json()['code'] == code
+    response = client.post(bind, json={
+        **command, 'mode': 'existing', 'conversation_id': target,
+    })
+    assert response.status_code == 200, response.text
+    assert response.json()['task']['home_conversation_id'] == target
+    assert client.get(chat + '/research-task').json() is None
+
+
+def test_binding_reopens_closed_task_into_unused_fork(client):
+    _, task, base, branch = _start_snapshot_task(client)
+    fixed = _save_snapshot(client, branch, 'base', message='基线')
+    closed = client.post(base + '/control', json={
+        'operation_id': 'cancel', 'action': 'cancel', 'expected_control_version': task['control_version'],
+    }).json()
+    forked = client.post(base + '/branches', json={
+        'operation_id': 'fork', 'source_commit_id': fixed['id'], 'name': '下一轮试点',
+    }).json()
+    body = {'operation_id': 'reopen', 'mode': 'new', 'expected_control_version': closed['control_version']}
+    rejected = client.post(base + '/conversation/bind', json={**body, 'branch_id': task['main_branch_id']})
+    assert rejected.status_code == 409 and rejected.json()['code'] == 'branch_not_new'
+    bound = client.post(base + '/conversation/bind', json={**body, 'branch_id': forked['id']})
+    assert bound.status_code == 200, bound.text
+    assert bound.json()['task']['status'] == 'open'
+    assert bound.json()['task']['write_branch_id'] == forked['id']
+
+
+def test_detached_trial_task_cannot_bind_to_ordinary_conversation(client):
+    chat = client.post('/api/conversations', json={'trial_case': 'operations-pilot-v1'}).json()['id']
+    task = client.post(f'/api/conversations/{chat}/research-task', json={
+        'operation_id': 'start', 'goal': '隔离试用内容',
+    }).json()
+    base = f"/api/research-tasks/{task['id']}"
+    commit = _save_snapshot(client, f"{base}/branches/{task['main_branch_id']}", 'trial-origin', message='试用起点')
+    route = base + '/conversation'
+    detached = client.post(route + '/unbind', json={
+        'operation_id': 'detach', 'expected_control_version': task['control_version'],
+    })
+    assert detached.status_code == 200, detached.text
+    branches = f"{base}/branches/{task['main_branch_id']}"
+    workspace = client.get(branches + '/commit-preview').json()
+    assert workspace['snapshot']['knowledge_refs'] == commit['snapshot']['knowledge_refs']
+    assert workspace['has_changes'] is False
+    result = client.post(route + '/bind', json={
+        'operation_id': 'ordinary-new', 'mode': 'new',
+        'expected_control_version': detached.json()['control_version'],
+    })
+    assert result.status_code == 409 and result.json()['code'] == 'trial_task'
+
+
+def test_restore_and_unbind_reject_unsettled_research_assets(client, services):
+    from knowledgeops_agent.persistence.models import (
+        ResearchBranch,
+        ResearchDelivery,
+        ResearchExperiment,
+    )
+
+    _, task, base, branch = _start_snapshot_task(client)
+    fixed = _save_snapshot(client, branch, 'base', message='基线')
+    body = {'operation_id': 'guard', 'expected_control_version': task['control_version']}
+    restore = {**body, 'expected_revision_id': task['head']['id'], 'commit_id': fixed['id']}
+    with services.sessions.begin() as session:
+        session.add(ResearchDelivery(
+            id='pending-delivery', branch_id=task['main_branch_id'], source_revision_id=task['head']['id'],
+            submit_run_id='fixed-run', content={'title': '尚在收尾'},
+        ))
+        session.flush()
+        session.get(ResearchBranch, task['main_branch_id']).pending_delivery_id = 'pending-delivery'
+    blocked = client.post(branch + '/restore', json=restore)
+    assert blocked.status_code == 409 and blocked.json()['code'] == 'branch_busy'
+    blocked = client.post(base + '/conversation/unbind', json=body)
+    assert blocked.status_code == 409 and blocked.json()['code'] == 'task_busy'
+
+    with services.sessions.begin() as session:
+        session.get(ResearchBranch, task['main_branch_id']).pending_delivery_id = None
+        session.add(ResearchExperiment(
+            id='pending-experiment', branch_id=task['main_branch_id'], source_revision_id=task['head']['id'],
+            source_control_version=task['control_version'], propose_run_id='fixed-run',
+            specification={}, status='running',
+        ))
+    blocked = client.post(branch + '/restore', json=restore)
+    assert blocked.status_code == 409 and blocked.json()['code'] == 'branch_busy'
+    with services.sessions.begin() as session:
+        session.get(ResearchExperiment, 'pending-experiment').status = 'approved'
+    blocked = client.post(branch + '/restore', json=restore)
+    assert blocked.status_code == 409 and blocked.json()['code'] == 'branch_busy'
+    with services.sessions.begin() as session:
+        session.get(ResearchExperiment, 'pending-experiment').status = 'awaiting_approval'
+    blocked = client.post(base + '/conversation/unbind', json=body)
+    assert blocked.status_code == 409 and blocked.json()['code'] == 'task_busy'
+
+
+def test_restore_accepts_other_branch_snapshot_only_within_same_task(client):
+    _, task, base, main = _start_snapshot_task(client)
+    initial = _save_snapshot(client, main, 'base', message='基线')
+    forked = client.post(base + '/branches', json={
+        'operation_id': 'fork', 'source_commit_id': initial['id'], 'name': '独立的验证路径',
+    }).json()
+    fork = f"{base}/branches/{forked['id']}"
+    _update_snapshot_scope(client, fork, {**task, 'head': forked['head']}, '使用备用环境', 'scope')
+    source = _save_snapshot(client, fork, 'branch-work', message='备用环境范围')
+    _, _, _, unrelated = _start_snapshot_task(client)
+    foreign = _save_snapshot(client, unrelated, 'foreign', message='另一任务')
+    body = {'operation_id': 'transfer', 'expected_control_version': task['control_version'],
+            'expected_revision_id': task['head']['id']}
+    assert client.post(main + '/restore', json={**body, 'commit_id': foreign['id']}).status_code == 404
+    result = client.post(main + '/restore', json={**body, 'commit_id': source['id']})
+    assert result.status_code == 200, result.text
+    restored = result.json()['head']
+    assert restored['branch_id'] == task['main_branch_id']
+    assert restored['parent_revision_id'] == task['head']['id']
+    assert restored['state']['brief']['scope'] == '使用备用环境'
+    assert client.get(f"{fork}/commits/{source['id']}").json() == source

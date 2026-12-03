@@ -59,6 +59,7 @@ if TYPE_CHECKING:
     from knowledgeops_agent.app.runs.events import RedisEventBridge
 
 TERMINAL = {"completed", "cancelled", "failed", "budget_exhausted", "interrupted"}
+GUIDED_RESUME_GENERATION = "guided_resume_generation"
 
 
 class RunStopped(RuntimeError):
@@ -240,6 +241,7 @@ class RunService:
             "details_expires_at": run.details_expires_at.isoformat() if run.details_expires_at else None,
             "details_summary": run.details_summary,
             "resumable": run.kind != "evolution_review" and run.lifecycle_state == "active" and run.parent_id is None
+            and run.outcome.get("kind") != "guidance"
             and run.status in {"failed", "cancelled", "interrupted", "budget_exhausted", "paused"},
             "outcome": run.outcome,
             "stop_reason": run.stop_reason,
@@ -251,6 +253,7 @@ class RunService:
             "searches": run.searches,
             "active_ms": self._active_ms(run),
             "created_at": run.created_at.isoformat(),
+            "finished_at": run.finished_at.isoformat() if run.finished_at else None,
             "last_event": run.event_sequence,
         }
 
@@ -579,65 +582,55 @@ class RunService:
             replace_references(session, "message", message.id, task)
             if publication_mode == "direct" and "research" not in inputs and not conversation.trial_case:
                 session.add(TaskGrant(root_id=run_id, mode="direct", actor="user"))
-            # 用户提交时冻结已展示草稿的版本；排队期间的编辑不能被旧确认覆盖。
-            candidates = []
-            seen_drafts: set[str] = set()
-            for previous in session.scalars(
-                select(Run)
-                .where(
-                    Run.conversation_id == conversation_id,
-                    Run.id != run_id,
-                    Run.parent_id.is_(None),
-                    Run.status == "completed",
-                )
-                .order_by(Run.conversation_sequence.desc(), Run.created_at.desc(), Run.id)
-                .limit(100)
-            ):
-                shown = previous.outcome.get("draft_ids", [])
-                for draft in session.scalars(
-                    select(ChangeSet)
-                    .join(Run, Run.id == ChangeSet.root_id)
-                    .where(
-                        Run.conversation_id == conversation_id,
-                        ChangeSet.id.in_(shown),
-                        ChangeSet.status.in_(["draft", "approved"]),
-                    )
-                ):
-                    if draft.id in seen_drafts:
-                        continue
-                    seen_drafts.add(draft.id)
-                    candidates.append(
-                        {
-                            "id": draft.id,
-                            "root_id": draft.root_id,
-                            "revision": previous.outcome.get("draft_revisions", {}).get(draft.id),
-                            "requires_impact_confirmation": draft.requires_impact_confirmation,
-                            "operations": [
-                                {
-                                    key: item.get(key)
-                                    for key in ("action", "document_id", "base_version_id", "title")
-                                }
-                                for item in draft.operations
-                            ],
-                        }
-                    )
             self._event(
                 session,
                 run,
                 "queued",
                 {
                     "status": "queued",
-                    "publication_context": {
-                        "message": {"id": message.id, "content": message.content},
-                        "candidates": candidates[:20],
-                        "candidates_truncated": len(candidates) > 20,
-                        "learning_context": self._learning_context(
-                            session, conversation_id, selected_task_id
-                        ),
-                    },
+                    "publication_context": self._freeze_publication_context(
+                        session, message, selected_task_id,
+                    ),
                 },
             )
             return self._view(run)
+
+    def _freeze_publication_context(self, session, message: ChatMessage, learning_task_id: str | None) -> dict:
+        # 用户提交时冻结已展示草稿的版本；排队期间的编辑不能被旧确认覆盖。
+        candidates = {}
+        for previous in session.scalars(
+            select(Run).where(
+                Run.conversation_id == message.conversation_id,
+                Run.parent_id.is_(None),
+                Run.status == "completed",
+            ).order_by(Run.conversation_sequence.desc(), Run.created_at.desc(), Run.id).limit(100)
+        ):
+            shown = previous.outcome.get("draft_ids", [])
+            for draft in session.scalars(
+                select(ChangeSet).join(Run, Run.id == ChangeSet.root_id).where(
+                    Run.conversation_id == message.conversation_id,
+                    ChangeSet.id.in_(shown),
+                    ChangeSet.status.in_(["draft", "approved"]),
+                )
+            ):
+                if draft.id in candidates:
+                    continue
+                candidates[draft.id] = {
+                    "id": draft.id,
+                    "root_id": draft.root_id,
+                    "revision": previous.outcome.get("draft_revisions", {}).get(draft.id),
+                    "requires_impact_confirmation": draft.requires_impact_confirmation,
+                    "operations": [
+                        {key: item.get(key) for key in ("action", "document_id", "base_version_id", "title")}
+                        for item in draft.operations
+                    ],
+                }
+        return {
+            "message": {"id": message.id, "content": message.content},
+            "candidates": list(candidates.values())[:20],
+            "candidates_truncated": len(candidates) > 20,
+            "learning_context": self._learning_context(session, message.conversation_id, learning_task_id),
+        }
 
     @staticmethod
     def _learning_context(session, conversation_id: str, selected_task_id: str | None) -> dict:
@@ -881,7 +874,27 @@ class RunService:
             active_root = session.scalar(select(Run.root_id).where(
                 Run.status.in_(["running", "waiting_children"]),
             ).order_by(Run.created_at, Run.id).limit(1))
-            query = visible_runs(select(Run)).where(Run.status == "queued", Run.lifecycle_state == "active")
+            guided = func.coalesce(Run.outcome[GUIDED_RESUME_GENERATION].as_integer() == Run.generation, False)
+            sibling = aliased(Run)
+            # 过滤后再取首行，避免同一条被暂停会话卡住的队列项挡住其他会话。
+            # 显式恢复的目标优先于同会话未执行消息，包括研发整体暂停时留下的其他暂停根。
+            blocked = select(sibling.id).where(
+                sibling.conversation_id == Run.conversation_id,
+                sibling.id != Run.id,
+                sibling.parent_id.is_(None),
+                sibling.lifecycle_state == "active",
+                or_(
+                    and_(sibling.status == "paused", ~guided),
+                    and_(sibling.status == "queued",
+                         sibling.outcome[GUIDED_RESUME_GENERATION].as_integer() == sibling.generation,
+                         or_(~guided, sibling.created_at < Run.created_at,
+                             and_(sibling.created_at == Run.created_at, sibling.id < Run.id))),
+                ),
+            ).correlate(Run).exists()
+            query = visible_runs(select(Run)).where(
+                Run.status == "queued", Run.lifecycle_state == "active",
+                or_(Run.parent_id.is_not(None), Run.kind == "evolution_review", ~blocked),
+            )
             if active_root:
                 query = query.where(Run.root_id == active_root)
             if run_id is not None:
@@ -921,7 +934,7 @@ class RunService:
                         Run.parent_id.is_(None),
                         Run.id != run.id,
                         or_(
-                            Run.status.in_(["paused", "waiting_input", "waiting_children"]),
+                            Run.status.in_(["waiting_input", "waiting_children"]),
                             and_(Run.status == "interrupted",
                                  Run.outcome["kind"].astext.in_(["waiting_approval", "execution_unknown"])),
                         ),
@@ -952,7 +965,7 @@ class RunService:
                     )
                     .limit(1)
                 )
-                if earlier:
+                if earlier and run.outcome.get(GUIDED_RESUME_GENERATION) != run.generation:
                     # broker重投稍后会再通知，不因乱序到达跳过同会话旧任务。
                     return None
                 conversation = session.scalar(
@@ -1625,12 +1638,17 @@ class RunService:
                 finished(session, run)
             return self._view(run)
 
-    def resume(self, run_id: str, *, budgets: dict | None = None, session=None) -> dict:
+    def resume(
+        self, run_id: str, *, budgets: dict | None = None, session=None,
+        invalidate_pending_guidance: bool = False,
+    ) -> dict:
         """仅由用户入口恢复。新预算是总上限，不重置已消费次数或活跃时长。"""
         with (self.sessions.begin() if session is None else nullcontext(session)) as session:
             run = self._locked(session, run_id)
             if run.kind == "evolution_review":
                 raise ValueError("复盘中断后请重新发起，原运行不会继续。")
+            if run.outcome.get("kind") == "guidance":
+                raise ValueError("真人引导已投递，来源不能作为独立任务恢复。")
             from knowledgeops_agent.research.execution import guard as guard_research
 
             try:
@@ -1731,7 +1749,7 @@ class RunService:
             run.generation += 1
             from knowledgeops_agent.app.runs.guidance import invalidate_on_resume
 
-            if not was_paused:
+            if not was_paused or invalidate_pending_guidance:
                 invalidate_on_resume(self, session, run)
             else:
                 from knowledgeops_agent.persistence.models import MessageDelivery

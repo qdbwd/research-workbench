@@ -55,3 +55,17 @@ def test_tool_events_keep_summary_and_duration(runtime_services, name, args, exp
     assert events["tool_started"]["summary"] == expected
     assert events["tool_finished"]["summary"] == expected
     assert events["tool_finished"]["duration_ms"] >= 0
+
+
+def test_tool_events_omit_summary_when_resolved_title_is_blank(runtime_services, monkeypatch):
+    module, context, run = setup_run(runtime_services)
+    monkeypatch.setattr(control, "_tool_title", lambda *_: "  \n  ")
+    request = SimpleNamespace(runtime=SimpleNamespace(context=context), state={},
+                              tool_call={"id": "blank-title", "name": "read_knowledge", "args": {"document_id": "id"}})
+    result = module.RuntimeControlMiddleware().wrap_tool_call(
+        request, lambda _: ToolMessage(content="正文", tool_call_id="blank-title"),
+    )
+    assert result.status == "success"
+    events = {event["kind"]: event["data"] for event in context.jobs.events(run["id"])}
+    assert "summary" not in events["tool_started"]
+    assert "summary" not in events["tool_finished"]

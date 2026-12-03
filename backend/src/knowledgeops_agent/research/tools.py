@@ -3,11 +3,11 @@
 from typing import Annotated, Any, Literal
 
 from langchain.tools import ToolRuntime, tool
-from pydantic import Field
+from pydantic import BeforeValidator, Field
 
 from knowledgeops_agent.app.conversations import fingerprint
 from knowledgeops_agent.app.runs.children import unsettled_children
-from knowledgeops_agent.persistence.models import ResearchRevision
+from knowledgeops_agent.persistence.models import OperationReceipt, ResearchRevision
 from knowledgeops_agent.research.autonomy import active_permit
 from knowledgeops_agent.research.contracts import (
     DeliveryContent,
@@ -94,77 +94,98 @@ def read_research_map(
                 "next_offset": offset + 20 if len(entries) > offset + 20 else None}
 
 
+def _map_identity(value):
+    return None if isinstance(value, str) and value.strip().lower() in {"", "null", "none"} else value
+
+
+_MapIdentity = Annotated[Identity | None, BeforeValidator(_map_identity)]
+
+
 @tool
 def update_research_map(
     action: Literal["save", "remove"],
     reason: Annotated[str, Field(min_length=1, max_length=1000)],
     runtime: ToolRuntime[Any],
-    node_id: Identity | None = None,
-    parent_id: Identity | None = None,
+    node_id: _MapIdentity = None,
+    parent_id: _MapIdentity = None,
     question: Annotated[str | None, Field(min_length=3, max_length=300)] = None,
     criteria: Annotated[str | None, Field(min_length=1, max_length=1200)] = None,
-    status: NodeStatus = "open",
-    conclusion: Annotated[str, Field(max_length=4000)] = "",
-    details: Annotated[str, Field(max_length=4000)] = "",
-    node_reason: Annotated[str, Field(max_length=1200)] = "",
+    status: NodeStatus | None = None,
+    conclusion: Annotated[str | None, Field(max_length=4000)] = None,
+    details: Annotated[str | None, Field(max_length=4000)] = None,
+    node_reason: Annotated[str | None, Field(max_length=1200)] = None,
     evidence_ids: Annotated[list[Identity] | None, Field(max_length=12)] = None,
-    required: bool = True,
+    required: bool | None = None,
     related: Annotated[list[ResearchRelation] | None, Field(max_length=12)] = None,
 ) -> dict:
     """更新主线的一个主题。必须单独调用，直接传平铺参数（切勿外包 operation 或 node 嵌套对象）。
 
-    新增或修改主题传 action="save"，并填写 question、criteria、status 及本次更新 reason；
-    修改既有主题需传 node_id；挂载子节点传 parent_id；删除主题传 action="remove" 与 node_id。
-    已解决节点（status="resolved"）必须给出 node_reason、conclusion 及本任务的已读 evidence_ids。
+    新增主题传 action="save"、question、criteria 和本次更新 reason。
+    修改既有主题时传 node_id、reason 及需要修改的字段，省略的字段保留原值。
+    挂载子节点传 parent_id；删除主题传 action="remove" 与 node_id。
+    已解决节点（status="resolved"）必须有 conclusion 与已读 evidence_ids；无 node_reason 时沿用本次 reason。
     与父主题无关的可选探索将 required 设为 false。保存后返回新版本，其他动作按新版重新判断。
     """
     from knowledgeops_agent.app.lifecycle.asset_references import replace_asset_references
     from knowledgeops_agent.app.lifecycle.catalog import reference_value
     from knowledgeops_agent.persistence.models import ResearchTask
-    from knowledgeops_agent.research.maps import apply
+    from knowledgeops_agent.research.maps import apply, load
 
     context = runtime.context
     reason = reason.strip()
+    node_id, parent_id = _map_identity(node_id), _map_identity(parent_id)
     if context.run_id != context.root_id or not runtime.tool_call_id or not reason:
         raise ValueError("仅主运行可更新研究地图，并须说明理由。")
+    patch = {}
     if action == "remove":
         if not node_id:
             raise ValueError("删除研究主题必须提供 node_id。")
-        operation = RemoveResearchNode(action="remove", node_id=node_id)
+        body = RemoveResearchNode(action="remove", node_id=node_id).model_dump()
     else:
-        if not question or not criteria:
-            raise ValueError("保存研究主题必须提供 question 与 criteria。")
-        operation = SaveResearchNode(
-            action="save",
-            node=ResearchNode(
-                id=node_id,
-                parent_id=parent_id,
-                required=required,
-                question=question,
-                status=status,
-                criteria=criteria,
-                reason=node_reason,
-                conclusion=conclusion,
-                details=details,
-                evidence_ids=evidence_ids or [],
-                related=related or [],
-            ),
-        )
-    body = operation.model_dump()
+        if node_id is None and (not question or not criteria):
+            raise ValueError("新建研究主题必须提供 question 与 criteria。")
+        patch = {key: value for key, value in {
+            "id": node_id, "parent_id": parent_id, "required": required,
+            "question": question, "status": status, "criteria": criteria,
+            "reason": node_reason, "conclusion": conclusion, "details": details,
+            "evidence_ids": evidence_ids, "related": related,
+        }.items() if value is not None}
+        body = {"action": "save", "node": patch}
     key = "research:tool-map:" + fingerprint([context.run_id, runtime.tool_call_id])
+    # 摘要绑定实际 Patch，不能依赖会在重放前变化的当前 head。关系对象需转成 JSON。
+    if related is not None and action == "save":
+        patch["related"] = [edge.model_dump() for edge in related]
     request_hash = fingerprint([body, reason])
     with context.jobs.sessions.begin() as session:
         root, _ = context.jobs.execution_guard(session, context.run_id, context.worker_id)
         binding = root.input_data.get("research")
         if not binding or binding.get("review_only"):
             raise PermissionError("当前运行不能更新研究地图。")
-        prior = _read_receipt(session, key, request_hash)
-        if prior is not None:
-            return prior
+        receipt = session.get(OperationReceipt, key)
+        if receipt is not None:
+            # 旧版只接受完整 question/criteria，回执摘要包含当时工具的默认字段。
+            if receipt.request_hash != request_hash and action == "save" and question and criteria:
+                legacy = SaveResearchNode(action="save", node=ResearchNode.model_validate(patch)).model_dump()
+                if receipt.request_hash == fingerprint([legacy, reason]):
+                    return receipt.result
+            return _read_receipt(session, key, request_hash)
         branch = active_binding(session, binding)
         task = session.get(ResearchTask, branch.task_id)
         if unsettled_children(session, root.id):
             raise ValueError("请先接收子任务结果，再更新它们所依据的研究版本。")
+        if action == "remove":
+            operation = RemoveResearchNode.model_validate(body)
+        else:
+            existing = {}
+            if node_id is not None:
+                head = session.get(ResearchRevision, branch.head_revision_id)
+                existing = load(session, head).get(node_id)
+                if existing is None:
+                    raise KeyError("没有找到该研究主题。")
+            merged = {**existing, **patch}
+            if merged.get("status") == "resolved" and not (merged.get("reason") or "").strip():
+                merged["reason"] = reason
+            operation = SaveResearchNode(action="save", node=ResearchNode.model_validate(merged))
         result = apply(session, task, branch, operation, reason, actor="assistant", run_id=root.id)
         head_id = result["map"]["revision_id"]
         root.input_data = {**root.input_data, "research": {**binding, "research_revision_id": head_id}}

@@ -11,6 +11,7 @@ from urllib.parse import urlsplit, urlunsplit
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.types import Command
+from sqlalchemy import select
 
 from knowledgeops_agent.app.runs.guidance import applied_messages
 from knowledgeops_agent.app.runs.service import SteeringPending
@@ -53,6 +54,8 @@ _SUMMARY_KEYS = {
     "task": ("description", "task"),
     "start_async_task": ("description", "task"),
 }
+_TITLE_TOOLS = {"inspect_material", "read_source", "read_knowledge", "knowledge_history",
+                "read_research_map", "update_research_map"}
 _AUTH_HEADER = re.compile(r"\b(?:Bearer|Basic)\s+[^\s\"'<>;,]+", re.IGNORECASE)
 _INLINE_CREDENTIAL = re.compile(
     r"""\b(?:[\w-]*[_-])?(?:api[_-]?key|access[_-]?token|secret|password|token)"""
@@ -62,7 +65,7 @@ _INLINE_CREDENTIAL = re.compile(
 _URL_USERINFO = re.compile(r"(://)[^\s/]+@", re.IGNORECASE)
 
 
-def _summarize_tool_args(tool_name: str, args: object, redact) -> str | None:
+def _summarize_tool_args(tool_name: str, args: object, redact, *, resolved_title: str | None = None) -> str | None:
     """仅展示内建工具的白名单标量，先清除凭据再截断，避免留下密钥前缀。"""
     if not isinstance(args, dict) or tool_name in BROWSER_NAMES or tool_name not in _SUMMARY_KEYS:
         return None
@@ -92,7 +95,13 @@ def _summarize_tool_args(tool_name: str, args: object, redact) -> str | None:
             return None
 
     limit = 100 if tool_name == "execute" else 60 if tool_name in {"task", "start_async_task"} or keys[0] == "focus" else 120
-    target = next((text for key in keys if (text := clean(args.get(key), limit))), "")
+    if tool_name in _TITLE_TOOLS:
+        title = clean(resolved_title, 118)
+        target = f"《{title}》" if title else (
+            clean(args.get("question"), 60) if tool_name == "update_research_map" else ""
+        )
+    else:
+        target = next((text for key in keys if (text := clean(args.get(key), limit))), "")
     labels = [target]
     if keys == ("query",):
         collections = args.get("collection_ids")
@@ -114,6 +123,64 @@ def _summarize_tool_args(tool_name: str, args: object, redact) -> str | None:
         labels.insert(0, clean(args.get("subagent_type"), 48) or clean(args.get("role"), 48))
     summary = " · ".join(filter(None, labels))
     return (summary if len(summary) <= 120 else summary[:119] + "…") or None
+
+
+def _tool_title(context: RunContext, name: str, args: dict) -> str | None:
+    """仅投影运行可读的版本标题，不登记正文证据或材料归属。"""
+    from knowledgeops_agent.persistence import models as db
+    from knowledgeops_agent.research.maps import load
+    from knowledgeops_agent.research.trial import run_trial_owner
+    from knowledgeops_agent.retrieval.collections import mounted_reference_scope
+    from knowledgeops_agent.sources.ownership import scope_predicate
+
+    identity = args.get({
+        "inspect_material": "source_id",
+        "read_source": "segment_id",
+        "read_knowledge": "document_id",
+        "knowledge_history": "document_id",
+        "read_research_map": "node_id",
+        "update_research_map": "node_id",
+    }[name])
+    if not isinstance(identity, str) or not 1 <= len(identity) <= 36:
+        return None
+
+    with context.jobs.sessions() as session:
+        root = session.get(db.Run, context.root_id)
+        if root is None:
+            return None
+        inputs = root.input_data
+        if name in {"read_research_map", "update_research_map"}:
+            binding = inputs.get("research") or {}
+            revision = session.get(db.ResearchRevision, binding["research_revision_id"]) if binding else None
+            if revision is None:
+                return None
+            return load(session, revision).get(identity, {}).get("question")
+
+        mounted = inputs.get("rag_scope") == "collections" or inputs.get("collection_ids")
+        documents, sources = mounted_reference_scope(session, inputs) if mounted else (None, None)
+        if name in {"read_knowledge", "knowledge_history"}:
+            if documents is not None and identity not in documents:
+                return None
+            document = session.get(db.KnowledgeDocument, identity)
+            if document is None or document.trial_conversation_id != run_trial_owner(session, root.id):
+                return None
+            version_id = args.get("version_id") or document.current_version_id
+            if not isinstance(version_id, str):
+                return None
+            return session.scalar(select(db.KnowledgeVersion.title).where(
+                db.KnowledgeVersion.document_id == identity, db.KnowledgeVersion.id == version_id,
+            ))
+
+        query = select(db.Source.title).where(scope_predicate(session, root_id=root.id))
+        if sources is not None:
+            query = query.where(db.Source.id.in_(sources))
+        if name == "inspect_material":
+            query = query.where(db.Source.id == identity, db.Source.deleted_at.is_(None))
+        else:
+            query = query.join(db.SourceVersion, db.SourceVersion.source_id == db.Source.id).join(
+                db.SourceSegment, db.SourceSegment.source_version_id == db.SourceVersion.id,
+            ).where(db.SourceSegment.id == identity, db.SourceSegment.status == "ready")
+        return session.scalar(query)
 
 
 class RuntimeControlMiddleware(AgentMiddleware):
@@ -177,6 +244,18 @@ class RuntimeControlMiddleware(AgentMiddleware):
                     {"tool_call_id": call["id"], "name": call["name"]},
                 )
             else:
+                if call["name"] in _TITLE_TOOLS and isinstance(call.get("args"), dict):
+                    try:
+                        title = _tool_title(context, call["name"], call["args"])
+                    except (KeyError, ValueError):
+                        # 可观测信息无法解析时，交给真实工具判断并返回错误。
+                        title = None
+                    if title:
+                        summary = _summarize_tool_args(
+                            call["name"], call["args"], context.gateway._redact, resolved_title=title,
+                        )
+                        if summary is not None:
+                            observation = {"summary": summary}
                 context.jobs.append_event(
                     context.run_id,
                     "tool_started",

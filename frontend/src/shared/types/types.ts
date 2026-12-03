@@ -37,6 +37,7 @@ export type Run = {
   parent_id: string | null;
   conversation_id: string | null;
   kind: 'agent' | 'material' | 'context_compaction' | 'memory_classification' | 'evolution_review' | 'research_start' | 'conversation_fork';
+  origin?: string;
   task: string;
   status: string;
   generation: number;
@@ -52,7 +53,7 @@ export type Run = {
     knowledge_only: boolean;
     delegation: boolean;
     source_ids: string[];
-    research?: { branch_id: string; branch_name?: string; task_id: string };
+    research?: { branch_id: string; branch_name?: string; task_id: string; task_title?: string; automatic_round?: number };
   };
   budgets: Budgets;
   model_usage?: Usage;
@@ -65,6 +66,7 @@ export type Run = {
   child_count?: number;
   stop_reason: string | null;
   created_at: string;
+  finished_at?: string | null;
   last_event: number;
   outcome: {
     research_task_id?: string;

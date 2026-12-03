@@ -8,6 +8,7 @@ from knowledgeops_agent.app.conversations import fingerprint, touch_messages
 from knowledgeops_agent.app.lifecycle.references import replace_references
 from knowledgeops_agent.app.runs.children import unsettled_children
 from knowledgeops_agent.app.runs.control import lock_control
+from knowledgeops_agent.knowledge.citations import EVIDENCE_LINK, EVIDENCE_URL, MARKER
 from knowledgeops_agent.persistence.models import (
     ChatMessage,
     CommandExecution,
@@ -39,6 +40,10 @@ from knowledgeops_agent.research.service import (
 )
 
 _STOPPABLE = ("queued", "running", "paused", "waiting_input", "waiting_children")
+_CHAT_DELIVERY_LIMIT = 1200
+_CHAT_CITATION = re.compile(f"{EVIDENCE_LINK.pattern}|{MARKER.pattern}|{EVIDENCE_URL.pattern}", re.IGNORECASE)
+_MARKDOWN_LINK = re.compile(r"\[[^\]\n]*\]\([^\s)]+\)")
+_MARKDOWN_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})([^\n]*)", re.MULTILINE)
 
 
 def summary(session, row):
@@ -229,6 +234,63 @@ def _blockers(session, root_id):
     return sorted(blockers, key=lambda item: (item["kind"], item["id"]))
 
 
+def _chat_excerpt(text, limit):
+    excerpt = text
+    if len(text) > limit:
+        end = limit - 1
+        for link in _MARKDOWN_LINK.finditer(text):
+            if link.start() < end < link.end():
+                end = link.start()
+                break
+        excerpt = text[:end].rstrip() + "…"
+    # 截断后未闭合的围栏会让后续小节和固定入口变成代码，略过该段。
+    opening = None
+    for fence in _MARKDOWN_FENCE.finditer(excerpt):
+        if opening is None:
+            opening = fence
+        elif fence[1][0] == opening[1][0] and len(fence[1]) >= len(opening[1]) and not fence[2].strip():
+            opening = None
+    return excerpt if opening is None else excerpt[:opening.start()].rstrip() + "…"
+
+
+def _chat_delivery(session, task, row, answer):
+    fixed_ids = row.content.get("evidence_ids", [])
+    evidence_ids = set(session.scalars(select(Evidence.id).where(Evidence.id.in_(fixed_ids)))) if fixed_ids else set()
+    workbench = f"/research/{task.id}"
+    citations = {
+        identifier: (f"[citation](/api/evidence/{identifier})" if identifier in evidence_ids
+                     else f"[研究摘录]({workbench}/evidence/{identifier})")
+        for identifier in fixed_ids
+    }
+
+    def fixed_citation(match):
+        link_id, marker, url_id = match.groups()
+        token = marker.strip() if marker else ""
+        identifier = link_id or url_id or token.removeprefix(":").strip()
+        return citations.get(identifier, "（未列入固定证据）")
+
+    diagnosis, recommendations = (
+        _CHAT_CITATION.sub(fixed_citation, row.content.get(key, "").strip())
+        for key in ("diagnosis", "recommendations")
+    )
+    diagnosis_heading = "\n\n**核心诊断精要**\n\n"
+    recommendations_heading = "\n\n**落地建议精要**\n\n"
+    revision = f"{workbench}/branches/{row.branch_id}/revisions/{row.source_revision_id}"
+    footer = f"\n\n[查看研发成果]({workbench}?delivery={row.id}) · [固定研究版本]({revision})"
+    fallback = f"\n\n固定证据：{citations[fixed_ids[0]]}" if fixed_ids else ""
+    budget = _CHAT_DELIVERY_LIMIT - len(answer + diagnosis_heading + recommendations_heading + footer + fallback)
+    # 为两节都保留阅读空间，较短的一节用不完的字数交给另一节。
+    recommendation_budget = min(len(recommendations), budget - min(len(diagnosis), budget * 3 // 5))
+    diagnosis = _chat_excerpt(diagnosis, budget - recommendation_budget)
+    recommendations = _chat_excerpt(recommendations, recommendation_budget)
+    if any(link in diagnosis or link in recommendations for link in citations.values()):
+        fallback = ""
+    text = answer + diagnosis_heading + diagnosis + recommendations_heading + recommendations + fallback + footer
+    excerpts = [{"artifact_id": identifier} for identifier, link in citations.items()
+                if identifier not in evidence_ids and link in text]
+    return text, excerpts
+
+
 def advance(session, jobs, row):
     """由原运行的结束或显式复查询触发。重复事件不再发布同一提交消息。"""
     branch = session.get(ResearchBranch, row.branch_id)
@@ -266,14 +328,12 @@ def advance(session, jobs, row):
     root.finished_at = jobs.now()
     jobs._event(session, root, "finished", {"status": root.status, "outcome": root.outcome})
     if task.home_conversation_id:
-        workbench = f"/research/{task.id}"
-        detail = f"{workbench}/branches/{branch.id}/revisions/{row.source_revision_id}"
-        text = answer + f" [查看研发成果]({workbench}?delivery={row.id}) · [固定研究版本]({detail})"
+        text, excerpt_refs = _chat_delivery(session, task, row, answer)
         session.add(ChatMessage(
             id=row.id, conversation_id=task.home_conversation_id, run_id=root.id, role="assistant",
             content=text, user_sequence=root.conversation_sequence or 0, created_at=jobs.now(),
         ))
-        replace_references(session, "message", row.id, text)
+        replace_references(session, "message", row.id, [text, *excerpt_refs])
         touch_messages(session, task.home_conversation_id, activity_at=jobs.now())
 
 

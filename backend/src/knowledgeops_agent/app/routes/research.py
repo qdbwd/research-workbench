@@ -11,6 +11,7 @@ from knowledgeops_agent.research.contracts import (
     AdoptFromResearchCommit,
     AdoptResearchConclusion,
     ArchiveResearchBranch,
+    BindResearchConversation,
     CommitAdoptionPreview,
     ControlAutonomy,
     ControlResearch,
@@ -24,6 +25,7 @@ from knowledgeops_agent.research.contracts import (
     MapAdoptionPreview,
     OperationId,
     ResearchCommand,
+    RestoreResearchCommit,
     ReviewDelivery,
     ReviseResearch,
     SaveResearchCommit,
@@ -86,6 +88,16 @@ def research_task(task_id: str, request: Request):
 @router.post("/api/research-tasks/{task_id}/write-branch")
 def switch_write_branch(task_id: str, body: SwitchResearchWriteBranch, request: Request):
     return service(request).switch_write_branch(task_id, body)
+
+
+@router.post("/api/research-tasks/{task_id}/conversation/bind")
+def bind_research_conversation(task_id: str, body: BindResearchConversation, request: Request):
+    return service(request).bind_conversation(task_id, body)
+
+
+@router.post("/api/research-tasks/{task_id}/conversation/unbind")
+def unbind_research_conversation(task_id: str, body: ResearchCommand, request: Request):
+    return service(request).unbind_conversation(task_id, body)
 
 
 @router.get("/api/research-tasks/{task_id}/autonomy")
@@ -234,6 +246,12 @@ def unarchive_research_branch(task_id: str, branch_id: str, body: ArchiveResearc
 def restart_research_branch(task_id: str, branch_id: str, body: ResearchCommand, request: Request):
     return commits.restart(svc(request).sessions, task_id, branch_id, body)
 
+
+@router.post("/api/research-tasks/{task_id}/branches/{branch_id}/restore")
+def restore_research_commit(task_id: str, branch_id: str, body: RestoreResearchCommit, request: Request):
+    return commits.restore(svc(request).sessions, task_id, branch_id, body)
+
+
 @router.get("/api/research-tasks/{task_id}/branches/{branch_id}/commit-preview")
 def preview_research_commit(task_id: str, branch_id: str, request: Request):
     return commits.preview(svc(request).sessions, task_id, branch_id)
@@ -255,7 +273,10 @@ def fixed_research_commit(task_id: str, branch_id: str, commit_id: str, request:
 
 
 @router.get("/api/research-tasks/{task_id}/commit-comparison")
-def compare_research_commits(task_id: str, before: Identity, after: Identity, request: Request):
+def compare_research_commits(
+    task_id: str, request: Request, before: Annotated[str, Query(min_length=1, max_length=41)],
+    after: Annotated[str, Query(min_length=1, max_length=41)],
+):
     return commits.compare(svc(request).sessions, task_id, before, after)
 
 
