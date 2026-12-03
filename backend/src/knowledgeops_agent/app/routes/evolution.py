@@ -16,6 +16,7 @@ from knowledgeops_agent.evolution.settings import settings_view, update_settings
 router = APIRouter(prefix="/api/evolution")
 
 JobStatus = Literal["pending", "running", "completed", "failed", "cancelled", "interrupted"]
+JobType = Literal["memory_review", "skill_review", "combined_review", "curator"]
 ReviewState = Literal[
     "applied",
     "pending_review",
@@ -76,11 +77,15 @@ def jobs(
     request: Request,
     conversation_id: str | None = None,
     status: JobStatus | None = None,
+    job_type: JobType | None = None,
+    exclude_job_type: JobType | None = None,
     limit: int = Query(default=50, ge=1, le=100),
 ):
     return EvolutionService(svc(request)).list_jobs(
         conversation_id=conversation_id,
         status=status,
+        job_type=job_type,
+        exclude_job_type=exclude_job_type,
         limit=limit,
     )
 
@@ -103,12 +108,18 @@ def changes(
     target_kind: Literal["memory", "skill"] | None = None,
     review_state: ReviewState | None = None,
     conversation_id: str | None = None,
+    job_id: str | None = None,
+    job_type: JobType | None = None,
+    exclude_job_type: JobType | None = None,
     limit: int = Query(default=50, ge=1, le=100),
 ):
     return EvolutionService(svc(request)).list_changes(
         target_kind=target_kind,
         review_state=review_state,
         conversation_id=conversation_id,
+        job_id=job_id,
+        job_type=job_type,
+        exclude_job_type=exclude_job_type,
         limit=limit,
     )
 

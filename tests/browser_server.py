@@ -710,6 +710,74 @@ def main():
                 ledger.finish(model, response={"content": "固定复盘证据"}, usage={"total_tokens": 16676}, duration_ms=9040)
                 return {"run_id": review_ids[0], "conversation_id": chat["id"]}
 
+            @app.post("/api/__offline/exec14/{width}")
+            def seed_exec14(width: int):
+                """通过真实表和记忆服务准备双槽、普通复盘、历史整理与安全拦截。"""
+                from datetime import timedelta
+
+                from knowledgeops_agent.memory.service import MemoryService
+                from knowledgeops_agent.persistence.models import (
+                    EvolutionChange,
+                    EvolutionJob,
+                    Preference,
+                    new_id,
+                    utcnow,
+                )
+
+                suffix = f"（{width}px）"
+                memories = MemoryService(sessions)
+                user = memories.create("讲解机制时先给原理和实例" + suffix, scope="global", topic="",
+                                       category="correction")
+                system = memories.create("保存点前先刷新数据库" + suffix, scope="global", topic="",
+                                         category="correction", memory_slot="system")
+                goal = memories.create("跨渠道幂等目标" + suffix, scope="global", topic="", category="goal")
+                memories.create("解释支付压测时核对连接池" + suffix, scope="topic",
+                                topic="支付网关压测", category="behavior")
+                title = "支付网关高可用压测复盘" + suffix
+                chat = jobs.create_conversation(title)
+                now = utcnow()
+                with sessions.begin() as session:
+                    stale = session.get(Preference, goal["id"])
+                    stale.confirmed_at = now - timedelta(days=40)
+                    stale.review_after = now - timedelta(days=10)
+                    rows = [
+                        ("combined_review", "completed", "pending_review", "单次复盘修改对话结构"),
+                        ("skill_review", "failed", "rejected", "安全扫描拦截"),
+                        ("curator", "completed", "pending_review", "整理发现重叠的长期记忆"),
+                        ("curator", "completed", "pending_review", "较早整理建议仍待审核"),
+                        ("curator", "completed", "approved", "已应用的整理历史"),
+                        ("memory_review", "completed", "applied", "自动应用的复盘修订"),
+                    ]
+                    for index, (kind, status, state, reason) in enumerate(rows):
+                        run_id, job_id = new_id(), new_id()
+                        stamp = now - timedelta(minutes=index)
+                        conversation_id = None if kind == "curator" else chat["id"]
+                        session.add(Run(id=run_id, root_id=run_id, checkpoint_id=run_id,
+                                        conversation_id=conversation_id, task=reason, kind="evolution_review",
+                                        origin="system", status=status, budgets={}, finished_at=stamp,
+                                        input_data={"job_type": kind}, created_at=stamp))
+                        session.flush()
+                        session.add(EvolutionJob(
+                            id=job_id, run_id=run_id, conversation_id=conversation_id,
+                            job_type=kind, trigger_kind="curator_schedule" if kind == "curator" else "manual",
+                            status=status, created_at=stamp, finished_at=stamp,
+                            error_message="复盘模型响应未通过结构校验" if status == "failed" else None,
+                        ))
+                        session.flush()
+                        session.add(EvolutionChange(
+                            job_id=job_id, conversation_id=conversation_id, target_kind="memory",
+                            target_id=user["id"], review_state=state, created_at=stamp,
+                            action=("deprecate" if state == "approved" else "merge")
+                            if kind == "curator" else "update",
+                            applied_revision=user["revision"] if state in {"approved", "applied"} else None,
+                            idempotency_key=f"curator:{job_id}:0" if kind == "curator" else new_id(),
+                            diff_summary={"reason": reason + suffix, "before": {"content": "旧说明"},
+                                          "after": {"content": "先给根因和数据指标"}},
+                            evidence_refs={"quote": "先讲根因，再讲取舍"} if index == 0 else {},
+                            security_scan_result={"reasons": ["检测到疑似凭据模式"]} if index == 1 else {},
+                        ))
+                return {"user": user, "system": system, "title": title, "suffix": suffix}
+
             @app.post("/api/__offline/task-details-seed")
             def seed_task_details_offline():
                 from langchain_core.messages import AIMessage

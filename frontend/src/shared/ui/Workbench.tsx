@@ -67,24 +67,34 @@ export function HelpHint({ label, children }: { label: string; children: string 
 }
 
 export function DetailDialog({
-  title, children, className = '', onOpenChange, trigger = title,
+  title, children, className = '', onOpenChange, trigger = title, open: controlledOpen,
+  primary = false, footer, busy = false, size, neutralBackdrop = false,
 }: {
   title: string;
   children: ReactNode;
   className?: string;
-  trigger?: string;
+  trigger?: ReactNode;
+  open?: boolean;
+  primary?: boolean;
+  footer?: ReactNode;
+  busy?: boolean;
+  size?: 'small' | 'narrow' | 'compact' | 'medium' | 'wide';
+  neutralBackdrop?: boolean;
   onOpenChange?: (open: boolean) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setOpen] = useState(false);
+  const open = controlledOpen ?? internalOpen;
   function change(value: boolean) {
-    setOpen(value);
+    if (controlledOpen === undefined) setOpen(value);
     onOpenChange?.(value);
   }
   return (
     <div className={className}>
-      <Button type="button" variant="secondary" compact className="max-w-full whitespace-normal text-left"
+      <Button type="button" variant={primary ? 'primary' : 'secondary'} compact
+        className={primary ? 'min-h-8' : 'max-w-full whitespace-normal text-left'}
         onClick={() => change(true)}>{trigger}</Button>
-      {open && <Dialog title={title} onClose={() => change(false)}>{children}</Dialog>}
+      {open && <Dialog title={title} onClose={() => change(false)} footer={footer} busy={busy}
+        size={size} neutralBackdrop={neutralBackdrop}>{children}</Dialog>}
     </div>
   );
 }

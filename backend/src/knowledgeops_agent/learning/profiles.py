@@ -263,7 +263,11 @@ class LearningProfileService:
         automatic = []
         for item in selected["selected"]:
             layer = active.get(None if item["scope"] == "global" else task_id)
-            if layer and item["category"] in {"preference", "behavior", "cognitive", "correction"}:
+            if (
+                layer
+                and item.get("memory_slot", "user") == "user"
+                and item["category"] in {"preference", "behavior", "cognitive", "correction"}
+            ):
                 automatic.append({**item, "profile_id": layer["id"]})
         return {
             "contract": "learning-profile-v1",
@@ -300,7 +304,10 @@ class LearningProfileService:
         ]
         valid_ids = {p["id"] for p in valid}
         automatic = MemoryService(self.sessions).effective(
-            [m for m in frozen["automatic"] if m["profile_id"] in valid_ids]
+            [
+                m for m in frozen["automatic"]
+                if m["profile_id"] in valid_ids and m.get("memory_slot", "user") == "user"
+            ]
         )
         return {
             **frozen,

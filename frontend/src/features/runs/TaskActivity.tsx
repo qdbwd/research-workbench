@@ -233,6 +233,7 @@ export function TaskActivity({ run, refreshKey }: { run: Run; refreshKey: string
                     <ChangeCard
                       key={change.id}
                       change={change}
+                      hideRunLink
                       refreshed={() => setRetry((n) => n + 1)}
                     />
                   ))}

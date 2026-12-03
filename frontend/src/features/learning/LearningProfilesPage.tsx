@@ -489,7 +489,7 @@ export function LearningProfilesPage() {
                 </p>
               ))}
               <p className="muted text-muted small text-xs">
-                由当前有效记忆选择，运行时会根据具体问题调整。修改或停用请进入长期记忆页面。
+                只从「用户画像（user）」槽位选择有效长期记忆，全局或按主题注入读者画像。「环境与系统知识（system）」仅用于 Agent 工作经验。修改或停用请进入长期记忆页面。
               </p>
               <ul>
                 {effective.data.automatic.map((row) => (

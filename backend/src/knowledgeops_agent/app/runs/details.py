@@ -241,7 +241,7 @@ def _evolution_review_summary(session, run: Run) -> dict | None:
             counts[row.review_state] += 1
     return {
         "job": job_view(job),
-        "changes": [change_view(row) for row in rows],
+        "changes": [change_view(row, job_type=job.job_type, run_id=job.run_id) for row in rows],
         "counts": counts,
     }
 

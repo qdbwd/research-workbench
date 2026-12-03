@@ -38,6 +38,9 @@ it('keeps human-edited profile text when the displayed version conflicts', async
     </MemoryRouter>,
   );
   const input = await screen.findByRole('textbox', { name: '人工配置正文' });
+  expect(await screen.findByText(/只从「用户画像（user）」槽位选择有效长期记忆/))
+    .toHaveTextContent('「环境与系统知识（system）」仅用于 Agent 工作经验');
+  expect(screen.getByRole('link', { name: '维护自动部分的记忆来源' })).toHaveAttribute('href', '/memories');
   await userEvent.clear(input);
   await userEvent.type(input, '新的人工说明');
   await userEvent.click(screen.getByRole('button', { name: '保存配置' }));

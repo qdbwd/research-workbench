@@ -13,18 +13,21 @@ export function CategorySelect({
   categories,
   disabled = false,
   automatic = false,
+  className = '',
 }: {
   value: string;
   onChange: (value: string) => void;
   categories: MemoryCategory[];
   disabled?: boolean;
   automatic?: boolean;
+  className?: string;
 }) {
   return (
-    <label className="min-w-0">
-      类别（可选）
-      <Select value={value} disabled={disabled} onValueChange={(nextValue) => onChange(nextValue)}>
-        <Select.Option value="">{automatic ? '自动分类' : '未分类'}</Select.Option>
+    <label className={`min-w-0 ${className}`}>
+      {automatic ? '展示类别（留空可自动分类）' : '展示类别'}
+      <Select className="w-full [&>button]:min-h-8 [&>button]:py-1" value={value}
+        disabled={disabled} onValueChange={onChange}>
+        <Select.Option value="">{automatic ? '留空 · 自动分类' : '未分类'}</Select.Option>
         {value && !categories.some((row) => row.id === value) && (
           <Select.Option value={value}>原类别已不可用</Select.Option>
         )}

@@ -39,9 +39,21 @@ function displayValue(key: string, value: string | number | undefined) {
   return value || '—';
 }
 
-export function EvolutionDiffView({ diff }: { diff?: EvolutionDiff | null }) {
+function diffFields(diff: EvolutionDiff | null | undefined, compact: boolean) {
+  const { before = {}, after = {} } = diff ?? {};
+  return fields.filter(([key]) => key in after && (!compact || after[key] !== before[key]));
+}
+
+export function hasEvolutionDiff(diff: EvolutionDiff | null | undefined, compact: boolean) {
+  return Boolean(diff?.unified_diff?.trim()) || diffFields(diff, compact).length > 0;
+}
+
+export function EvolutionDiffView({ diff, compact = false }: {
+  diff?: EvolutionDiff | null;
+  compact?: boolean;
+}) {
   const { before = {}, after = {}, unified_diff } = diff ?? {};
-  if (unified_diff) {
+  if (unified_diff?.trim()) {
     const lines = unified_diff.split('\n');
     const file = lines.find(line => line.startsWith('+++ '))?.slice(4).replace(/^b\//, '') ?? 'SKILL.md';
     const line = unified_diff.match(/^@@ .*? \+(\d+)/m)?.[1];
@@ -76,12 +88,25 @@ export function EvolutionDiffView({ diff }: { diff?: EvolutionDiff | null }) {
       </div>
     );
   }
-  if (!Object.keys(after).length) return null;
+  const rows = diffFields(diff, compact);
+  if (!rows.length) return null;
+  if (compact) {
+    return <div className="overflow-hidden rounded-lg border border-line font-mono text-xs leading-relaxed [overflow-wrap:anywhere]">
+      {rows.map(([key, label]) => <div key={key} className="whitespace-pre-wrap [&+&]:border-t [&+&]:border-line">
+        {key in before && <p className="m-0 border-b border-[#fecaca] bg-[#fef2f2] px-2.5 py-[5px] text-[#991b1b]">
+          <span aria-hidden="true">− </span><span className="sr-only">修改前 </span>
+          {key !== 'content' && <span className="font-medium">{label}：</span>}{displayValue(key, before[key])}
+        </p>}
+        <p className="m-0 bg-[#ecfdf5] px-2.5 py-[5px] text-[#065f46]">
+          <span aria-hidden="true">+ </span><span className="sr-only">修改后 </span>
+          {key !== 'content' && <span className="font-medium">{label}：</span>}{displayValue(key, after[key])}
+        </p>
+      </div>)}
+    </div>;
+  }
   return (
     <dl className="my-2 grid min-w-0 gap-2 text-sm">
-      {fields
-        .filter(([key]) => key in after)
-        .map(([key, label]) => (
+      {rows.map(([key, label]) => (
           <div
             key={key}
             className="grid min-w-0 gap-2.5 md:grid-cols-2"

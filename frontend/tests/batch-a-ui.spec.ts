@@ -19,15 +19,15 @@ test('evolution scroll panel, diff and protected cleanup follow the approved int
   await page.goto('/memories?tab=review');
   const panel = page.getByRole('region', { name: '近期复盘任务' }).last();
   await expect(panel.getByText('批次 A · 支付网关证据核对')).toHaveCount(6);
-  expect(await panel.evaluate(node => node.scrollHeight > node.clientHeight && node.clientHeight === 248)).toBe(true);
+  expect(await panel.evaluate(node => node.scrollHeight > node.clientHeight && node.clientHeight === 480)).toBe(true);
   expect(await panel.evaluate(node => getComputedStyle(node, '::-webkit-scrollbar').width)).toBe('6px');
   const remove = panel.getByRole('button', { name: '删除', exact: true }).first();
   await expect(remove).toHaveCSS('border-top-color', 'rgb(245, 194, 192)');
   await expect(remove).toHaveCSS('border-top-width', '1px');
   await page.getByRole('button', { name: '功能说明' }).click();
-  await expect(page.getByText('这是干嘛的？')).toBeVisible();
+  await expect(page.getByText('复盘怎么工作？')).toBeVisible();
   await page.setViewportSize({ width: 1440, height: 1000 });
-  expect(await page.getByText('这是干嘛的？').evaluate(node =>
+  expect(await page.getByText('复盘怎么工作？').evaluate(node =>
     getComputedStyle(node.parentElement!.parentElement!).gridTemplateColumns.split(' ').length)).toBe(3);
   await expect(page.getByText('SKILL.md · 第 115 行附近')).toBeVisible();
   await expect(page.getByText('请附原文引用并标明缺失证据。').first()).toBeVisible();
@@ -67,6 +67,11 @@ test('diagnostics collapses simple runs and shows translated events, adjacent du
   await expect(payload).toContainText('"status": "running"');
   await page.keyboard.press('Escape');
   await expect(payload).toHaveCount(0);
+  await page.goto(`/runs/${fixture.run_id}`);
+  const review = page.getByRole('region', { name: '本次复盘结果' });
+  await expect(review.getByRole('article')).toHaveCount(1);
+  await expect(review.getByRole('link', { name: '所属复盘任务' })).toHaveCount(0);
+  await expect(review.getByRole('link', { name: /前往记忆与进化中心/ })).toBeVisible();
 });
 
 test('tool and command guides and animated select work on desktop and mobile without a global drawer', async ({ page }) => {

@@ -1,15 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { messageOf, send, useResource } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
 import { Dialog } from '../../shared/ui/Dialog';
 import { useFeatureGuide } from '../../shared/ui/FeatureGuide';
 import { HistoryCleanupDialog } from '../../shared/ui/HistoryCleanupDialog';
+import { Select } from '../../shared/ui/Select';
 import { ScrollPanel } from '../../shared/ui/ScrollPanel';
 import { StatusPill } from '../../shared/ui/StatusPill';
-import { Empty, ErrorBox, Loading } from '../../shared/ui/components';
+import { ErrorBox, Loading } from '../../shared/ui/components';
 import { returnLinkState } from '../../shared/ui/Workbench';
-import { EvolutionDiffView, type EvolutionDiff } from './EvolutionDiffView';
+import { EvolutionDiffView, hasEvolutionDiff, type EvolutionDiff } from './EvolutionDiffView';
 
 export type Job = {
   id: string;
@@ -26,6 +27,8 @@ export type Job = {
 export type Change = {
   id: string;
   job_id?: string | null;
+  job_type?: Job['job_type'] | null;
+  run_id?: string | null;
   target_kind?: 'memory' | 'skill';
   target_id?: string | null;
   conversation_id: string | null;
@@ -99,7 +102,7 @@ const triggers: Record<string, string> = {
   manual: '手动触发', auto_threshold: '自动触发', high_signal: '纠偏或验收后触发', curator_schedule: '定期整理',
 };
 const terminalJobs = ['completed', 'failed', 'cancelled'];
-const rowButton = 'button button-secondary button-compact';
+const rowButton = 'button button-secondary button-compact min-h-8';
 
 function jobOutput(job: Job) {
   if (job.error_message) return job.error_message;
@@ -116,20 +119,27 @@ function jobOutput(job: Job) {
 }
 
 export const evolutionTabClass =
-  'border-b-2 border-transparent px-3 py-2 text-sm text-control aria-pressed:border-brand aria-pressed:font-semibold aria-pressed:text-brand';
+  '-mb-px inline-flex items-center gap-1.5 border-b-2 border-transparent px-3.5 pt-2 pb-2.5 text-sm font-medium text-control hover:text-ink aria-pressed:border-brand aria-pressed:font-semibold aria-pressed:text-brand';
 
 export function PendingCount({ count }: { count: number }) {
   return count > 0 ? (
     <span
       aria-hidden="true"
-      className="ml-1 rounded-full bg-[#f5f0e0] px-2 py-0.5 text-xs text-[#7a5d1c]"
+      data-pending-count={count}
+      className="rounded-full bg-[#fef3c7] px-[7px] py-px text-[11.5px] font-semibold text-[#b45309]"
     >
       {count}
     </span>
   ) : null;
 }
 
-export function ChangeCard({ change, refreshed, jobRunId }: { change: Change; refreshed: () => void; jobRunId?: string }) {
+export function ChangeCard({ change, refreshed, jobRunId, compactDiff = false, hideRunLink = false }: {
+  change: Change;
+  refreshed: () => void;
+  jobRunId?: string;
+  compactDiff?: boolean;
+  hideRunLink?: boolean;
+}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   async function resolve(action: 'approve' | 'reject' | 'rollback') {
@@ -150,82 +160,136 @@ export function ChangeCard({ change, refreshed, jobRunId }: { change: Change; re
   const pending = change.review_state === 'pending_review';
   const applied = ['applied', 'approved'].includes(change.review_state);
   const skill = change.target_kind === 'skill';
+  const curator = change.job_type === 'curator';
+  const runId = change.run_id ?? jobRunId;
   const statusTone = pending ? 'warning' : applied ? 'success' : change.review_state === 'rejected' ? 'danger' : 'neutral';
   const summary = [reasonLabels[reason_code], reason].filter(Boolean).join(' · ');
   const subsection = 'mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-muted before:inline-block before:size-1.5 before:rounded-full before:bg-brand';
-  return <article className={'min-w-0 overflow-hidden rounded-2xl border bg-white [overflow-wrap:anywhere] ' + (pending ? 'border-[#fde68a]' : 'border-line')}>
-    <header className={'flex flex-wrap items-center justify-between gap-3 border-b px-5 py-3.5 ' + (pending ? 'border-[#fde68a] bg-[#fef3c7]/35' : 'border-line bg-canvas/70')}>
+  return <article className={'min-w-0 overflow-hidden rounded-xl border bg-white [overflow-wrap:anywhere] ' + (pending ? 'border-[#fde68a]' : 'border-line')}>
+    <header className={'flex flex-wrap items-center justify-between gap-2 border-b px-3.5 py-[11px] ' + (pending ? 'border-[#fde68a] bg-[#fef3c7]/35' : 'border-line bg-canvas')}>
       <div className="flex flex-wrap items-center gap-2">
         <StatusPill tone={skill ? 'success' : 'neutral'} square>{skill ? '技能补丁' : '长期记忆'}</StatusPill>
-        <h3 className="m-0 text-[15px] font-semibold">
+        <h3 className="m-0 text-sm font-semibold">
           {skill && change.target_id ? change.target_id : actions[change.action] ?? change.action}
         </h3>
         <StatusPill tone={statusTone}>{states[change.review_state] ?? change.review_state}</StatusPill>
         <time className="text-xs text-muted" dateTime={change.created_at}>{new Date(change.created_at).toLocaleString('zh-CN')}</time>
       </div>
       <div className="flex flex-wrap gap-2">
-        {change.conversation_id && <Link className={rowButton} to={'/chat/' + change.conversation_id}>来源会话 <span aria-hidden="true">↗</span></Link>}
-        {jobRunId && <Link className={rowButton} to={'/runs/' + jobRunId}>所属复盘任务</Link>}
+        {!curator && change.conversation_id && <Link className={rowButton} to={'/chat/' + change.conversation_id}>来源会话 <span aria-hidden="true">↗</span></Link>}
+        {!hideRunLink && runId && <Link className={rowButton} to={'/runs/' + runId}>{curator ? '所属整理任务' : '所属复盘任务'} <span aria-hidden="true">↗</span></Link>}
       </div>
     </header>
-    <div className="space-y-4 p-5">
+    <div className="grid gap-[11px] p-3.5">
       <section>
         <h4 className={subsection}>改动说明</h4>
         <p className="m-0 text-[13.5px] leading-relaxed">{summary || actions[change.action] || change.action}</p>
       </section>
       {(quote || telemetry || typeof similarity === 'number') && <section>
-        <h4 className={subsection}>{quote ? '触发依据（来源会话用户原话）' : '触发依据'}</h4>
+        <h4 className={subsection}>{quote ? '触发依据（来源会话用户原话）' : telemetry ? '使用遥测依据' : '触发依据'}</h4>
         {quote && <blockquote className="m-0 rounded-xl border border-line border-l-[3px] border-l-brand bg-canvas px-4 py-2.5 text-[13px] leading-relaxed text-control">{quote}</blockquote>}
         {telemetry && <p className="m-0 mt-1 text-xs text-muted">
           读取 {telemetry.load_count ?? 0} 次 · 失败 {telemetry.failed_run_count ?? 0} · 纠偏 {telemetry.correction_count ?? 0}
         </p>}
         {typeof similarity === 'number' && <p className="m-0 mt-1 text-xs text-muted">相似度 {Math.round(similarity * 100)}%</p>}
       </section>}
-      {(change.diff_summary?.unified_diff || Object.keys(change.diff_summary?.after ?? {}).length > 0) && <section>
-        <h4 className={subsection}>改动内容对比{skill && '（Diff）'}</h4>
-        <EvolutionDiffView diff={change.diff_summary} />
+      {hasEvolutionDiff(change.diff_summary, compactDiff) && <section>
+        <h4 className={subsection}>改动内容对比（Diff）</h4>
+        <EvolutionDiffView diff={change.diff_summary} compact={compactDiff} />
       </section>}
       {reasons?.length ? <ul className="m-0 list-disc rounded-lg border border-[#f5c2c0] bg-[#fef2f2] p-3 pl-7 text-sm text-danger">
         {reasons.map(item => <li key={item}>{item}</li>)}
       </ul> : null}
       <ErrorBox message={error} />
     </div>
-    {(pending || applied || rollback_revision) && <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-canvas/50 px-5 py-3">
+    {(pending || applied || rollback_revision) && <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-canvas px-3.5 py-2.5">
       <span className="text-xs text-muted">
         {rollback_revision ? '回滚修订 ' + rollback_revision : applied && change.applied_revision
-          ? (skill ? '已写入技能版本 r' : '已写入记忆修订 r') + change.applied_revision : ''}
+          ? (skill ? '已写入技能版本 r' : '已写入记忆修订 r') + change.applied_revision : pending ? '批准后写入不可变修订，支持单项回滚' : ''}
       </span>
       <div className="flex flex-wrap gap-2">
         {pending && <>
-          <Button type="button" variant="danger" compact disabled={busy} onClick={() => void resolve('reject')}>驳回建议</Button>
-          <Button type="button" compact disabled={busy} onClick={() => void resolve('approve')}>批准并应用</Button>
+          <Button type="button" variant="danger" compact className="min-h-8" disabled={busy} onClick={() => void resolve('reject')}>驳回建议</Button>
+          <Button type="button" compact className="min-h-8" disabled={busy} onClick={() => void resolve('approve')}>批准并应用</Button>
         </>}
-        {applied && <Button type="button" variant="danger" compact disabled={busy} onClick={() => void resolve('rollback')}>单项回滚</Button>}
+        {applied && <Button type="button" variant="danger" compact className="min-h-8" disabled={busy} onClick={() => void resolve('rollback')}>单项回滚</Button>}
       </div>
     </footer>}
   </article>;
 }
 
+type JobScope = 'review' | 'curator';
+type Kind = 'all' | 'memory' | 'skill';
+const changeFilters = [
+  ['all', '全部'],
+  ['pending_review', '待审核'],
+  ['applied', '已应用'],
+  ['rejected', '已驳回'],
+  ['rolled_back', '已回滚'],
+] as const;
+export type ChangeFilter = typeof changeFilters[number][0];
+
+export function hasChangeState(item: Change, state: ChangeFilter) {
+  return state === 'all' || item.review_state === state
+    || (state === 'applied' && item.review_state === 'approved');
+}
+
+/** 待审核独立查询，避免较新的已处理记录挤掉早期仍未决的建议。 */
+export function useEvolutionChanges(scope: JobScope, visible: boolean, version: string) {
+  const filter = scope === 'curator' ? 'job_type=curator' : 'exclude_job_type=curator';
+  const path = '/api/evolution/changes?' + filter + '&limit=100';
+  const all = useResource<Change[]>(visible ? path : null, version);
+  const pending = useResource<Change[]>(path + '&review_state=pending_review', version);
+  const belongs = (item: Change) => (item.job_type === 'curator') === (scope === 'curator');
+  const records = new Map(
+    [...(pending.data ?? []), ...(all.data ?? [])].filter(belongs).map(item => [item.id, item]),
+  );
+  return {
+    items: [...records.values()].sort((a, b) =>
+      b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id)),
+    pendingCount: [...records.values()].filter(item => hasChangeState(item, 'pending_review')).length,
+    loading: (all.loading && !all.data) || (pending.loading && !pending.data),
+    error: all.error || pending.error,
+  };
+}
+
+export function ChangeStateSelect({ items, value, onChange, curator = false }: {
+  items: Change[];
+  value: ChangeFilter;
+  onChange: (value: ChangeFilter) => void;
+  curator?: boolean;
+}) {
+  const ordered = curator ? [changeFilters[1], changeFilters[0], ...changeFilters.slice(2)] : changeFilters;
+  const states = ordered.map(([id, label]) => ({
+    id, label, count: items.filter(item => hasChangeState(item, id)).length,
+  }));
+  const selected = states.find(item => item.id === value)!;
+  return <Select aria-label="变更状态" value={value} disabled={items.length === 0}
+    onValueChange={next => onChange(next as ChangeFilter)}
+    className={(curator ? 'w-[164px]' : 'w-[156px]') + ' [&>button]:min-h-8 [&>button]:rounded-lg [&>button]:px-2.5 [&>button]:py-1'}
+    valueLabel={'状态：' + selected.label + ' (' + selected.count + ')'}>
+    {states.map(item => <Select.Option key={item.id} value={item.id}>
+      {item.label} ({item.count})
+    </Select.Option>)}
+  </Select>;
+}
+
+export function TimelineEmpty({ title, children }: { title: string; children?: ReactNode }) {
+  return <div className="px-[18px] py-[34px] text-center text-muted">
+    <p className="mt-0 mb-1.5 text-sm font-semibold text-ink">{title}</p>
+    {children && <p className="m-0 text-[12.5px]">{children}</p>}
+  </div>;
+}
+
 export function LearningJourneyList({
-  version,
-  refreshed,
-  targetKind,
-  initialKind = 'all',
-  allowKindFilter = false,
-  jobId,
-  showJobs = true,
-  pendingOnly = false,
+  version, refreshed, poll, initialKind = 'all', records,
 }: {
   version: string;
   refreshed: () => void;
-  targetKind?: 'all' | 'memory' | 'skill';
-  initialKind?: 'all' | 'memory' | 'skill';
-  allowKindFilter?: boolean;
-  jobId?: string;
-  showJobs?: boolean;
-  pendingOnly?: boolean;
+  poll: () => void;
+  initialKind?: Kind;
+  records: ReturnType<typeof useEvolutionChanges>;
 }) {
-  const [tick, setTick] = useState(0);
   const [error, setError] = useState('');
   const [cancelId, setCancelId] = useState('');
   const [deleting, setDeleting] = useState<Job>();
@@ -233,50 +297,52 @@ export function LearningJourneyList({
   const [deleteError, setDeleteError] = useState('');
   const [cleanup, setCleanup] = useState(false);
   const [notice, setNotice] = useState('');
-  const guide = useFeatureGuide('功能说明', [
-    '后台复盘从对话纠正与已验收成果中提炼长期记忆和技能补丁。任务在上方，具体改动在下方。',
-    '在待审核中核对改动依据，或从任务详情查看复盘过程。也可按需发起一次手动复盘。',
-    '删除复盘任务历史会保留已生效的记忆和技能。待审核记录受保护，已应用的改动可单项回滚。',
-  ]);
-  const [filter, setFilter] = useState(pendingOnly ? 'pending_review' : 'all');
-  const [kindFilter, setKindFilter] = useState<'all' | 'memory' | 'skill'>(
-    targetKind ?? initialKind,
-  );
-  useEffect(() => {
-    if (allowKindFilter && !targetKind) setKindFilter(initialKind);
-  }, [allowKindFilter, initialKind, targetKind]);
-  const effectiveKind = targetKind ?? (allowKindFilter ? kindFilter : 'all');
-  const key = `${version}:${tick}`;
-  const query = effectiveKind && effectiveKind !== 'all' ? '?target_kind=' + effectiveKind : '';
-  const changes = useResource<Change[]>('/api/evolution/changes' + query, key);
-  const jobs = useResource<Job[]>(showJobs ? '/api/evolution/jobs?limit=15' : null, key);
-  const shownJobs = jobs.data?.filter((job) => {
-    if (effectiveKind === 'all') return true;
-    if (effectiveKind === 'skill')
-      return job.job_type === 'skill_review' || job.job_type === 'combined_review';
-    return !job.job_type || job.job_type === 'memory_review' || job.job_type === 'combined_review';
-  });
-  const active = shownJobs?.some((job) => ['pending', 'running'].includes(job.status)) ?? false;
-  const shown = changes.data?.filter(
-    (item) =>
-      (!jobId || item.job_id === jobId) &&
-      (filter === 'all' ||
-        (filter === 'applied'
-          ? ['applied', 'approved'].includes(item.review_state)
-          : item.review_state === filter)),
-  );
+  const [filter, setFilter] = useState<ChangeFilter>('all');
+  const [kind, setKind] = useState<Kind>(initialKind);
+  const [previousInitialKind, setPreviousInitialKind] = useState(initialKind);
+  const [selectedJobId, setSelectedJobId] = useState('all');
+  const location = useLocation();
+  const returnToReview = returnLinkState(location, '返回复盘中心');
+
+  const jobs = useResource<Job[]>('/api/evolution/jobs?exclude_job_type=curator&limit=15', version);
+  const ordinaryJobs = jobs.data?.filter(job => job.job_type !== 'curator');
+  const matchesKind = (job: Job, object: Kind) => object === 'all' || job.job_type === 'combined_review'
+    || (object === 'memory' ? !job.job_type || job.job_type === 'memory_review' : job.job_type === 'skill_review');
+  if (previousInitialKind !== initialKind) {
+    setPreviousInitialKind(initialKind);
+    setKind(initialKind);
+    if (selectedJobId !== 'all' && !ordinaryJobs?.some(job => job.id === selectedJobId && matchesKind(job, initialKind))) {
+      setSelectedJobId('all');
+    }
+  }
+  const shownJobs = ordinaryJobs?.filter(job => matchesKind(job, kind)) ?? [];
+  const selectedJob = shownJobs.find(job => job.id === selectedJobId);
+  const ordinaryChanges = records.items.filter(item => kind === 'all' || item.target_kind === kind);
+  const selectedQuery = new URLSearchParams({ exclude_job_type: 'curator', limit: '100', job_id: selectedJobId });
+  if (kind !== 'all') selectedQuery.set('target_kind', kind);
+  const jobChanges = useResource<Change[]>(selectedJob ? '/api/evolution/changes?' + selectedQuery : null, version);
+  const scopedChanges = selectedJob
+    ? (jobChanges.data ?? ordinaryChanges).filter(item => item.job_id === selectedJob.id && item.job_type !== 'curator')
+    : ordinaryChanges;
+  const visibleChanges = scopedChanges.filter(item => hasChangeState(item, filter));
+  const active = ordinaryJobs?.some(job => job.status === 'pending' || job.status === 'running') ?? false;
   useEffect(() => {
     if (!active) return;
-    const timer = setInterval(() => setTick((value) => value + 1), 3000);
+    const timer = setInterval(poll, 3000);
     return () => clearInterval(timer);
-  }, [active]);
+  }, [active, poll]);
+
+  function selectKind(value: Kind) {
+    setKind(value);
+    if (!selectedJob || !matchesKind(selectedJob, value)) setSelectedJobId('all');
+  }
 
   async function cancel(job: Job) {
     setCancelId(job.id);
     setError('');
     try {
-      await send(`/api/runs/${job.run_id}/cancel`);
-      setTick((value) => value + 1);
+      await send('/api/runs/' + job.run_id + '/cancel');
+      refreshed();
     } catch (failure) {
       setError(messageOf(failure));
     } finally {
@@ -284,20 +350,16 @@ export function LearningJourneyList({
     }
   }
 
-  function reload() {
-    setTick(value => value + 1);
-    refreshed();
-  }
-
   async function deleteJob() {
     if (!deleting) return;
     setBusy(true);
     setDeleteError('');
     try {
-      await send(`/api/evolution/jobs/${deleting.id}`, undefined, 'DELETE');
+      await send('/api/evolution/jobs/' + deleting.id, undefined, 'DELETE');
+      if (selectedJobId === deleting.id) setSelectedJobId('all');
       setDeleting(undefined);
       setNotice('已删除 1 条复盘任务记录。');
-      reload();
+      refreshed();
     } catch (failure) {
       setDeleteError(messageOf(failure));
     } finally {
@@ -305,113 +367,123 @@ export function LearningJourneyList({
     }
   }
 
-  const location = useLocation();
-  const returnToReview = returnLinkState(location, '返回复盘中心');
+  const guide = useFeatureGuide('功能说明', [
+    '后台复盘从对话纠正与已验收成果中提炼长期记忆和技能补丁。点击左侧任一复盘任务，右侧联动筛选该次产出的变更。',
+    '在右侧核对改动说明、原话依据与红绿 Diff，点击「批准并应用」或「驳回建议」。已应用的变更支持单项回滚。',
+    '清理已结束且无待审核变更的任务历史，已生效的长期记忆和技能版本会保留。',
+  ], ['复盘怎么工作？', '如何审阅与回滚？', '清理安全边界'], { flat: true });
+  const jobRow = 'relative min-w-0 border-l-[3px] px-3.5 py-3 transition-colors hover:bg-canvas ';
+  const activeRow = 'border-l-brand bg-[#eef5f2]';
+  const scopedPending = ordinaryChanges.filter(item => hasChangeState(item, 'pending_review')).length;
 
-  return (
-    <section className="mb-5 min-w-0 space-y-4" aria-label="复盘记录">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <h2 className="m-0 text-lg font-semibold">自进化中心</h2>
-          {guide.trigger}
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="secondary" compact onClick={() => setTick(value => value + 1)}>刷新记录</Button>
-          {showJobs && <Button type="button" variant="danger" compact onClick={() => setCleanup(true)}>清理历史任务</Button>}
-        </div>
+  return <section className="mb-5 min-w-0" aria-label="复盘记录">
+    <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2.5">
+      <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="复盘对象类型">
+        {([['all', '全部对象'], ['memory', '长期记忆'], ['skill', '技能补丁']] as const).map(([id, label]) =>
+          <Button key={id} type="button" compact pill className="min-h-8"
+            variant={kind === id ? 'primary' : 'secondary'} aria-pressed={kind === id}
+            onClick={() => selectKind(id)}>{label}</Button>)}
+        {guide.trigger}
       </div>
-      {guide.panel}
-      {allowKindFilter && <div
-            role="group"
-            aria-label="复盘对象类型"
-            className="flex flex-wrap gap-1.5"
-          >
-            {([
-              ['all', '全部对象'], ['memory', '长期记忆'], ['skill', '技能补丁'],
-            ] as const).map(([id, label]) => <Button key={id} type="button" compact pill
-              variant={effectiveKind === id ? 'primary' : 'secondary'} aria-pressed={effectiveKind === id}
-              onClick={() => setKindFilter(id)}>{label}</Button>)}
-          </div>}
-      <ErrorBox message={error || changes.error || jobs.error} />
-      {notice && <p role="status" className="m-0 text-xs text-brand">{notice}</p>}
-      {showJobs && <ScrollPanel title="近期复盘任务" count={shownJobs?.length} note="自动清理：30 天前已结束任务">
-        {jobs.loading && !shownJobs && <div className="p-4"><Loading /></div>}
-        {shownJobs?.length === 0 && <p className="m-0 p-6 text-center text-xs text-muted">暂无近期复盘任务。</p>}
-        {shownJobs?.map(job => {
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" variant="secondary" compact className="min-h-8" onClick={refreshed}>刷新记录</Button>
+        <Button type="button" variant="danger" compact className="min-h-8" onClick={() => setCleanup(true)}>清理历史任务</Button>
+      </div>
+    </div>
+    {guide.panel}
+    <ErrorBox message={error || records.error || jobs.error} />
+    {notice && <p role="status" className="mb-3 text-xs text-brand">{notice}</p>}
+    <div className="grid min-w-0 items-start gap-4 min-[1101px]:grid-cols-[minmax(280px,350px)_minmax(0,1fr)]">
+      <ScrollPanel compact title="近期复盘任务" count={shownJobs.length}
+        note="自动清理：30 天前已结束" height="max-h-[480px]">
+        {jobs.loading && !jobs.data && <Loading />}
+        {!jobs.loading && shownJobs.length === 0 && <TimelineEmpty title="暂无近期复盘任务">
+          完成高信号对话或点击顶部「立即复盘」后显示。
+        </TimelineEmpty>}
+        {shownJobs.length > 0 && <div className={jobRow + (selectedJob ? 'border-l-transparent' : activeRow)}>
+          <div className="mb-1 flex flex-wrap items-center gap-1.5">
+            <StatusPill square tone="success">汇总视图</StatusPill>
+            <button type="button" aria-pressed={!selectedJob} onClick={() => setSelectedJobId('all')}
+              className="cursor-pointer text-left text-[13px] font-semibold after:absolute after:inset-0">
+              全部复盘变更
+            </button>
+          </div>
+          <p className="m-0 text-[11.5px] text-muted">共 {ordinaryChanges.length} 条变更 ·
+            <span className={scopedPending ? ' font-semibold text-[#b45309]' : ''}> 待审核 {scopedPending} 条</span>
+          </p>
+        </div>}
+        {shownJobs.map(job => {
           const pending = job.change_counts?.pending_review ?? 0;
           const removable = terminalJobs.includes(job.status) && !pending;
           const tone = pending ? 'warning' : job.status === 'failed' ? 'danger' : job.status === 'completed' ? 'success' : 'neutral';
-          return <div key={job.id} className="flex flex-wrap items-center justify-between gap-3 bg-white px-4 py-3 transition-colors hover:bg-canvas/60">
-            <div className="min-w-0 flex-1 basis-48 space-y-1">
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                {job.job_type && <StatusPill square tone="success">{jobTypeLabels[job.job_type] ?? job.job_type}</StatusPill>}
-                <StatusPill tone={tone}>{jobLabels[job.status]}</StatusPill>
-                <strong className="min-w-0 truncate text-[13px]" title={job.conversation_title ?? undefined}>
-                  {job.conversation_title ?? (job.conversation_id ? '来源会话不可用' : '无关联会话')}
-                </strong>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-muted">
-                {job.trigger_kind && <span>{triggers[job.trigger_kind] ?? job.trigger_kind}</span>}
-                {job.created_at && <time dateTime={job.created_at}>{new Date(job.created_at).toLocaleString('zh-CN')}</time>}
-                {jobOutput(job) && <span className="font-medium text-control">{jobOutput(job)}</span>}
-              </div>
+          const title = job.conversation_title ?? (job.conversation_id ? '来源会话不可用' : '无关联会话');
+          return <div key={job.id} className={jobRow + (selectedJob?.id === job.id ? activeRow : 'border-l-transparent')}>
+            <div className="mb-[5px] flex flex-wrap items-center gap-1.5">
+              {job.job_type && <StatusPill square tone="success">{jobTypeLabels[job.job_type]}</StatusPill>}
+              <StatusPill tone={tone}>{pending ? '待审核 ' + pending : jobLabels[job.status]}</StatusPill>
             </div>
-            <div className="flex flex-wrap items-center gap-1.5">
+            <button type="button" onClick={() => setSelectedJobId(job.id)}
+              className="mb-1 block max-w-full cursor-pointer truncate text-left text-[13px] font-semibold after:absolute after:inset-0"
+              title={title} aria-pressed={selectedJob?.id === job.id}>{title}</button>
+            <div className="mb-1.5 flex flex-wrap gap-1.5 text-[11.5px] text-muted">
+              {job.trigger_kind && <span>{triggers[job.trigger_kind] ?? job.trigger_kind} ·</span>}
+              {job.created_at && <time dateTime={job.created_at}>{new Date(job.created_at).toLocaleString('zh-CN')}</time>}
+            </div>
+            <p className={'mt-0 mb-2 break-words text-xs ' + (job.error_message ? 'text-danger' : 'text-control')}>{jobOutput(job)}</p>
+            <div className="relative z-10 flex w-fit flex-wrap gap-1.5">
               {job.run_id && <Link className={rowButton} to={'/runs/' + job.run_id} state={returnToReview}>任务详情 <span aria-hidden="true">↗</span></Link>}
-              {job.conversation_id && job.conversation_title !== null && <Link className={rowButton} to={'/chat/' + job.conversation_id}>原会话</Link>}
+              {job.conversation_id && job.conversation_title !== null
+                && <Link className={rowButton} to={'/chat/' + job.conversation_id}>原会话 ↗</Link>}
               {['pending', 'running', 'interrupted'].includes(job.status) && <Button
-                type="button" variant="secondary" compact disabled={Boolean(cancelId)} onClick={() => void cancel(job)}>取消复盘</Button>}
-              <Button type="button" variant="danger" compact disabled={!removable}
+                type="button" variant="secondary" compact className="min-h-8" disabled={Boolean(cancelId)}
+                onClick={() => void cancel(job)}>取消复盘</Button>}
+              <Button type="button" variant="danger" compact className="min-h-8" disabled={!removable}
                 title={!removable ? '仅已结束且无待审核变更的任务可删除' : undefined}
                 onClick={() => { setDeleteError(''); setDeleting(job); }}>删除</Button>
             </div>
           </div>;
         })}
-      </ScrollPanel>}
-      <nav aria-label="变更状态" className="my-3 flex flex-wrap gap-2">
-        {(
-          [
-            ['all', '全部'],
-            ['pending_review', '待审核'],
-            ['applied', '已应用'],
-            ['rejected', '已驳回'],
-            ['rolled_back', '已回滚'],
-          ] as const
-        ).map(([id, label]) => (
-          <Button
-            key={id}
-            type="button"
-            variant={filter === id ? 'primary' : 'secondary'}
-            compact pill
-            aria-pressed={filter === id}
-            onClick={() => setFilter(id)}
-          >
-            {label} ({changes.data?.filter(item => (!jobId || item.job_id === jobId) &&
-              (id === 'all' || (id === 'applied' ? ['applied', 'approved'].includes(item.review_state) : item.review_state === id))).length ?? 0})
-          </Button>
-        ))}
-      </nav>
-      {changes.loading && !changes.data && <Loading />}
-      {shown?.length === 0 && <Empty title="当前筛选下还没有变更记录" />}
-      {shown?.map((change) => (
-        <ChangeCard key={change.id} change={change} refreshed={reload}
-          jobRunId={jobs.data?.find(job => job.id === change.job_id)?.run_id} />
-      ))}
-      {deleting && <Dialog title="删除复盘任务记录？" size="narrow" neutralBackdrop busy={busy} onClose={() => setDeleting(undefined)} footer={<>
-        <Button type="button" variant="secondary" compact disabled={busy} onClick={() => setDeleting(undefined)}>取消</Button>
-        <Button type="button" variant="danger" compact disabled={busy} onClick={() => void deleteJob()}>确认删除</Button>
-      </>}>
-        <p className="m-0 text-[13px] leading-relaxed text-control">将从看板移除{deleting.conversation_title ? '「' + deleting.conversation_title + '」的' : '该'}复盘任务记录。已生效的长期记忆和技能版本将保留。</p>
-        <ErrorBox message={deleteError} />
-      </Dialog>}
-      {cleanup && <HistoryCleanupDialog title="清理已结束的复盘任务历史" url="/api/evolution/jobs/cleanup" field="scope"
-        scopes={[{ value: 'finished_no_pending', label: '已结束且无待审核变更' }]}
-        description="仅清理已完成、已失败或已取消且没有待审核变更的复盘任务记录。已应用的长期记忆和技能版本将保留。"
-        confirmLabel="确认清理" onClose={() => setCleanup(false)} onDone={result => {
-          setCleanup(false);
-          setNotice('已清理 ' + result.deleted + ' 条复盘任务记录。');
-          reload();
-        }} />}
-    </section>
-  );
+      </ScrollPanel>
+      <ScrollPanel compact title="记忆与技能变更" count={visibleChanges.length} height="max-h-[480px]"
+        actions={<div className="flex flex-wrap items-center gap-2">
+          <ChangeStateSelect items={scopedChanges} value={filter} onChange={setFilter} />
+          {selectedJob && <Button type="button" variant="secondary" compact className="button-quiet min-h-8"
+            onClick={() => setSelectedJobId('all')}>查看全部变更</Button>}
+        </div>}
+        beforeScroll={<div className="border-b border-line bg-[#fcfdfd] px-3.5 py-2.5 text-[12.5px] text-control">
+          {selectedJob ? <>正在查看：<strong>{selectedJob.conversation_title ?? '复盘任务'}</strong>
+            {selectedJob.job_type && '（' + jobTypeLabels[selectedJob.job_type] + '）'}产出的 <strong>{scopedChanges.length}</strong> 条变更</>
+            : <>当前范围：<strong>全部复盘任务</strong>产出的变更{shownJobs.length > 0 && '（点击左侧任务可定向筛选）'}</>}
+        </div>}>
+        <ErrorBox message={jobChanges.error} />
+        {(records.loading || jobChanges.loading) && visibleChanges.length === 0 ? <Loading />
+          : visibleChanges.length === 0 ? <TimelineEmpty title={selectedJob && scopedChanges.length === 0
+            ? '本次复盘核对无新增变更' : '当前状态下没有变更记录'}>
+            {scopedChanges.length > 0
+              ? selectedJob ? '可切换上方状态筛选或点击「查看全部变更」。' : '可切换上方状态筛选。'
+              : selectedJob && '可点击「查看全部变更」。'}
+          </TimelineEmpty>
+            : <div className="grid min-w-0 gap-3 p-3.5">
+              {visibleChanges.map(change => <ChangeCard key={change.id} change={change} refreshed={refreshed} compactDiff
+                jobRunId={shownJobs.find(job => job.id === change.job_id)?.run_id} />)}
+            </div>}
+      </ScrollPanel>
+    </div>
+    {deleting && <Dialog title="删除复盘任务记录？" size="narrow" neutralBackdrop busy={busy} onClose={() => setDeleting(undefined)} footer={<>
+      <Button type="button" variant="secondary" compact disabled={busy} onClick={() => setDeleting(undefined)}>取消</Button>
+      <Button type="button" variant="danger" compact disabled={busy} onClick={() => void deleteJob()}>确认删除</Button>
+    </>}>
+      <p className="m-0 text-[13px] leading-relaxed text-control">将从看板移除{deleting.conversation_title ? '「' + deleting.conversation_title + '」的' : '该'}复盘任务记录。已生效的长期记忆和技能版本将保留。</p>
+      <ErrorBox message={deleteError} />
+    </Dialog>}
+    {cleanup && <HistoryCleanupDialog title="清理已结束的复盘任务历史" url="/api/evolution/jobs/cleanup" field="scope"
+      scopes={[{ value: 'finished_no_pending', label: '已结束且无待审核变更' }]}
+      description="仅清理已完成、已失败或已取消且没有待审核变更的复盘任务记录。已应用的长期记忆和技能版本将保留。"
+      confirmLabel="确认清理" onClose={() => setCleanup(false)} onDone={result => {
+        setCleanup(false);
+        setSelectedJobId('all');
+        setNotice('已清理 ' + result.deleted + ' 条复盘任务记录。');
+        refreshed();
+      }} />}
+  </section>;
 }

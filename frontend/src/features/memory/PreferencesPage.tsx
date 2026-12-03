@@ -1,26 +1,23 @@
-import { Select } from '../../shared/ui/Select';
-import { Button } from '../../shared/ui/Button';
-import { useEffect, useState } from 'react';
+import { Check, Plus, UserRound } from 'lucide-react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { api, messageOf, send, useResource } from '../../shared/api/api';
-import { Empty, ErrorBox, Loading, PageTitle } from '../../shared/ui/components';
+import { ApiError, api, messageOf, send, useResource } from '../../shared/api/api';
+import { Button } from '../../shared/ui/Button';
+import { Select } from '../../shared/ui/Select';
+import { StatusPill } from '../../shared/ui/StatusPill';
+import { Switch } from '../../shared/ui/Switch';
+import { ErrorBox, Loading } from '../../shared/ui/components';
+import { DetailDialog } from '../../shared/ui/Workbench';
 import { useWorkspace } from '../../shared/state/workspace';
 import { CuratorPanel } from '../evolution/CuratorPanel';
 import {
-  EvolutionSettingsDialog,
-  ManualReviewDialog,
-  type EvolutionSettings,
+  EvolutionSettingsDialog, ManualReviewDialog, type EvolutionSettings,
 } from '../evolution/EvolutionDialogs';
 import {
-  LearningJourneyList,
-  PendingCount,
-  evolutionTabClass,
-  type Change,
+  LearningJourneyList, PendingCount, TimelineEmpty, evolutionTabClass, useEvolutionChanges,
 } from '../evolution/LearningJourneyList';
 import {
-  ProtectionBadge,
-  ProtectionControls,
-  type ProtectionLevel,
+  ProtectionBadge, ProtectionControls, type ProtectionLevel,
 } from '../evolution/ProtectionControls';
 import { SlotCapacityBar, slotLabels, type MemorySlot } from '../evolution/SlotCapacityBar';
 import { CategoryManager, CategorySelect, type MemoryCategory } from './MemoryCategories';
@@ -42,791 +39,636 @@ type Preference = {
     kind: string;
     quote?: string;
     conversation_id?: string;
-    conflicts?: string[];
     merged_from?: { id: string; before_revision: number }[];
   };
-  source_message_id?: string;
-  evidence?: {
-    id: string;
-    message_id?: string;
-    kind: string;
-    quote: string;
-    context_key?: string;
-  }[];
-};
-const statusLabel = { active: '已生效', pending: '待确认', inactive: '已停用', deleted: '已删除' };
-const categoryLabel: Record<string, string> = {
-  preference: '表达偏好',
-  background: '用户背景',
-  behavior: '协作习惯',
-  cognitive: '思考与学习习惯',
-  goal: '持续目标',
-  correction: '明确纠正',
+  evidence?: { id: string; quote: string; context_key?: string }[];
 };
 
-const displayId = (row: Preference) =>
-  row.display_category_id === undefined
-    ? `memory-category-${row.category ?? 'preference'}`
-    : (row.display_category_id ?? '');
+const statusLabel = { active: '已生效', pending: '待确认', inactive: '已停用', deleted: '已删除' };
+const statusTone = { active: 'success', pending: 'warning', inactive: 'neutral', deleted: 'danger' } as const;
+const categoryLabel: Record<string, string> = {
+  preference: '表达偏好', background: '用户背景', behavior: '协作习惯',
+  cognitive: '思考与学习习惯', goal: '持续目标', correction: '明确纠正',
+};
+const sourceLabels: Record<string, string> = {
+  manual: '手动设置', explicit: '用户明确表达', inferred: '根据对话推测', evolution_review: '后台复盘',
+};
+const readerCategories = new Set(['preference', 'behavior', 'cognitive', 'correction']);
+const displayId = (row: Preference) => row.display_category_id === undefined
+  ? 'memory-category-' + (row.category ?? 'preference') : (row.display_category_id ?? '');
+const slotOf = (row: Preference) => row.memory_slot ?? 'user';
+const mergeable = (row: Preference) =>
+  ['active', 'pending'].includes(row.status) && row.protection_level !== 'locked';
+const compatible = (row: Preference, other: Preference) =>
+  (row.category ?? 'preference') === (other.category ?? 'preference')
+  && slotOf(row) === slotOf(other) && row.scope === other.scope && row.topic === other.topic;
+
 const classificationMessage: Record<string, string> = {
-  model_disabled: '模型调用已关闭，原文已保存。可以手动选择类别，启用模型后也可重试。',
+  model_disabled: '模型调用已关闭，原文已保存。可点「编辑」手动选类别，或启用模型后重试。',
   request_failed: '分类请求未成功，原文已保存。',
   invalid_result: '分类结果无效，原文已保存。',
   catalog_changed: '类别目录已变化，本次分类未应用。',
   model_changed: '模型配置已变化，请重新分类。',
 };
+const fieldClass = 'm-0 min-w-0 gap-[5px] text-xs font-medium text-control';
+const inputClass = 'h-8 px-2.5 py-0 text-[13px]';
+const textareaClass = 'min-h-[82px] px-2.5 py-2 text-[13px] leading-relaxed';
+const compactSelect = 'w-full [&>button]:min-h-8 [&>button]:rounded-lg [&>button]:py-1';
+const quiet = 'button-quiet min-h-8';
+const rowLink = 'button button-secondary button-compact min-h-8';
+const warningBar = 'flex flex-wrap items-center justify-between gap-2 rounded-md border-l-[3px] border-[#c0a76b] bg-[#f5f0e0] px-3 py-2 text-[12.5px] text-[#6b5218]';
 
-/** 修改时附上当前修订号；冲突显示后端原错，用户刷新后才能覆盖较新决定。 */
+function draftOf(row: Preference) {
+  return {
+    content: row.content, scope: row.scope, topic: row.topic,
+    memory_slot: slotOf(row), display_category_id: displayId(row) || null,
+  };
+}
+
+/** 草稿以开始编辑时的修订为基准。后台刷新只更新阅读态，不替换未保存输入。 */
 function PreferenceCard({
-  row,
-  rows,
-  onChanged,
-  categories,
+  row: incoming, rows, categories, onChanged, editing, onEdit, tracing, onTrace,
+  selected, mergeDisabled, onSelect,
 }: {
   row: Preference;
   rows: Preference[];
-  onChanged: () => void;
   categories: MemoryCategory[];
+  onChanged: () => void;
+  editing: boolean;
+  onEdit: (open: boolean) => void;
+  tracing: boolean;
+  onTrace: () => void;
+  selected: boolean;
+  mergeDisabled: boolean;
+  onSelect: (selected: boolean) => void;
 }) {
-  const [base, setBase] = useState(row);
-  const [content, setContent] = useState(row.content);
-  const [topic, setTopic] = useState(row.topic);
-  const [scope, setScope] = useState(row.scope);
-  const [category, setCategory] = useState(displayId(row));
-  const [memorySlot, setMemorySlot] = useState<MemorySlot>(row.memory_slot ?? 'user');
-  const protection = row.protection_level ?? 'normal';
-  const locked = protection === 'locked';
+  const [base, setBase] = useState(incoming);
+  const [draft, setDraft] = useState(() => draftOf(incoming));
   const [replace, setReplace] = useState('');
-  const [history, setHistory] = useState<Preference[] | null>(null);
-  const [evidence, setEvidence] = useState<Preference['evidence'] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const dirty =
-    content !== base.content ||
-    scope !== base.scope ||
-    topic !== base.topic ||
-    category !== displayId(base) ||
-    memorySlot !== (base.memory_slot ?? 'user');
+  const [conflict, setConflict] = useState(false);
+  const writing = useRef(false);
+  const editorId = useId();
+  const traceId = useId();
+
+  const original = draftOf(base);
+  const patch = Object.fromEntries(
+    Object.entries(draft).filter(([key, value]) => original[key as keyof typeof original] !== value),
+  );
+  const dirty = Object.keys(patch).length > 0;
+  const row = incoming.revision >= base.revision ? incoming : base;
+  const superseded = row.revision !== base.revision;
+  const protection = row.protection_level ?? 'normal';
+  const locked = protection === 'locked';
+  const currentSlot = slotOf(row);
+  const disabled = busy || dirty || conflict;
+  const feedsReader = row.status === 'active' && currentSlot === 'user'
+    && readerCategories.has(row.category ?? '');
+  const path = '/api/memories/' + row.id;
+  const history = useResource<Preference[]>(tracing ? path + '/history' : null, row.revision);
+  const evidence = useResource<Preference>(tracing ? path : null, row.revision);
+  const candidates = rows.filter(item => item.id !== row.id && item.status === 'active'
+    && item.protection_level !== 'locked' && slotOf(item) === currentSlot);
+  const replacement = candidates.find(item => item.id === replace);
+
+  if (superseded && !dirty && !conflict) {
+    setBase(row);
+    setDraft(draftOf(row));
+  }
+
+  function setFailure(failure: unknown) {
+    setError(messageOf(failure));
+    if (failure instanceof ApiError && failure.status === 409) setConflict(true);
+  }
+
   function accept(latest: Preference) {
     setBase(latest);
-    setContent(latest.content);
-    setScope(latest.scope);
-    setTopic(latest.topic);
-    setCategory(displayId(latest));
-    setMemorySlot(latest.memory_slot ?? 'user');
+    setDraft(draftOf(latest));
     setError('');
+    setConflict(false);
   }
-  // 后台分类/类别删除会推进修订；有本地输入时保留草稿和原修订供冲突校验。
-  if (row.revision > base.revision && !dirty) accept(row);
-  async function update(patch: Record<string, unknown>) {
+
+  function edit(next: Partial<typeof draft>) {
+    setDraft(previous => ({ ...previous, ...next }));
+    if (selected) onSelect(false);
+  }
+
+  async function write(body: Record<string, unknown>, action?: string, closeEditor = false) {
+    if (writing.current) return;
+    writing.current = true;
     setBusy(true);
     setError('');
     try {
-      const latest = await send<Preference>(
-        `/api/memories/${row.id}`,
-        { expected_revision: base.revision, ...patch },
-        'PATCH',
-      );
-      accept(latest);
+      const payload = { expected_revision: base.revision, ...body };
+      if (action) {
+        await send(path + '/' + action, payload);
+      } else {
+        accept(await send<Preference>(path, payload, 'PATCH'));
+      }
+      if (closeEditor) onEdit(false);
       onChanged();
-    } catch (error) {
-      setError(messageOf(error));
+    } catch (failure) {
+      setFailure(failure);
     } finally {
       setBusy(false);
+      writing.current = false;
     }
   }
-  async function action(name: string, body: Record<string, unknown> = {}) {
+
+  async function reload() {
+    if (writing.current) return;
+    writing.current = true;
     setBusy(true);
-    setError('');
     try {
-      await send(`/api/memories/${row.id}/${name}`, { expected_revision: base.revision, ...body });
+      accept(await api<Preference>(path));
+      setReplace('');
       onChanged();
-    } catch (error) {
-      setError(messageOf(error));
+    } catch (failure) {
+      setFailure(failure);
     } finally {
+      writing.current = false;
       setBusy(false);
     }
   }
+
+  function toggleEditor() {
+    if (editing && !conflict) accept(row);
+    onEdit(!editing);
+  }
+
   return (
-    <section className="card mb-5.5 rounded-[11px] border border-line bg-white p-6.5 max-md:p-4.5">
-      <div className="row flex items-center gap-3 between justify-between">
-        <strong>
-          {categories.find((item) => item.id === displayId(row))?.name ??
-            (row.display_category_id === undefined
-              ? categoryLabel[row.category ?? 'preference']
-              : '未分类')}{' '}
-          · {statusLabel[row.status]} · {slotLabels[row.memory_slot ?? 'user']}
-        </strong>
-        <div className="flex flex-wrap items-center gap-2">
+    <article className={'min-w-0 rounded-xl border bg-white px-[18px] py-[15px] transition-colors [overflow-wrap:anywhere] '
+      + (selected || editing ? 'border-brand' : row.status === 'pending' ? 'border-[#fde68a]' : 'border-line')}>
+      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5 [&>span]:max-w-full [&>span]:whitespace-normal">
+          {mergeable(row) && <button type="button" role="checkbox" aria-checked={selected}
+            aria-label={'选择合并 ' + row.id}
+            title={mergeDisabled ? '只可选择用途、槽位、范围和主题兼容的记录，单次最多 10 条' : undefined}
+            disabled={disabled || (!selected && mergeDisabled)} onClick={() => onSelect(!selected)}
+            className="mr-0.5 grid size-[17px] shrink-0 cursor-pointer place-items-center rounded-[5px] border border-[#d1d5db] bg-white text-white hover:border-brand aria-checked:border-brand aria-checked:bg-brand disabled:cursor-not-allowed disabled:opacity-50">
+            {selected && <Check size={11} strokeWidth={3} aria-hidden="true" />}
+          </button>}
+          <StatusPill square>{categories.find(item => item.id === displayId(row))?.name
+            ?? (row.display_category_id === undefined ? categoryLabel[row.category ?? 'preference'] : '未分类')}</StatusPill>
+          <StatusPill tone={statusTone[row.status]}>{statusLabel[row.status]}</StatusPill>
+          <StatusPill>{slotLabels[currentSlot]}</StatusPill>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
           <ProtectionBadge level={protection} />
-          <span className="text-xs text-muted">修订 {row.revision}</span>
+          <span className="text-xs text-muted">r{row.revision}</span>
+          {row.status !== 'deleted' && <Button type="button" variant="secondary" compact className="min-h-8"
+            aria-expanded={editing} aria-controls={editorId} disabled={locked || busy}
+            title={locked ? '请先解锁后再编辑' : undefined} onClick={toggleEditor}>
+            {editing ? '收起编辑' : '编辑'}
+          </Button>}
+          <Button type="button" variant="secondary" compact className={quiet}
+            aria-expanded={tracing} aria-controls={traceId} onClick={onTrace}>
+            {tracing ? '收起溯源' : '来源与修订'}
+          </Button>
         </div>
       </div>
-      <p className="muted text-muted small text-xs">
-        来源：
-        {{
-          manual: '手动设置',
-          explicit: '用户明确表达',
-          inferred: '根据对话推测',
-          evolution_review: '后台复盘',
-        }[row.source.kind] ?? row.source.kind}
-        {row.source.conversation_id && (
-          <>
-            {' '}
-            · <Link to={`/chat/${row.source.conversation_id}`}>原对话</Link>
-          </>
-        )}
-      </p>
-      {row.source.quote && <blockquote>{row.source.quote}</blockquote>}
-      {row.needs_review && (
-        <p className="notice border-l-[3px] border-[#c0a76b] bg-[#f5f0e0] px-4 py-3 text-[13px] [overflow-wrap:anywhere]">
-          这条背景或目标已有一段时间未确认，请检查是否仍然适用。
-        </p>
-      )}
-      {locked && (
-        <p className="rounded-lg bg-[#fbeae8]/60 p-2 text-sm text-danger">
-          已锁定，请先解锁再进行后台复盘或人工编辑。
-        </p>
-      )}
-      {row.status !== 'deleted' && (
-        <ProtectionControls
-          noun="记忆"
-          level={protection}
-          disabled={busy || (dirty && !locked)}
-          onChange={(level) => void update({ protection_level: level })}
-        />
-      )}
-      <ErrorBox message={error} />
-      {row.classification?.status === 'pending' && (
-        <p role="status" className="text-sm text-muted">
-          原文已保存，正在等待分类结果…
-          {row.classification.run_id && (
-            <>
-              {' '}
-              <Link to={`/runs/${row.classification.run_id}`}>查看分类任务</Link>
-            </>
-          )}
-        </p>
-      )}
-      {row.classification?.error && (
-        <p className="text-sm text-muted">
-          {classificationMessage[row.classification.error] ?? '分类未完成，原文已保存。'}
-        </p>
-      )}
-      {!row.display_category_id &&
-        row.status !== 'deleted' &&
-        row.classification &&
-        row.classification.status !== 'pending' &&
-        (['paused', 'interrupted'].includes(row.classification.status) &&
-        row.classification.run_id ? (
-          <Link to={`/runs/${row.classification.run_id}`}>分类已暂停，查看任务</Link>
-        ) : (
-          <Button
-            type="button"
-            className="button-secondary"
-            disabled={busy || dirty || locked}
-            onClick={() => void action('classify', { request_key: crypto.randomUUID() })}
-          >
-            重新分类
-          </Button>
-        ))}
-      {dirty && (
-        <p className="text-xs text-muted">
-          有未保存的修改
-          {base.revision !== row.revision
-            ? '；服务器已有新修订，输入已保留，保存时会检查冲突。'
-            : '。'}
-        </p>
-      )}
-      {(error || base.revision !== row.revision) && (
-        <Button
-          type="button"
-          className="button-quiet"
-          disabled={busy}
-          onClick={async () => {
-            try {
-              accept(await api<Preference>(`/api/memories/${row.id}`));
-              onChanged();
-            } catch (failure) {
-              setError(messageOf(failure));
-            }
-          }}
-        >
-          放弃本地修改并重新加载
-        </Button>
-      )}
-      <label>
-        记忆内容
-        <textarea
-          aria-label={`记忆内容 ${row.id}`}
-          value={content}
-          disabled={busy || locked || row.status === 'deleted'}
-          maxLength={2000}
-          onChange={(e) => setContent(e.target.value)}
-        />
-      </label>
-      <div className="row flex items-center gap-3 wrap flex-wrap">
-        <CategorySelect
-          categories={categories}
-          value={category}
-          onChange={setCategory}
-          disabled={busy || locked || row.status === 'deleted'}
-        />
-        <label>
-          记忆槽位
-          <Select
-            value={memorySlot}
-            disabled={busy || locked || row.status === 'deleted'}
-            onValueChange={(nextValue) => setMemorySlot(nextValue as MemorySlot)}
-          >
-            <Select.Option value="user">{slotLabels.user}</Select.Option>
-            <Select.Option value="system">{slotLabels.system}</Select.Option>
-          </Select>
-        </label>
-        <label>
-          适用范围
-          <Select
-            value={scope}
-            disabled={busy || locked || row.status === 'deleted'}
-            onValueChange={(nextValue) => setScope(nextValue as typeof scope)}
-          >
-            <Select.Option value="global">全局</Select.Option>
-            <Select.Option value="topic">指定主题</Select.Option>
-          </Select>
-        </label>
-        {scope === 'topic' && (
-          <label>
-            主题
-            <input
-              value={topic}
-              maxLength={200}
-              disabled={busy || locked || row.status === 'deleted'}
-              onChange={(e) => setTopic(e.target.value)}
-            />
-          </label>
-        )}
-        {row.status !== 'deleted' && (
-          <Button
-            disabled={
-              busy || locked || !dirty || !content.trim() || (scope === 'topic' && !topic.trim())
-            }
-            onClick={() =>
-              void update({
-                ...(content !== base.content ? { content } : {}),
-                ...(memorySlot !== (base.memory_slot ?? 'user') ? { memory_slot: memorySlot } : {}),
-                ...(category !== displayId(base) ? { display_category_id: category || null } : {}),
-                ...(scope !== base.scope || topic !== base.topic
-                  ? { scope, topic: scope === 'global' ? '' : topic }
-                  : {}),
-              })
-            }
-          >
-            保存修改
-          </Button>
-        )}
+
+      <p className="mt-0 mb-2.5 whitespace-pre-wrap text-[14.5px] leading-[1.7]">{row.content}</p>
+      {row.source.quote && <blockquote className="mt-0 mb-2.5 rounded-lg border border-line border-l-[3px] border-l-brand bg-canvas px-3 py-[7px] text-[12.5px] text-control">
+        原话依据：「{row.source.quote}」
+      </blockquote>}
+      <div className="mb-2.5 flex flex-wrap items-center gap-1.5 [&>span]:max-w-full [&>span]:whitespace-normal">
+        <StatusPill>{row.scope === 'global' ? '适用范围：全局' : '适用主题：' + row.topic}</StatusPill>
+        {feedsReader && <Link to="/learning-profiles" className="inline-flex rounded-full border border-[#cde0d8] bg-[#eef5f2] px-2 py-0.5 text-[11px] font-medium text-brand hover:bg-[#dff0e8]">
+          {row.scope === 'global' ? '自动注入读者画像' : '按主题注入读者画像'} ↗
+        </Link>}
+        {currentSlot === 'system' && row.status === 'active' && <StatusPill>仅 Agent 系统经验（不注入读者画像）</StatusPill>}
       </div>
-      {row.status === 'pending' && (
-        <div className="row flex items-center gap-3 wrap flex-wrap">
-          <label>
-            确认时取代
-            <Select
-              value={replace}
-              disabled={busy || locked}
-              onValueChange={(nextValue) => setReplace(nextValue)}
-            >
-              <Select.Option value="">不取代其他记忆</Select.Option>
-              {rows
-                .filter(
-                  (item) =>
-                    item.id !== row.id &&
-                    item.status === 'active' &&
-                    item.protection_level !== 'locked' &&
-                    (item.memory_slot ?? 'user') === memorySlot,
-                )
-                .map((item) => (
-                  <Select.Option value={item.id} key={item.id}>
-                    {item.content.slice(0, 70)}
-                  </Select.Option>
-                ))}
-            </Select>
-          </label>
-          <Button
-            disabled={busy || dirty || locked}
-            onClick={() =>
-              void update({ status: 'active', ...(replace ? { supersedes_id: replace } : {}) })
-            }
-          >
+      {row.needs_review && <div className={warningBar + ' mb-2.5'}>
+        这条背景或目标已有一段时间未确认，请检查是否仍然适用。
+      </div>}
+      {locked && <p className="mt-0 mb-2.5 rounded-lg border border-[#f5c2c0] bg-[#fef2f2] px-[11px] py-[7px] text-[12.5px] text-danger">
+        已锁定保护，后台复盘与人工编辑均不可改写；请先解锁记忆。
+      </p>}
+      {row.classification?.status === 'pending' && <div role="status"
+        className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-canvas px-3 py-2 text-[12.5px] text-control">
+        <span>原文已保存，正在等待自动分类结果…</span>
+        {row.classification.run_id && <Link className={rowLink} to={'/runs/' + row.classification.run_id}>查看分类任务 ↗</Link>}
+      </div>}
+      {row.classification && row.classification.status !== 'pending' && !row.display_category_id
+        && row.status !== 'deleted' && <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-canvas px-3 py-2 text-[12.5px] text-control">
+        <span>{classificationMessage[row.classification.error ?? ''] ?? '分类未完成，原文已保存。'}</span>
+        {['paused', 'interrupted'].includes(row.classification.status) && row.classification.run_id
+          ? <Link className={rowLink} to={'/runs/' + row.classification.run_id}>分类已暂停，查看任务 ↗</Link>
+          : <Button type="button" variant="secondary" compact className="min-h-8"
+            disabled={disabled || locked} onClick={() => void write({ request_key: crypto.randomUUID() }, 'classify')}>
+            重新分类
+          </Button>}
+      </div>}
+      {row.status === 'pending' && <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2.5 rounded-[10px] border border-[#fde68a] bg-[#fef3c7]/35 px-3 py-2.5">
+        <span className="text-[12.5px] font-medium text-[#b45309]">待人工确认生效</span>
+        <div className="flex min-w-0 flex-[1_1_280px] items-center justify-end gap-2">
+          <Select aria-label="确认时取代" className="min-w-0 flex-1 min-[641px]:max-w-[260px] [&>button]:min-h-8 [&>button]:py-1"
+            value={replacement?.id ?? ''} disabled={disabled || locked} onValueChange={setReplace}
+            valueLabel={'取代：' + (replacement ? replacement.content.slice(0, 26) : '不取代其他记忆')}>
+            <Select.Option value="">不取代其他记忆</Select.Option>
+            {candidates.map(item => <Select.Option key={item.id} value={item.id}>{item.content.slice(0, 70)}</Select.Option>)}
+          </Select>
+          <Button type="button" compact className="min-h-8" disabled={disabled || locked}
+            onClick={() => void write({ status: 'active', ...(replacement ? { supersedes_id: replacement.id } : {}) })}>
             确认生效
           </Button>
         </div>
-      )}
-      <div className="row flex items-center gap-3 wrap flex-wrap">
-        {row.status === 'active' && (
-          <Button
-            className="secondary button-secondary"
-            disabled={busy || dirty || locked}
-            onClick={() => void update({ status: 'inactive' })}
-          >
-            停用
-          </Button>
-        )}
-        {row.status === 'inactive' && (
-          <Button
-            className="secondary button-secondary"
-            disabled={busy || dirty || locked}
-            onClick={() => void update({ status: 'active' })}
-          >
-            重新启用
-          </Button>
-        )}
-        {row.status !== 'deleted' && (
-          <Button
-            className="quiet button-quiet"
-            disabled={busy || dirty || locked}
-            onClick={() => void update({ status: 'deleted' })}
-          >
-            删除记忆
-          </Button>
-        )}
-        <Button
-          className="quiet button-quiet"
-          onClick={async () => {
-            try {
-              setHistory(await api<Preference[]>(`/api/memories/${row.id}/history`));
-            } catch (error) {
-              setError(messageOf(error));
-            }
-          }}
-        >
-          查看修订记录
-        </Button>
-        <Button
-          className="quiet button-quiet"
-          onClick={async () => {
-            try {
-              setEvidence((await api<Preference>(`/api/memories/${row.id}`)).evidence ?? []);
-            } catch (error) {
-              setError(messageOf(error));
-            }
-          }}
-        >
-          查看来源证据
-        </Button>
-        {row.source.merged_from && row.status === 'active' && (
-          <Button
-            className="secondary button-secondary"
-            disabled={busy || dirty || locked}
-            onClick={() => void action('undo-merge')}
-          >
-            撤销合并
-          </Button>
-        )}
+      </div>}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-dashed border-line pt-[9px] text-xs text-muted">
+        <span>来源：{sourceLabels[row.source.kind] ?? row.source.kind}
+          {row.source.conversation_id && <> · <Link to={'/chat/' + row.source.conversation_id}>原对话 ↗</Link></>}
+        </span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {row.source.merged_from && row.status === 'active' && <Button type="button" variant="secondary" compact
+            className="min-h-8" disabled={disabled || locked} onClick={() => void write({}, 'undo-merge')}>撤销合并</Button>}
+          {row.status !== 'deleted' && <ProtectionControls noun="记忆" level={protection} compact showModeLabels
+            disabled={disabled} onChange={level => void write({ protection_level: level })} />}
+          {(row.status === 'active' || row.status === 'inactive') && <Button type="button" variant="secondary"
+            compact className="min-h-8" disabled={disabled || locked}
+            onClick={() => void write({ status: row.status === 'active' ? 'inactive' : 'active' })}>
+            {row.status === 'active' ? '停用' : '重新启用'}
+          </Button>}
+          {row.status !== 'deleted' && <Button type="button" variant="danger" compact className="min-h-8"
+            disabled={disabled || locked} onClick={() => void write({ status: 'deleted' })}>删除记忆</Button>}
+        </div>
       </div>
-      {evidence && (
-        <ul>
-          {evidence.map((item) => (
-            <li key={item.id}>
-              {item.quote || '人工记录，没有对应的聊天原话。'}
-              {item.context_key?.startsWith('conversation:') && (
-                <>
-                  {' '}
-                  · <Link to={`/chat/${item.context_key.slice(13)}`}>来源对话</Link>
-                </>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-      {history && (
-        <ol>
-          {history.map((item) => (
-            <li key={item.revision}>
-              修订 {item.revision} · {statusLabel[item.status]} · {item.content}
-              {row.status !== 'deleted' && item.revision !== row.revision && (
-                <Button
-                  className="quiet button-quiet"
-                  disabled={busy || dirty || locked}
-                  onClick={() => void action('rollback', { target_revision: item.revision })}
-                >
-                  恢复修订 {item.revision}
-                </Button>
-              )}
-            </li>
-          ))}
-        </ol>
-      )}
-    </section>
-  );
-}
 
-export function PreferencesPage() {
-  const { version, refresh } = useWorkspace();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const [tick, setTick] = useState(0);
-  const rawTab = searchParams.get('tab');
-  const initialTab: 'memory' | 'review' | 'curator' =
-    rawTab === 'review' || rawTab === 'journey'
-      ? 'review'
-      : rawTab === 'curator'
-        ? 'curator'
-        : 'memory';
-  const rawKind = searchParams.get('kind');
-  const initialKind: 'all' | 'memory' | 'skill' =
-    rawKind === 'memory' || rawKind === 'skill' ? rawKind : 'all';
-  const [tab, setTab] = useState<'memory' | 'review' | 'curator'>(initialTab);
-  useEffect(() => {
-    setTab(initialTab);
-  }, [initialTab]);
-  function chooseTab(next: 'memory' | 'review' | 'curator') {
-    setTab(next);
-    const params = new URLSearchParams(searchParams);
-    if (next === 'memory') {
-      params.delete('tab');
-      params.delete('kind');
-    } else {
-      params.set('tab', next);
-      if (next !== 'review') params.delete('kind');
-    }
-    setSearchParams(params, { replace: true });
-  }
-  const [slot, setSlot] = useState<MemorySlot | 'all'>('all');
-  const [newSlot, setNewSlot] = useState<MemorySlot>('user');
-  const [showDeleted, setShowDeleted] = useState(false);
-  const [manageCategories, setManageCategories] = useState(false);
-  const categories = useResource<MemoryCategory[]>('/api/memory-categories', tick);
-  const rows = useResource<Preference[]>(
-    `/api/memories?include_deleted=${showDeleted}`,
-    `${version}:${tick}`,
-  );
-  const [content, setContent] = useState('');
-  const [category, setCategory] = useState('');
-  const [query, setQuery] = useState('');
-  const [topic, setTopic] = useState('');
-  const [searchPath, setSearchPath] = useState<string | null>(null);
-  const matches = useResource<Preference[]>(searchPath, tick);
-  const [selected, setSelected] = useState<Record<string, number>>({});
-  const [mergedContent, setMergedContent] = useState('');
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const pending = rows.data?.some((row) => row.classification?.status === 'pending') ?? false;
-  useEffect(() => {
-    if (!pending) return;
-    const timer = setInterval(() => setTick((value) => value + 1), 3000);
-    return () => clearInterval(timer);
-  }, [pending]);
-  const changed = () => {
-    setTick((value) => value + 1);
-    setSelected({});
-    refresh();
-  };
-  const visibleRows = (searchPath ? matches.data : rows.data)?.filter(
-    (row) => slot === 'all' || (row.memory_slot ?? 'user') === slot,
-  );
-  const revision = String(version) + ':' + String(tick);
-  function selectSlot(value: MemorySlot | 'all') {
-    setSlot(value);
-    setSelected({});
-    chooseTab('memory');
-    if (value !== 'all') setNewSlot(value);
-  }
-  const [dialog, setDialog] = useState<'settings' | 'review' | null>(null);
-  const settings = useResource<EvolutionSettings>('/api/evolution/settings', revision);
-  const pendingChanges = useResource<Change[]>(
-    '/api/evolution/changes?review_state=pending_review',
-    revision,
-  );
-  const pendingCount =
-    pendingChanges.data?.filter((item) => item.review_state === 'pending_review').length ?? 0;
-  return (
-    <>
-      <PageTitle title="记忆与进化">
-        <Button type="button" className="button-secondary" onClick={() => setDialog('review')}>
-          立即复盘
-        </Button>
-        <Button
-          type="button"
-          className="button-secondary"
-          disabled={!settings.data?.slots}
-          onClick={() => setDialog('settings')}
-        >
-          自进化设置
-        </Button>
-        <Button className="button-secondary" onClick={() => setManageCategories(true)}>
-          管理类别
-        </Button>
-      </PageTitle>
-      <section
-        aria-label="记忆槽位与自进化状态"
-        className="mb-4 rounded-xl border border-line bg-white p-3.5"
-      >
-        <div className="grid gap-3 md:grid-cols-2">
-          {settings.data?.slots &&
-            (['user', 'system'] as const).map((key) => (
-              <SlotCapacityBar
-                key={key}
-                slot={key}
-                usage={settings.data!.slots[key]}
-                selected={slot === key}
-                onSelect={() => selectSlot(key)}
-              />
-            ))}
-        </div>
-        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-control">
-          {slot !== 'all' && (
-            <Button type="button" className="button-quiet" onClick={() => selectSlot('all')}>
-              全部槽位
-            </Button>
-          )}
-          {settings.data?.slots && (
-            <span>
-              自动后台复盘 {settings.data.auto_review_enabled ? '已开启' : '已关闭'} · 记忆自动写入{' '}
-              {settings.data.memory_auto_write ? '已开启' : '已关闭'} · 技能自动发布{' '}
-              {settings.data.skill_auto_write ? '已开启' : '已关闭'} · 今日复盘{' '}
-              {settings.data.daily_used} / {settings.data.daily_budget_requests} 次，剩余{' '}
-              {settings.data.daily_remaining} 次
-            </span>
-          )}
-        </div>
-        <ErrorBox message={settings.error} />
-      </section>
-      {dialog === 'settings' && settings.data && (
-        <EvolutionSettingsDialog
-          key={settings.data.revision}
-          data={settings.data}
-          onClose={() => setDialog(null)}
-          onReload={changed}
-          onSaved={() => {
-            changed();
-            setDialog(null);
-          }}
-        />
-      )}
-      {dialog === 'review' && (
-        <ManualReviewDialog
-          onClose={() => setDialog(null)}
-          onQueued={() => {
-            setDialog(null);
-            chooseTab('review');
-            changed();
-          }}
-        />
-      )}
-      <nav aria-label="记忆与进化视图" className="mb-5 flex flex-wrap gap-1 border-b border-line">
-        <button
-          type="button"
-          className={evolutionTabClass}
-          aria-pressed={tab === 'memory'}
-          onClick={() => chooseTab('memory')}
-        >
-          记忆清单
-        </button>
-        <button
-          type="button"
-          className={evolutionTabClass}
-          aria-pressed={tab === 'review'}
-          onClick={() => chooseTab('review')}
-        >
-          复盘中心
-          <PendingCount count={pendingCount} />
-        </button>
-        <button
-          type="button"
-          className={evolutionTabClass}
-          aria-pressed={tab === 'curator'}
-          onClick={() => chooseTab('curator')}
-        >
-          周期整理
-        </button>
-      </nav>
-      {tab === 'review' ? (
-        <LearningJourneyList
-          allowKindFilter
-          initialKind={initialKind}
-          version={revision}
-          refreshed={changed}
-        />
-      ) : tab === 'curator' ? (
-        <CuratorPanel version={revision} refresh={changed} />
-      ) : (
-        <>
-          <ErrorBox message={error || rows.error || categories.error} />
-          <form
-            className="card mb-5.5 rounded-[11px] border border-line bg-white p-6.5 max-md:p-4.5"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              setBusy(true);
-              setError('');
-              try {
-                await send('/api/memories', {
-                  content,
-                  display_category_id: category || null,
-                  memory_slot: newSlot,
-                  scope: 'global',
-                  topic: '',
-                });
-                setContent('');
-                changed();
-              } catch (error) {
-                setError(messageOf(error));
-              } finally {
-                setBusy(false);
-              }
-            }}
-          >
-            <label>
-              新增长期记忆
-              <textarea
-                value={content}
-                disabled={busy}
-                maxLength={2000}
-                onChange={(e) => setContent(e.target.value)}
-                placeholder="例如：讲新概念时，先解释要解决的问题，再给一个例子。"
-              />
-            </label>
-            <label>
-              新记忆槽位
-              <Select
-                value={newSlot}
-                disabled={busy}
-                onValueChange={(nextValue) => setNewSlot(nextValue as MemorySlot)}
-              >
+      {(editing || dirty || conflict || error) && <div id={editorId} className="mt-3 grid gap-3 border-t border-line pt-3.5">
+        <ErrorBox message={error} />
+        {(conflict || (dirty && (!editing || superseded))) && <div className={warningBar}>
+          <span>{dirty
+            ? conflict || superseded
+              ? '有未保存的修改；服务器已有新修订，本地草稿已保留。'
+              : '有未保存的修改，本地草稿已保留。'
+            : '服务器已有新修订，请刷新后再操作'}</span>
+          <div className="flex flex-wrap gap-2">
+            {!editing && dirty && <Button type="button" variant="secondary" compact className={quiet}
+              disabled={busy} onClick={() => onEdit(true)}>继续编辑</Button>}
+            <Button type="button" variant="secondary" compact className={quiet} disabled={busy}
+              onClick={() => void reload()}>{dirty ? '放弃本地修改并重新加载' : '重新加载最新修订'}</Button>
+          </div>
+        </div>}
+        {editing && <form className="grid gap-3" onSubmit={event => {
+          event.preventDefault();
+          if (!busy && !locked && dirty && draft.content.trim()
+            && (draft.scope === 'global' || draft.topic.trim())) void write(patch, undefined, true);
+        }}>
+          {dirty && !conflict && !superseded && <p className="m-0 text-xs text-brand">有未保存的修改，已临时禁用快捷操作。</p>}
+          <label className={fieldClass}>记忆正文
+            <textarea aria-label={'记忆正文 ' + row.id} className={textareaClass} required maxLength={2000}
+              disabled={busy || locked} value={draft.content} onChange={e => edit({ content: e.target.value })} />
+          </label>
+          <div className="grid gap-2.5 min-[641px]:grid-cols-3">
+            <CategorySelect className={fieldClass} categories={categories}
+              value={draft.display_category_id ?? ''} disabled={busy || locked}
+              onChange={value => edit({ display_category_id: value || null })} />
+            <label className={fieldClass}>记忆槽位
+              <Select className={compactSelect} value={draft.memory_slot} disabled={busy || locked}
+                onValueChange={value => edit({ memory_slot: value as MemorySlot })}>
                 <Select.Option value="user">{slotLabels.user}</Select.Option>
                 <Select.Option value="system">{slotLabels.system}</Select.Option>
               </Select>
             </label>
-            <CategorySelect
-              value={category}
-              onChange={setCategory}
-              categories={categories.data ?? []}
-              disabled={busy}
-              automatic
-            />
-            <p className="text-xs text-muted">
-              可以选择已有类别，也可以留空自动分类。分类失败不会影响正文保存；新类别可在“管理类别”中添加。
-            </p>
-            <Button disabled={busy || !content.trim()}>新增记忆</Button>
-          </form>
-          <form
-            className="card mb-5.5 rounded-[11px] border border-line bg-white p-6.5 max-md:p-4.5 row flex items-center gap-3 wrap flex-wrap"
-            onSubmit={(e) => {
-              e.preventDefault();
-              setSearchPath(
-                `/api/memories/search?query=${encodeURIComponent(query)}&topic=${encodeURIComponent(topic)}&limit=20`,
-              );
-            }}
-          >
-            <label>
-              查找相关记忆
-              <input value={query} onChange={(e) => setQuery(e.target.value)} maxLength={500} />
+            <label className={fieldClass}>适用范围
+              <Select className={compactSelect} value={draft.scope} disabled={busy || locked}
+                onValueChange={value => edit(value === 'global' ? { scope: 'global', topic: '' } : { scope: 'topic' })}>
+                <Select.Option value="global">全局</Select.Option>
+                <Select.Option value="topic">指定主题</Select.Option>
+              </Select>
             </label>
-            <label>
-              适用主题（可留空）
-              <input value={topic} onChange={(e) => setTopic(e.target.value)} maxLength={200} />
-            </label>
-            <Button disabled={!query.trim()}>检索记忆</Button>
-            {searchPath && (
-              <Button
-                type="button"
-                className="quiet button-quiet"
-                onClick={() => setSearchPath(null)}
-              >
-                返回全部记录
+          </div>
+          {draft.scope === 'topic' && <label className={fieldClass}>指定主题名称（必填）
+            <input className={inputClass} placeholder="例如：支付网关压测" required maxLength={200}
+              disabled={busy || locked} value={draft.topic} onChange={e => edit({ topic: e.target.value })} />
+          </label>}
+          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
+            <span className="text-xs text-muted">按修订 r{base.revision} 乐观锁提交；展示类别独立于底层语义类别</span>
+            <div className="flex gap-2">
+              <Button type="button" variant="secondary" compact className="min-h-8" disabled={busy}
+                onClick={() => { accept(row); onEdit(false); }}>取消</Button>
+              <Button type="submit" compact className="min-h-8"
+                disabled={busy || locked || !dirty || !draft.content.trim() || (draft.scope === 'topic' && !draft.topic.trim())}>
+                保存修改
               </Button>
-            )}
-          </form>
-          <ErrorBox message={matches.error} />
-          <label className="check m-0 flex-row items-center gap-2 font-normal">
-            <input
-              type="checkbox"
-              checked={showDeleted}
-              onChange={(e) => setShowDeleted(e.target.checked)}
-            />
-            显示已删除记录
-          </label>
-          {(rows.loading || matches.loading) && <Loading />}
-          {visibleRows?.length === 0 && (
-            <Empty title={searchPath ? '没有匹配的有效记忆' : '还没有长期记忆'}>
-              可手动添加，也可以在对话中明确告诉 Agent 你的背景或以后如何配合你。
-            </Empty>
-          )}
-          {visibleRows?.map((row) => (
-            <div key={row.id}>
-              {['active', 'pending'].includes(row.status) && row.protection_level !== 'locked' && (
-                <label className="check m-0 flex-row items-center gap-2 font-normal">
-                  <input
-                    type="checkbox"
-                    aria-label={`选择合并 ${row.id}`}
-                    checked={selected[row.id] === row.revision}
-                    onChange={(e) =>
-                      setSelected((previous) => {
-                        const next = { ...previous };
-                        if (e.target.checked) next[row.id] = row.revision;
-                        else delete next[row.id];
-                        return next;
-                      })
-                    }
-                  />
-                  选择合并
-                </label>
-              )}
-              <PreferenceCard
-                row={row}
-                rows={rows.data ?? []}
-                categories={categories.data ?? []}
-                onChanged={changed}
-              />
             </div>
+          </div>
+        </form>}
+      </div>}
+
+      {tracing && <div id={traceId} className="mt-3 grid gap-2.5 rounded-[10px] border border-line bg-canvas px-3.5 py-3 text-[12.5px]">
+        <div>
+          <h4 className="mb-1 text-xs font-semibold">来源证据</h4>
+          <ErrorBox message={evidence.error} />
+          {evidence.loading && !evidence.data && <Loading />}
+          {evidence.data && <ul className="scrollbar-subtle m-0 max-h-[110px] list-disc space-y-1.5 overflow-y-auto pl-[18px] text-control">
+            {evidence.data.evidence?.length ? evidence.data.evidence.map(item => <li key={item.id}>
+              {item.quote || '人工记录，没有对应的聊天原话。'}
+              {item.context_key?.startsWith('conversation:') && <> · <Link to={'/chat/' + item.context_key.slice(13)}>来源对话 ↗</Link></>}
+            </li>) : <li>{row.source.quote || '人工记录，没有对应的聊天原话。'}</li>}
+          </ul>}
+        </div>
+        <div>
+          <h4 className="mb-1 text-xs font-semibold">不可变修订历史（滚动查看）</h4>
+          <ErrorBox message={history.error} />
+          {history.loading && !history.data && <Loading />}
+          {history.data && <ol className="scrollbar-subtle m-0 max-h-[200px] space-y-1.5 overflow-y-auto text-control">
+            {history.data.map(item => <li key={item.revision} className="flex flex-wrap items-center justify-between gap-2">
+              <span>修订 r{item.revision} · {statusLabel[item.status]} · {item.content}</span>
+              {row.status !== 'deleted' && item.revision !== row.revision && <Button type="button" variant="secondary"
+                compact className={quiet} disabled={disabled || locked}
+                onClick={() => void write({ target_revision: item.revision }, 'rollback')}>恢复 r{item.revision}</Button>}
+            </li>)}
+          </ol>}
+        </div>
+      </div>}
+    </article>
+  );
+}
+
+function CreateMemoryDialog({
+  slot, categories, changed,
+}: {
+  slot: MemorySlot;
+  categories: MemoryCategory[];
+  changed: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [memorySlot, setMemorySlot] = useState(slot);
+  const [content, setContent] = useState('');
+  const [category, setCategory] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const form = useId();
+
+  function changeOpen(next: boolean) {
+    if (next) {
+      setMemorySlot(slot);
+      setError('');
+    }
+    setOpen(next);
+  }
+
+  async function create() {
+    if (busy || !content.trim()) return;
+    setBusy(true);
+    setError('');
+    try {
+      await send('/api/memories', {
+        content, display_category_id: category || null, memory_slot: memorySlot, scope: 'global', topic: '',
+      });
+      setContent('');
+      setCategory('');
+      setOpen(false);
+      changed();
+    } catch (failure) {
+      setError(messageOf(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <DetailDialog title="新增长期记忆" open={open} onOpenChange={changeOpen} primary
+    size="narrow" neutralBackdrop busy={busy}
+    trigger={<><Plus size={14} aria-hidden="true" /> 新增记忆</>}
+    footer={<>
+      <Button type="button" variant="secondary" compact className="min-h-8" disabled={busy} onClick={() => setOpen(false)}>取消</Button>
+      <Button type="submit" form={form} compact className="min-h-8" disabled={busy || !content.trim()}>保存新增</Button>
+    </>}>
+    <form id={form} className="grid gap-3" onSubmit={event => { event.preventDefault(); void create(); }}>
+      <ErrorBox message={error} />
+      <label className={fieldClass}>记忆内容
+        <textarea className={textareaClass} value={content} required disabled={busy} maxLength={2000}
+          placeholder="例如：讲新概念时，先解释要解决的问题，再给一个生产案例。"
+          onChange={event => setContent(event.target.value)} />
+      </label>
+      <div className="grid gap-2.5 min-[641px]:grid-cols-2">
+        <label className={fieldClass}>记忆槽位
+          <Select className={compactSelect} value={memorySlot} disabled={busy}
+            onValueChange={value => setMemorySlot(value as MemorySlot)}>
+            <Select.Option value="user">用户画像（user）</Select.Option>
+            <Select.Option value="system">环境与系统知识（system）</Select.Option>
+          </Select>
+        </label>
+        <CategorySelect className={fieldClass} automatic value={category} disabled={busy}
+          categories={categories} onChange={setCategory} />
+      </div>
+      <p className="m-0 text-xs text-muted">
+        展示类别仅用于归类整理，分类失败不影响正文保存。手动新增到「用户画像」槽位的记忆默认归入表达偏好，生效后会参与对话与学习模式读者画像。「环境与系统知识」仅用于 Agent 工作经验。
+      </p>
+    </form>
+  </DetailDialog>;
+}
+
+type Tab = 'memory' | 'review' | 'curator';
+
+export function PreferencesPage() {
+  const { version, refresh } = useWorkspace();
+  const [params, setParams] = useSearchParams();
+  const rawTab = params.get('tab');
+  const tab: Tab = rawTab === 'review' || rawTab === 'journey' ? 'review' : rawTab === 'curator' ? 'curator' : 'memory';
+  const kind = params.get('kind');
+  const initialKind = kind === 'memory' || kind === 'skill' ? kind : 'all';
+  const chooseTab = (next: Tab) => {
+    const search = new URLSearchParams(params);
+    if (next === 'memory') search.delete('tab');
+    else search.set('tab', next);
+    if (next !== 'review') search.delete('kind');
+    setParams(search, { replace: true });
+  };
+
+  const [tick, setTick] = useState(0);
+  const poll = useCallback(() => setTick(value => value + 1), []);
+  const revision = version + ':' + tick;
+  const [slot, setSlot] = useState<MemorySlot | 'all'>('all');
+  const [showDeleted, setShowDeleted] = useState(false);
+  const [dialog, setDialog] = useState<'settings' | 'review' | 'categories' | null>(null);
+  const [editingId, setEditingId] = useState('');
+  const [traceId, setTraceId] = useState('');
+  const [query, setQuery] = useState('');
+  const [topic, setTopic] = useState('');
+  const [searchPath, setSearchPath] = useState<string | null>(null);
+  const [selected, setSelected] = useState<Record<string, number>>({});
+  const [mergeContent, setMergeContent] = useState('');
+  const [mergeBusy, setMergeBusy] = useState(false);
+  const [mergeError, setMergeError] = useState('');
+  const categories = useResource<MemoryCategory[]>('/api/memory-categories', revision);
+  const rows = useResource<Preference[]>('/api/memories?include_deleted=' + showDeleted, revision);
+  const matches = useResource<Preference[]>(searchPath, revision);
+  const settings = useResource<EvolutionSettings>('/api/evolution/settings', revision);
+  const reviewChanges = useEvolutionChanges('review', tab === 'review', revision);
+  const curatorChanges = useEvolutionChanges('curator', tab === 'curator', revision);
+
+  const needsClassification = rows.data?.some(row => row.classification?.status === 'pending') ?? false;
+  useEffect(() => {
+    if (!needsClassification) return;
+    const timer = setInterval(poll, 3000);
+    return () => clearInterval(timer);
+  }, [needsClassification, poll]);
+
+  function changed() {
+    poll();
+    refresh();
+  }
+
+  function clearSelection() {
+    setSelected({});
+    setMergeContent('');
+    setMergeError('');
+  }
+
+  function selectSlot(value: MemorySlot | 'all') {
+    setSlot(value === slot ? 'all' : value);
+    clearSelection();
+    chooseTab('memory');
+  }
+
+  const visibleRows = (searchPath ? matches.data : rows.data)?.filter(row =>
+    (slot === 'all' || slotOf(row) === slot) && (
+      searchPath || (
+        row.content.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
+        && row.topic.toLocaleLowerCase().includes(topic.trim().toLocaleLowerCase())
+      )
+    ),
+  );
+  const picked = (rows.data ?? []).filter(row => selected[row.id] === row.revision && mergeable(row));
+  const selection = Object.fromEntries(picked.map(row => [row.id, row.revision]));
+
+  async function merge() {
+    if (mergeBusy || !mergeContent.trim() || picked.length < 2 || picked.length > 10) return;
+    setMergeBusy(true);
+    setMergeError('');
+    try {
+      await send('/api/memories/merge', { revisions: selection, content: mergeContent });
+      clearSelection();
+      changed();
+    } catch (failure) {
+      setMergeError(messageOf(failure));
+    } finally {
+      setMergeBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <header className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <h1 className="m-0 text-[22px] font-bold tracking-[-0.01em]">记忆与进化</h1>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link to="/learning-profiles" className="button button-brand-outline button-compact min-h-8">
+            <UserRound size={14} strokeWidth={1.8} aria-hidden="true" /> 读者角色画像 ↗
+          </Link>
+          <Button type="button" variant="secondary" compact className="min-h-8" onClick={() => setDialog('review')}>立即复盘</Button>
+          <Button type="button" variant="secondary" compact className="min-h-8" disabled={!settings.data?.slots}
+            onClick={() => setDialog('settings')}>自进化设置</Button>
+          <Button type="button" variant="secondary" compact className="min-h-8" onClick={() => setDialog('categories')}>管理类别</Button>
+        </div>
+      </header>
+      <section aria-label="记忆槽位与自进化状态" className="mb-4 rounded-xl border border-line bg-white p-3.5">
+        <ErrorBox message={settings.error} />
+        <div className="grid gap-3 md:grid-cols-2">
+          {settings.data?.slots && (['user', 'system'] as const).map(key => (
+            <SlotCapacityBar key={key} slot={key} usage={settings.data!.slots[key]}
+              selected={slot === key} onSelect={() => selectSlot(key)} />
           ))}
-          {Object.keys(selected).length >= 2 && (
-            <form
-              className="card mb-5.5 rounded-[11px] border border-line bg-white p-6.5 max-md:p-4.5"
-              onSubmit={async (e) => {
-                e.preventDefault();
-                setBusy(true);
-                setError('');
-                try {
-                  await send('/api/memories/merge', {
-                    revisions: selected,
-                    content: mergedContent,
-                  });
-                  setMergedContent('');
-                  changed();
-                } catch (error) {
-                  setError(messageOf(error));
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            >
-              <p>
-                已选 {Object.keys(selected).length}{' '}
-                条。仅可合并用途、范围和主题兼容的记录。原文与来源保留，可撤销合并。
-              </p>
-              <label>
-                合并后的内容
-                <textarea
-                  value={mergedContent}
-                  maxLength={2000}
-                  onChange={(e) => setMergedContent(e.target.value)}
-                />
-              </label>
-              <Button disabled={busy || !mergedContent.trim() || Object.keys(selected).length > 10}>
-                确认合并
-              </Button>
-              <Button type="button" className="quiet button-quiet" onClick={() => setSelected({})}>
-                取消选择
-              </Button>
-            </form>
-          )}
-        </>
-      )}
-      {manageCategories && (
-        <CategoryManager
-          categories={categories.data ?? []}
-          onChanged={changed}
-          onClose={() => setManageCategories(false)}
-        />
-      )}
+        </div>
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+          {settings.data?.slots && <span>
+            自动后台复盘 {settings.data.auto_review_enabled ? '已开启' : '已关闭'} · 记忆自动写入{' '}
+            {settings.data.memory_auto_write ? '已开启' : '已关闭（需人工审核）'} · 技能自动发布{' '}
+            {settings.data.skill_auto_write ? '已开启' : '已关闭'} · 今日复盘{' '}
+            {settings.data.daily_used} / {settings.data.daily_budget_requests} 次，剩余{' '}
+            {settings.data.daily_remaining} 次
+          </span>}
+          {slot !== 'all' && <Button type="button" variant="secondary" compact className={quiet}
+            onClick={() => selectSlot('all')}>全部槽位</Button>}
+        </div>
+      </section>
+
+      <nav aria-label="记忆与进化视图" className="mb-[18px] flex flex-wrap gap-1 border-b border-line">
+        <button type="button" className={evolutionTabClass} aria-pressed={tab === 'memory'} onClick={() => chooseTab('memory')}>记忆清单</button>
+        <button type="button" className={evolutionTabClass} aria-pressed={tab === 'review'}
+          aria-description={reviewChanges.pendingCount ? '待审核 ' + reviewChanges.pendingCount + ' 条' : undefined}
+          onClick={() => chooseTab('review')}>
+          复盘中心 <PendingCount count={reviewChanges.pendingCount} />
+        </button>
+        <button type="button" className={evolutionTabClass} aria-pressed={tab === 'curator'}
+          aria-description={curatorChanges.pendingCount ? '待审核 ' + curatorChanges.pendingCount + ' 条' : undefined}
+          onClick={() => chooseTab('curator')}>
+          周期整理 <PendingCount count={curatorChanges.pendingCount} />
+        </button>
+      </nav>
+      {tab === 'review' && <LearningJourneyList initialKind={initialKind} records={reviewChanges}
+        version={revision} refreshed={changed} poll={poll} />}
+      {tab === 'curator' && <CuratorPanel version={revision} refresh={changed} records={curatorChanges} />}
+      <section hidden={tab !== 'memory'} aria-label="记忆清单">
+        <ErrorBox message={rows.error || categories.error || matches.error} />
+        <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-line bg-canvas px-3.5 py-3">
+          <form className="flex min-w-0 flex-[1_1_320px] flex-wrap items-center gap-2"
+            onSubmit={event => {
+              event.preventDefault();
+              if (!query.trim()) { setSearchPath(null); return; }
+              const search = new URLSearchParams({ query: query.trim(), topic: topic.trim(), limit: '20' });
+              setSearchPath('/api/memories/search?' + search.toString());
+            }}>
+            <input aria-label="查找相关记忆" className={inputClass + ' min-[641px]:w-[220px]'} placeholder="检索记忆正文关键词…"
+              value={query} onChange={event => { setQuery(event.target.value); setSearchPath(null); }} maxLength={500} />
+            <input aria-label="适用主题（可选）" className={inputClass + ' min-[641px]:w-[148px]'} placeholder="适用主题（可选）"
+              value={topic} onChange={event => { setTopic(event.target.value); setSearchPath(null); }} maxLength={200} />
+            <Button type="submit" variant="secondary" compact className="min-h-8" disabled={!query.trim() && !topic.trim()}>检索</Button>
+            {(searchPath || query || topic) && <Button type="button" variant="secondary" compact className={quiet}
+              onClick={() => { setQuery(''); setTopic(''); setSearchPath(null); }}>重置</Button>}
+          </form>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Switch checked={showDeleted} onChange={setShowDeleted}>显示已删除</Switch>
+            <CreateMemoryDialog slot={slot === 'all' ? 'user' : slot} categories={categories.data ?? []} changed={changed} />
+          </div>
+        </div>
+
+        {picked.length >= 2 && <form className="mb-3.5 grid gap-2.5 rounded-xl border border-[#cde0d8] bg-[#eef5f2] px-4 py-3.5"
+          onSubmit={event => { event.preventDefault(); void merge(); }}>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] font-semibold text-brand">
+            <span>已选 {picked.length} 条兼容记忆准备合并</span>
+            <Button type="button" variant="secondary" compact className={quiet} disabled={mergeBusy}
+              onClick={clearSelection}>取消选择</Button>
+          </div>
+          <ErrorBox message={mergeError} />
+          <textarea aria-label="合并后的内容" className={textareaClass} required maxLength={2000} disabled={mergeBusy}
+            placeholder="输入合并后的精炼记忆正文…" value={mergeContent} onChange={event => setMergeContent(event.target.value)} />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs text-control">原文与来源保留，合并后支持随时点击「撤销合并」。单次最多合并 10 条。</span>
+            <Button type="submit" compact className="min-h-8" disabled={mergeBusy || !mergeContent.trim()}>确认合并</Button>
+          </div>
+        </form>}
+        {(searchPath ? matches.loading : rows.loading) && !visibleRows && <Loading />}
+        {visibleRows?.length === 0 && <div className="rounded-xl border border-line bg-white">
+          <TimelineEmpty title={searchPath || query || topic || slot !== 'all' ? '当前筛选下没有匹配的记忆' : '还没有长期记忆'}>
+            {searchPath || query || topic || slot !== 'all' ? '尝试清空关键词或切换顶部记忆槽位。' : '可点右上角「新增记忆」手动添加，或在对话纠偏后由后台复盘提炼。'}
+          </TimelineEmpty>
+        </div>}
+        <div className="grid gap-3">
+          {visibleRows?.map(row => <PreferenceCard key={row.id} row={row} rows={rows.data ?? []}
+            categories={categories.data ?? []} onChanged={changed}
+            editing={editingId === row.id} onEdit={open => setEditingId(open ? row.id : '')}
+            tracing={traceId === row.id} onTrace={() => setTraceId(traceId === row.id ? '' : row.id)}
+            selected={selection[row.id] === row.revision}
+            mergeDisabled={mergeBusy || picked.length >= 10 || (picked.length > 0 && !compatible(row, picked[0]))}
+            onSelect={check => setSelected(previous => {
+              const next = { ...previous };
+              if (check) next[row.id] = row.revision;
+              else delete next[row.id];
+              return next;
+            })} />)}
+        </div>
+      </section>
+
+      {dialog === 'settings' && settings.data && <EvolutionSettingsDialog key={settings.data.revision}
+        data={settings.data} onClose={() => setDialog(null)} onReload={changed}
+        onSaved={() => { changed(); setDialog(null); }} />}
+      {dialog === 'review' && <ManualReviewDialog onClose={() => setDialog(null)}
+        onQueued={() => { setDialog(null); chooseTab('review'); changed(); }} />}
+      {dialog === 'categories' && <CategoryManager categories={categories.data ?? []}
+        onChanged={changed} onClose={() => setDialog(null)} />}
     </>
   );
 }

@@ -5,6 +5,7 @@ import logging
 import re
 
 from sqlalchemy import DateTime, cast, func, select, union_all
+from sqlalchemy.orm import object_session
 
 from knowledgeops_agent.app.lifecycle.access import require_conversation
 from knowledgeops_agent.app.runs.control import lock_control
@@ -101,7 +102,10 @@ def job_view(row):
     return {field: getattr(row, field) for field in fields}
 
 
-def change_view(row):
+CURATOR_RECEIPT_PREFIX = "curator:"
+
+
+def change_view(row, *, job_type=None, run_id=None):
     fields = (
         "id",
         "job_id",
@@ -119,15 +123,22 @@ def change_view(row):
         "resolved_at",
     )
     value = {field: getattr(row, field) for field in fields}
+    session = object_session(row)
+    # 列表直接传入联查字段，单条审核等入口仍可从原事务解析任务。
+    if job_type is None and row.job_id is not None and session is not None:
+        job = session.get(EvolutionJob, row.job_id)
+        if job is not None:
+            job_type, run_id = job.job_type, job.run_id
+    if row.job_id is None and row.idempotency_key.startswith(CURATOR_RECEIPT_PREFIX):
+        job_type = "curator"
+    value.update(job_type=job_type, run_id=run_id)
     if row.diff_artifact_path:
-        from sqlalchemy.orm import object_session
-
         from knowledgeops_agent.evolution.skill_review import read_diff
 
         try:
             value["diff_summary"] = {
                 **value["diff_summary"],
-                "unified_diff": read_diff(row, object_session(row)),
+                "unified_diff": read_diff(row, session),
             }
         except (ValueError, OSError):
             value["diff_summary"] = {
@@ -483,7 +494,9 @@ class EvolutionService:
                 )
                 self._enqueue(session, cursor, trigger, job_type=job_type)
 
-    def list_jobs(self, *, conversation_id=None, status=None, limit=50):
+    def list_jobs(
+        self, *, conversation_id=None, status=None, job_type=None, exclude_job_type=None, limit=50,
+    ):
         with self.sessions() as session:
             if conversation_id:
                 require_conversation(session, conversation_id)
@@ -495,6 +508,10 @@ class EvolutionService:
                 query = query.where(EvolutionJob.conversation_id == conversation_id)
             if status is not None:
                 query = query.where(EvolutionJob.status == status)
+            if job_type is not None:
+                query = query.where(EvolutionJob.job_type == job_type)
+            if exclude_job_type is not None:
+                query = query.where(EvolutionJob.job_type != exclude_job_type)
             rows = session.execute(query.order_by(EvolutionJob.created_at.desc(), EvolutionJob.id.desc()).limit(limit))
             items = {
                 row.id: {**job_view(row), "conversation_title": title,
@@ -514,31 +531,42 @@ class EvolutionService:
                         changes[state] = count
             return list(items.values())
 
-    def list_changes(self, *, conversation_id=None, target_kind=None, review_state=None, limit=50):
-        return self._list(
-            EvolutionChange,
-            change_view,
-            conversation_id,
-            limit,
-            target_kind=target_kind,
-            review_state=review_state,
-        )
-
-    def _list(self, model, view, conversation_id, limit, **filters):
+    def list_changes(
+        self, *, conversation_id=None, target_kind=None, review_state=None, job_id=None,
+        job_type=None, exclude_job_type=None, limit=50,
+    ):
         with self.sessions() as session:
             if conversation_id:
                 require_conversation(session, conversation_id)
+            change = EvolutionChange
             query = (
-                select(model)
-                .outerjoin(Conversation, Conversation.id == model.conversation_id)
-                .where(model.conversation_id.is_(None) | (Conversation.deletion_state == "active"))
+                select(change, EvolutionJob.job_type, EvolutionJob.run_id)
+                .outerjoin(EvolutionJob, EvolutionJob.id == change.job_id)
+                .outerjoin(Conversation, Conversation.id == change.conversation_id)
+                .where(change.conversation_id.is_(None) | (Conversation.deletion_state == "active"))
             )
-            for name, value in {"conversation_id": conversation_id, **filters}.items():
+            for column, value in (
+                (change.conversation_id, conversation_id), (change.target_kind, target_kind),
+                (change.review_state, review_state), (change.job_id, job_id),
+            ):
                 if value is not None:
-                    query = query.where(getattr(model, name) == value)
+                    query = query.where(column == value)
+            # 清理任务会置空外键。只对已失去任务的 Curator 回执按固定前缀补归属。
+            is_curator = (EvolutionJob.job_type == "curator") | (
+                change.job_id.is_(None) & change.idempotency_key.startswith(CURATOR_RECEIPT_PREFIX)
+            )
+            if job_type is not None:
+                query = query.where(is_curator if job_type == "curator" else EvolutionJob.job_type == job_type)
+            if exclude_job_type is not None:
+                # SQL NOT NULL 仍为 NULL，IS NOT TRUE 才能保留普通复盘的无任务历史。
+                query = query.where(
+                    is_curator.is_not(True)
+                    if exclude_job_type == "curator"
+                    else EvolutionJob.job_type.is_distinct_from(exclude_job_type)
+                )
             return [
-                view(row)
-                for row in session.scalars(
-                    query.order_by(model.created_at.desc(), model.id.desc()).limit(limit)
+                change_view(row, job_type=kind, run_id=run_id)
+                for row, kind, run_id in session.execute(
+                    query.order_by(change.created_at.desc(), change.id.desc()).limit(limit)
                 )
             ]

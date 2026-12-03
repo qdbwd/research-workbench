@@ -23,34 +23,36 @@ export function ProtectionControls({
   noun,
   disabled,
   compact,
+  showModeLabels = false,
   onChange,
 }: {
   level?: ProtectionLevel;
   noun: string;
   disabled?: boolean;
   compact?: boolean;
+  showModeLabels?: boolean;
   onChange: (level: ProtectionLevel) => void;
 }) {
   const locked = level === 'locked';
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="flex flex-wrap items-center gap-1.5">
       {!locked && (
         <Button
           type="button"
-          variant="secondary" compact={compact} className={compact ? undefined : 'button-quiet'}
+          variant="secondary" compact={compact} className={compact ? 'min-h-8' : 'button-quiet'}
           disabled={disabled}
           onClick={() => onChange(level === 'pinned' ? 'normal' : 'pinned')}
         >
-          {level === 'pinned' ? '取消固定' : `固定${noun}`}
+          {level === 'pinned' ? '取消固定' : showModeLabels ? '固定 Pin' : `固定${noun}`}
         </Button>
       )}
       <Button
         type="button"
-        variant="secondary" compact={compact}
+        variant="secondary" compact={compact} className={compact ? 'min-h-8' : undefined}
         disabled={disabled}
         onClick={() => onChange(locked ? 'normal' : 'locked')}
       >
-        {locked ? `解锁${noun}` : `锁定${noun}`}
+        {locked ? `解锁${noun}` : showModeLabels ? '锁定 Lock' : `锁定${noun}`}
       </Button>
     </div>
   );
