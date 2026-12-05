@@ -35,7 +35,7 @@ class ExecutionProvider:
         )
 
     def stream(self, messages, **kwargs):
-        if any(isinstance(message, ToolMessage) for message in messages):
+        if any(isinstance(message, ToolMessage) and message.tool_call_id == "harness-command" for message in messages):
             yield AIMessageChunk("已收到操作回执，请以文件和运行记录为准。")
         else:
             yield AIMessageChunk(

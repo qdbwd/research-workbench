@@ -75,7 +75,7 @@ def directory_order():
             Conversation.created_at.desc(), Conversation.id.desc())
 
 
-def ordered_messages(conversation_id: str):
+def ordered_messages(conversation_id: str, *, transcript: bool = False):
     """排序合同唯一入口：自动轮次、排队真人消息及明确引导均保持原语义。"""
     target = aliased(Run)
     # 分支的所有旧轮次共用种子 Run，以克隆顺序还原旧消息（包括相同 user_sequence）。
@@ -86,6 +86,10 @@ def ordered_messages(conversation_id: str):
              .outerjoin(MessageDelivery, MessageDelivery.message_id == ChatMessage.id)
              .outerjoin(target, target.id == MessageDelivery.target_root_id)
              .where(ChatMessage.conversation_id == conversation_id))
+    if transcript:
+        # 最终答复与首条指令共享 user_sequence。把带入的引导放到最终答复之前。
+        order = (*order[:2], (ChatMessage.role == "assistant"), *order[2:])
+        query = query.where(or_(MessageDelivery.id.is_(None), MessageDelivery.status == "applied"))
     return query, order
 
 

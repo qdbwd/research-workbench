@@ -43,9 +43,11 @@ from sqlalchemy.engine import Engine
 
 from knowledgeops_agent.harness.context.capacity import ModelCapacity
 from knowledgeops_agent.harness.models.reasoning import default_output_tokens
+from knowledgeops_agent.harness.models.streaming import consume_stream
 
 accounting_metadata = MetaData()
 ACCOUNTING_SCOPE = "knowledgeops-v1-2026-10-08"
+SETTLED_REQUESTS = ("succeeded", "failed", "cancelled")
 quotas = Table(
     "model_quotas",
     accounting_metadata,
@@ -127,6 +129,10 @@ class ModelReplayConflict(ModelCallFailed):
 
 class ModelCallUncertain(ModelCallFailed):
     """请求已预占但结果未知；不能自动重发或退款。"""
+
+
+class ModelCallCancelled(RuntimeError):
+    """真人结束流式读取，已消费的请求额度保留。"""
 
 
 def prepare_accounting(engine: Engine) -> None:
@@ -414,7 +420,7 @@ class ModelLedger:
             return list(connection.scalars(select(requests.c.id).where(
                 requests.c.scope == self.scope,
                 requests.c.root_id == root_id,
-                or_(requests.c.status.not_in(["succeeded", "failed"]), requests.c.finished_at.is_(None)),
+                or_(requests.c.status.not_in(SETTLED_REQUESTS), requests.c.finished_at.is_(None)),
             ).order_by(requests.c.id)))
 
     def settled_root_at(self, root_id: str) -> datetime | None:
@@ -439,7 +445,7 @@ class ModelLedger:
                 connection.execute(quota_query).one()
             pending = connection.scalar(select(requests.c.id).where(
                 requests.c.scope == self.scope, requests.c.root_id == root_id,
-                or_(requests.c.status.not_in(["succeeded", "failed"]), requests.c.finished_at.is_(None)),
+                or_(requests.c.status.not_in(SETTLED_REQUESTS), requests.c.finished_at.is_(None)),
             ).limit(1))
             if pending:
                 raise ValueError("unsettled model request prevents cleanup")
@@ -651,6 +657,7 @@ class ModelLedger:
         response: dict[str, Any] | None = None,
         usage: dict[str, Any] | None = None,
         error: str | None = None,
+        cancelled: bool = False,
         duration_ms: float | None = None,
         first_token_ms: float | None = None,
     ) -> None:
@@ -664,8 +671,8 @@ class ModelLedger:
                     requests.c.status == "reserved",
                 )
                 .values(
-                    status="failed" if error is not None else "succeeded",
-                    response=response,
+                    status="cancelled" if cancelled else "failed" if error is not None else "succeeded",
+                    response=None if cancelled else response,
                     usage=usage,
                     error=error,
                     duration_ms=duration_ms,
@@ -840,6 +847,7 @@ class ModelGateway:
         stream: bool = False,
         on_chunk: Callable[[str], None] | None = None,
         on_reasoning: Callable[[str], None] | None = None,
+        on_stream_tick: Callable[[], float] | None = None,
         call_id: str | None = None,
         audit_redactor: Callable[[Any], Any] | None = None,
         **kwargs: Any,
@@ -883,6 +891,8 @@ class ModelGateway:
                 raise ModelCallUncertain(
                     "previous model attempt has unknown outcome; automatic retry refused"
                 )
+            if existing["status"] == "cancelled":
+                raise ModelCallCancelled("previous model attempt was cancelled")
             raise ModelCallFailed(existing["error"] or "previous model attempt failed")
         started = monotonic()
         first_token_ms = None
@@ -903,7 +913,8 @@ class ModelGateway:
             client = self.client.bind_tools(list(tools)) if tools else self.client
             if stream:
                 # 首个有文本、思考片段或工具参数的块才算首响应，不把空 metadata 块当 token。
-                for chunk in client.stream(list(messages), **kwargs):
+                def receive(chunk):
+                    nonlocal first_token_ms, combined
                     reasoning = _reasoning_chunk_text(chunk)
                     if first_token_ms is None and (
                         chunk.content or reasoning or chunk.tool_call_chunks
@@ -914,6 +925,8 @@ class ModelGateway:
                         on_reasoning(self._redact(reasoning))
                     if on_chunk is not None and isinstance(chunk.content, str) and chunk.content:
                         on_chunk(self._redact(chunk.content))
+
+                consume_stream(client, list(messages), kwargs, receive, on_stream_tick)
                 if combined is None:
                     raise TypeError("provider returned an empty stream")
                 response = message_chunk_to_message(combined)
@@ -921,6 +934,15 @@ class ModelGateway:
                 response = client.invoke(list(messages), **kwargs)
             if not isinstance(response, AIMessage):
                 raise TypeError("provider did not return an AIMessage")
+        except ModelCallCancelled:
+            self.ledger.finish(
+                reservation,
+                cancelled=True,
+                usage=dict(combined.usage_metadata) if combined and combined.usage_metadata is not None else None,
+                duration_ms=(monotonic() - started) * 1000,
+                first_token_ms=first_token_ms,
+            )
+            raise
         except Exception as exc:
             safe_error = redact_audit(f"{type(exc).__name__}: {exc}")[:2000]
             self.ledger.finish(

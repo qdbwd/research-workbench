@@ -4,6 +4,7 @@
 先后交错，双方都尝试同一受锁保护的 outbox 接续，不依赖浏览器保持连接。
 """
 
+from contextlib import nullcontext
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -69,9 +70,9 @@ def invalidate_inputs(session, *, root_id: str | None = None, run_id: str | None
             continuation.status = "cancelled" if cancelled else "invalidated"
 
 
-def queue_after_answers(jobs, root_id: str) -> dict | None:
+def queue_after_answers(jobs, root_id: str, *, session=None) -> dict | None:
     """接续已获回答的实际运行；主子分别等自己的问题，根暂停/异常重启仍优先。"""
-    with jobs.sessions.begin() as session:
+    with (jobs.sessions.begin() if session is None else nullcontext(session)) as session:
         root = jobs._locked(session, root_id)
         control = session.get(RunControl, root.id)
         if root.parent_id or root.status not in {"running", "queued", "waiting_input", "waiting_children"} or root.cancel_requested or (

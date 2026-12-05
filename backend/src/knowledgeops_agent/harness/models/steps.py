@@ -81,10 +81,10 @@ def bind_step_request(context, messages, tools, parameters):
             resumed = session.scalar(select(RunEvent).where(
                 RunEvent.run_id == context.root_id, RunEvent.kind == "resumed",
             ).order_by(RunEvent.sequence.desc()).limit(1))
-            if (previous and previous["status"] == "failed" and resumed
+            if (previous and previous["status"] in {"failed", "cancelled"} and resumed
                     and resumed.created_at > step.created_at
                     and resumed.data.get("generation") == root.generation):
-                # 保留原有真人明确恢复后重试已结束失败的能力。事件自动接续不能
+                # 真人明确恢复后才能重试已失败或取消的尝试。事件自动接续不能
                 # 获得此权限；reserved/成功的尝试在任何代次都不重新发送。
                 key = key + f":retry:{root.generation}"
                 step = None

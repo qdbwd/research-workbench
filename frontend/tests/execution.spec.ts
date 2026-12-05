@@ -24,11 +24,12 @@ test('approval survives refresh and continues the original command once; modes a
     tool_calls: 0,
   });
   await page.goto(`/chat/${conv.id}`);
-  await expect(page.getByRole('button', { name: '仅本次批准' })).toBeVisible();
+  const approval = page.getByRole('region', { name: '待批准操作' });
+  await expect(approval.getByRole('button', { name: '批准执行', exact: true })).toBeVisible();
   await page.reload();
-  await expect(page.getByRole('button', { name: '仅本次批准' })).toBeVisible();
+  await expect(approval.getByRole('button', { name: '批准执行', exact: true })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('approval-desktop.png'), fullPage: true });
-  await page.getByRole('button', { name: '仅本次批准' }).click();
+  await approval.getByRole('button', { name: '批准执行', exact: true }).click();
   await expect
     .poll(async () => (await (await page.request.get(`/api/runs/${run.id}`)).json()).status)
     .toBe('queued');
@@ -105,6 +106,7 @@ test('unknown command result requires explicit resolution and skip never execute
   ).json();
   expect(unknown.outcome.kind).toBe('execution_unknown');
   await page.goto(`/chat/${conv.id}`);
+  await page.locator(`[data-turn-id="${run.id}"]`).getByRole('link', { name: '任务详情', exact: true }).click();
   await expect(page.getByText(/执行结果未知 · 第/)).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: testInfo.outputPath('unknown-mobile.png'), fullPage: true });

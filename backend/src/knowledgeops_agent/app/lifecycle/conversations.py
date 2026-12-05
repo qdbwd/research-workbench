@@ -168,6 +168,11 @@ class ConversationCleaner:
     def _detach(self, session, conversation, job):
         # 其他进程的池通过PG作用域校验回收；这里同时立即关闭本进程的连接。
         self.run_service.close_conversation_mcp(conversation.id)
+        # 删除意图已提交并禁止新事件。Redis 失败由同一持久阶段重试。
+        if self.details.event_bridge is not None:
+            self.details.event_bridge.delete_conversation(conversation.id)
+        session.execute(delete(db.ConversationEvent).where(db.ConversationEvent.conversation_id == conversation.id))
+        session.execute(delete(db.ConversationEventClock).where(db.ConversationEventClock.conversation_id == conversation.id))
         rows = list(session.scalars(select(db.LearningTask).where(db.LearningTask.conversation_id == conversation.id)
                                    .order_by(db.LearningTask.id).limit(self.batch_size + 1)))
         for row in rows[:self.batch_size]:

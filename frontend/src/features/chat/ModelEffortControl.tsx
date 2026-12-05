@@ -163,7 +163,7 @@ export function ModelEffortControl({
     stops.length <= 1 ? 100 : Math.round(((activeIdx + 0.5) / stops.length) * 100);
 
   return (
-    <div ref={box} className="relative shrink-0">
+    <div ref={box} className="composer-popover-anchor relative shrink-0">
       <button
         ref={trigger}
         type="button"
@@ -182,17 +182,18 @@ export function ModelEffortControl({
           setPickingModel(false);
           setOpen((prev) => !prev);
         }}
-        className={`inline-flex h-8 max-w-[230px] cursor-pointer items-center gap-1.5 rounded-full border border-transparent px-2.5 text-xs transition-colors disabled:opacity-50 max-md:max-w-[155px] max-md:px-2 max-md:text-[11px] ${
+        className={`inline-flex h-8 max-w-[230px] cursor-pointer items-center gap-1.5 rounded-full border border-line px-2.5 text-xs transition-colors disabled:opacity-50 max-md:max-w-[155px] max-md:px-2 max-md:text-[11px] ${
           open ? 'bg-[#f3f4f6] text-ink' : 'bg-transparent text-control hover:bg-[#f3f4f6] hover:text-ink'
         }`}
       >
-        <span className="truncate font-medium text-ink">{displayName}</span>
+        <span className={'truncate font-medium text-ink ' + (effortShort ? 'max-[480px]:hidden' : 'max-[480px]:max-w-[70px]')}>{displayName}</span>
         {effortShort && (
           <>
-            <span className="text-[#cbd5e1]" aria-hidden="true">
+            <span className="text-[#cbd5e1] max-[480px]:hidden" aria-hidden="true">
               ·
             </span>
-            <span className="shrink-0 font-medium text-brand">{effortShort}</span>
+            <span className="max-[480px]:hidden shrink-0 font-medium text-brand">{effortShort}</span>
+            <span className="min-[481px]:hidden min-w-0 truncate font-medium text-brand">思考·{activeStop?.short ?? effortShort}</span>
           </>
         )}
         <ChevronDown size={12} className="shrink-0 text-muted" aria-hidden="true" />
@@ -203,7 +204,7 @@ export function ModelEffortControl({
           id={popoverId}
           role="region"
           aria-label="模型与思考强度设置"
-          className="absolute right-0 bottom-[calc(100%+10px)] z-30 w-[min(256px,calc(100vw-32px))] rounded-2xl border border-[#e8eaed] bg-white p-3.5 shadow-[0_12px_34px_rgba(15,23,42,0.11)]"
+          className="composer-popover absolute right-0 bottom-[calc(100%+10px)] z-30 w-[min(256px,calc(100vw-32px))] rounded-2xl border border-[#e8eaed] bg-white p-3.5 shadow-[0_12px_34px_rgba(15,23,42,0.11)]"
         >
           {pickingModel || !hasLevels ? (
             <div>

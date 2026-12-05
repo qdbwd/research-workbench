@@ -30,6 +30,6 @@ export function patchConversation(id: string, patch: { title?: string; pinned?: 
   return send<Conversation>(conversationPath(id), patch, 'PATCH');
 }
 
-export function forkConversation(id: string, input: { request_key: string; up_to_message_id?: string | null; title?: string | null }) {
+export function forkConversation(id: string, input: { request_key: string; up_to_message_id?: string | null; before_message_id?: string; title?: string | null }) {
   return send<Conversation & { message_count: number }>(`${conversationPath(id)}/fork`, input);
 }

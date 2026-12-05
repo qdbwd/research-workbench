@@ -45,6 +45,7 @@ from knowledgeops_agent.persistence.models import (
     ChatMessage,
     ContinuationSnapshot,
     Conversation,
+    MessageDelivery,
     Run,
     RunArtifact,
     RunControl,
@@ -173,7 +174,7 @@ class RunService:
         )
         return require_writable_run(session, run)
 
-    def _event(self, session, run: Run, kind: str, data: dict) -> None:
+    def _event(self, session, run: Run, kind: str, data: dict, *, projection_data: dict | None = None) -> None:
         # 调用者已持有运行行锁；序号分配和事件插入不可分离。
         require_writable_run(session, run)
         from knowledgeops_agent.app.activity import record_result
@@ -190,6 +191,14 @@ class RunService:
         session.add(row)
         if self.event_bridge:
             self.event_bridge.stage(session, row)
+        if run.conversation_id and run.parent_id is None and run.kind != "evolution_review":
+            from knowledgeops_agent.app.runs.conversation_events import stage_run_projection
+
+            projection = row if projection_data is None else RunEvent(
+                run_id=row.run_id, sequence=row.sequence, kind=row.kind,
+                data=projection_data, created_at=row.created_at,
+            )
+            stage_run_projection(session, run, projection, self.event_bridge)
 
     def _active_ms(self, run: Run, *, until: datetime | None = None) -> int:
         elapsed = (
@@ -241,7 +250,7 @@ class RunService:
             "details_expires_at": run.details_expires_at.isoformat() if run.details_expires_at else None,
             "details_summary": run.details_summary,
             "resumable": run.kind != "evolution_review" and run.lifecycle_state == "active" and run.parent_id is None
-            and run.outcome.get("kind") != "guidance"
+            and run.outcome.get("kind") not in {"guidance", "withdrawn"}
             and run.status in {"failed", "cancelled", "interrupted", "budget_exhausted", "paused"},
             "outcome": run.outcome,
             "stop_reason": run.stop_reason,
@@ -367,20 +376,22 @@ class RunService:
         run = self.get_run(run_id)
         if run["parent_id"] or not run["conversation_id"]:
             raise ValueError("conversation context requires a root conversation task")
-        rows = self.messages(run["conversation_id"])
-        from knowledgeops_agent.app.runs.guidance import applied_messages
-
-        guidance_ids = {item["id"] for item in applied_messages(self, run_id)}
-        grouped: dict[str, list[dict]] = {}
-        for row in rows:
-            grouped.setdefault(row["run_id"], []).append(row)
+        query, order = ordered_messages(run["conversation_id"], transcript=True)
+        query = query.add_columns(MessageDelivery.target_root_id).where(or_(
+            Run.execution_sequence.is_not(None), Run.id == run_id, MessageDelivery.target_root_id.is_not(None),
+        ))
+        with self.sessions() as session:
+            grouped: dict[str, list[dict]] = {}
+            for row, target_id in session.execute(query.order_by(*order)):
+                effective_id = target_id or row.run_id
+                if effective_id == run_id and row.role != "user":
+                    continue
+                grouped.setdefault(effective_id, []).append(message_view(row))
         result: list[dict] = []
-        for row in rows:
-            if row["role"] != "user":
-                continue
-            if row["run_id"] == run_id:
-                return [*result, row, *[item for item in rows if item["id"] in guidance_ids]]
-            result.extend(grouped[row["run_id"]])
+        for effective_id, rows in grouped.items():
+            result.extend(rows)
+            if effective_id == run_id:
+                return result
         raise ValueError("task has no user message in this conversation")
 
     def protocol_message(self, message_id: str):
@@ -413,12 +424,16 @@ class RunService:
         browser_mode: Literal["launch", "attach"] | None = None,
         rag_scope: Literal["auto", "all", "collections"] = "auto",
         collection_ids: list[str] | None = None,
+        replace_paused_run_id: str | None = None,
+        replace_paused_generation: int | None = None,
     ) -> dict:
         """可信用户入口原子保存消息和任务；重复请求必须具有相同内容与选项。"""
         if not task.strip() or len(task) > 100000 or not 1 <= len(request_key) <= 200:
             raise ValueError("nonempty task and valid request key are required")
         if publication_mode not in {"ask", "preview", "direct"}:
             raise ValueError("invalid publication mode")
+        if (replace_paused_run_id is None) != (replace_paused_generation is None):
+            raise ValueError("替换暂停运行需要同时指定运行和代次")
         limits = Budgets.model_validate(budgets or {}).model_dump()
         inputs: dict = {
             "publication_mode": publication_mode,
@@ -443,6 +458,8 @@ class RunService:
             inputs["learning_task_id"] = learning_task_id
         if reasoning is not None:
             inputs["reasoning"] = reasoning
+        if replace_paused_run_id is not None:
+            inputs["replaces_paused"] = {"id": replace_paused_run_id, "generation": replace_paused_generation}
         with self.sessions.begin() as session:
             # 同会话重试串行化；跨会话相同 key 被唯一约束拒绝。
             from knowledgeops_agent.app.runs.control import lock_control
@@ -459,7 +476,7 @@ class RunService:
                     if prior.conversation_id != conversation_id or prior.submission_fingerprint != submission_fingerprint:
                         raise ValueError("idempotency key belongs to a different request")
                     return self._view(prior)
-                if prior.lifecycle_state != "active" and prior.input_fingerprint:
+                if prior.input_fingerprint:
                     from knowledgeops_agent.app.lifecycle.idempotency import (
                         normalized_inputs,
                         request_fingerprint,
@@ -530,6 +547,14 @@ class RunService:
                     session, self.browser_config, browser_mode,
                     inputs={**inputs, "trial_case": conversation.trial_case},
                 )
+            if replace_paused_run_id is not None:
+                paused = self._locked(session, replace_paused_run_id)
+                if (paused.conversation_id != conversation_id or paused.parent_id or paused.kind != "agent"
+                        or paused.status != "paused" or paused.cancel_requested
+                        or paused.generation != replace_paused_generation):
+                    raise ValueError("暂停运行已变化，请确认后重发消息")
+                # 旧运行终态、新消息及新外盒同事务提交，失败不会单独取消原运行。
+                self.cancel(paused.id, session=session)
             run_id = new_id()
             if conversation.user_sequence == 0 and conversation.title in {"新对话", "材料讨论"}:
                 conversation.title = task.strip()[:30] or "新对话"
@@ -649,6 +674,7 @@ class RunService:
                     ChatMessage.run_id == run_id,
                     ChatMessage.role == "user",
                     ChatMessage.conversation_id == run.conversation_id,
+                    ~select(MessageDelivery.id).where(MessageDelivery.message_id == ChatMessage.id).exists(),
                 )
             )
             if message is None or message.content != run.task:
@@ -1178,6 +1204,15 @@ class RunService:
                 self._check(run)
             return self._view(root)
 
+    def stream_cancel_requested(self, run_id: str, *, root_id: str) -> bool:
+        """流间隙只读 Stop 信号；暂停与插话继续在图的安全点处理。"""
+        with self.sessions() as session:
+            return session.scalar(
+                select(Run.id)
+                .where(Run.id.in_((run_id, root_id)), Run.cancel_requested.is_(True))
+                .limit(1)
+            ) is not None
+
     def publication_guard(
         self, session, run_id: str, worker_id: str, *, authority_epoch: int | None = None
     ) -> None:
@@ -1405,6 +1440,10 @@ class RunService:
             if run.status in TERMINAL and not waiting:
                 return self._view(run)
             run.cancel_requested = True
+            if run.parent_id is None:
+                from knowledgeops_agent.app.runs.guidance import invalidate_pending
+
+                invalidate_pending(self, session, run, reason="当前运行已停止，此条指令未带入执行。")
             from knowledgeops_agent.app.runs.questions import invalidate_inputs
             from knowledgeops_agent.persistence.models import ExecutionAction
 
@@ -1511,7 +1550,7 @@ class RunService:
                     continuation = None
             if run.cancel_requested:
                 status, reason = "cancelled", "用户取消；已提交结果保留"
-                outcome = {**(outcome or {}), "kind": "partial"}
+                outcome = {**(outcome or {}), "kind": "partial", "answer": ""}
             elif status == "completed" and run.authority_epoch != run.applied_authority_epoch:
                 status, reason = "interrupted", "结束时仍有未应用引导，已保留进展；请核对后继续。"
                 outcome = {**(outcome or {}), "kind": "partial"}
@@ -1649,6 +1688,8 @@ class RunService:
                 raise ValueError("复盘中断后请重新发起，原运行不会继续。")
             if run.outcome.get("kind") == "guidance":
                 raise ValueError("真人引导已投递，来源不能作为独立任务恢复。")
+            if run.outcome.get("kind") == "withdrawn":
+                raise ValueError("排队消息已撤回，不能作为独立任务恢复。")
             from knowledgeops_agent.research.execution import guard as guard_research
 
             try:
@@ -1752,8 +1793,6 @@ class RunService:
             if not was_paused or invalidate_pending_guidance:
                 invalidate_on_resume(self, session, run)
             else:
-                from knowledgeops_agent.persistence.models import MessageDelivery
-
                 for delivery in session.scalars(select(MessageDelivery).where(
                     MessageDelivery.target_root_id == run.id, MessageDelivery.status == "pending",
                 )):
@@ -1781,6 +1820,26 @@ class RunService:
         with self.sessions.begin() as session:
             run = self._locked(session, run_id)
             self._event(session, run, kind, data)
+
+    def abort_model_stream(self, run_id: str, call_id: str, *, pending_kind: str, pending_text: str) -> None:
+        """停止后清除该步诊断正文，保留原序号与会话时间线中的片段。"""
+        with self.sessions.begin() as session:
+            run = self._locked(session, run_id)
+            deltas = list(session.scalars(select(RunEvent).where(
+                RunEvent.run_id == run_id, RunEvent.kind == "model_delta",
+                RunEvent.data["call_id"].astext == call_id,
+            )))
+            for row in deltas:
+                row.data = {key: value for key, value in row.data.items() if key != "text"}
+                row.data = {**row.data, "aborted": True}
+            if self.event_bridge:
+                self.event_bridge.redact_run_events(session, run_id, tuple(row.sequence for row in deltas))
+            aborted = {"call_id": call_id, "aborted": True}
+            if pending_text and pending_kind == "model_delta":
+                self._event(session, run, pending_kind, aborted, projection_data={**aborted, "text": pending_text})
+            elif pending_text and pending_kind == "reasoning_delta":
+                self._event(session, run, pending_kind, {"call_id": call_id, "text": pending_text})
+            self._event(session, run, "model_aborted", aborted)
 
     def events(self, run_id: str, *, after: int = 0, limit: int = 200) -> list[dict]:
         with self.sessions() as session:

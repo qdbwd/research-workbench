@@ -96,6 +96,18 @@ def record_root(session, root):
         permit.latest_run_id = root.id
 
 
+def restore_latest_root(session, root):
+    """撤回或转引导的排队消息不再占用授权的继续位置；调用方持有控制锁。"""
+    permit = bound_permit(session, root)
+    if permit is None or permit.latest_run_id != root.id:
+        return
+    permit.latest_run_id = session.scalar(select(Run.id).where(
+        Run.id != root.id, Run.parent_id.is_(None),
+        Run.input_data["research"]["permit_id"].as_string() == permit.id,
+        func.coalesce(Run.outcome["kind"].as_string(), "").not_in(("withdrawn", "guidance")),
+    ).order_by(Run.created_at.desc(), Run.id.desc()).limit(1))
+
+
 def settle_time(session, root):
     if root.parent_id is not None or not (permit := bound_permit(session, root)):
         return

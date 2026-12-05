@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 
@@ -88,12 +89,14 @@ def action_view(row: ExecutionAction) -> dict:
     }
 
 
-def queue_after_decisions(jobs, root_id: str) -> dict | None:
+def queue_after_decisions(jobs, root_id: str, *, session=None) -> dict | None:
     """全批决定就绪后只投递一次，不走普通 resume 的授权失效/重置流程。"""
     requested_id = root_id
-    root_id = jobs.get_run(requested_id)["root_id"]
-    with jobs.sessions.begin() as session:
-        root = jobs._locked(session, root_id)
+    with (jobs.sessions.begin() if session is None else nullcontext(session)) as session:
+        requested = session.get(Run, requested_id)
+        if requested is None:
+            raise KeyError("run not found")
+        root = jobs._locked(session, requested.root_id)
         control = session.get(RunControl, root.id)
         child_result = None
         # 异步子任务只等待自己的决定；根暂停、异常重启及未应用引导不授予继续权。

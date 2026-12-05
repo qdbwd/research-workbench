@@ -1,20 +1,16 @@
 import { Button } from '../../shared/ui/Button';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Archive, ArchiveRestore, FileText, ArrowDown, Check, Copy, FlaskConical, GitFork, MessageSquare, Pause, Trash2, X } from 'lucide-react';
+import { Archive, ArchiveRestore, FileText, ArrowDown, FlaskConical, MessageSquare, Trash2, X } from 'lucide-react';
 import {
   ApiError,
   messageOf,
   send,
   terminal,
-  usePagedResource,
   useResource,
 } from '../../shared/api/api';
-import type { CollectionPage } from '../../shared/api/api';
-import { Badge, Empty, ErrorBox, Loading, Markdown } from '../../shared/ui/components';
+import { Empty, ErrorBox, Loading } from '../../shared/ui/components';
 import { returnLinkState } from '../../shared/ui/Workbench';
-import { Dialog } from '../../shared/ui/Dialog';
-import { StatusPill } from '../../shared/ui/StatusPill';
 import type {
   ChangeSet,
   Conversation,
@@ -24,7 +20,6 @@ import type {
 } from '../../shared/types/types';
 import { useWorkspace } from '../../shared/state/workspace';
 import { useActivityDirectoryIds, useApplicationActivity } from '../activity/ApplicationActivity';
-import { ExecutionApprovals } from '../permissions/ExecutionApprovals';
 import { ContextUsage } from './ContextUsage';
 import { ComposerControls } from './ComposerControls';
 import { ComposerProjectPicker } from './ComposerProjectPicker';
@@ -35,14 +30,6 @@ import { basePath as retrievalPath, type Collection } from '../tools/retrieval/t
 import { useComposerDraft } from './useComposerDraft';
 import { ComposerRecovery } from './ComposerRecovery';
 import type { DraftData } from './drafts/store';
-import { LiveRunPanel } from '../runs/LiveRunPanel';
-import { RunProcessTrace } from './RunProcessTrace';
-import { RunPauseControl } from '../runs/RunPauseControl';
-import { RunQuestions } from '../runs/RunQuestions';
-import { RunChildren } from '../runs/RunChildren';
-import { RunOutcome } from '../runs/RunOutcome';
-import { runTitle } from '../runs/runPresentation';
-import { useMessageHistory } from './useMessageHistory';
 import { ChatEvidencePane, useNarrowChatPane } from './ChatEvidencePane';
 import type { EvidenceTab } from './ChatEvidencePane';
 import { ResearchDockLip } from '../research/ResearchDockLip';
@@ -50,13 +37,36 @@ import { ResearchChatPane } from '../research/ResearchChatPane';
 import type { TrialCatalog } from './ResearchTrialStarter';
 import { isNewerResearchTask, researchApi } from '../research/api';
 import { nodeStatuses, type ResearchMap } from '../research/mapApi';
-import { RunOutputSummaryCard } from './RunOutputSummaryCard';
 import type { ResearchTask } from '../research/api';
 
-type ConversationSettings = { permission_mode: string; reasoning_effort: string; revision: number };
+import { useThreadStore, type QueueItem, type ThreadSettings } from './thread/threadStore';
+import { TurnView, type TurnContent } from './thread/TurnView';
+import { DockApproval, DockQuestion } from './thread/DockPromptOverlay';
+import { QueuedMessagesTray } from './thread/QueuedMessagesTray';
+import { ComposerSession } from './drafts/session';
+import './thread/composer.css';
 
 export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled?: boolean } = {}) {
   const { conversationId } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const anchor = searchParams.get('message');
+  const thread = useThreadStore(conversationId, anchor);
+  const snapshot = thread.snapshot;
+  const displayedTurns = (snapshot?.turns ?? []).filter((turn) => !(turn.queued_behind && turn.status === 'queued')
+    && turn.outcome?.kind !== 'withdrawn' && turn.outcome?.kind !== 'guidance');
+  const active = snapshot?.turns.find((turn) => turn.id === snapshot?.active_turn_id && !turn.cancel_requested)
+    ?? snapshot?.turns.find((turn) => snapshot.waiting_turn_ids.includes(turn.id) &&
+      (turn.status === 'waiting_children' || turn.status === 'waiting_input') && !turn.cancel_requested);
+  const queuedTurn = snapshot?.turns.find((turn) => turn.status === 'queued' && !turn.queued_behind);
+  const runningTurn = active && ['running', 'waiting_children'].includes(active.status) ? active : undefined;
+  const resumeCandidate = displayedTurns.slice().reverse().find((turn) => turn.kind === 'agent');
+  const resumable = resumeCandidate && !resumeCandidate.cancel_requested && resumeCandidate.resumable !== false &&
+    (resumeCandidate.status === 'paused' || (resumeCandidate.status === 'interrupted' &&
+      !['waiting_approval', 'execution_unknown'].includes(resumeCandidate.outcome?.kind ?? '')))
+    ? resumeCandidate : undefined;
+  // 领域附属卡片只在一次运行收尾后更新，流式增量由 ThreadStore 消费。
+  const latestFinished = displayedTurns.slice().reverse().find((turn) => terminal(turn.status));
+  const domainRevision = latestFinished ? latestFinished.id + ':' + latestFinished.status : '';
   const location = useLocation();
   const returnToChat = returnLinkState(location, '返回对话');
   const [evidenceView, setEvidenceView] = useState<{
@@ -95,14 +105,12 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
     activeConversation.current = conversationId;
     return () => { activeConversation.current = undefined; };
   }, [conversationId]);
-  // 直达历史链接也需要归档和归属信息，不能从当前侧栏分页推断。
-  const summaries = useResource<Conversation[]>(conversationId ? '/api/conversations?include_archived=true' : null, version);
-  const listedConversation = Array.isArray(summaries.data) ? summaries.data.find((item) => item.id === conversationId) : undefined;
+  const listedConversation = snapshot?.conversation;
   const [editedConversation, setEditedConversation] = useState<{ observed?: Conversation; value: Conversation }>();
   const currentConversation = editedConversation?.value.id === conversationId && editedConversation?.observed === listedConversation
     ? editedConversation?.value : listedConversation;
   const archived = Boolean(currentConversation?.archived_at);
-  const checkingArchive = Boolean(conversationId && !currentConversation && (summaries.loading || summaries.error));
+  const checkingArchive = Boolean(conversationId && !currentConversation);
   // 主动向全局活动观察者注册当前会话，确保直达折叠项目内或长列表末尾的会话也能拿到最新未读状态。
   useActivityDirectoryIds(useMemo(
     () => (conversationId && !archived ? [conversationId] : []),
@@ -147,11 +155,10 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
   const projectDirectory = useResource<{ items: ConversationProject[] }>(!conversationId ? conversationProjectsPath : null, version);
   const [createdProject, setCreatedProject] = useState<{ value: ConversationProject; observed: typeof projectDirectory.data }>();
   const projects = projectDirectory.data?.items ?? [];
-  const [searchParams, setSearchParams] = useSearchParams();
-  const anchor = searchParams.get('message');
+  const [researchRevision, setResearchRevision] = useState(0);
   const research = useResource<ResearchTask | null>(
     conversationId ? `/api/conversations/${encodeURIComponent(conversationId)}/research-task` : null,
-    version,
+    domainRevision + ':' + researchRevision,
   );
   const [researchTab, setResearchTab] = useState<{ taskId: string; selected: boolean } | null>(null);
   const tabId = useId();
@@ -236,7 +243,7 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
   }
   function researchChanged(next: ResearchTask) {
     setControlledResearch((previous) => previous?.id === next.id && isNewerResearchTask(previous, next) ? previous : next);
-    refresh();
+    setResearchRevision((revision) => revision + 1);
   }
   const setSelected = (value: string[]) => edit('selected', value);
   const completed = useRef<string | null>(null);
@@ -245,7 +252,8 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
     const result = composerState.completed;
     if (result && completed.current !== result.id) {
       completed.current = result.id;
-      refresh();
+      if (conversationId !== result.conversationId || result.intent === 'research') refresh();
+      if (result.intent === 'research') setResearchRevision((revision) => revision + 1);
       if (result.followup && result.followup.nodeId === followupId && result.followup.revisionId === followupRevision) {
         clearFollowup();
       }
@@ -265,38 +273,11 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
     followupId, followupRevision, clearFollowup]);
   const scrollArea = useRef<HTMLDivElement>(null);
   const following = useRef(true);
-  const messages = useMessageHistory(conversationId, version, anchor, scrollArea, following);
-  const runs = usePagedResource<Run>(
-    conversationId
-      ? `/api/runs/page?conversation_id=${conversationId}&roots_only=true&exclude_kind=evolution_review`
-      : null,
-    version,
-    true,
-  );
-  const running = useResource<CollectionPage<Run>>(
-    conversationId
-      ? `/api/runs/page?conversation_id=${conversationId}&roots_only=true&status=running&exclude_kind=evolution_review`
-      : null,
-    version,
-  );
-  // 与分页历史分开读取，刷新历史时不能卸载等待中的 SSE 并反复重播旧事件。
-  const waitingChildren = useResource<CollectionPage<Run>>(
-    conversationId
-      ? `/api/runs/page?conversation_id=${conversationId}&roots_only=true&status=waiting_children&exclude_kind=evolution_review`
-      : null,
-    version,
-  );
-  const paused = useResource<CollectionPage<Run>>(
-    conversationId
-      ? `/api/runs/page?conversation_id=${conversationId}&roots_only=true&status=paused&exclude_kind=evolution_review`
-      : null,
-    version,
-  );
   const materials = useResource<Source[]>(
     conversationId
       ? `/api/sources?conversation_id=${encodeURIComponent(conversationId)}`
       : '/api/sources',
-    version,
+    domainRevision,
   );
   const capabilities = useResource<{
     levels: string[];
@@ -304,22 +285,12 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
     can_disable: boolean;
     note: string;
   }>('/api/model-capabilities', version);
-  const drafts = usePagedResource<ChangeSet>(
+  const drafts = useResource<{ items: ChangeSet[] }>(
     conversationId ? `/api/changesets/page?conversation_id=${conversationId}` : null,
-    version,
+    domainRevision,
   );
   const historyArea = useRef<HTMLDivElement>(null);
   const [awayFromBottom, setAwayFromBottom] = useState(false);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
-  async function copyMessage(id: string, text: string) {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedId(id);
-      window.setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1500);
-    } catch {
-      // 忽略剪贴板不可用环境
-    }
-  }
   const toBottom = useCallback(() => {
     const area = scrollArea.current;
     if (area) area.scrollTop = area.scrollHeight;
@@ -343,27 +314,12 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
       cancelAnimationFrame(frame);
       observer?.disconnect();
     };
-  }, [messages.data, toBottom]);
-  const [settingsVersion, setSettingsVersion] = useState(0);
-  const [savedSettings, setSavedSettings] = useState<{
-    id: string;
-    value: ConversationSettings;
-  } | null>(null);
-  const defaults = useResource<{
-    permission_mode: string;
-    reasoning_effort: string;
-    revision: number;
-  }>(
-    conversationId ? `/api/conversations/${conversationId}/runtime-settings` : null,
-    `${version}:${settingsVersion}`,
-  );
+  }, [snapshot?.turns, toBottom]);
   const [settingBusy, setSettingBusy] = useState(false);
-  const currentSettings =
-    savedSettings &&
-    savedSettings.id === conversationId &&
-    savedSettings.value.revision >= (defaults.data?.revision ?? -1)
-      ? savedSettings.value
-      : defaults.data;
+  const runtimeSettings = snapshot?.conversation.runtime_settings;
+  const currentSettings = runtimeSettings && {
+    ...runtimeSettings, revision: runtimeSettings.revision ?? snapshot?.conversation.runtime_revision ?? 0,
+  };
   const chosenReasoning = conversationId
     ? (currentSettings?.reasoning_effort ?? 'default')
     : reasoning;
@@ -381,19 +337,16 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
     setSettingBusy(true);
     setError('');
     try {
-      const saved = await send<ConversationSettings>(
+      const saved = await send<ThreadSettings>(
         `/api/conversations/${conversationId}/runtime-settings`,
         { expected_revision: currentSettings.revision, [field]: value },
         'PATCH',
       );
-      setSavedSettings({ id: conversationId, value: saved });
-      refresh();
+      thread.patch((current) => ({ ...current, conversation: { ...current.conversation, runtime_settings: saved } }));
     } catch (failure) {
       setError(messageOf(failure));
-      refresh();
     } finally {
       setSettingBusy(false);
-      setSettingsVersion((value) => value + 1);
     }
   }
   const [operationBusy, setBusy] = useState(false);
@@ -403,7 +356,7 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
   const forkInFlight = useRef(false);
   const [forking, setForking] = useState(false);
   const [forkError, setForkError] = useState<{ id: string; message: string }>();
-  const onChanged = useCallback(() => refresh(), [refresh]);
+  const onChanged = useCallback(() => setResearchRevision((revision) => revision + 1), []);
 
   async function chooseProject(id: string | null) {
     if (conversationId || busy || archived || id === projectId) return;
@@ -434,22 +387,35 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
     }
   }
 
-  async function forkFromMessage(id: string) {
+  async function forkFromMessage(id: string, text?: string) {
     if (!conversationId || forkInFlight.current) return;
     // 未知结果沿用同一条消息的请求键，服务端可返回原分支。成功后下一次点击是新分支。
-    const key = pendingFork.current.get(id) ?? crypto.randomUUID();
-    pendingFork.current.set(id, key);
+    const operation = JSON.stringify([id, text]);
+    const key = pendingFork.current.get(operation) ?? crypto.randomUUID();
+    pendingFork.current.set(operation, key);
     forkInFlight.current = true;
     setForking(true);
     setForkError(undefined);
     try {
-      const branch = await forkConversation(conversationId, { up_to_message_id: id, request_key: key });
-      pendingFork.current.delete(id);
+      const branch = await forkConversation(conversationId, {
+        request_key: key, ...(text === undefined ? { up_to_message_id: id } : { before_message_id: id }),
+      });
+      if (text !== undefined) {
+        const branchDraft = new ComposerSession(branch.id);
+        try {
+          await branchDraft.start();
+          if (!branchDraft.snapshot().ready || branchDraft.snapshot().storageError) throw new Error('无法保存分支草稿，请重试。');
+          branchDraft.edit({ content: text, reasoning: chosenReasoning, permission: chosenPermission });
+          await branchDraft.submit();
+        } finally { branchDraft.stop(); }
+      }
+      pendingFork.current.delete(operation);
       refresh();
       if (activeConversation.current === conversationId) navigate(`/chat/${encodeURIComponent(branch.id)}`);
     } catch (failure) {
-      if (failure instanceof ApiError && [400, 404, 409, 422].includes(failure.status)) pendingFork.current.delete(id);
+      if (failure instanceof ApiError && [400, 404, 409, 422].includes(failure.status)) pendingFork.current.delete(operation);
       setForkError({ id, message: messageOf(failure) });
+      if (text !== undefined) throw failure;
     } finally {
       forkInFlight.current = false;
       setForking(false);
@@ -475,32 +441,131 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
       setBusy(false);
     }
   }
-  const pausedRun = (paused.data?.items ?? []).find((run) => run.kind === 'agent' && run.status === 'paused' && !run.cancel_requested)
-    ?? runs.data.find((run) => run.kind === 'agent' && run.status === 'paused' && !run.cancel_requested);
-  const [abandonRun, setAbandonRun] = useState<Run | null>(null);
-  const guidanceTooLong = Boolean(pausedRun && Array.from(content.trim()).length > 20000);
-  const submitDisabled =
-    busy ||
-    archived ||
-    checkingArchive ||
-    (!pausedRun && (settingBusy || Boolean(conversationId && (!defaults.data || defaults.loading || paused.loading)))) ||
-    !content.trim() ||
-    (pausedRun ? guidanceTooLong : loadingFollowup || researchGoalInvalid || Boolean(researchMode && researchBound)) ||
-    !composerState.ready ||
-    (!composerState.persisted && !composerState.saving) ||
-    Boolean(composerState.storageError) ||
-    Boolean(composerState.record?.pending) ||
-    Boolean(composerState.record?.deleted) ||
-    Boolean(composerState.record?.conflicts.length);
+  const [queueEdit, setQueueEdit] = useState<{ thread: string | undefined; itemId: string; draft: string }>();
+  const editing = queueEdit?.thread === conversationId ? queueEdit : undefined;
+  const queueEditPosition = editing ? snapshot?.queue.items.findIndex(({ id }) => id === editing.itemId) ?? -1 : -1;
+  const waitingPrompt = snapshot?.active_question || snapshot?.active_approval;
+  const [notice, setNotice] = useState('');
+  const currentDraft = editing?.draft ?? content;
+  const [stopRequested, setStopRequested] = useState<string>();
+  const stoppedOptimistically = Boolean(runningTurn && runningTurn.id === stopRequested);
+  const running = stoppedOptimistically ? undefined : runningTurn;
+  const pendingSubmission = composerState.record?.pending;
+  const receiptChecks = useRef(new Map<string, number>());
+  const receiptAttempts = pendingSubmission ? receiptChecks.current.get(pendingSubmission.id) ?? 0 : 0;
+  const recoveringReceipt = Boolean(pendingSubmission && pendingSubmission.state === 'unknown'
+    && pendingSubmission.uncertain && receiptAttempts < 3);
+  useEffect(() => {
+    if (!pendingSubmission || !recoveringReceipt || composerState.busy) return;
+    const timer = window.setTimeout(() => {
+      receiptChecks.current.set(pendingSubmission.id, receiptAttempts + 1);
+      void composerSession.check();
+    }, 400 * 2 ** receiptAttempts);
+    return () => window.clearTimeout(timer);
+  }, [pendingSubmission, recoveringReceipt, composerState.busy, composerSession, receiptAttempts]);
 
-  async function submit() {
-    if (submitDisabled) return;
+  useEffect(() => {
+    if (!editing || !snapshot || queueEditPosition >= 0) return;
+    const turn = snapshot.turns.find(({ id }) => id === editing.itemId);
+    const started = turn && !turn.queued_behind && turn.status !== 'queued' &&
+      !['withdrawn', 'guidance'].includes(turn.outcome?.kind ?? '');
+    setQueueEdit(undefined);
+    if (!started) return;
+    // 队首若恰好被领取，用户正在写的内容转回普通草稿。
+    composerSession.edit({ content: editing.draft });
+    setNotice('该消息已开始执行');
+  }, [editing, snapshot, queueEditPosition, composerSession]);
+  useEffect(() => {
+    if (!notice) return;
+    if (waitingPrompt) {
+      setNotice('');
+      return;
+    }
+    const timeout = window.setTimeout(() => setNotice(''), 5000);
+    return () => window.clearTimeout(timeout);
+  }, [notice, waitingPrompt]);
+  useEffect(() => {
+    setNotice('');
+    setStopRequested(undefined);
+    setQueueEdit(undefined);
+  }, [conversationId]);
+
+  function startQueueEdit(item: QueueItem) {
+    setQueueEdit({ thread: conversationId, itemId: item.id, draft: item.content });
+    setNotice('');
+    messageInput.current?.focus();
+  }
+  function endQueueEdit() {
+    setQueueEdit(undefined);
+    messageInput.current?.focus();
+  }
+  async function changeQueue(id: string, mode: 'edit' | 'promote' | 'withdraw') {
     setBusy(true);
     setError('');
+    setNotice('');
+    try {
+      const base = `/api/runs/${id}`;
+      if (mode === 'edit' && editing) {
+        const next = editing.draft.trim();
+        await send(base + '/queued-message', { content: next }, 'PATCH');
+        if (activeConversation.current === conversationId) endQueueEdit();
+      } else if (mode === 'promote' && active) {
+        await send(base + '/guide', { target_root_id: active.id, target_generation: active.generation });
+        if (activeConversation.current === conversationId && editing?.itemId === id) endQueueEdit();
+      } else if (mode === 'withdraw') {
+        await send(base + '/queued-message', undefined, 'DELETE');
+        if (activeConversation.current === conversationId && editing?.itemId === id) endQueueEdit();
+      }
+    } catch (failure) {
+      if (activeConversation.current !== conversationId) return;
+      if (failure instanceof ApiError && failure.status === 409) {
+        if (editing?.itemId === id) {
+          composerSession.edit({ content: editing.draft });
+          endQueueEdit();
+        }
+        setNotice('该消息已开始执行');
+      } else setError(messageOf(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function stop(run: Run) {
+    setStopRequested(run.id);
+    setError('');
+    try {
+      await send(`/api/runs/${run.id}/cancel`, {});
+    } catch (failure) {
+      if (activeConversation.current !== conversationId) return;
+      setStopRequested((previous) => previous === run.id ? undefined : previous);
+      setError(messageOf(failure));
+    }
+  }
+
+  async function resume(run: Run) {
+    setBusy(true);
+    setError('');
+    try { await send(`/api/runs/${run.id}/resume`, { budgets: {} }); }
+    catch (failure) { setError(messageOf(failure)); }
+    finally { setBusy(false); }
+  }
+
+  const submitDisabled = busy || archived || checkingArchive || settingBusy ||
+    !currentDraft.trim() || !composerState.ready || (!composerState.persisted && !composerState.saving) ||
+    Boolean(composerState.storageError || composerState.record?.pending || composerState.record?.deleted ||
+      composerState.record?.conflicts.length) ||
+    Boolean(!editing && (loadingFollowup || researchGoalInvalid || (researchMode && researchBound)));
+
+  async function submit(steer = false) {
+    if (submitDisabled || (steer && (!running || Array.from(content.trim()).length > 20000))) return;
+    if (editing) { await changeQueue(editing.itemId, 'edit'); return; }
+    setBusy(true);
+    setError('');
+    setNotice('');
     try {
       following.current = true;
-      if (pausedRun) {
-        await composerSession.submit('guidance', '', undefined, { runId: pausedRun.id, generation: pausedRun.generation });
+      if (steer && running) {
+        await composerSession.submit('guidance', '', undefined, { runId: running.id, generation: running.generation, direct: true });
         return;
       }
       composerSession.edit({ reasoning: chosenReasoning, permission: chosenPermission });
@@ -511,54 +576,56 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
           '结论：' + (followupNode.conclusion || '尚无结论'),
         ].join('\n') : '';
       await composerSession.submit(researchMode ? 'research' : 'send', context,
-        followupNode ? { nodeId: followupNode.id, revisionId: followupRevision } : undefined);
-      if (researchMode) refresh();
-    } catch (error) {
-      setError(messageOf(error));
+        followupNode ? { nodeId: followupNode.id, revisionId: followupRevision } : undefined,
+        resumable?.status === 'paused' ? { runId: resumable.id, generation: resumable.generation } : undefined);
+    } catch (failure) {
+      setError(messageOf(failure));
     } finally {
       setBusy(false);
     }
   }
-  // 分别查询 running/waiting 时，任务可能正处于两次响应之间的 queued 阶段。
-  // 过滤后台 evolution_review 复盘运行，避免覆盖主回答的工具时间线与失败状态。
-  const userRuns = (pausedRun && !runs.data.some((run) => run.id === pausedRun.id) ? [pausedRun, ...runs.data] : runs.data)
-    .filter((run) => !['evolution_review', 'conversation_fork'].includes(run.kind));
-  const interactiveRuns = archived || checkingArchive ? [] : userRuns;
-  const runsById = useMemo(
-    () => new Map(runs.data.map((item) => [item.id, item])),
-    [runs.data],
-  );
-  const active =
-    running.data?.items?.find((run) => run.kind !== 'evolution_review') ??
-    waitingChildren.data?.items?.find((run) => run.kind !== 'evolution_review') ??
-    userRuns.find((run) => ['running', 'waiting_children'].includes(run.status)) ??
-    (pausedRun ? undefined : userRuns.find((run) => run.status === 'queued'));
-  const guideTarget =
-    pausedRun ??
-    (active?.kind === 'agent' && active.status !== 'queued' ? active : undefined) ??
-    userRuns.find(
-      (run) =>
-        run.kind === 'agent' &&
-        (['paused', 'waiting_input'].includes(run.status) ||
-          (run.status === 'interrupted' && run.outcome.kind === 'waiting_approval')),
-    );
-  const hasQueued = userRuns.some((run) => run.status === 'queued');
-  const latestExecution = userRuns.find((run) => run.kind !== 'research_start' && run.outcome.kind !== 'guidance');
-  const activeResearch = guideTarget?.input?.research;
+
+  const historyPosition = useRef<{ id: string; offset: number }>(undefined);
+  const handledAnchor = useRef<string>(undefined);
+  function loadHistory(direction: 'older' | 'newer' | 'latest') {
+    const area = scrollArea.current;
+    if (area && direction !== 'latest') {
+      const top = area.getBoundingClientRect().top;
+      const message = [...area.querySelectorAll<HTMLElement>('[data-message-id]')].find((node) => node.getBoundingClientRect().bottom > top);
+      if (message?.dataset.messageId) historyPosition.current = { id: message.dataset.messageId, offset: message.getBoundingClientRect().top - top };
+      following.current = false;
+    } else if (direction === 'latest') {
+      toBottom();
+    }
+    void thread.page(direction);
+  }
+  useLayoutEffect(() => {
+    const area = scrollArea.current;
+    if (!area || !snapshot) return;
+    const saved = historyPosition.current;
+    const anchorKey = conversationId && anchor ? conversationId + ':' + anchor : undefined;
+    const target = saved?.id ?? (handledAnchor.current !== anchorKey ? anchor : null);
+    const node = target ? [...area.querySelectorAll<HTMLElement>('[data-message-id]')].find((element) => element.dataset.messageId === target) : undefined;
+    if (node) {
+      area.scrollTop += node.getBoundingClientRect().top - area.getBoundingClientRect().top - (saved?.offset ?? area.clientHeight / 3);
+      handledAnchor.current = anchorKey;
+    }
+    historyPosition.current = undefined;
+  }, [snapshot, anchor, conversationId]);
+
+  const pending = drafts.data?.items?.filter((draft) => ['draft', 'approved'].includes(draft.status)) ?? [];
+  const queue = snapshot?.queue;
+  const activeResearch = active?.input?.research;
   const workingElsewhere = researchTask && activeResearch?.task_id === researchTask.id
     && activeResearch.branch_id !== (researchTask.write_branch_id ?? researchTask.main_branch_id);
-  const lastReplies = new Map(messages.data?.filter((message) => message.role === 'assistant')
-    .map((message) => [message.run_id, message.id]));
-  const pending =
-    drafts.data?.filter((draft) => ['draft', 'approved'].includes(draft.status)) ?? [];
-  const detailClass = 'inline-flex items-center rounded-full border border-line bg-white px-2.5 py-0.5 text-[11px] font-medium text-control transition-colors hover:bg-canvas hover:text-ink hover:no-underline';
-  const timeLabel = (value: string) => new Date(value).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-  const exception = (run: Run) => terminal(run.status) && run.status !== 'completed' && <p className="m-0 text-xs text-danger">
-    <Badge status={run.status} /> {run.stop_reason}
-  </p>;
-  function detail(runId: string) {
-    return <Link to={`/runs/${runId}`} state={returnToChat} className={detailClass}>任务详情</Link>;
-  }
+  const optimistic: TurnContent | null = pendingSubmission?.intent === 'send'
+    && !running && !active && !queuedTurn && !queue?.total && pendingSubmission.state !== 'rejected'
+    && !displayedTurns.some((turn) => turn.request_key === pendingSubmission.body.request_key)
+    ? {
+      id: pendingSubmission.body.request_key, status: 'optimistic', items: [], created_at: '', stop_reason: null,
+      cancel_requested: false, outcome: {},
+      user_message: { id: pendingSubmission.body.request_key, run_id: '', role: 'user', created_at: '', content: pendingSubmission.data.content },
+    } : null;
   return (
     <div className="flex min-h-0 w-full flex-1 flex-col overflow-hidden">
     {hasResearchTab && <div className="flex shrink-0 gap-1 border-b border-line bg-white px-3 py-1.5" role="tablist" aria-label="工作区标签页"
@@ -587,6 +654,9 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
     <div className={`chat-page min-h-0 min-w-0 flex-1 flex-col ${showResearch ? 'hidden' : 'flex'}`}
       role={hasResearchTab ? 'tabpanel' : undefined} id={`${tabId}-chat-panel`} aria-labelledby={hasResearchTab ? `${tabId}-chat` : undefined}
       inert={showResearch || (narrow && Boolean(shownEvidence))}>
+      {currentConversation && <header className="shrink-0 border-b border-[#f1f3f5] px-7 py-2.5 max-md:px-3 max-md:py-2">
+        <h1 className="m-0 truncate text-[13.5px] font-semibold">{currentConversation.title}</h1>
+      </header>}
       <div
         className="chat-scroll scrollbar-subtle min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable_both-edges]"
         ref={scrollArea}
@@ -599,225 +669,26 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
         }}
       >
         <div
-          className={`chat-content mx-auto w-full max-w-[1168px] px-11 pt-[35px] pb-6 max-lg:px-7 max-lg:pt-7 max-md:px-4 max-md:pt-3 ${conversationId ? '' : 'flex min-h-full flex-col justify-center'}`}
+          className={`chat-content mx-auto w-full max-w-[1168px] px-9 pt-6 pb-6 max-md:px-3 max-md:pt-3.5 ${conversationId ? '' : 'flex min-h-full flex-col justify-center'}`}
           ref={historyArea}
         >
-          <div className={`conversation mx-auto w-full max-w-[840px] ${conversationId ? '' : 'flex min-h-0 flex-col'}`}>
+          <div className={`conversation mx-auto w-full max-w-[820px] ${conversationId ? '' : 'flex min-h-0 flex-col'}`}>
             {!conversationId && (
               <h1 className="m-0 text-center text-[clamp(1.55rem,3.2vw,2.1rem)] leading-tight font-semibold">今天想研究什么？</h1>
             )}
-            <ErrorBox
-              message={
-                messages.error ||
-                running.error ||
-                waitingChildren.error ||
-                runs.error ||
-                drafts.error ||
-                defaults.error ||
-                error
-              }
-            />
-            {messages.loading && !messages.data && <Loading />}
-            {messages.notice && <p role="status" className="text-center text-xs text-muted">{messages.notice}</p>}
-            {messages.older && <div className="mb-4 text-center"><Button className="button-quiet text-xs" disabled={messages.loading}
-              onClick={() => void messages.loadOlder()}>加载更早的消息</Button></div>}
-            {conversationId && messages.data?.length === 0 && (
+            <ErrorBox message={thread.error || drafts.error} />
+            {thread.loading && !snapshot && <Loading />}
+            {snapshot?.older_cursor && <div className="text-center"><Button className="button-quiet text-xs" disabled={thread.loading}
+              onClick={() => loadHistory('older')}>加载更早的消息</Button></div>}
+            {snapshot && !displayedTurns.length && !optimistic && (
               <Empty title="这段对话还没有消息">{archived ? '恢复会话后可以继续对话。' : '在下方写下问题，或关联材料开始整理。'}</Empty>
             )}
-            {messages.data?.map((message) => {
-              const run = runsById.get(message.run_id);
-              const outputs = run?.output_counts;
-              const replyTime = run?.finished_at ?? run?.created_at ?? message.created_at;
-              return message.role === 'user' ? (
-                <article
-                  className="message user mt-4 mb-5 flex flex-col items-end"
-                  key={message.id}
-                  data-message-id={message.id}
-                  aria-label={anchor === message.id ? '搜索命中的消息' : undefined}
-                >
-                  <div className="max-w-[82%] rounded-[20px] border border-line bg-[#fafafa] px-4 py-2.5 text-sm leading-relaxed text-ink shadow-[0_1px_2px_rgba(15,23,42,0.04)] max-md:max-w-[92%] [&_.markdown]:text-sm [&_.markdown]:leading-[1.7] [&_.markdown_p:last-child]:mb-0">
-                    <Markdown text={message.content} onOpenEvidence={openEvidence} />
-                  </div>
-                  <div className="message-label mt-1.5 mr-1 flex items-center gap-2 text-[11px] text-muted">
-                    {run?.outcome.kind === 'guidance' && <StatusPill tone="success">补充约束</StatusPill>}
-                    <span>
-                      {new Date(message.created_at).toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                    </span>
-                    <button
-                      type="button"
-                      aria-label="复制消息"
-                      title="复制消息"
-                      onClick={() => void copyMessage(message.id, message.content)}
-                      className="inline-flex cursor-pointer items-center rounded p-0.5 text-muted hover:bg-[#f3f4f6] hover:text-ink"
-                    >
-                      {copiedId === message.id ? (
-                        <Check size={13} className="text-brand" aria-hidden="true" />
-                      ) : (
-                        <Copy size={13} aria-hidden="true" />
-                      )}
-                    </button>
-                  </div>
-                </article>
-              ) : (
-                <article
-                  className="message assistant mt-[15px] mb-6.5 py-3 [&_.markdown]:text-sm"
-                  key={message.id}
-                  data-message-id={message.id}
-                  aria-label={anchor === message.id ? '搜索命中的消息' : undefined}
-                >
-                  <div className="message-label mb-2.5 text-xs font-semibold text-brand">研发助手</div>
-                  {message.run_id && active?.id !== message.run_id && runsById.get(message.run_id)?.kind !== 'conversation_fork' && (
-                    <RunProcessTrace runId={message.run_id} run={runsById.get(message.run_id)} />
-                  )}
-                  <Markdown text={message.content} onOpenEvidence={openEvidence} />
-                  {outputs && lastReplies.get(message.run_id) === message.id && <RunOutputSummaryCard runId={message.run_id} counts={outputs} showDetails={false} />}
-                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-muted" aria-label="回复操作">
-                    <button type="button" title="复制回复" aria-label="复制回复"
-                      className="grid size-7 cursor-pointer place-items-center rounded-lg border border-line hover:bg-[#f3f4f6] hover:text-ink"
-                      onClick={() => void copyMessage(message.id, message.content)}>
-                      {copiedId === message.id
-                        ? <Check size={14} strokeWidth={1.75} className="text-brand" aria-hidden="true" />
-                        : <Copy size={14} strokeWidth={1.75} aria-hidden="true" />}
-                    </button>
-                    <button type="button" title="分支到新聊天" aria-label="分支到新聊天" disabled={forking}
-                      className="grid size-7 cursor-pointer place-items-center rounded-lg border border-line hover:bg-[#f3f4f6] hover:text-ink disabled:opacity-45"
-                      onClick={() => void forkFromMessage(message.id)}>
-                      <GitFork size={15} strokeWidth={1.75} aria-hidden="true" />
-                    </button>
-                    {message.run_id && detail(message.run_id)}
-                    <time className="ml-1 text-[11px]" dateTime={replyTime}>{timeLabel(replyTime)}</time>
-                  </div>
-                  {lastReplies.get(message.run_id) === message.id && run && exception(run)}
-                  {forkError?.id === message.id && <ErrorBox message={forkError.message} />}
-                </article>
-              );
-            })}
-            {messages.newer && <div className="my-4 text-center"><Button className="button-quiet text-xs" disabled={messages.loading}
-              onClick={() => void messages.loadNewer()}>加载更新的消息</Button></div>}
-            {!archived && !checkingArchive && active && <LiveRunPanel key={active.id} initial={active} onChanged={onChanged}
-              variant={active.kind === 'agent' && !active.input?.research && active.status !== 'waiting_children'
-                ? 'inline' : 'card'} onOpenEvidence={openEvidence} />}
-            {interactiveRuns
-              // waiting_input 且下方已有补问交互卡时，不再在上方重复画一张白色任务卡。
-              .filter((run) => run.status === 'paused' || (run.status === 'waiting_input' && (!run.question_count || Boolean(run.outcome.answer))))
-              .map((run) => (
-                <section
-                  className="card mb-5.5 rounded-[11px] border border-line bg-white p-6.5 max-md:p-4.5"
-                  key={run.id}
-                >
-                  <div className="row flex items-center gap-3 between justify-between">
-                    <span>
-                      <Badge status={run.status} /> {runTitle(run, 80)}
-                    </span>
-                    <RunPauseControl run={run} onChanged={refresh} />
-                  </div>
-                  <p className="muted text-muted small text-xs">
-                    进展已保留。<Link to={`/runs/${run.id}`}>查看详情或取消</Link>
-                  </p>
-                  {run.outcome.answer && <Markdown text={run.outcome.answer} onOpenEvidence={openEvidence} />}
-                </section>
-              ))}
-            {interactiveRuns
-              .filter((run) => run.question_count)
-              .map((run) => (
-                <RunQuestions
-                  key={`questions-${run.id}`}
-                  run={run}
-                  refreshKey={version}
-                  onChanged={refresh}
-                />
-              ))}
-            {interactiveRuns
-              .filter((run) => run.child_count)
-              .map((run) => (
-                <RunChildren
-                  key={`children-${run.id}`}
-                  run={run}
-                  refreshKey={version}
-                  onChanged={refresh}
-                />
-              ))}
-            {interactiveRuns
-              .filter(
-                (run) =>
-                  ['waiting_approval', 'execution_unknown'].includes(run.outcome.kind ?? '') &&
-                  ['interrupted', 'paused'].includes(run.status),
-              )
-              .map((run) => (
-                <div key={run.id}>
-                  <ExecutionApprovals run={run} refreshKey={version} onChanged={refresh} />
-                </div>
-              ))}
-            {interactiveRuns
-              .filter((run) => run.status === 'queued' && run.id !== active?.id)
-              .map((run) => (
-                <div className="my-2.5 flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-canvas px-3 py-2 text-xs" key={run.id}>
-                  <div className="flex min-w-0 flex-1 items-center gap-2">
-                    <StatusPill>排队中</StatusPill>
-                    <Link className="truncate font-medium text-ink" to={`/runs/${run.id}`} state={returnToChat}>{runTitle(run, 80)}</Link>
-                  </div>
-                  <div className="ml-auto flex shrink-0 flex-wrap items-center gap-1.5">
-                  {guideTarget && (
-                    <Button
-                      className="button-secondary button-compact border-[#cde0d8] bg-[#eef5f2] text-xs text-brand"
-                      disabled={busy}
-                      onClick={async () => {
-                        setBusy(true);
-                        setError('');
-                        try {
-                          await send(`/api/runs/${run.id}/guide`, {
-                            target_root_id: guideTarget.id,
-                            target_generation: guideTarget.generation,
-                          });
-                          refresh();
-                        } catch (error) {
-                          setError(messageOf(error));
-                        } finally {
-                          setBusy(false);
-                        }
-                      }}
-                    >
-                      立即引导当前任务
-                    </Button>
-                  )}
-                  <Button
-                    className="button-secondary button-compact text-xs"
-                    disabled={busy}
-                    onClick={async () => {
-                      setBusy(true);
-                      setError('');
-                      try {
-                        await send(`/api/runs/${run.id}/cancel`, {});
-                        refresh();
-                      } catch (error) {
-                        setError(messageOf(error));
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
-                  >
-                    取消排队
-                  </Button>
-                  </div>
-                </div>
-              ))}
-            {userRuns
-              .filter((run) => run.outcome.kind === 'guidance' && !messages.data?.some((message) => message.run_id === run.id))
-              .map((run) => (
-                <p className="muted text-muted small text-xs" key={run.id}>
-                  已转为引导 ·{' '}
-                  <Link to={`/runs/${run.outcome.target_root_id}`}>查看投递记录</Link>
-                </p>
-              ))}
-            {!active && latestExecution && !lastReplies.has(latestExecution.id) && terminal(latestExecution.status) &&
-              <div className="mt-2.5 mb-5 flex flex-wrap items-center gap-2 text-xs">
-                {exception(latestExecution)}
-                {latestExecution.outcome.kind === 'draft_ready' && <RunOutcome run={latestExecution} refreshKey={version} />}
-                {detail(latestExecution.id)}
-              </div>}
+            {(optimistic ? [...displayedTurns, optimistic] : displayedTurns).map((turn) => <TurnView
+              key={turn.request_key || turn.id} turn={turn} anchor={anchor} onOpenEvidence={openEvidence}
+              onEdit={archived ? undefined : forkFromMessage} onFork={forkFromMessage}
+              forkBusy={forking} forkError={forkError} detailsState={returnToChat} />)}
+            {snapshot?.newer_cursor && <div className="text-center"><Button className="button-quiet text-xs" disabled={thread.loading}
+              onClick={() => loadHistory('newer')}>加载更新的消息</Button></div>}
             {pending.map((draft) => (
               <Link
                 className="draft-link my-3.5 flex items-center gap-[15px] rounded-lg border border-[#d8e1d0] bg-[#f8faf1] px-5 py-4.5 text-[#52673f] [&>span:nth-child(2)]:flex-1 [&_strong]:block [&_small]:mt-1 [&_small]:block [&_small]:text-[11px] [&_small]:text-[#879375] [&>span:last-child]:text-xs"
@@ -833,34 +704,16 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
                 <span>审阅 →</span>
               </Link>
             ))}
-            {drafts.next && (
-              <Button
-                className="quiet button-quiet"
-                disabled={drafts.loading}
-                onClick={drafts.loadMore}
-              >
-                加载更多会话变更
-              </Button>
-            )}
-            {runs.next && (
-              <Button
-                className="quiet button-quiet"
-                disabled={runs.loading}
-                onClick={runs.loadMore}
-              >
-                加载更多会话任务
-              </Button>
-            )}
           </div>
         </div>
       </div>
-      <div className="composer-dock relative mx-auto w-full max-w-[928px] shrink-0 px-11 pt-3 max-lg:max-w-[896px] max-lg:px-7 max-md:px-2.5">
-        {(awayFromBottom || messages.newer) && (
+      <div className="composer-dock relative mx-auto w-full max-w-[892px] shrink-0 px-9 pt-2 pb-3.5 max-md:px-2.5 max-md:pt-1.5 max-md:pb-2.5">
+        {(awayFromBottom || snapshot?.newer_cursor) && (
           <Button
             type="button"
             className="scroll-to-bottom absolute top-[-39px] left-[calc(50%_-_18px)] z-[4] size-9 rounded-full p-0 shadow-[0_3px_12px_rgba(15,23,42,0.1)] secondary button-secondary"
             aria-label="回到最新消息"
-            onClick={() => { if (messages.newer) void messages.latest(); else toBottom(); }}
+            onClick={() => { if (snapshot?.newer_cursor) loadHistory('latest'); else toBottom(); }}
           >
             <ArrowDown size={19} />
           </Button>
@@ -887,27 +740,14 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
               }} />}
           </div>
         ) : <>
-        {!checkingArchive && <ComposerRecovery state={composerState} session={composerSession} />}
-        {abandonRun && abandonRun.conversation_id === conversationId && <Dialog title="放弃暂停并新开对话？"
-          size="small" busy={busy} onClose={() => setAbandonRun(null)}
-          footer={<>
-            <Button type="button" variant="secondary" onClick={() => setAbandonRun(null)}>返回</Button>
-            <Button type="button" disabled={busy} onClick={async () => {
-              setBusy(true);
-              setError('');
-              try {
-                await send(`/api/runs/${abandonRun.id}/cancel`, {});
-                setAbandonRun(null);
-                refresh();
-                if (activeConversation.current === conversationId) navigate('/');
-              } catch (failure) {
-                setAbandonRun(null);
-                setError(messageOf(failure));
-              } finally { setBusy(false); }
-            }}>停止并新开对话</Button>
-          </>}>
-          <p className="m-0 text-sm text-control">将停止这次暂停的运行。原会话保留消息和草稿。</p>
-        </Dialog>}
+        {(thread.reconnecting || recoveringReceipt) && <p role="status"
+          className="mb-2 rounded-xl border border-line bg-canvas px-3 py-2 text-xs text-control">
+          网络波动，正在自动重连…
+        </p>}
+        {notice && !waitingPrompt && <p role="status" className="mb-2 rounded-xl border border-line bg-canvas px-3 py-2 text-xs text-control">{notice}</p>}
+        <ErrorBox message={error} />
+        {!checkingArchive && !waitingPrompt && !recoveringReceipt && !composerState.busy &&
+          <ComposerRecovery state={composerState} session={composerSession} />}
         {followupId && <div className="mb-2 flex min-w-0 items-center gap-2 rounded-xl border border-[#cde0d8] bg-[#eef5f2] px-3 py-1.5 text-xs text-brand">
           <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
             {followupNode ? '追问地图议题：' + followupNode.question : loadingFollowup ? '正在读取地图议题…' : '无法读取该地图议题'}
@@ -921,13 +761,29 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
           <Button type="button" className="button-quiet text-xs" disabled={busy || Boolean(composerState.record?.pending)}
             onClick={() => edit('trialCase', undefined)}>退出试用</Button>
         </div>}
+        {waitingPrompt ? snapshot?.active_question ? <DockQuestion
+          key={snapshot.active_question.id + ':' + snapshot.active_question.revision} question={snapshot.active_question}
+          paused={snapshot.turns.some((turn) => turn.id === snapshot.active_question?.run_id && turn.status === 'paused')}
+          resolved={() => {
+            const id = snapshot.active_question?.id;
+            thread.patch((current) => current.active_question?.id === id ? { ...current, active_question: null } : current);
+          }}
+        /> : snapshot?.active_approval && <DockApproval key={snapshot.active_approval.id} approval={snapshot.active_approval}
+          resolved={() => {
+            const id = snapshot.active_approval?.id;
+            thread.patch((current) => current.active_approval?.id === id ? { ...current, active_approval: null } : current);
+          }}
+        /> : <>
+        {queue && <QueuedMessagesTray key={conversationId} queue={queue} busy={busy} editing={editing?.itemId}
+          edit={startQueueEdit} promote={running ? (id) => void changeQueue(id, 'promote') : undefined}
+          withdraw={(id) => void changeQueue(id, 'withdraw')} loadMore={() => void thread.page('queue')} />}
         {(() => {
           const showProjectPicker = !conversationId;
           const showResearchLip = Boolean(!checkingArchive && researchTask);
           const hasComposerTray = showProjectPicker || showResearchLip;
           return (
             <div className={hasComposerTray ? 'rounded-[22px] border border-line bg-[#f4f5f6] p-1.5' : ''}>
-              <ErrorBox message={(showProjectPicker ? projectDirectory.error : '') || summaries.error} />
+              <ErrorBox message={(showProjectPicker ? projectDirectory.error : '')} />
               {hasComposerTray && (
                 <div className="flex flex-wrap items-center gap-2 px-2.5 py-1.5 max-md:px-1">
                   {showProjectPicker && <ComposerProjectPicker key={composerState.record?.scope ?? 'new'} projectId={projectId} projects={projectOptions}
@@ -955,40 +811,45 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
                   void submit();
                 }}
               >
-        {!checkingArchive && pausedRun && <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#cde0d8] bg-[#eef5f2] px-3 py-2 text-xs text-brand">
-          <span className="flex min-w-0 flex-1 items-center gap-1.5" role="status">
-            <Pause size={14} className="shrink-0" aria-hidden="true" />
-            <span><strong>任务已暂停</strong> · 发送消息将作为补充约束（Guidance）直接注入原任务并自动恢复执行</span>
-          </span>
-          <Button type="button" variant="secondary" compact disabled={busy} onClick={() => setAbandonRun(pausedRun)}>
-            放弃暂停，改开新任务
-          </Button>
-        </div>}
+          {queueEditPosition >= 0 && <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[#cde0d8] bg-[#eef5f2] px-2.5 py-1.5 text-xs text-brand">
+            <span>正在编辑第 {queueEditPosition + 1} 条排队消息（保存后保持原顺位）</span>
+            <Button type="button" variant="secondary" compact onClick={endQueueEdit}>取消编辑</Button>
+          </div>}
           {!checkingArchive && !researchMode && <MountedKnowledgeChips {...knowledgeMount} />}
-          {guidanceTooLong && <p role="alert" className="my-1 text-xs text-danger">补充约束最多 20000 字，当前输入已保留。</p>}
           <label className="sr-only" htmlFor="message">
             发送给研发助手的消息
           </label>
           <textarea
             ref={messageInput}
             id="message"
-            className="min-h-16 max-h-[min(260px,30dvh)] resize-y border-0 p-0 text-[15px] placeholder:text-[#9ca3af] focus:outline-none"
-            placeholder={researchMode ? '写下研发目标、范围或要验证的问题…' : '提出问题，或描述你想研究的目标…'}
-            rows={3}
+            className="min-h-[46px] max-h-[140px] resize-none border-0 p-0 text-[14.5px] placeholder:text-[#9ca3af] focus:outline-none"
+            placeholder={editing ? '修改排队消息后按 Enter 原地保存…'
+              : running ? 'Enter 加入排队；点右侧「插话」立即引导…'
+              : resumable ? '输入新要求，或点击右下角继续任务…'
+              : researchMode ? '写下研发目标、范围或要验证的问题…' : '提出问题，或描述你想研究的目标…'}
+            rows={2}
             disabled={checkingArchive || !composerState.ready || composerState.record?.deleted}
-            value={content}
-            onChange={(e) => setContent(e.target.value)}
+            value={currentDraft}
+            onChange={(event) => {
+              const draft = event.target.value;
+              if (editing) setQueueEdit({ ...editing, draft });
+              else setContent(draft);
+            }}
             onKeyDown={(event) => {
+              if (editing && event.key === 'Escape' && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+                event.preventDefault();
+                endQueueEdit();
+                return;
+              }
               // Enter 直接发送，Shift+Enter 换行；中文输入法选字期间（isComposing / keyCode 229）不误发送。
               if (
                 event.key === 'Enter' &&
                 !event.shiftKey &&
-                !event.altKey &&
                 !event.nativeEvent.isComposing &&
                 event.keyCode !== 229
               ) {
                 event.preventDefault();
-                if (!submitDisabled) void submit();
+                if (!submitDisabled) void submit(event.altKey);
               }
             }}
           />
@@ -996,7 +857,7 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
           {researchMode && researchBound && <p className="my-1 text-xs text-control">此会话已有研发任务。你可以查看简报，或关闭研发模式继续普通对话。</p>}
           {!checkingArchive && <ComposerControls
             conversationId={conversationId}
-            snapshotEligible={Boolean(conversationId && messages.data?.length)}
+            snapshotEligible={Boolean(displayedTurns.length)}
             trial={isTrial}
             knowledgeMount={knowledgeMount}
             onViewResearch={researchTask ? () => selectResearchTab(true) : undefined}
@@ -1012,7 +873,7 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
             model={model}
             modelEnabled={modelEnabled}
             reasoning={chosenReasoning}
-            settingBusy={settingBusy || Boolean(conversationId && !defaults.data)}
+            settingBusy={settingBusy || Boolean(conversationId && !currentSettings)}
             changeSetting={(field, value) => void changeSetting(field, value)}
             capabilities={capabilities.data}
             mode={mode}
@@ -1028,14 +889,20 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
             setSelected={setSelected}
             busy={busy}
             disabled={submitDisabled}
+            queueing={!stoppedOptimistically && Boolean(active || queuedTurn || queue?.total)}
+            editingQueued={Boolean(editing)}
+            primary={!editing && !currentDraft.trim() ? running ? { kind: 'stop', activate: () => void stop(running) }
+              : resumable ? { kind: 'resume', activate: () => void resume(resumable), disabled: busy } : undefined : undefined}
+            steer={!editing && running && currentDraft.trim() ? { activate: () => void submit(true),
+              disabled: submitDisabled || Array.from(currentDraft.trim()).length > 20000 } : undefined}
             context={
               conversationId ? (
                 <ContextUsage
                   key={conversationId}
                   conversationId={conversationId}
-                  active={Boolean(active) || hasQueued}
-                  version={version}
-                  onChanged={refresh}
+                  active={false}
+                  version={domainRevision}
+                  onChanged={onChanged}
                 />
               ) : null
             }
@@ -1044,6 +911,7 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
             </div>
           );
         })()}
+        </>}
         </>}
       </div>
     </div>

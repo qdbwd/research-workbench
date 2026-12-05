@@ -56,7 +56,7 @@ export function ContextUsage({
 }: {
   conversationId: string;
   active: boolean;
-  version: number;
+  version: number | string;
   onChanged?: () => void;
 }) {
   const [tick, setTick] = useState(0);

@@ -978,9 +978,12 @@ class MessageDelivery(Base):
     """明确选择的引导投递；消息原件保留，不能同时又作为独立排队任务执行。"""
 
     __tablename__ = "message_deliveries"
+    __table_args__ = (Index("uq_message_deliveries_target_request_key", "target_root_id", "request_key",
+                            unique=True, postgresql_where=text("request_key IS NOT NULL")),)
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     message_id: Mapped[str] = mapped_column(ForeignKey("chat_messages.id"), unique=True)
-    source_run_id: Mapped[str] = mapped_column(ForeignKey("runs.id"), unique=True)
+    source_run_id: Mapped[str | None] = mapped_column(ForeignKey("runs.id"), unique=True)
+    request_key: Mapped[str | None] = mapped_column(String(200))
     target_root_id: Mapped[str] = mapped_column(ForeignKey("runs.id"), index=True)
     target_generation: Mapped[int] = mapped_column(Integer)
     authority_epoch: Mapped[int] = mapped_column(Integer)
@@ -999,6 +1002,28 @@ class RunEvent(Base):
     kind: Mapped[str] = mapped_column(String(80))
     data: Mapped[dict] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ConversationEventClock(Base):
+    """同会话连续序号的末端叶子锁。"""
+
+    __tablename__ = "conversation_event_clocks"
+    conversation_id: Mapped[str] = mapped_column(ForeignKey("conversations.id", ondelete="CASCADE"), primary_key=True)
+    last_sequence: Mapped[int] = mapped_column(BigInteger, server_default="0")
+
+
+class ConversationEvent(Base):
+    """聊天界面的可重放投影，与诊断日志和正式模型历史物理分离。"""
+
+    __tablename__ = "conversation_events"
+    __table_args__ = (Index("ix_conv_events_conv_run_seq", "conversation_id", "run_id", "sequence"),)
+    conversation_id: Mapped[str] = mapped_column(ForeignKey("conversations.id", ondelete="CASCADE"), primary_key=True)
+    sequence: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    run_id: Mapped[str | None] = mapped_column(ForeignKey("runs.id", ondelete="SET NULL"))
+    run_sequence: Mapped[int | None] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String(80))
+    data: Mapped[dict] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class RunDispatch(Base):

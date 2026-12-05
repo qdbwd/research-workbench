@@ -64,7 +64,9 @@ def reference_value(session, row):
     if isinstance(row, db.RunArtifact):
         return row.content if row.expired_at is None else ""
     if isinstance(row, db.Run):
-        return {"task": row.task, "input": row.input_data, "outcome": row.outcome} if row.lifecycle_state == "active" else {}
+        if row.lifecycle_state == "active" and row.outcome.get("kind") != "withdrawn":
+            return {"task": row.task, "input": row.input_data, "outcome": row.outcome}
+        return {}
     if isinstance(row, db.SourceVersion):
         if row.parser != "run-artifact-v1":
             return {}

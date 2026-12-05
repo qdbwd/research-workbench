@@ -24,9 +24,10 @@ export type MessageBody = {
   content: string; source_ids: string[]; publication_mode: DraftData['mode']; knowledge_only: boolean;
   delegation: boolean; reasoning_effort: string; request_key: string; browser_mode?: BrowserMode;
   rag_scope?: RagScope; collection_ids?: string[];
+  replace_paused_run_id?: string; replace_paused_generation?: number;
 };
 export type FollowupAnchor = { nodeId: string; revisionId: string | null };
-export type GuidanceTarget = { runId: string; generation: number };
+export type GuidanceTarget = { runId: string; generation: number; direct?: true };
 
 export type PendingSubmission = {
   id: string;
@@ -239,6 +240,9 @@ export class DraftStore {
           source_ids: data.selected, publication_mode: data.mode,
           knowledge_only: data.knowledgeOnly, delegation: data.delegation,
           reasoning_effort: data.reasoning, request_key: crypto.randomUUID(),
+          ...(intent === 'send' && guidance ? {
+            replace_paused_run_id: guidance.runId, replace_paused_generation: guidance.generation,
+          } : {}),
           ...(!data.knowledgeOnly && !data.trialCase && data.browserMode ? { browser_mode: data.browserMode } : {}),
           ...(!data.trialCase && data.ragScope && data.ragScope !== 'auto' ? {
             rag_scope: data.ragScope, collection_ids: data.ragScope === 'collections' ? data.collectionIds ?? [] : [],

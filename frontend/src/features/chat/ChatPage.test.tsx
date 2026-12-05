@@ -4,16 +4,23 @@ import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { StrictMode } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { ChatPage } from './ChatPage';
+import { testSnapshot, testTurn } from './thread/testSnapshot';
 import { WorkspaceContext } from '../../shared/state/workspace';
 import { LearningPage } from '../learning/LearningPage';
 
 let namespace: string;
 beforeEach(() => { namespace = crypto.randomUUID(); });
 function configureFetch(handler: (url: string, options?: RequestInit) => Promise<Response>) {
-  vi.stubGlobal('fetch', (url: string, options?: RequestInit) => url === '/api/client-state'
-    ? Promise.resolve(Response.json({ namespace, contract_version: 1 })) : handler(url, options));
+  vi.stubGlobal('fetch', async (url: string, options?: RequestInit) => {
+    if (url === '/api/client-state') return Response.json({ namespace, contract_version: 1 });
+    const response = await handler(url, options);
+    const match = url.match(/^\/api\/conversations\/([^/]+)\/snapshot(?:\?|$)/);
+    if (match && response.ok && Array.isArray(await response.clone().json())) return Response.json(testSnapshot(match[1]));
+    return response;
+  });
 }
 async function sendMessage(user: ReturnType<typeof userEvent.setup>) {
   await waitFor(() => expect(screen.getByRole('button', { name: '发送' })).toBeEnabled());
@@ -77,9 +84,9 @@ it('submits on Enter while keeping Shift+Enter for newline', async () => {
   await waitFor(() => expect(input).toHaveValue(''));
 });
 
-it('ignores background evolution_review runs in chat footer and keeps mounted collection after send', async () => {
+it('loads one conversation snapshot without fetching old run or message feeds', async () => {
   const bodies: Record<string, unknown>[] = [];
-  const runPageUrls: string[] = [];
+  const feedUrls: string[] = [];
   configureFetch(async (url, options) => {
     if (options?.method === 'POST') {
       bodies.push(JSON.parse(String(options.body)));
@@ -88,41 +95,20 @@ it('ignores background evolution_review runs in chat footer and keeps mounted co
     if (url === '/api/retrieval/collections') {
       return Response.json([{ id: 'col-pay', name: '支付专题', asset_count: 3, chunks_embedded: 6, chunks_total: 6 }]);
     }
-    if (url.endsWith('/runtime-settings')) {
-      return Response.json({ permission_mode: 'ask', reasoning_effort: 'default', revision: 0 });
-    }
-    if (url.includes('/runs/page')) {
-      runPageUrls.push(url);
-      if (!url.includes('status=')) {
-        return Response.json({
-          items: [
-            {
-              id: 'evo-1', kind: 'evolution_review', status: 'completed', task: '后台复盘',
-              tool_calls: 0, active_ms: 1500, outcome: { kind: 'evolution_review' }, input: {},
-            },
-            {
-              id: 'main-1', kind: 'agent', status: 'completed', task: '主问答',
-              tool_calls: 8, active_ms: 22900, outcome: { kind: 'answered' }, input: {},
-            },
-          ],
-          next_cursor: null,
-        });
-      }
-    }
-    if (url.includes('/messages/page')) {
-      return Response.json({ items: [], revision: 1, total: 0, start: 0, older_cursor: null, newer_cursor: null });
-    }
+    if (url.includes('/snapshot') || url.includes('/messages/page') || url.includes('/runs/page') || url.includes('/runtime-settings')) feedUrls.push(url);
+    if (url.endsWith('/snapshot')) return Response.json(testSnapshot('chat-1', { turns: [
+      testTurn({ id: 'main-1', task: '主问答', tool_calls: 8 }),
+    ] }));
     return Response.json(url.includes('/page') ? { items: [], next_cursor: null } : []);
   });
   const user = userEvent.setup();
-  render(<MemoryRouter initialEntries={['/chat/chat-1']}><Routes>
+  render(<StrictMode><MemoryRouter initialEntries={['/chat/chat-1']}><Routes>
     <Route path="/chat/:conversationId" element={<ChatPage />} />
-  </Routes></MemoryRouter>);
+  </Routes></MemoryRouter></StrictMode>);
   expect(await screen.findByRole('link', { name: '任务详情' })).toBeVisible();
   expect(screen.queryByText(/8 步工具/)).not.toBeInTheDocument();
   expect(screen.queryByText('evolution_review')).not.toBeInTheDocument();
-  expect(runPageUrls.length).toBeGreaterThanOrEqual(3);
-  expect(runPageUrls.every((url) => url.includes('exclude_kind=evolution_review'))).toBe(true);
+  expect(feedUrls).toEqual(['/api/conversations/chat-1/snapshot']);
 
   const mount = screen.getByRole('button', { name: '挂载知识库' });
   await waitFor(() => expect(mount).toBeEnabled());
@@ -211,7 +197,7 @@ it('hides the composer project picker on existing conversations while keeping th
   const conversation = { id: 'conversation', title: '会话', project_id: first.id, project_revision: 7 };
   configureFetch(async (url) => {
     if (url === '/api/conversation-projects') return Response.json({ items: [first] });
-    if (url === '/api/conversations?include_archived=true') return Response.json([conversation]);
+    if (url.endsWith('/snapshot')) return Response.json(testSnapshot(conversation.id, { conversation }));
     return Response.json(url.includes('/page') ? { items: [], next_cursor: null } : []);
   });
   const user = userEvent.setup();
@@ -231,7 +217,7 @@ it('opens an archived conversation read-only and restores the composer', async (
   let resolveSummary!: (response: Response) => void;
   const summary = new Promise<Response>((resolve) => { resolveSummary = resolve; });
   configureFetch(async (url, options) => {
-    if (url === '/api/conversations?include_archived=true') return summary;
+    if (url.endsWith('/snapshot')) return summary;
     if (url === '/api/conversations/archived' && options?.method === 'PATCH') {
       restores.push(JSON.parse(String(options.body)));
       return Response.json({ ...archived, archived_at: null });
@@ -244,7 +230,7 @@ it('opens an archived conversation read-only and restores the composer', async (
   </Routes></MemoryRouter>);
   expect(screen.getByRole('textbox', { name: '发送给研发助手的消息' })).toBeDisabled();
   expect(screen.queryByRole('button', { name: '更多设置与材料' })).not.toBeInTheDocument();
-  await act(async () => { resolveSummary(Response.json([archived])); });
+  await act(async () => { resolveSummary(Response.json(testSnapshot(archived.id, { conversation: archived }))); });
   expect(await screen.findByText('该会话已归档，当前仅支持只读浏览')).toBeVisible();
   expect(screen.queryByRole('textbox', { name: '发送给研发助手的消息' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: '永久删除' })).toBeVisible();
@@ -256,18 +242,17 @@ it('opens an archived conversation read-only and restores the composer', async (
 it('retries an assistant-message fork with the same key and opens the new conversation', async () => {
   const requests: Record<string, unknown>[] = [];
   configureFetch(async (url, options) => {
-    if (url === '/api/conversations?include_archived=true') return Response.json([
-      { id: 'original', title: '旧会话', archived_at: '2026-11-29T01:00:00Z' },
-    ]);
+    if (url.endsWith('/snapshot')) return Response.json(testSnapshot('original', {
+      conversation: { id: 'original', title: '旧会话', archived_at: '2026-11-29T01:00:00Z' },
+      turns: [testTurn({ id: 'original-run', items: [
+        { id: 'item-reply', kind: 'assistant_text', message_id: 'reply-1', content: '分支起点' },
+      ] })],
+    }));
     if (url === '/api/conversations/original/fork' && options?.method === 'POST') {
       requests.push(JSON.parse(String(options.body)));
       if (requests.length === 1) throw new Error('连接已断开');
       return Response.json({ id: 'forked' }, { status: 201 });
     }
-    if (url.includes('/messages/page')) return Response.json({
-      items: [{ id: 'reply-1', role: 'assistant', content: '分支起点', created_at: '2026-11-29T01:00:00Z' }],
-      revision: 1, total: 1, start: 0, older_cursor: null, newer_cursor: null,
-    });
     return Response.json(url.includes('/page') ? { items: [], next_cursor: null } : []);
   });
   const user = userEvent.setup();
@@ -287,11 +272,11 @@ it('retries an assistant-message fork with the same key and opens the new conver
 
 it('opens a fixed citation alongside chat and returns focus without losing the draft', async () => {
   configureFetch(async (url) => {
-    if (url.includes('/messages/page')) return Response.json({
-      items: [{ id: 'answer', role: 'assistant', content: '请核对[当时的说明](/api/evidence/old)。',
-        created_at: '2026-11-21T02:00:00Z' }],
-      revision: 1, total: 1, start: 0, older_cursor: null, newer_cursor: null,
-    });
+    if (url.endsWith('/snapshot')) return Response.json(testSnapshot('conversation', { turns: [
+      testTurn({ id: 'citing-run', items: [
+        { id: 'item-answer', kind: 'assistant_text', message_id: 'answer', content: '请核对[当时的说明](/api/evidence/old)。' },
+      ] }),
+    ] }));
     if (url === '/api/evidence/old') return Response.json({
       id: 'old', title: '历史规程', text: '需要审批', start: 2, end: 6,
       document_id: 'procedure', knowledge_version_id: 'version-old', version: 2,
@@ -539,9 +524,8 @@ it('reuses an uncertain request key but creates a fresh key after confirmed succ
   await waitFor(() => expect(input).toBeEnabled());
   await user.type(input, '继续');
   await sendMessage(user);
-  expect(await screen.findByText('上次提交结果待核对')).toBeInTheDocument();
+  expect(await screen.findByText('网络波动，正在自动重连…')).toBeInTheDocument();
   expect(input).toHaveValue('继续');
-  await user.click(screen.getByRole('button', { name: '核对提交结果' }));
   await user.click(await screen.findByRole('button', { name: '继续原提交' }));
   await waitFor(() => expect(input).toHaveValue(''));
   await user.type(input, '继续');
@@ -581,14 +565,13 @@ it('keeps the original request frozen while changed options remain in the next d
   await waitFor(() => expect(screen.getByRole('textbox', { name: '发送给研发助手的消息' })).toBeEnabled());
   await user.type(screen.getByRole('textbox', { name: '发送给研发助手的消息' }), '核对材料');
   await sendMessage(user);
-  expect(await screen.findByText('上次提交结果待核对')).toBeInTheDocument();
+  expect(await screen.findByText('网络波动，正在自动重连…')).toBeInTheDocument();
   expect(submissions[0].knowledge_only).toBe(false);
   await user.click(screen.getByRole('button', { name: '更多设置与材料' }));
   await user.click(screen.getByRole('button', { name: '本次任务设置' }));
   option = screen.getByRole('checkbox', { name: '仅使用知识库' });
   await user.click(option);
   await user.click(screen.getByRole('button', { name: '完成' }));
-  await user.click(screen.getByRole('button', { name: '核对提交结果' }));
   await user.click(await screen.findByRole('button', { name: '继续原提交' }));
   await waitFor(() => expect(submissions).toHaveLength(2));
   expect(submissions[1].knowledge_only).toBe(false);
@@ -669,170 +652,60 @@ it('shows deleted mounted collection as removable stale chip so users can clear 
   await waitFor(() => expect(screen.queryByText('已失效知识集')).not.toBeInTheDocument());
 });
 
-it('lazy-loads nested thinking and tool groups on completed assistant messages with zero initial fetch', async () => {
-  let processReads = 0;
-  let toolDetailReads = 0;
+it('updates an assistant item in place while preserving an expanded reasoning item', async () => {
+  const reads: string[] = [];
+  class TestStream extends EventTarget {
+    static latest: TestStream;
+    constructor(readonly url: string) { super(); TestStream.latest = this; }
+    close() {}
+    push(sequence: number, kind: string, data: unknown) {
+      this.dispatchEvent(new MessageEvent('conversation', { data: JSON.stringify({ sequence, kind, run_id: 'run-proc-1', data }) }));
+    }
+  }
+  vi.stubGlobal('EventSource', TestStream);
   configureFetch(async (url) => {
-    if (url.includes('/messages/page')) {
-      return Response.json({
-        items: [
-          {
-            id: 'msg-1',
-            run_id: 'run-proc-1',
-            role: 'assistant',
-            content: '渠道 B 超时由连接池打满引起。',
-            created_at: '2026-11-28T06:59:00Z',
-          },
-        ],
-        revision: 1,
-        total: 1,
-        start: 0,
-        older_cursor: null,
-        newer_cursor: null,
-      });
-    }
-    if (url.includes('/runs/page') && !url.includes('status=')) {
-      return Response.json({
-        items: [
-          {
-            id: 'run-proc-1',
-            kind: 'agent',
-            status: 'completed',
-            task: '排查渠道 B 故障',
-            tool_calls: 2,
-            active_ms: 25300,
-            outcome: { kind: 'answered' },
-            input: {},
-          },
-        ],
-        next_cursor: null,
-      });
-    }
-    if (url === '/api/runs/run-proc-1/process') {
-      processReads += 1;
-      return Response.json({
-        run_id: 'run-proc-1',
-        details_available: true,
-        tool_count: 2,
-        reasoning_chars: 28,
-        truncated: false,
-        segments: [
-          { kind: 'reasoning', round: 1, text: '先联合检索渠道 B 复盘报告并核对分块权限。', char_count: 20 },
-          {
-            kind: 'tool_group',
-            items: [
-              {
-                id: 'call-1',
-                sequence: 3,
-                name: 'search_references',
-                display_name: '联合检索资料',
-                status: 'returned',
-                arg_summary: '渠道 B 超时',
-                error: null,
-                duration_ms: 1450,
-                created_at: '2026-11-28T06:58:40Z',
-              },
-              {
-                id: 'call-2',
-                sequence: 4,
-                name: 'read_source',
-                display_name: '读取材料正文',
-                status: 'error',
-                arg_summary: '第 4 分块',
-                error: 'PermissionError: 该分块已排除检索',
-                duration_ms: 30,
-                created_at: '2026-11-28T06:58:42Z',
-              },
-            ],
-          },
-        ],
-      });
-    }
-    if (url === '/api/runs/run-proc-1/tools/call-2') {
-      toolDetailReads += 1;
-      return Response.json({
-        run_id: 'run-proc-1',
-        tool_call_id: 'call-2',
-        status: 'error',
-        duration_ms: 30,
-        args: { segment_id: 'seg-4' },
-        output: '{"error":"该分块已排除检索"}',
-      });
-    }
-    if (url.endsWith('/runtime-settings')) {
-      return Response.json({ permission_mode: 'ask', reasoning_effort: 'default', revision: 0 });
-    }
-    return Response.json(url.includes('/page') ? { items: [], next_cursor: null } : []);
+    reads.push(url);
+    if (url.endsWith('/snapshot')) return Response.json(testSnapshot('chat-proc', {
+      active_turn_id: 'run-proc-1', turns: [testTurn({ id: 'run-proc-1', status: 'running', items: [
+        { id: 'thought', kind: 'reasoning', status: 'running', content: '核对渠道 B 的连接池。' },
+        { id: 'reply', kind: 'assistant_text', content: '渠道 B' },
+      ] })],
+    }));
+    return Response.json([]);
   });
-
-  const user = userEvent.setup();
-  render(
-    <MemoryRouter initialEntries={['/chat/chat-proc']}>
-      <Routes>
-        <Route path="/chat/:conversationId" element={<ChatPage />} />
-      </Routes>
-    </MemoryRouter>,
-  );
-
-  // 首屏折叠，零 /process 请求
-  const toggle = await screen.findByRole('button', { name: /用时 25\.3 秒 · 2 步工具/ });
-  expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  expect(processReads).toBe(0);
-
-  // 点击展开外层：按需拉取一次 /process，展示思考内容和内层折叠工具组，且不再重复渲染底部任务详情链接
-  await user.click(toggle);
-  expect(await screen.findByText(/先联合检索渠道 B 复盘报告并核对分块权限/)).toBeVisible();
-  expect(screen.queryByRole('link', { name: /查看完整任务详情/ })).not.toBeInTheDocument();
-  expect(processReads).toBe(1);
-  const groupBtn = screen.getByRole('button', { name: /联合检索资料、读取材料正文（2 步）/ });
-  expect(groupBtn).toHaveAttribute('aria-expanded', 'false');
-
-  // 展开内层工具组，并点击出错步骤拉取单步详情
-  await user.click(groupBtn);
-  const errStepBtn = await screen.findByRole('button', { name: /#2.*读取材料正文/ });
-  await user.click(errStepBtn);
-  expect(await screen.findByText('调用入参（read_source）')).toBeVisible();
-  expect(toolDetailReads).toBe(1);
-
-  // 收起再展开外层：命中本地状态缓存，不重复请求 /process
-  await user.click(toggle);
-  await user.click(toggle);
-  expect(processReads).toBe(1);
+  render(<MemoryRouter initialEntries={['/chat/chat-proc']}><Routes>
+    <Route path="/chat/:conversationId" element={<ChatPage />} />
+  </Routes></MemoryRouter>);
+  const toggle = await screen.findByRole('button', { name: /思考过程/ });
+  await userEvent.click(toggle);
+  const original = screen.getByText('渠道 B').closest('article');
+  expect(TestStream.latest.url).toBe('/api/conversations/chat-proc/events?after=1');
+  await act(async () => {
+    TestStream.latest.push(2, 'item_completed', { item: { id: 'thought', kind: 'reasoning', status: 'completed' } });
+    TestStream.latest.push(3, 'item_completed', { item: { id: 'reply', kind: 'assistant_text', content: '渠道 B 的连接池已满。', message_id: 'reply-message' } });
+    TestStream.latest.push(4, 'turn_finished', { turn: { id: 'run-proc-1', status: 'completed' } });
+  });
+  expect(screen.getByText('渠道 B 的连接池已满。').closest('article')).toBe(original);
+  expect(screen.getByRole('button', { name: '思考过程' })).toBe(toggle);
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByText('核对渠道 B 的连接池。')).toBeVisible();
+  expect(reads.filter((url) => /\/messages\/page|\/runs\/page|\/process|\/tools\//.test(url))).toEqual([]);
 });
 
 it('auto-clears unread state once upon opening an active conversation and shows arrowless task detail link', async () => {
   const patches: Record<string, unknown>[] = [];
   const conv = { id: 'unread-chat', title: '未读会话', manual_unread: true, archived_at: null };
-  const finishedRun = {
-    id: 'run-done-1',
-    root_id: 'run-done-1',
-    parent_id: null,
-    conversation_id: 'unread-chat',
-    kind: 'agent',
-    status: 'completed',
-    generation: 1,
-    task: '查询结果',
-    input: {},
-    outcome: { kind: 'answered' },
-    tool_calls: 2,
-    active_ms: 4200,
-    created_at: '2026-11-29T10:00:00Z',
-    finished_at: '2026-11-29T10:00:04Z',
-  };
+  const finishedRun = testTurn({
+    id: 'run-done-1', conversation_id: 'unread-chat', status: 'completed', created_at: '2026-11-29T10:00:00Z',
+    items: [{ id: 'item-done', message_id: 'reply', kind: 'assistant_text', content: '已核对查询结果' }],
+  });
   configureFetch(async (url, options) => {
-    if (url === '/api/conversations?include_archived=true') return Response.json([conv]);
+    if (url.endsWith('/snapshot')) return Response.json(testSnapshot(conv.id, { conversation: conv, turns: [finishedRun] }));
     if (url === '/api/conversations/unread-chat' && options?.method === 'PATCH') {
       const body = JSON.parse(String(options.body));
       patches.push(body);
       return Response.json({ ...conv, ...body });
     }
-    if (url.startsWith('/api/runs/page?conversation_id=unread-chat&roots_only=true&exclude_kind=evolution_review')) {
-      return Response.json({ items: [finishedRun], next_cursor: null });
-    }
-    if (url.includes('/messages/page')) return Response.json({
-      items: [{ id: 'reply', run_id: finishedRun.id, role: 'assistant', content: '已核对查询结果', created_at: finishedRun.created_at }],
-      total: 1, revision: 1, start: 0, older_cursor: null, newer_cursor: null,
-    });
     return Response.json(url.includes('/page') ? { items: [], next_cursor: null } : []);
   });
 
@@ -863,7 +736,7 @@ it('waits for ApplicationActivity snapshot before locking auto-read', async () =
   const activityResponse = new Promise<Response>((resolve) => { resolveActivity = resolve; });
   const conv = { id: 'run-unread-chat', title: '运行未读会话', manual_unread: false, archived_at: null };
   configureFetch(async (url, options) => {
-    if (url === '/api/conversations?include_archived=true') return Response.json([conv]);
+    if (url.endsWith('/snapshot')) return Response.json(testSnapshot(conv.id, { conversation: conv }));
     if (url.startsWith('/api/activity?conversation_ids=')) {
       if (url.includes('run-unread-chat')) return activityResponse;
       return Response.json({ revision: 1, counts: { all: 0, attention: 0, active: 0, unread: 0 }, conversations: {}, management: { attention: 0, items: [], truncated: false }, checked_at: '2026-11-29T10:00:00Z' });
@@ -872,7 +745,6 @@ it('waits for ApplicationActivity snapshot before locking auto-read', async () =
       patches.push(String(options.body));
       return Response.json(conv);
     }
-    if (url.includes('/messages/page')) return Response.json({ items: [], total: 0, revision: 1, start: 0, older_cursor: null, newer_cursor: null });
     return Response.json(url.includes('/page') ? { items: [], next_cursor: null } : []);
   });
 
@@ -911,7 +783,7 @@ it('skips auto-clearing unread state when opening an archived conversation', asy
   };
   let activityFetched = false;
   configureFetch(async (url, options) => {
-    if (url === '/api/conversations?include_archived=true') return Response.json([archivedConv]);
+    if (url.endsWith('/snapshot')) return Response.json(testSnapshot(archivedConv.id, { conversation: archivedConv }));
     if (url.startsWith('/api/activity?conversation_ids=')) {
       if (url.includes('archived-chat')) activityFetched = true;
       return Response.json({
@@ -926,7 +798,6 @@ it('skips auto-clearing unread state when opening an archived conversation', asy
       patches.push(String(options.body));
       return Response.json(archivedConv);
     }
-    if (url.includes('/messages/page')) return Response.json({ items: [], total: 0, revision: 1, start: 0, older_cursor: null, newer_cursor: null });
     return Response.json(url.includes('/page') ? { items: [], next_cursor: null } : []);
   });
 

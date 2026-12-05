@@ -1,0 +1,13 @@
+@media (max-width: 480px) {
+  .composer .composer-popover-anchor {
+    position: static;
+  }
+
+  .composer .composer-popover {
+    inset-inline: 50% auto;
+    width: min(320px, calc(100% - 24px));
+    max-height: min(60dvh, 420px);
+    overflow: auto;
+    transform: translateX(-50%);
+  }
+}

@@ -12,6 +12,7 @@ import json
 import logging
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from redis import Redis
@@ -24,6 +25,12 @@ from sqlalchemy import event as sa_event
 from knowledgeops_agent.app.runs.service import TERMINAL
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class _RunStreamRedaction:
+    run_id: str
+    sequences: tuple[int, ...]
 
 
 class RedisEventBridge:
@@ -51,9 +58,20 @@ class RedisEventBridge:
     def key(self, run_id: str) -> str:
         return f"{self.prefix}:events:{run_id}"
 
+    def conversation_key(self, conversation_id: str) -> str:
+        return f"{self.prefix}:conv_events:{conversation_id}"
+
     def delete_run(self, run_id: str) -> None:
         """删除作业必须观察缓存失效结果；错误向上传递，由持久阶段重试。"""
         self.client.unlink(self.key(run_id))
+
+    def delete_conversation(self, conversation_id: str) -> None:
+        self.client.unlink(self.conversation_key(conversation_id))
+
+    def redact_run_events(self, session, run_id: str, sequences: tuple[int, ...]) -> None:
+        """在 PG 提交后回收停止步骤的旧缓存条目，序号缺口由 PG 补齐。"""
+        if sequences:
+            self.stage(session, _RunStreamRedaction(run_id, sequences))
 
     def stage(self, session, row) -> None:
         """绑定实际事务；嵌套提交只合并，回滚的事件绝不进入 Redis。"""
@@ -84,30 +102,41 @@ class RedisEventBridge:
         session.info[marker].setdefault(transaction, []).append(row)
 
     def publish(self, rows: list) -> None:
-        if not rows or time.monotonic() < self.unavailable_until:
+        if time.monotonic() < self.unavailable_until:
+            rows = [row for row in rows if isinstance(row, _RunStreamRedaction)]
+        if not rows:
             return
         try:
             with self.client.pipeline(transaction=True) as pipe:
                 for row in rows:
+                    if isinstance(row, _RunStreamRedaction):
+                        pipe.xdel(self.key(row.run_id), *(f"{sequence}-0" for sequence in row.sequences))
+                        continue
+                    conversation_id = getattr(row, "conversation_id", None)
+                    key = self.conversation_key(conversation_id) if conversation_id else self.key(row.run_id)
                     payload = json.dumps(
                         {
                             "sequence": row.sequence,
                             "kind": row.kind,
                             "data": row.data,
                             "created_at": row.created_at.isoformat(),
+                            **({"run_id": row.run_id, "run_sequence": row.run_sequence} if conversation_id else {}),
                         },
                         ensure_ascii=False,
                     )
                     if len(payload.encode()) > self.max_event_bytes:
-                        continue
+                        if not conversation_id:
+                            continue
+                        # 大正文保留在 PG。发送同一序号的轻通知，让 SSE 立即补读。
+                        payload = "{}"
                     pipe.xadd(
-                        self.key(row.run_id),
+                        key,
                         {"event": payload},
                         id=f"{row.sequence}-0",
                         maxlen=self.max_events,
                         approximate=False,
                     )
-                    pipe.expire(self.key(row.run_id), self.ttl_seconds)
+                    pipe.expire(key, self.ttl_seconds)
                 # 某条较旧事件迟到时不能使已提交的业务报错。后续缺口由 PG 修复。
                 replies = pipe.execute(raise_on_error=False)
                 for reply in replies:
@@ -206,6 +235,13 @@ async def iter_run_events(
                                 row["data"], dict
                             ):
                                 raise ValueError("invalid stream event")
+                            # XDEL 仅尽力执行。取消后正文必须从已净化的 PG 日志读，
+                            # 旧缓存副本不可作为重连或在途订阅的数据源。
+                            if row["kind"] == "model_delta" and (
+                                current.get("cancel_requested") or current["status"] == "cancelled"
+                            ):
+                                next_check = 0
+                                break
                             cursor = row["sequence"]
                             yield _sse(row)
                             if (

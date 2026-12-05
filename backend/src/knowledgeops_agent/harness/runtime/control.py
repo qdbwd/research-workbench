@@ -6,6 +6,7 @@ import json
 import re
 import time
 from dataclasses import replace
+from threading import Lock
 from urllib.parse import urlsplit, urlunsplit
 
 from langchain.agents.middleware import AgentMiddleware
@@ -190,7 +191,16 @@ class RuntimeControlMiddleware(AgentMiddleware):
     工具开始前记录调用及扣额，结束后记录实际结果；所有调用共用根预算。
     """
 
+    def __init__(self):
+        self._tool_boundary = Lock()
+
     def wrap_tool_call(self, request, handler):
+        # LangGraph 可以并发提交同批工具。每张图按安全点逐个准入，让已启动的工具
+        # 收尾，后续工具重新检查引导代次。锁只在本进程持有，工具 I/O 不占 PG 锁。
+        with self._tool_boundary:
+            return self._execute_tool_call(request, handler)
+
+    def _execute_tool_call(self, request, handler):
         context: RunContext = request.runtime.context
         context.jobs.guard(context.run_id, worker_id=context.worker_id)
         if context.resources is not None:
@@ -226,16 +236,6 @@ class RuntimeControlMiddleware(AgentMiddleware):
             if call["name"] == "execute":
                 workspace, cwd = workspace_paths(context)
                 ticket = journal.start(call, workspace=workspace, cwd=cwd)
-            elif call["name"] not in BROWSER_NAMES and not any(
-                item["name"] == call["name"] and item["source"] == "mcp"
-                for item in context.tool_catalog or []
-            ):
-                context.jobs.reserve_tool(
-                    context.run_id,
-                    call["name"],
-                    is_search=call["name"] == "search_web",
-                    call_key=call["id"],
-                )
             if ticket and ticket["cached"]:
                 result = ticket["result"]
                 context.jobs.append_event(
@@ -256,17 +256,28 @@ class RuntimeControlMiddleware(AgentMiddleware):
                         )
                         if summary is not None:
                             observation = {"summary": summary}
-                context.jobs.append_event(
-                    context.run_id,
-                    "tool_started",
-                    {
-                        "tool_call_id": call["id"],
-                        "name": call["name"],
-                        "args": ({} if call["name"] in BROWSER_NAMES
-                                 else self._event_value(context, call["args"], "tool_input")),
-                        **observation,
-                    },
-                )
+                event = {
+                    "tool_call_id": call["id"],
+                    "name": call["name"],
+                    "args": ({} if call["name"] in BROWSER_NAMES
+                             else self._event_value(context, call["args"], "tool_input")),
+                    **observation,
+                }
+                if ticket is not None:
+                    # 命令日志已在自己的控制事务中准入并预占额度。
+                    context.jobs.append_event(context.run_id, "tool_started", event)
+                else:
+                    with context.jobs.sessions.begin() as session:
+                        _, executing = context.jobs.execution_guard(session, context.run_id, context.worker_id)
+                        if request.state.get("decision_authority_epoch", 0) != executing.authority_epoch:
+                            raise SteeringPending("旧工具提议未执行，先处理新的用户引导。")
+                        if call["name"] not in BROWSER_NAMES and not any(
+                            item["name"] == call["name"] and item["source"] == "mcp"
+                            for item in context.tool_catalog or []
+                        ):
+                            context.jobs._reserve_tool(session, context.run_id, call["name"],
+                                                       is_search=call["name"] == "search_web", call_key=call["id"])
+                        context.jobs._event(session, executing, "tool_started", event)
                 started_monotonic = time.monotonic()
                 if call["name"] == "execute":
                     from knowledgeops_agent.harness.sandbox.output import output_scope
@@ -295,6 +306,11 @@ class RuntimeControlMiddleware(AgentMiddleware):
                 tool_call_id=call["id"],
                 status="error",
             )
+            if isinstance(exc, SteeringPending) and started_monotonic is None:
+                context.jobs.append_event(context.run_id, "tool_skipped", {
+                    "tool_call_id": call["id"], "name": call["name"], "status": "skipped", **observation,
+                })
+                return result
         except BaseException:
             # 包括取消和图中断；若命令已经开始，不能凭异常推断没有副作用。
             if ticket and not ticket["cached"]:

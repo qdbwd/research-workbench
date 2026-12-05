@@ -24,6 +24,8 @@ def request_fingerprint(conversation_id, task: str, inputs: dict, budgets: dict)
 
 def freeze_request(row) -> None:
     """在清除原输入前冻结，沿用原先重试比较的字段与理由选择语义。"""
+    if row.input_fingerprint is not None:
+        return
     inputs = normalized_inputs(row.input_data) if row.kind == "agent" else row.input_data
     row.input_fingerprint = request_fingerprint(row.conversation_id, row.task, inputs, row.budgets)
     row.details_summary = {

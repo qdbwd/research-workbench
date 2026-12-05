@@ -15,7 +15,7 @@ from test_research_execution import BriefReader, create_task, submit
 
 from knowledgeops_agent.app.runs.worker import execute_run
 from knowledgeops_agent.harness.context.budget import split_context_tail
-from knowledgeops_agent.persistence.models import ResearchPermit, Run, RunDispatch
+from knowledgeops_agent.persistence.models import ChatMessage, ResearchPermit, Run, RunDispatch
 
 client = _client
 services = _services
@@ -61,19 +61,19 @@ def test_guidance_is_saved_only_on_new_generation_and_replays(client, services):
     assert previous["id"] == old["id"] and previous["status"] == "stale"
     assert result["guidance"] == delivery
     assert delivery["status"] == "pending" and delivery["target_generation"] == 2
-    source = jobs.get_run(delivery["source_run_id"])
-    assert source["status"] == "cancelled" and source["outcome"]["delivery_id"] == delivery["id"]
-    assert source["finished_at"] and not source["resumable"]
-    assert client.post(f"/api/runs/{source['id']}/resume", json={"budgets": {}}).status_code == 409
+    assert delivery["source_run_id"] is None
     messages = client.get(f"/api/conversations/{cid}/messages").json()
     assert [row["content"] for row in messages] == ["开展研究", "先调查旧资料", "转查新资料"]
     events = jobs.events(target["id"])
     assert [event["kind"] for event in events[-3:]] == ["publication_intent", "resumed", "guidance_pending"]
     with services.sessions() as session:
+        message = session.get(ChatMessage, delivery["message_id"])
+        assert message.run_id == target["id"]
+        assert set(session.scalars(select(Run.id).where(Run.conversation_id == cid))) == {target["id"], old_source["id"]}
         assert session.scalar(select(RunDispatch).where(
             RunDispatch.run_id == target["id"], RunDispatch.generation == 2,
         )) is not None
-        assert session.scalar(select(RunDispatch).where(RunDispatch.run_id == source["id"])) is None
+        assert session.scalar(select(RunDispatch).where(RunDispatch.run_id == old_source["id"])) is None
 
 
 def test_model_ledger_exhaustion_preserves_pause(client, services):

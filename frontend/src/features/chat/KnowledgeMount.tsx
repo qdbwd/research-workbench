@@ -86,17 +86,17 @@ export function KnowledgeMount({ scope, ids, groups, loading, error, trial, disa
   const filtered = groups.filter((group) => group.name.toLowerCase().includes(query.trim().toLowerCase()));
   const menuRow = 'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs hover:bg-[#f3f4f6]';
 
-  return <div ref={box} className="relative min-w-0">
-    <button ref={trigger} type="button" aria-expanded={visible} aria-controls={visible ? menuId : undefined}
+  return <div ref={box} className="composer-popover-anchor relative min-w-0 shrink-0">
+    <button ref={trigger} type="button" aria-label="挂载知识库" aria-expanded={visible} aria-controls={visible ? menuId : undefined}
       title={trial ? '试用会话使用固定资料，无法挂载知识库。' : undefined} disabled={trial || disabled}
-      className={`inline-flex h-8 min-w-0 cursor-pointer items-center gap-1.5 rounded-full border border-transparent px-2.5 text-xs font-medium transition-colors max-md:text-[11px]
+      className={`inline-flex h-8 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-full border border-line px-2.5 text-xs font-medium transition-colors max-md:text-[11px] max-[480px]:w-[30px] max-[480px]:p-0
         ${scope !== 'auto' && !trial ? 'bg-[#eef5f2] text-brand hover:bg-[#e2efe9]' : 'bg-transparent text-control hover:bg-[#f3f4f6] hover:text-ink'} disabled:opacity-50`}
       onClick={() => setOpen(!visible)}>
-      <BookOpen size={13} className="shrink-0" /><span>挂载知识库</span><ChevronDown size={12} className="shrink-0" />
+      <BookOpen size={13} className="shrink-0" /><span className="max-[480px]:hidden">挂载知识库</span><ChevronDown size={12} className="shrink-0 max-[480px]:hidden" />
     </button>
     {trial && <span className="sr-only">试用会话使用固定资料，无法挂载知识库。</span>}
     {visible && <div id={menuId} role="region" aria-label="知识库挂载范围"
-      className="absolute bottom-[calc(100%+10px)] left-0 z-20 grid w-[min(306px,calc(100vw-82px))] gap-0.5 rounded-2xl border border-[#e8eaed] bg-white p-1.5 shadow-[0_12px_34px_rgba(15,23,42,0.11)]">
+      className="composer-popover absolute bottom-[calc(100%+10px)] left-0 z-20 grid w-[min(306px,calc(100vw-82px))] gap-0.5 rounded-2xl border border-[#e8eaed] bg-white p-1.5 shadow-[0_12px_34px_rgba(15,23,42,0.11)]">
       {([
         ['auto', '按需检索', '需要资料时由 Agent 决定'],
         ['all', '一键挂载全库', '优先检索全部已发布知识与材料'],

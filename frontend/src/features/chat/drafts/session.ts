@@ -132,7 +132,6 @@ export class ComposerSession {
         window.removeEventListener('beforeunload', unload);
       };
       if (record.pending) await this.check();
-      else if (record.conversationId) await this.refresh(true);
     } catch (failure) {
       if (generation === this.generation) { this.publish({ ready: true }); this.storageFailure(failure); }
     }

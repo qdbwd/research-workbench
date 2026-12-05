@@ -14,7 +14,7 @@ from uuid import uuid4
 import uvicorn
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import sessionmaker
 
 from knowledgeops_agent.app.application import create_app
@@ -957,6 +957,68 @@ def main():
                                        checkpointer=offline_saver, worker_id="browser-file")
                 finally:
                     services.gateway.enabled = False
+
+            @app.post("/api/__offline/exec16/{run_id}/{phase}")
+            def advance_chat_thread(run_id: str, phase: str):
+                """推进确定性执行边界；会话事件仍由真实 PG 投影生成。"""
+                from types import SimpleNamespace
+
+                from knowledgeops_agent.app.runs.guidance import apply_decision, deliveries
+
+                worker = "browser-exec16"
+                first, second = "camera-first", "camera-second"
+                run = jobs.get_run(run_id)
+                if phase == "start":
+                    claimed = jobs.claim(worker, run_id=run_id, generation=run["generation"])
+                    if not claimed:
+                        raise ValueError("fixture run was not claimable")
+                    jobs.append_event(run_id, "model_started", {"call_id": first})
+                    jobs.append_event(run_id, "reasoning_delta", {"call_id": first, "text": "先核对线上配置。"})
+                    jobs.append_event(run_id, "model_finished", {"call_id": first})
+                    jobs.append_event(run_id, "tool_started", {"call_id": "inspect", "name": "读取配置", "summary": "服务超时参数"})
+                elif phase == "apply":
+                    jobs.append_event(run_id, "tool_finished", {"call_id": "inspect", "name": "读取配置", "content": "timeout: 30"})
+                    jobs.append_event(run_id, "tool_skipped", {"call_id": "old-step", "name": "旧步骤"})
+                    context = SimpleNamespace(jobs=jobs, root_id=run_id, worker_id=worker)
+                    for delivery in deliveries(jobs, run_id):
+                        if delivery["status"] == "pending":
+                            apply_decision(context, delivery, {"mode": "ask", "published_ids": []})
+                    jobs.append_event(run_id, "model_started", {"call_id": second})
+                    jobs.append_event(run_id, "reasoning_delta", {"call_id": second, "text": "按补充要求切换到灰度环境。"})
+                    jobs.append_event(run_id, "model_delta", {"call_id": second, "text": "先给出灰度环境的摘要"})
+                elif phase == "stop":
+                    if not run["cancel_requested"]:
+                        raise ValueError("fixture stop must be requested through the production route")
+                    jobs.abort_model_stream(run_id, second, pending_kind="", pending_text="")
+                    jobs.finish(run_id, worker, status="cancelled")
+                elif phase == "finish":
+                    jobs.append_event(run_id, "tool_finished", {"call_id": "inspect", "name": "读取配置", "content": "timeout: 30"})
+                    jobs.finish(run_id, worker, outcome={"kind": "answered", "answer": "已经完成核对。"})
+                elif phase == "context":
+                    capacity = services.gateway.capacity
+                    receipt = services.gateway.ledger.reserve(run_id, run_id, "agent", {"capacity": {
+                        "model_window": capacity.context_window, "working_window": capacity.working_window,
+                    }})
+                    services.gateway.ledger.finish(receipt, usage={
+                        "input_tokens": capacity.working_window, "output_tokens": 0,
+                    })
+                else:
+                    raise ValueError("unknown chat fixture phase")
+                return jobs.get_run(run_id)
+
+            @app.post("/api/__offline/exec16-cleanup/{conversation_id}")
+            def cleanup_chat_thread_fixture(conversation_id: str):
+                """即使用例断言失败，也释放此隔离会话的模拟 Worker 槽。"""
+                with sessions() as session:
+                    rows = session.execute(select(Run.id, Run.status, Run.worker_id).where(
+                        Run.conversation_id == conversation_id, Run.parent_id.is_(None),
+                        Run.status.in_(("queued", "running", "paused", "waiting_input", "waiting_children", "interrupted")),
+                    )).all()
+                for run_id, status, worker_id in rows:
+                    job = jobs.cancel(run_id)
+                    if job["status"] == "running" and status == "running" and worker_id:
+                        jobs.finish(run_id, worker_id, status="cancelled")
+                return {"cleaned": len(rows)}
 
             @app.post("/api/__offline/question/{run_id}")
             def execute_question_offline(run_id: str):

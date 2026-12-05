@@ -40,6 +40,7 @@ class ConversationUpdateInput(InputModel):
 
 class ConversationForkInput(InputModel):
     up_to_message_id: str | None = Field(default=None, min_length=1, max_length=36)
+    before_message_id: str | None = Field(default=None, min_length=1, max_length=36)
     title: ConversationTitle | None = None
     request_key: str = Field(min_length=1, max_length=200)
 
@@ -53,6 +54,17 @@ class GuideAndResumeInput(InputModel):
     request_key: OperationId
     expected_generation: int = Field(strict=True, ge=1)
     message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20000)]
+
+
+class SteerInput(InputModel):
+    request_key: str = Field(min_length=1, max_length=200)
+    expected_generation: int = Field(strict=True, ge=1)
+    content: str = Field(min_length=1, max_length=20000)
+    resume: bool = False
+
+
+class QueuedMessageInput(InputModel):
+    content: str = Field(min_length=1, max_length=100000)
 
 
 class PreferenceInput(InputModel):
@@ -146,10 +158,13 @@ class MessageInput(InputModel):
     )
     budgets: Budgets = Field(default_factory=Budgets)
     learning_task_id: str | None = Field(default=None, min_length=1, max_length=36)
-
+    replace_paused_run_id: str | None = Field(default=None, min_length=1, max_length=36)
+    replace_paused_generation: int | None = Field(default=None, strict=True, ge=1)
 
     @model_validator(mode="after")
     def normalize_rag_scope(self):
+        if (self.replace_paused_run_id is None) != (self.replace_paused_generation is None):
+            raise ValueError("替换暂停运行需要同时指定运行和代次")
         if self.rag_scope == "auto" and self.collection_ids:
             self.rag_scope = "collections"
         if self.rag_scope == "collections" and not self.collection_ids:

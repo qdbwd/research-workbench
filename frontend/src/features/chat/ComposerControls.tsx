@@ -6,15 +6,18 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowUp,
+  CornerDownLeft,
   BookOpen,
   Check,
   ChevronDown,
   FlaskConical,
   GraduationCap,
   Paperclip,
+  Play,
   Plus,
   ShieldCheck,
   SlidersHorizontal,
+  Square,
   X,
 } from 'lucide-react';
 import type { Source } from '../../shared/types/types';
@@ -59,6 +62,10 @@ type Props = {
   disabled: boolean;
   busy: boolean;
   context: ReactNode;
+  primary?: { kind: 'stop' | 'resume'; activate: () => void; disabled?: boolean };
+  queueing?: boolean;
+  editingQueued?: boolean;
+  steer?: { activate: () => void; disabled?: boolean };
   onViewResearch?: () => void;
   researchLoading?: boolean;
   onActivateResearch?: () => void;
@@ -105,7 +112,7 @@ function PermissionControl({
   }, [open]);
 
   return (
-    <div ref={box} className="composer-permission relative">
+    <div ref={box} className="composer-permission composer-popover-anchor relative shrink-0">
       <button
         ref={trigger}
         type="button"
@@ -114,21 +121,21 @@ function PermissionControl({
         aria-expanded={open}
         title="请求批准：逐次确认修改操作。替我审批：独立模型审查具体动作，共享任务预算；不确定时仍询问你。"
         onClick={() => setOpen((prev) => !prev)}
-        className={`inline-flex h-8 cursor-pointer items-center gap-1 rounded-full border border-line px-2.5 text-xs font-medium transition-colors disabled:opacity-50 max-md:px-2 max-md:text-[11px] ${
+        className={`inline-flex h-8 cursor-pointer items-center justify-center gap-1 rounded-full border border-line px-2.5 text-xs font-medium transition-colors disabled:opacity-50 max-md:px-2 max-md:text-[11px] max-[480px]:w-[30px] max-[480px]:p-0 ${
           open
             ? 'bg-[#f3f4f6] text-ink'
             : 'bg-transparent text-control hover:bg-[#f3f4f6] hover:text-ink'
         }`}
       >
-        <ShieldCheck size={14} className="shrink-0 max-md:hidden" aria-hidden="true" />
-        <span>{current.label}</span>
-        <ChevronDown size={12} className="shrink-0 text-muted" aria-hidden="true" />
+        <ShieldCheck size={14} className="shrink-0" aria-hidden="true" />
+        <span className="max-[480px]:hidden">{current.label}</span>
+        <ChevronDown size={12} className="shrink-0 text-muted max-[480px]:hidden" aria-hidden="true" />
       </button>
       {open && (
         <div
           role="listbox"
           aria-label="执行权限选项"
-          className="absolute bottom-[calc(100%+10px)] left-0 z-20 grid w-[min(264px,calc(100vw-32px))] gap-0.5 rounded-2xl border border-[#e8eaed] bg-white p-1.5 shadow-[0_10px_30px_rgba(15,23,42,0.1)]"
+          className="composer-popover absolute bottom-[calc(100%+10px)] left-0 z-20 grid w-[min(264px,calc(100vw-32px))] gap-0.5 rounded-2xl border border-[#e8eaed] bg-white p-1.5 shadow-[0_10px_30px_rgba(15,23,42,0.1)]"
         >
           {permissionOptions.map((item) => {
             const active = item.value === current.value;
@@ -222,9 +229,9 @@ export function ComposerControls(props: Props) {
         </div>
       )}
 
-      <div className="composer-toolbar mt-2.5 flex flex-wrap items-center justify-between gap-2 max-md:gap-[3px]">
-        <div className="composer-toolbar-left flex min-w-0 flex-wrap items-center gap-1.5 max-md:gap-[3px]">
-          <div ref={container} className="composer-menu relative">
+      <div className="composer-toolbar mt-1.5 flex flex-nowrap items-center justify-between gap-1.5 max-md:gap-[3px]">
+        <div className="composer-toolbar-left flex min-w-0 items-center gap-1.5 max-md:gap-[3px]">
+          <div ref={container} className="composer-menu composer-popover-anchor relative shrink-0">
             <Button
               ref={trigger}
               type="button"
@@ -522,7 +529,7 @@ export function ComposerControls(props: Props) {
               aria-label="关闭研发模式"
               onClick={props.onCloseResearch}
             >
-              研发模式 <X size={13} />
+              <span className="max-[480px]:hidden">研发模式</span> <X size={13} />
             </Button>
           )}
         </div>
@@ -539,15 +546,25 @@ export function ComposerControls(props: Props) {
             onChangeReasoning={(value) => props.changeSetting('reasoning_effort', value)}
           />
 
-          <Button
-            className="send icon-button size-8 shrink-0 rounded-full p-1.5 max-md:h-8 max-md:w-[30px]"
+          {props.steer && <Button type="button" variant="secondary" compact
+            className="h-8 shrink-0 rounded-full px-2.5 text-xs text-brand max-md:px-1.5 max-[480px]:size-[30px] max-[480px]:justify-center max-[480px]:p-0"
+            aria-label="插话引导当前任务" title="插话引导（Alt+Enter）" disabled={props.steer.disabled}
+            onClick={props.steer.activate}><CornerDownLeft size={14} aria-hidden="true" /><span className="max-[480px]:hidden">插话</span></Button>}
+          {props.primary ? <Button type="button"
+            className={`icon-button size-8 shrink-0 rounded-full p-1.5 ${props.primary.kind === 'stop' ? 'border-[#f3c8c4]! bg-[#fdf2f2]! text-[#a03e36]!' : ''}`}
+            disabled={props.primary.disabled} onClick={props.primary.activate}
+            aria-label={props.primary.kind === 'stop' ? '停止当前任务' : '继续任务'}
+            title={props.primary.kind === 'stop' ? '立即停止当前任务' : '从检查点继续任务'}>
+            {props.primary.kind === 'stop' ? <Square size={13} fill="currentColor" aria-hidden="true" /> : <Play size={15} fill="currentColor" aria-hidden="true" />}
+          </Button> : <Button
+            className="send icon-button size-8 shrink-0 rounded-full p-1.5"
             disabled={props.disabled}
             type="submit"
-            aria-label={props.researchMode ? '开始研发' : '发送'}
-            title={props.busy ? '提交中…' : '发送（Enter 发送，Shift + Enter 换行）'}
+            aria-label={props.editingQueued ? '保存排队修改' : props.researchMode ? '开始研发' : props.queueing ? '加入排队' : '发送'}
+            title={props.busy ? '提交中…' : props.queueing ? 'Enter 加入排队' : 'Enter 发送，Shift + Enter 换行'}
           >
-            <ArrowUp size={18} strokeWidth={2.2} />
-          </Button>
+            {props.editingQueued ? <Check size={17} /> : <ArrowUp size={18} strokeWidth={2.2} />}
+          </Button>}
         </div>
       </div>
     </>

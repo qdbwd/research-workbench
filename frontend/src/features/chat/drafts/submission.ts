@@ -40,7 +40,8 @@ export async function reconcileSubmission(store: SubmissionStore, scope: string,
       if (receipt.state !== 'not_accepted') throw new Error('暂时无法确认是否受理，请重新核对。');
     }
     if (pending.intent === 'guidance' && pending.guidance) {
-      const path = `/api/runs/${encodeURIComponent(pending.guidance.runId)}/guide-and-resume-receipt`;
+      const action = pending.guidance.direct ? 'steer-receipt' : 'guide-and-resume-receipt';
+      const path = `/api/runs/${encodeURIComponent(pending.guidance.runId)}/${action}`;
       const receipt = await http.get<Receipt>(`${path}?request_key=${encodeURIComponent(pending.body.request_key)}`);
       if (receipt.state === 'accepted' && receipt.run_id === pending.guidance.runId)
         return store.complete(scope, pending.id, receipt.run_id);
@@ -123,9 +124,13 @@ export async function dispatchSubmission(store: SubmissionStore, scope: string, 
     }
     if (pending.intent === 'guidance') {
       if (!pending.guidance) throw new Error('引导请求缺少暂停任务。');
-      const { runId, generation } = pending.guidance;
-      const accepted = await http.post<{ run_id: string }>(`/api/runs/${encodeURIComponent(runId)}/guide-and-resume`,
-        { request_key: pending.body.request_key, expected_generation: generation, message: pending.body.content.trim() });
+      const { runId, generation, direct } = pending.guidance;
+      const action = direct ? 'steer' : 'guide-and-resume';
+      const instruction = pending.body.content.trim();
+      const accepted = await http.post<{ run_id: string }>(`/api/runs/${encodeURIComponent(runId)}/${action}`, {
+        request_key: pending.body.request_key, expected_generation: generation,
+        ...(direct ? { content: instruction } : { message: instruction }),
+      });
       if (accepted.run_id !== runId) throw new Error('引导响应缺少任务身份。');
       return store.complete(scope, id, runId);
     }

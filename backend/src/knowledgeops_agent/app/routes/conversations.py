@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from starlette.responses import StreamingResponse
 
 from knowledgeops_agent.app.conversation_management import ConversationManagement, EmptyConversation
 from knowledgeops_agent.app.conversation_projects import ConversationProjects
@@ -20,6 +22,38 @@ from knowledgeops_agent.app.schemas import (
 )
 
 router = APIRouter()
+
+
+@router.get("/api/conversations/{conversation_id}/snapshot")
+def conversation_snapshot(conversation_id: str, request: Request,
+                          cursor: str | None = Query(default=None, max_length=1024),
+                          message_id: str | None = Query(default=None, max_length=36),
+                          queue_after: int = Query(default=0, ge=0),
+                          limit: int = Query(default=40, ge=1, le=100)):
+    from knowledgeops_agent.app.runs.thread_snapshot import thread_snapshot
+
+    return thread_snapshot(svc(request).sessions, conversation_id, cursor=cursor,
+                           message_id=message_id, queue_after=queue_after, limit=limit)
+
+
+@router.get("/api/conversations/{conversation_id}/events")
+async def conversation_events(conversation_id: str, request: Request, after: int = Query(default=0, ge=0)):
+    from knowledgeops_agent.app.runs.conversation_events import (
+        iter_conversation_events,
+        require_event_conversation,
+    )
+
+    services = svc(request)
+    try:
+        cursor = max(after, int(request.headers.get("last-event-id", "0")))
+    except ValueError:
+        raise HTTPException(422, "invalid event cursor") from None
+    if cursor > 2**63 - 1:
+        raise HTTPException(422, "invalid event cursor")
+    await asyncio.to_thread(require_event_conversation, services.sessions, conversation_id)
+    return StreamingResponse(iter_conversation_events(
+        services.sessions, services.event_bridge, conversation_id, cursor, request.is_disconnected,
+    ), media_type="text/event-stream", headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"})
 
 
 @router.get("/api/conversations/{conversation_id}/memory-snapshot")
@@ -252,6 +286,9 @@ def send_message(conversation_id: str, body: MessageInput, request: Request):
     excluded = {"browser_mode"} if body.browser_mode is None else set()
     if body.rag_scope == "auto":
         excluded.update(("rag_scope", "collection_ids"))
+    if body.replace_paused_run_id is None:
+        # 保持已有提交回执摘要兼容，只有实际使用替换时才加入新字段。
+        excluded.update(("replace_paused_run_id", "replace_paused_generation"))
     payload = body.model_dump(exclude=excluded)
     accepted = dependencies.jobs.lookup_submission(conversation_id, body.request_key, body=payload)
     if accepted is not None:
@@ -280,6 +317,8 @@ def send_message(conversation_id: str, body: MessageInput, request: Request):
         budgets=body.budgets.model_dump(),
         learning_task_id=body.learning_task_id,
         submission_fingerprint=fingerprint([conversation_id, payload]),
+        replace_paused_run_id=body.replace_paused_run_id,
+        replace_paused_generation=body.replace_paused_generation,
     )
 
 

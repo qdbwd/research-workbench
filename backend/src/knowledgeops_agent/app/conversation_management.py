@@ -3,7 +3,7 @@
 from datetime import timedelta
 
 from langchain_core.messages import AIMessage, HumanMessage, message_to_dict
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from knowledgeops_agent.app.activity import update_conversation_unread
 from knowledgeops_agent.app.conversations import (
@@ -21,6 +21,7 @@ from knowledgeops_agent.persistence.models import (
     ContinuationSnapshot,
     Conversation,
     ConversationProject,
+    MessageDelivery,
     OperationReceipt,
     Run,
     new_id,
@@ -90,9 +91,13 @@ class ConversationManagement:
             return {"project_id": project_id, "archived_count": len(archived_ids),
                     "skipped_active_count": len(active_ids), "archived_ids": archived_ids}
 
-    def fork(self, conversation_id: str, *, request_key: str, up_to_message_id: str | None, title: str | None):
+    def fork(self, conversation_id: str, *, request_key: str, up_to_message_id: str | None,
+             title: str | None, before_message_id: str | None = None):
+        if before_message_id and up_to_message_id:
+            raise ValueError("只能选择一种历史分支起点。")
         key = "conversation:fork:" + fingerprint(request_key)
-        digest = fingerprint([conversation_id, up_to_message_id, title])
+        digest = fingerprint([conversation_id, up_to_message_id, title, before_message_id]
+                             if before_message_id else [conversation_id, up_to_message_id, title])
         with self.sessions.begin() as session:
             # 分支和回执同一事务落库；与源会话删除、移动、消息写入共用锁序。
             lock_control(session)
@@ -102,27 +107,45 @@ class ConversationManagement:
                     raise ValueError("分支请求键已用于不同的参数，请重新发起。")
                 return receipt.result
             source = require_conversation(session, conversation_id)
-            query, order = ordered_messages(source.id)
+            query, order = ordered_messages(source.id, transcript=True)
+            query = query.where(or_(
+                Run.execution_sequence.is_not(None), MessageDelivery.status == "applied",
+                ChatMessage.id == before_message_id,
+            ))
             messages = []
+            reached_before = False
             for message in session.scalars(query.order_by(*order)):
+                if message.id == before_message_id and message.role == "user":
+                    reached_before = True
+                    break
                 messages.append(message)
                 if message.id == up_to_message_id:
                     break
             if up_to_message_id is not None and (not messages or messages[-1].id != up_to_message_id):
                 raise KeyError("未在源会话找到分支起点消息。")
-            if not messages:
+            if before_message_id and not reached_before:
+                raise KeyError("未在源会话找到可编辑的真人消息。")
+            if not messages and not reached_before:
                 raise EmptyConversation("该会话没有可分支的消息。")
 
             now = utcnow()
-            sequence = max(message.user_sequence for message in messages)
+            sequence = max((message.user_sequence for message in messages), default=0)
             branch = Conversation(
                 title=title or (source.title[:296] + "（分支）"), project_id=source.project_id,
                 runtime_settings=dict(source.runtime_settings), created_at=now, activity_at=now,
-                forked_from_conversation_id=source.id, forked_from_message_id=messages[-1].id,
+                forked_from_conversation_id=source.id, forked_from_message_id=messages[-1].id if messages else None,
                 messages_revision=len(messages), user_sequence=sequence,
             )
             session.add(branch)
             session.flush()
+            result = {**conversation_summary(branch), "message_count": len(messages),
+                      "forked_from_conversation_id": branch.forked_from_conversation_id,
+                      "forked_from_message_id": branch.forked_from_message_id}
+            touch_directory(session)
+            session.add(OperationReceipt(operation_key=key, request_hash=digest, result=result))
+            if not messages:
+                return result
+
             seed_id = new_id()
             seed = Run(id=seed_id, root_id=seed_id, checkpoint_id=seed_id, conversation_id=branch.id,
                        kind="conversation_fork", lifecycle_state="active", status="completed", task="",
@@ -153,10 +176,5 @@ class ConversationManagement:
             session.add(snapshot)
             session.flush()
             branch.latest_snapshot_id = snapshot.id
-            touch_directory(session)
-            result = {**conversation_summary(branch), "message_count": len(clones),
-                      "forked_from_conversation_id": branch.forked_from_conversation_id,
-                      "forked_from_message_id": branch.forked_from_message_id}
-            session.add(OperationReceipt(operation_key=key, request_hash=digest, result=result))
             return result
 
