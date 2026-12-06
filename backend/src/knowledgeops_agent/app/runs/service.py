@@ -11,6 +11,7 @@ import hashlib
 from collections.abc import Callable
 from contextlib import nullcontext
 from datetime import datetime
+from functools import cached_property
 from threading import Lock
 from typing import TYPE_CHECKING, Literal, cast
 
@@ -51,6 +52,7 @@ from knowledgeops_agent.persistence.models import (
     RunControl,
     RunDispatch,
     RunEvent,
+    RunResourceSnapshot,
     TaskGrant,
     new_id,
     utcnow,
@@ -92,6 +94,8 @@ class RunService:
         now: Callable[[], datetime] = utcnow,
         event_bridge: RedisEventBridge | None = None,
         mcp_session_options: dict | None = None,
+        max_active_roots: int = 3,
+        max_active_research: int = 1,
     ):
         from knowledgeops_agent.harness.mcp.registry import MCPRegistry
         from knowledgeops_agent.harness.mcp.sessions import MCPSessionManager
@@ -102,6 +106,10 @@ class RunService:
         self._browser_sessions_lock = Lock()
         self.now = now
         self.event_bridge = event_bridge
+        self.max_active_roots = max_active_roots
+        self.max_active_research = max_active_research
+        self.progress = {}
+        self._progress_lock = Lock()
         self.live_check: Callable[[], None] | None = None
         # 只创建惰性管理器；API 或未启用 MCP 的 worker 不会因此启动连接/线程。
         def valid_scope(scope, binding):
@@ -131,6 +139,12 @@ class RunService:
             if self._browser_sessions is None:
                 self._browser_sessions = BrowserSessionManager(self.browser_config, self.sessions, is_live=is_live)
             return self._browser_sessions
+
+    @cached_property
+    def adapters(self):
+        from knowledgeops_agent.app.services import feature_adapters
+
+        return feature_adapters()
 
     def close_browser_session(self, root_id: str) -> None:
         if manager := self._browser_sessions:
@@ -189,6 +203,9 @@ class RunService:
             created_at=self.now(),
         )
         session.add(row)
+        self.note_progress(run.id)
+        if run.parent_id:
+            self.note_progress(run.root_id)
         if self.event_bridge:
             self.event_bridge.stage(session, row)
         if run.conversation_id and run.parent_id is None and run.kind != "evolution_review":
@@ -291,9 +308,7 @@ class RunService:
             session.add(row)
             session.flush()
             if trial_case:
-                from knowledgeops_agent.research.trial import seed_trial
-
-                seed_trial(session, row, sources)
+                self.adapters.research.seed_trial(session, row, sources)
             return {"id": row.id, "title": row.title}
 
     def creation_receipt(self, request_key: str) -> dict:
@@ -331,6 +346,8 @@ class RunService:
                     }
                     if body.get("learning_task_id") is not None:
                         inputs["learning_task_id"] = body["learning_task_id"]
+                    if body.get("knowledge_mode"):
+                        inputs["knowledge_mode"] = True
                     if body.get("browser_mode") is not None:
                         inputs["browser_mode"] = body["browser_mode"]
                     if body.get("rag_scope", "auto") != "auto":
@@ -413,6 +430,7 @@ class RunService:
         request_key: str,
         publication_mode: Literal["ask", "preview", "direct"] = "ask",
         knowledge_only: bool = False,
+        knowledge_mode: bool = False,
         delegation: bool = True,
         reasoning: dict | None = None,
         inherit_reasoning: bool = False,
@@ -442,6 +460,8 @@ class RunService:
             "source_ids": source_ids or [],
         }
         collection_ids = list(dict.fromkeys(collection_ids or []))
+        if knowledge_mode:
+            inputs["knowledge_mode"] = True
         if rag_scope == "auto" and collection_ids:
             rag_scope = "collections"
         if rag_scope not in {"auto", "all", "collections"} or len(collection_ids) > 10:
@@ -529,9 +549,7 @@ class RunService:
             inputs = {**runtime_inputs(session, conversation), **inputs}
             selected_task_id = learning_task_id or conversation.selected_learning_task_id
             if learning_task_id is None:
-                from knowledgeops_agent.research.execution import admit
-
-                if research := admit(session, conversation_id):
+                if research := self.adapters.research.admit(session, conversation_id):
                     inputs["research"] = research
                     selected_task_id = None
             if selected_task_id:
@@ -580,10 +598,8 @@ class RunService:
                     replace_asset_references,
                 )
                 from knowledgeops_agent.app.lifecycle.catalog import reference_value
-                from knowledgeops_agent.research.autonomy import record_root
-
                 replace_asset_references(session, "run_input", run.id, reference_value(session, run))
-                record_root(session, run)
+                self.adapters.research.record_root(session, run)
             from knowledgeops_agent.sources.ownership import claim_source
 
             for source_id in inputs["source_ids"]:
@@ -621,47 +637,12 @@ class RunService:
             return self._view(run)
 
     def _freeze_publication_context(self, session, message: ChatMessage, learning_task_id: str | None) -> dict:
-        # 用户提交时冻结已展示草稿的版本；排队期间的编辑不能被旧确认覆盖。
-        candidates = {}
-        for previous in session.scalars(
-            select(Run).where(
-                Run.conversation_id == message.conversation_id,
-                Run.parent_id.is_(None),
-                Run.status == "completed",
-            ).order_by(Run.conversation_sequence.desc(), Run.created_at.desc(), Run.id).limit(100)
-        ):
-            shown = previous.outcome.get("draft_ids", [])
-            for draft in session.scalars(
-                select(ChangeSet).join(Run, Run.id == ChangeSet.root_id).where(
-                    Run.conversation_id == message.conversation_id,
-                    ChangeSet.id.in_(shown),
-                    ChangeSet.status.in_(["draft", "approved"]),
-                )
-            ):
-                if draft.id in candidates:
-                    continue
-                candidates[draft.id] = {
-                    "id": draft.id,
-                    "root_id": draft.root_id,
-                    "revision": previous.outcome.get("draft_revisions", {}).get(draft.id),
-                    "requires_impact_confirmation": draft.requires_impact_confirmation,
-                    "operations": [
-                        {key: item.get(key) for key in ("action", "document_id", "base_version_id", "title")}
-                        for item in draft.operations
-                    ],
-                }
-        return {
-            "message": {"id": message.id, "content": message.content},
-            "candidates": list(candidates.values())[:20],
-            "candidates_truncated": len(candidates) > 20,
-            "learning_context": self._learning_context(session, message.conversation_id, learning_task_id),
-        }
-
-    @staticmethod
-    def _learning_context(session, conversation_id: str, selected_task_id: str | None) -> dict:
-        from knowledgeops_agent.learning.intent import intent_context
-
-        return intent_context(session, conversation_id, selected_task_id)
+        snapshot = self.adapters.knowledge.freeze_publication_context(session, message)
+        if learning_task_id:
+            snapshot["learning_context"] = self.adapters.learning.intent_context(
+                session, message.conversation_id, learning_task_id,
+            )
+        return snapshot
 
     def publication_context(self, run_id: str) -> dict:
         """仅使用可信消息表和提交时的草稿快照，不从 Agent State/摘要恢复授权。"""
@@ -890,16 +871,18 @@ class RunService:
     ) -> dict | None:
         """Celery 消费后原子领取指定运行；重复/旧代次消息不能再次执行。
 
-        全局串行领取锁保证首版同时只有一个活跃根任务。未传 run_id 的
-        选择方式保留给服务层合同测试；生产由消息指定 ID，不轮询领取。
+        控制锁原子保护配额与状态。未传 run_id 时选择当前最早的可领取项。
         """
         self._assert_live()
         with self.sessions.begin() as session:
-            session.execute(text("SELECT pg_advisory_xact_lock(748616002)"))
-            # 一个活跃根任务组；同组允许一个主运行与两个独立子运行领取。
-            active_root = session.scalar(select(Run.root_id).where(
+            lock_control(session)
+            active = list(session.scalars(select(Run).where(
+                Run.parent_id.is_(None), Run.lifecycle_state == "active",
                 Run.status.in_(["running", "waiting_children"]),
-            ).order_by(Run.created_at, Run.id).limit(1))
+            )))
+            foreground = [root for root in active if root.kind != "evolution_review"]
+            has_room = len(foreground) < self.max_active_roots
+            research_room = sum(bool(root.input_data.get("research")) for root in foreground) < self.max_active_research
             guided = func.coalesce(Run.outcome[GUIDED_RESUME_GENERATION].as_integer() == Run.generation, False)
             sibling = aliased(Run)
             # 过滤后再取首行，避免同一条被暂停会话卡住的队列项挡住其他会话。
@@ -909,7 +892,11 @@ class RunService:
                 sibling.id != Run.id,
                 sibling.parent_id.is_(None),
                 sibling.lifecycle_state == "active",
+                sibling.kind != "evolution_review",
                 or_(
+                    sibling.status.in_(["running", "waiting_input", "waiting_children"]),
+                    and_(sibling.status == "interrupted",
+                         sibling.outcome["kind"].astext.in_(["waiting_approval", "execution_unknown"])),
                     and_(sibling.status == "paused", ~guided),
                     and_(sibling.status == "queued",
                          sibling.outcome[GUIDED_RESUME_GENERATION].as_integer() == sibling.generation,
@@ -917,12 +904,38 @@ class RunService:
                              and_(sibling.created_at == Run.created_at, sibling.id < Run.id))),
                 ),
             ).correlate(Run).exists()
+            earlier = select(sibling.id).where(
+                sibling.conversation_id == Run.conversation_id,
+                sibling.parent_id.is_(None), sibling.status == "queued", sibling.origin == "human",
+                sibling.lifecycle_state == "active", sibling.id != Run.id,
+                or_(
+                    and_(Run.kind == "context_compaction",
+                         or_(sibling.created_at < Run.created_at,
+                             and_(sibling.created_at == Run.created_at, sibling.id < Run.id))),
+                    and_(Run.kind != "context_compaction",
+                         or_(Run.conversation_sequence.is_(None),
+                             sibling.conversation_sequence < Run.conversation_sequence,
+                             and_(sibling.kind == "context_compaction", sibling.created_at <= Run.created_at))),
+                ),
+            ).correlate(Run).exists()
             query = visible_runs(select(Run)).where(
                 Run.status == "queued", Run.lifecycle_state == "active",
-                or_(Run.parent_id.is_not(None), Run.kind == "evolution_review", ~blocked),
+                Run.cancel_requested.is_(False),
             )
-            if active_root:
-                query = query.where(Run.root_id == active_root)
+            foreground_eligible = and_(
+                has_room, Run.kind != "evolution_review", Run.parent_id.is_(None),
+                or_(research_room, Run.input_data["research"].astext.is_(None)),
+                ~blocked, or_(guided, ~earlier),
+            )
+            can_review = (
+                len(active) < self.max_active_roots
+                and not any(root.kind == "evolution_review" for root in active)
+                and session.scalar(query.where(foreground_eligible).with_only_columns(Run.id).limit(1)) is None
+            )
+            query = query.where(or_(
+                Run.parent_id.is_not(None), foreground_eligible,
+                and_(can_review, Run.kind == "evolution_review", Run.parent_id.is_(None)),
+            ))
             if run_id is not None:
                 if generation is None:
                     raise ValueError("delivery generation is required")
@@ -932,6 +945,12 @@ class RunService:
             )
             if run is None:
                 return None
+            if run.kind in {"agent", "context_compaction"}:
+                frozen = session.get(RunResourceSnapshot, run.root_id)
+                if frozen is not None and "feature_packs" not in frozen.content:
+                    run.status, run.stop_reason = "interrupted", "旧运行资源快照可供查阅。请发送新消息继续。"
+                    self._event(session, run, "interrupted", {"reason": run.stop_reason})
+                    return None
             if run.parent_id is not None:
                 root = self._locked(session, run.root_id)
                 try:
@@ -953,47 +972,6 @@ class RunService:
                 self._event(session, root, "child_started", {"child_id": run.id})
                 return self._view(run)
             if run.conversation_id and run.kind != "evolution_review":
-                waiting = session.scalar(
-                    select(Run.id)
-                    .where(
-                        Run.conversation_id == run.conversation_id,
-                        Run.parent_id.is_(None),
-                        Run.id != run.id,
-                        or_(
-                            Run.status.in_(["waiting_input", "waiting_children"]),
-                            and_(Run.status == "interrupted",
-                                 Run.outcome["kind"].astext.in_(["waiting_approval", "execution_unknown"])),
-                        ),
-                    )
-                    .limit(1)
-                )
-                if waiting:
-                    return None
-                # 主动压缩没有真人消息序号，按创建顺序夹在两轮对话之间。
-                # 后到的聊天不能越过已排队压缩，也不能反过来让压缩等待后到消息。
-                if run.kind == "context_compaction":
-                    precedes = or_(Run.created_at < run.created_at,
-                                   and_(Run.created_at == run.created_at, Run.id < run.id))
-                elif run.conversation_sequence is not None:
-                    precedes = or_(Run.conversation_sequence < run.conversation_sequence,
-                                   and_(Run.kind == "context_compaction", Run.created_at <= run.created_at))
-                else:
-                    precedes = Run.id.is_not(None)
-                earlier = session.scalar(
-                    select(Run.id)
-                    .where(
-                        Run.conversation_id == run.conversation_id,
-                        Run.parent_id.is_(None),
-                        Run.status == "queued",
-                        Run.origin == "human",
-                        Run.id != run.id,
-                        precedes,
-                    )
-                    .limit(1)
-                )
-                if earlier and run.outcome.get(GUIDED_RESUME_GENERATION) != run.generation:
-                    # broker重投稍后会再通知，不因乱序到达跳过同会话旧任务。
-                    return None
                 conversation = session.scalar(
                     select(Conversation)
                     .where(Conversation.id == run.conversation_id)
@@ -1001,25 +979,15 @@ class RunService:
                 )
                 if run.origin == "automatic":
                     if run.input_data.get("research"):
-                        from knowledgeops_agent.research.execution import guard as guard_research
-
                         try:
-                            guard_research(session, run, self._active_ms(run))
+                            self.adapters.research.guard(session, run, self._active_ms(run))
                         except RunStopped as exc:
                             run.status, run.stop_reason = "interrupted", str(exc)
                             self._event(session, run, "interrupted", {"reason": run.stop_reason})
                             return None
-                    else:
-                        from knowledgeops_agent.persistence.models import LearningTask
-
-                        task = session.get(LearningTask, run.learning_task_id)
-                        if (
-                            not task
-                            or task.status != "active"
-                            or conversation.selected_learning_task_id != task.id
-                        ):
-                            run.status, run.stop_reason = "interrupted", "学习任务未启用，等待用户恢复"
-                            return None
+                    elif not self.adapters.learning.automatic_binding_valid(session, run, conversation):
+                        run.status, run.stop_reason = "interrupted", "学习任务未启用，等待用户恢复"
+                        return None
                 if run.execution_sequence is None:
                     conversation.execution_sequence += 1
                     run.execution_sequence = conversation.execution_sequence
@@ -1032,17 +1000,8 @@ class RunService:
                 run.active_since = self.now()
             run.heartbeat_at = self.now()
             run.finished_at = None
-            from knowledgeops_agent.persistence.models import LearningAdvance
-
-            advance = session.scalar(
-                select(LearningAdvance).where(LearningAdvance.run_id == run.id)
-            )
-            if advance:
-                advance.status = "running"
-            if run.kind == "evolution_review":
-                from knowledgeops_agent.evolution.service import mark_running
-
-                mark_running(session, run, self.now())
+            self.adapters.learning.on_claim(session, run)
+            self.adapters.evolution.on_claim(session, run, self.now())
             self._event(session, run, "started", {"status": "running"})
             return self._view(run)
 
@@ -1056,6 +1015,60 @@ class RunService:
                 if run.parent_id:
                     root = self._locked(session, run.root_id)
                     root.heartbeat_at = self.now()
+
+    def watch_progress(self, run_id: str, watchdog) -> None:
+        with self._progress_lock:
+            self.progress[run_id] = watchdog
+
+    def unwatch_progress(self, run_id: str, watchdog) -> None:
+        with self._progress_lock:
+            if self.progress.get(run_id) is watchdog:
+                self.progress.pop(run_id)
+
+    def note_progress(self, run_id: str) -> None:
+        with self._progress_lock:
+            if watchdog := self.progress.get(run_id):
+                watchdog.touch()
+
+    def interrupt_stalled(self, run_id: str, worker_id: str, generation: int, watchdog) -> bool:
+        """在控制锁内复查进展与代次，超时只中断正在执行的当前领取者。"""
+        from knowledgeops_agent.app.runs.watchdog import STALL_REASON
+        from knowledgeops_agent.persistence.models import (
+            CommandExecution,
+            ExecutionAction,
+            FileOperation,
+            MCPCall,
+        )
+
+        with self.sessions.begin() as session:
+            run = self._locked(session, run_id)
+            if (
+                run.worker_id != worker_id or run.generation != generation
+                or run.status != "running" or run.cancel_requested
+                or not watchdog.stalled()
+            ):
+                return False
+            scope = select(Run.id).where(Run.root_id == run.root_id) if not run.parent_id else select(Run.id).where(Run.id == run.id)
+            unknown, approval = session.execute(select(
+                or_(
+                    select(CommandExecution.id).where(CommandExecution.run_id.in_(scope),
+                        CommandExecution.status.in_(("running", "unknown"))).exists(),
+                    select(FileOperation.id).where(FileOperation.run_id.in_(scope),
+                        FileOperation.status.in_(("running", "unknown", "conflict"))).exists(),
+                    select(MCPCall.id).where(MCPCall.run_id.in_(scope),
+                        MCPCall.status.in_(("running", "unknown"))).exists(),
+                ),
+                or_(
+                    select(ExecutionAction.id).where(ExecutionAction.run_id.in_(scope),
+                        ExecutionAction.status == "pending").exists(),
+                    select(MCPCall.id).where(MCPCall.run_id.in_(scope), MCPCall.status == "pending").exists(),
+                ),
+            )).one()
+            kind = "execution_unknown" if unknown else "waiting_approval" if approval else "partial"
+            self.finish(run_id, worker_id, status="interrupted", reason=STALL_REASON,
+                        outcome={**run.outcome, "kind": kind, "answer": ""}, session=session)
+        watchdog.interrupted.set()
+        return True
 
     def recover_on_startup(self) -> int:
         """worker 已取得独占进程租约后调用；不将遗留任务自动重新入队。
@@ -1074,9 +1087,7 @@ class RunService:
             )
             for run in runs:
                 self._pause_clock(run, until=run.heartbeat_at)
-                from knowledgeops_agent.learning.budget import settle_time
-
-                settle_time(session, run)
+                self.adapters.learning.settle_time(session, run)
                 run.status, run.worker_id = "interrupted", None
                 run.stop_reason = "服务重启，等待用户明确恢复"
                 # 已批准且排队的任务也需人工恢复，不能留下无待办的审批页面。
@@ -1084,9 +1095,7 @@ class RunService:
                 run.outcome = {**run.outcome, "kind": "partial"}
                 self._event(session, run, "interrupted", {"reason": run.stop_reason})
                 if run.kind == "evolution_review":
-                    from knowledgeops_agent.evolution.service import settle_job
-
-                    settle_job(session, run, self.now())
+                    self.adapters.evolution.on_terminal(session, run, self.now())
             from knowledgeops_agent.persistence.models import (
                 CommandExecution,
                 ExecutionAction,
@@ -1161,11 +1170,7 @@ class RunService:
                 .with_for_update()
             ):
                 task.status, task.stop_reason = "waiting", "服务重启，等待用户明确恢复"
-            from knowledgeops_agent.research.autonomy import recover as recover_research
-            from knowledgeops_agent.research.deliveries import recover as recover_deliveries
-
-            recover_research(session)
-            recover_deliveries(session, self)
+            self.adapters.research.on_recover(session, self)
             return len(runs)
 
     def _check(self, run: Run, *, for_child: bool = False) -> None:
@@ -1194,22 +1199,20 @@ class RunService:
                 raise RunStopped("worker owner no longer matches")
             root = session.get(Run, run.root_id)
             self._check(root, for_child=run.id != root.id)
-            from knowledgeops_agent.research.execution import guard as guard_research
-
-            guard_research(session, root, self._active_ms(root))
-            from knowledgeops_agent.learning.budget import active_unit
-
-            active_unit(session, root, self._active_ms(root))
+            self.adapters.execution_guard(session, root, self._active_ms(root))
             if run.id != root.id:
                 self._check(run)
             return self._view(root)
 
-    def stream_cancel_requested(self, run_id: str, *, root_id: str) -> bool:
+    def stream_cancel_requested(self, run_id: str, *, root_id: str, worker_id: str | None = None) -> bool:
         """流间隙只读 Stop 信号；暂停与插话继续在图的安全点处理。"""
         with self.sessions() as session:
             return session.scalar(
                 select(Run.id)
-                .where(Run.id.in_((run_id, root_id)), Run.cancel_requested.is_(True))
+                .where(Run.id.in_((run_id, root_id)), or_(
+                    Run.cancel_requested.is_(True), Run.status.in_(TERMINAL),
+                    and_(Run.id == run_id, Run.worker_id.is_distinct_from(worker_id)) if worker_id else False,
+                ))
                 .limit(1)
             ) is not None
 
@@ -1241,14 +1244,10 @@ class RunService:
         if run.worker_id != worker_id:
             raise RunStopped("worker owner no longer matches")
         self._check(root, for_child=run.id != root.id)
-        from knowledgeops_agent.research.execution import guard as guard_research
-
-        guard_research(session, root, self._active_ms(root))
+        self.adapters.research.guard(session, root, self._active_ms(root))
         if run.id != root.id:
             self._check(run)
-        from knowledgeops_agent.learning.budget import active_unit
-
-        active_unit(session, root, self._active_ms(root))
+        self.adapters.learning.active_unit(session, root, self._active_ms(root))
         if root.authority_epoch != root.applied_authority_epoch or (
             run.authority_epoch != run.applied_authority_epoch
         ):
@@ -1264,12 +1263,8 @@ class RunService:
         if run.worker_id != worker_id:
             raise RunStopped("worker owner no longer matches")
         self._check(run)
-        from knowledgeops_agent.research.execution import guard as guard_research
-
-        guard_research(session, run, self._active_ms(run))
-        from knowledgeops_agent.learning.budget import active_unit
-
-        active_unit(session, run, self._active_ms(run))
+        self.adapters.research.guard(session, run, self._active_ms(run))
+        self.adapters.learning.active_unit(session, run, self._active_ms(run))
         return run
 
     def reserve_tool(
@@ -1290,17 +1285,13 @@ class RunService:
         call_key: str | None = None,
     ) -> None:
         """调用方事务内扣额，可与命令 running 回执原子提交，消除崩溃重复扣额窗口。"""
-        from knowledgeops_agent.learning.budget import active_unit
         from knowledgeops_agent.persistence.models import ToolBudgetReservation
-        from knowledgeops_agent.research.autonomy import reserve_tool as reserve_research_tool
-        from knowledgeops_agent.research.execution import guard as guard_research
-
         run = session.get(Run, run_id)
         if run is None:
             raise KeyError("run not found")
         root = self._locked(session, run.root_id)
         self._check(root, for_child=run.id != root.id)
-        guard_research(session, root, self._active_ms(root))
+        self.adapters.research.guard(session, root, self._active_ms(root))
         if run.id != root.id:
             self._check(run)
         if call_key:
@@ -1313,8 +1304,8 @@ class RunService:
             raise RunStopped("tool budget exhausted")
         if is_search and root.searches >= root.budgets["searches"]:
             raise RunStopped("search budget exhausted")
-        reserve_research_tool(session, self, root, is_search)
-        unit = active_unit(session, root, self._active_ms(root), lock=True)
+        self.adapters.research.reserve_tool(session, self, root, is_search)
+        unit = self.adapters.learning.active_unit(session, root, self._active_ms(root), lock=True)
         if unit is not None:
             if unit.status == "waiting":
                 raise RunStopped("知识单元正在等待真人决定，不能继续执行工具")
@@ -1488,13 +1479,9 @@ class RunService:
                 run.outcome = {**run.outcome, "kind": "partial"}
                 run.finished_at = self.now()
                 if run.learning_unit_id and not run.parent_id:
-                    from knowledgeops_agent.learning.coordinator import finished
-
-                    finished(session, run)
+                    self.adapters.learning.on_turn_finished(session, run)
             if run.kind == "evolution_review" and run.status == "cancelled":
-                from knowledgeops_agent.evolution.service import settle_job
-
-                settle_job(session, run, self.now())
+                self.adapters.evolution.on_terminal(session, run, self.now())
             self._event(session, run, "cancel_requested", {"status": run.status})
             from knowledgeops_agent.app.runs.children import child_finished, sync_group_clock
 
@@ -1521,36 +1508,39 @@ class RunService:
         reason: str | None = None,
         continuation: dict | None = None,
         complete_evolution: Callable | None = None,
+        aborted_response: tuple[str, str] | None = None,
+        session=None,
     ) -> dict:
         """保存运行终态与用户结果；已提交业务数据不会被取消伪装为撤销。"""
         if status not in TERMINAL:
             raise ValueError("finish requires a terminal status")
-        with self.sessions.begin() as session:
+        with self.sessions.begin() if session is None else nullcontext(session) as session:
             run = self._locked(session, run_id)
             if run.worker_id != worker_id:
                 raise PermissionError("worker owner does not match")
             if run.status in TERMINAL:
                 return self._view(run)
             root = session.get(Run, run.root_id) if run.parent_id else run
-            from knowledgeops_agent.research.autonomy import bound_permit, time_exhausted
-            from knowledgeops_agent.research.deliveries import advance, pending_for_run
-            from knowledgeops_agent.research.execution import guard as guard_research
-
-            delivery = pending_for_run(session, root)
+            delivery = self.adapters.research.pending_delivery(session, root)
             if delivery:
                 status, reason = "interrupted", "研发成果已提交，等待执行收尾。"
                 outcome = {**(outcome or {}), "kind": "research_finalizing", "answer": ""}
             else:
                 try:
-                    guard_research(session, root, check_permit=False)
+                    self.adapters.research.guard(session, root, check_permit=False)
                 except RunStopped as stale_research:
                     reason = str(stale_research)
                     status = "cancelled" if reason.startswith("cancelled:") else "interrupted"
                     outcome = {**(outcome or {}), "kind": "partial", "answer": ""}
                     continuation = None
+            stopped_call_id = None
             if run.cancel_requested:
                 status, reason = "cancelled", "用户取消；已提交结果保留"
                 outcome = {**(outcome or {}), "kind": "partial", "answer": ""}
+                if run.parent_id is None and run.kind == "agent" and aborted_response:
+                    stopped_call_id, answer = aborted_response
+                    outcome = {**outcome, "answer": answer}
+                    continuation = {**(continuation or {}), "stopped_text": answer}
             elif status == "completed" and run.authority_epoch != run.applied_authority_epoch:
                 status, reason = "interrupted", "结束时仍有未应用引导，已保留进展；请核对后继续。"
                 outcome = {**(outcome or {}), "kind": "partial"}
@@ -1558,7 +1548,7 @@ class RunService:
                 status == "completed"
                 and (
                     self._active_ms(run) >= run.budgets["active_seconds"] * 1000
-                    or time_exhausted(bound_permit(session, root), root, self._active_ms(root))
+                    or self.adapters.research.time_exhausted(session, root, self._active_ms(root))
                 )
             ):
                 status, reason = "budget_exhausted", "active time budget exhausted"
@@ -1569,23 +1559,11 @@ class RunService:
                 raise ValueError("子任务仍未收束，主任务必须等待结果或明确取消后再完成")
             if run.parent_id:
                 self._pause_clock(run)
-            from knowledgeops_agent.learning.budget import settle_time
-
-            settle_time(session, run)
+            self.adapters.learning.settle_time(session, run)
             if outcome and outcome.get("draft_ids"):
-                shown = list(
-                    session.scalars(
-                        select(ChangeSet).where(
-                            (ChangeSet.root_id == run.id)
-                            | (ChangeSet.publication_root_id == run.id),
-                            ChangeSet.id.in_(outcome["draft_ids"]),
-                        )
-                    )
-                )
-                outcome = {
-                    **outcome,
-                    "draft_revisions": {draft.id: draft.revision for draft in shown},
-                }
+                outcome = {**outcome, "draft_revisions": self.adapters.knowledge.draft_revisions(
+                    session, run, outcome["draft_ids"],
+                )}
             if status == "completed" and outcome and outcome.get("answer"):
                 from knowledgeops_agent.retrieval.request_evidence import final_reference_ids
 
@@ -1599,21 +1577,16 @@ class RunService:
             run.status, run.outcome, run.stop_reason = status, outcome or {}, reason
             run.finished_at = self.now()
             if run.kind == "evolution_review":
-                from knowledgeops_agent.evolution.service import settle_job
-
-                settle_job(session, run, run.finished_at)
+                self.adapters.evolution.on_terminal(session, run, run.finished_at)
             from knowledgeops_agent.harness.context.continuation import save_snapshot
 
             snapshot_id = save_snapshot(session, run, continuation)
-            if snapshot_id and run.kind == "context_compaction" and not run.input_data.get("trial_case"):
-                from knowledgeops_agent.evolution.snapshots import (
-                    refresh_conversation_memory_snapshot,
-                )
-
-                refresh_conversation_memory_snapshot(session, run.conversation_id)
+            if snapshot_id:
+                self.adapters.evolution.refresh_context_memory(session, run)
             from knowledgeops_agent.app.lifecycle.continuity import (
                 confirm_child_consumption,
                 message_payload,
+                stopped_message_payload,
             )
 
             confirm_child_consumption(session, run, continuation, now=self.now())
@@ -1626,6 +1599,7 @@ class RunService:
                     "outcome": run.outcome,
                     "reason": reason,
                     "continuation_snapshot_id": snapshot_id,
+                    **({"call_id": stopped_call_id, "aborted": True} if stopped_call_id else {}),
                 },
             )
             if run.parent_id is None:
@@ -1647,6 +1621,7 @@ class RunService:
                 child_finished(self, session, run)
             answer = run.outcome.get("answer")
             if answer and run.parent_id is None and run.conversation_id:
+                self._remove_stopped_assistant_messages(session, run)
                 message_id = new_id()
                 answer_at = self.now()
                 session.add(
@@ -1656,26 +1631,34 @@ class RunService:
                         run_id=run.id,
                         role="assistant",
                         content=answer,
-                        protocol_payload=message_payload(answer, continuation, session=session, run_id=run.id),
+                        protocol_payload=(
+                            stopped_message_payload(answer) if stopped_call_id
+                            else message_payload(answer, continuation, session=session, run_id=run.id)
+                        ),
                         user_sequence=run.conversation_sequence or 0,
                         created_at=answer_at,
                     )
                 )
-                from knowledgeops_agent.app.lifecycle.references import replace_references
-
                 replace_references(session, "message", message_id, answer)
                 touch_messages(session, run.conversation_id, activity_at=answer_at)
-            if delivery:
-                advance(session, self, delivery)
-            elif "research" in run.input_data:
-                from knowledgeops_agent.research.autonomy import finished as research_finished
-
-                research_finished(session, self, run)
-            else:
-                from knowledgeops_agent.learning.coordinator import finished
-
-                finished(session, run)
+            self.adapters.research.on_turn_finished(session, self, run, delivery)
+            if not delivery and "research" not in run.input_data:
+                self.adapters.learning.on_turn_finished(session, run)
             return self._view(run)
+
+    @staticmethod
+    def _remove_stopped_assistant_messages(session, run: Run) -> None:
+        """在控制事务中撤下旧代次的停止正文及引用。"""
+        if not run.conversation_id:
+            return
+        removed_ids = list(session.scalars(delete(ChatMessage).where(
+            ChatMessage.run_id == run.id, ChatMessage.role == "assistant",
+            ChatMessage.protocol_payload.contains({"stopped_by_user": True}),
+        ).returning(ChatMessage.id)))
+        for message_id in removed_ids:
+            replace_references(session, "message", message_id, "")
+        if removed_ids:
+            touch_messages(session, run.conversation_id)
 
     def resume(
         self, run_id: str, *, budgets: dict | None = None, session=None,
@@ -1690,10 +1673,8 @@ class RunService:
                 raise ValueError("真人引导已投递，来源不能作为独立任务恢复。")
             if run.outcome.get("kind") == "withdrawn":
                 raise ValueError("排队消息已撤回，不能作为独立任务恢复。")
-            from knowledgeops_agent.research.execution import guard as guard_research
-
             try:
-                guard_research(session, run, self._active_ms(run))
+                self.adapters.research.guard(session, run, self._active_ms(run))
             except RunStopped as exc:
                 raise ValueError(str(exc)) from exc
             if run.kind == "memory_classification" and any(
@@ -1702,6 +1683,9 @@ class RunService:
                 raise ValueError("分类任务仅允许一次模型请求，不能修改原分类预算；需要时请明确重新分类")
             if run.kind != "material" and run.format_version != 2:
                 raise ValueError("旧格式运行没有可信资源/延续快照；保留成果并发送新任务继续。")
+            frozen = session.get(RunResourceSnapshot, run.id)
+            if frozen is not None and "feature_packs" not in frozen.content:
+                raise ValueError("旧运行资源快照可供查阅。请发送新消息继续。")
             if run.parent_id or run.status not in {
                 "interrupted",
                 "failed",
@@ -1718,6 +1702,7 @@ class RunService:
                 CommandExecution,
                 ExecutionAction,
                 FileOperation,
+                MCPCall,
                 RunQuestion,
             )
 
@@ -1725,6 +1710,19 @@ class RunService:
                 RunQuestion.root_id == run.id, RunQuestion.status == "pending",
             ).limit(1)):
                 raise ValueError("请先处理原任务的待回答问题，再继续")
+
+            if run.outcome.get("kind") == "execution_unknown" and session.scalar(select(or_(
+                select(CommandExecution.id).where(
+                    CommandExecution.root_id == run.id, CommandExecution.status == "running",
+                ).exists(),
+                select(FileOperation.id).where(
+                    FileOperation.root_id == run.id, FileOperation.status == "running",
+                ).exists(),
+                select(MCPCall.id).join(Run, Run.id == MCPCall.run_id).where(
+                    Run.root_id == run.id, MCPCall.status == "running",
+                ).exists(),
+            ))):
+                raise ValueError("原操作仍在停止收尾，请核对执行回执后继续。")
 
             if session.scalar(
                 select(ExecutionAction.id)
@@ -1760,8 +1758,6 @@ class RunService:
                     )
                     return self._view(run)
                 raise ValueError("请先核对未知执行结果，选择跳过或明确重试")
-            from knowledgeops_agent.persistence.models import MCPCall
-
             if session.scalar(
                 select(MCPCall.id)
                 .join(Run, Run.id == MCPCall.run_id)
@@ -1771,9 +1767,7 @@ class RunService:
                 raise ValueError("请先允许或拒绝全部待确认的MCP调用，再恢复任务")
             limits = Budgets.model_validate({**run.budgets, **(budgets or {})}).model_dump()
             if run.learning_unit_id:
-                from knowledgeops_agent.learning.budget import active_unit
-
-                unit = active_unit(session, run, run.active_ms, lock=True)
+                unit = self.adapters.learning.active_unit(session, run, run.active_ms, lock=True)
                 if unit and (
                     unit.model_calls >= unit.budgets["model_calls"]
                     or unit.tool_calls >= unit.budgets["tool_calls"]
@@ -1785,6 +1779,7 @@ class RunService:
                 or run.active_ms >= limits["active_seconds"] * 1000
             ):
                 raise ValueError("remaining budget required before resume")
+            self._remove_stopped_assistant_messages(session, run)
             run.budgets = limits
             was_paused = run.status == "paused"
             run.generation += 1
@@ -1821,25 +1816,35 @@ class RunService:
             run = self._locked(session, run_id)
             self._event(session, run, kind, data)
 
-    def abort_model_stream(self, run_id: str, call_id: str, *, pending_kind: str, pending_text: str) -> None:
+    def abort_model_stream(
+        self, run_id: str, call_id: str, *, pending_kind: str, pending_text: str, worker_id: str | None = None,
+    ) -> str:
         """停止后清除该步诊断正文，保留原序号与会话时间线中的片段。"""
         with self.sessions.begin() as session:
             run = self._locked(session, run_id)
+            if worker_id is not None and run.worker_id != worker_id:
+                return ""
             deltas = list(session.scalars(select(RunEvent).where(
                 RunEvent.run_id == run_id, RunEvent.kind == "model_delta",
                 RunEvent.data["call_id"].astext == call_id,
-            )))
+            ).order_by(RunEvent.sequence)))
+            visible = [row.data.get("text", "") for row in deltas]
             for row in deltas:
                 row.data = {key: value for key, value in row.data.items() if key != "text"}
                 row.data = {**row.data, "aborted": True}
             if self.event_bridge:
                 self.event_bridge.redact_run_events(session, run_id, tuple(row.sequence for row in deltas))
+            if run.status in TERMINAL:
+                # 看门狗已提交终态。诊断脱敏继续完成，会话游标停在终态事件。
+                return ""
             aborted = {"call_id": call_id, "aborted": True}
             if pending_text and pending_kind == "model_delta":
                 self._event(session, run, pending_kind, aborted, projection_data={**aborted, "text": pending_text})
+                visible.append(pending_text)
             elif pending_text and pending_kind == "reasoning_delta":
                 self._event(session, run, pending_kind, {"call_id": call_id, "text": pending_text})
             self._event(session, run, "model_aborted", aborted)
+            return "".join(visible)
 
     def events(self, run_id: str, *, after: int = 0, limit: int = 200) -> list[dict]:
         with self.sessions() as session:

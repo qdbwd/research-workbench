@@ -165,9 +165,16 @@ class ConversationManagement:
             session.flush()
             for clone in clones:
                 replace_references(session, "message", clone.id, clone.content)
-            history = [message_to_dict(
-                (HumanMessage if clone.role == "user" else AIMessage)(clone.content, id=clone.id),
-            ) for clone in clones]
+            from knowledgeops_agent.harness.context.continuation import USER_STOP_MARKER
+
+            history = [
+                message_to_dict(HumanMessage(clone.content, id=clone.id))
+                if clone.role == "user" else message_to_dict(AIMessage(
+                    clone.content + (USER_STOP_MARKER if (clone.protocol_payload or {}).get("stopped_by_user") else ""),
+                    id=clone.id,
+                ))
+                for clone in clones
+            ]
             content = {"messages": history, "summary": "", "artifact_ids": [], "task_notes": []}
             snapshot = ContinuationSnapshot(
                 conversation_id=branch.id, run_id=seed.id, generation=seed.generation, parent_snapshot_id=None,

@@ -233,7 +233,9 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
   function organizeKnowledge() {
     const instruction = '请将相关讨论或材料整理成知识库文章。';
     if (!content.startsWith(instruction)) {
-      setContent(content ? instruction + '\n\n' + content : instruction);
+      composerSession.edit({ content: content ? instruction + '\n\n' + content : instruction, knowledgeMode: true });
+    } else {
+      edit('knowledgeMode', true);
     }
     messageInput.current?.focus();
   }

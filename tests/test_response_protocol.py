@@ -66,7 +66,6 @@ def test_worker_records_failed_run_and_preserves_raw_provider_response(services,
 
     services.gateway.enabled = True
     services.gateway.client = Provider()
-    monkeypatch.setattr(worker, "ensure_publication_intent", lambda context: {})
     conversation = services.jobs.create_conversation("协议边界")
     run = services.jobs.enqueue(conversation["id"], "读取材料", request_key="protocol-leak")
     result = worker.execute_run(

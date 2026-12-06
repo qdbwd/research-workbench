@@ -5,14 +5,21 @@ from knowledgeops_agent.harness.runtime.resources import load_skills
 from knowledgeops_agent.harness.subagents.registry import SubagentRegistry
 from knowledgeops_agent.harness.tools.catalog import (
     catalog_view,
+    feature_tool_ids,
     local_tool_reasons,
     role_inherits_mcp,
     role_tool_names,
 )
-from knowledgeops_agent.harness.tools.policy import ToolPolicyService, with_browser_defaults
+from knowledgeops_agent.harness.tools.policy import (
+    ToolPolicyService,
+    with_browser_defaults,
+    with_feature_defaults,
+)
+from knowledgeops_agent.knowledge.adapter import knowledge_pack_requested
 
 REASONS = {
     "globally_disabled": "全局已关闭",
+    "feature_pack_required": "当前任务未启用此功能",
     "main_not_selected": "主Agent没有选择此工具或所属工具组",
     "role_not_selected": "该角色没有选择此工具或所属工具组",
     "main_only": "只提供给主Agent，子角色不能写入或递归委派",
@@ -40,19 +47,31 @@ def effective_catalog(
     *,
     role_id: str | None = None,
     knowledge_only: bool = False,
+    knowledge_mode: bool = False,
+    publication_mode: str = "ask",
     delegation: bool = True,
     workspace_enabled: bool = False,
     browser_enabled: bool = False,
 ) -> dict:
     """预览已保存配置；真正执行仍冻结资源并重新核对许可、预算和业务条件。"""
-    policy = with_browser_defaults(ToolPolicyService(sessions).get())
+    saved_policy = ToolPolicyService(sessions).get()
+    policy = with_feature_defaults(with_browser_defaults(saved_policy))
     role = SubagentRegistry(sessions).get(role_id) if role_id else None
     has_subagents = bool(SubagentRegistry(sessions).snapshot()) if role is None else False
-    root = {"knowledge_only": knowledge_only, "delegation": delegation}
+    root = {"knowledge_only": knowledge_only, "delegation": delegation,
+            "knowledge_mode": knowledge_mode, "publication_mode": publication_mode}
+    packs = ["core"]
+    if knowledge_pack_requested(root):
+        packs.append("knowledge")
+    if knowledge_mode:
+        packs.append("learning")
+    pack_ids = set(feature_tool_ids(packs))
     is_root = role is None
     selected = role_tool_names(role) if role else None
     with sessions() as session:
-        available_skills = {row["resource"].split("/")[2] for row in load_skills(policy, session=session)}
+        available_skills = {row["resource"].split("/")[2] for row in load_skills(
+            policy, session=session, feature_packs=packs,
+        )}
     has_skills = bool(available_skills & set(role["skills"])) if role else bool(available_skills)
     catalog = catalog_view(MCPRegistry(sessions).list())
     output = []
@@ -69,6 +88,10 @@ def effective_catalog(
                 reasons.append("knowledge_only")
         else:
             reasons += local_tool_reasons(item, root, is_root=is_root, role_tools=selected)
+            if item["id"] not in pack_ids:
+                reasons.append("feature_pack_required")
+            if not is_root and item["name"] == "tool_search" and not saved_policy["enabled"].get(item["id"]):
+                reasons.append("main_only")
             if item["group"] == "browser" and not browser_enabled:
                 reasons.append("browser_disabled")
             if is_root and item["name"] == "task" and not has_subagents:

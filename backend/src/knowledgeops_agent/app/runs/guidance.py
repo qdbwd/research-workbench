@@ -65,8 +65,6 @@ def _route(jobs, session, target, message, *, source=None, request_key=None) -> 
     session.execute(delete(TaskGrant).where(TaskGrant.root_id.in_(grant_roots)))
     result = view(delivery)
     if source:
-        from knowledgeops_agent.research.autonomy import restore_latest_root
-
         session.execute(delete(RunDispatch).where(RunDispatch.run_id == source.id))
         source.status, source.cancel_requested = "cancelled", True
         source.stop_reason = "消息已转为当前运行的引导，不再作为独立任务执行"
@@ -75,7 +73,7 @@ def _route(jobs, session, target, message, *, source=None, request_key=None) -> 
             "kind": "guidance", "queue_disposition": "promoted", "delivery_id": delivery.id,
             "target_root_id": target.id, "target_generation": target.generation,
         }
-        restore_latest_root(session, source)
+        jobs.adapters.research.restore_latest_root(session, source)
         jobs._event(session, source, "guidance_routed", result)
         jobs._event(session, source, "queue_withdrawn", {"message_id": message.id, "status": "cancelled"})
         pending = result
@@ -143,35 +141,6 @@ def _wake_waiting(jobs, session, target, status):
         queue_if_ready(jobs, session, target)
 
 
-def _resume_research(session, jobs, run, binding):
-    from knowledgeops_agent.app.runs.service import RunStopped
-    from knowledgeops_agent.persistence.models import ResearchTask
-    from knowledgeops_agent.research.execution import (
-        check_resume_binding,
-        paused_runs_for_resume,
-        resume_paused_runs,
-    )
-
-    unavailable = "研发状态、简报或授权已变化。请放弃这次暂停，或在新会话下继续。"
-    task = session.get(ResearchTask, binding["task_id"], with_for_update=True)
-    if task is None or task.deleted_at is not None or task.home_conversation_id != run.conversation_id:
-        raise ValueError(unavailable)
-    if task.status == "paused":
-        # 只接受暂停前的写入上下文。不得将旧版本或审阅模式悄悄升级为写入。
-        if binding.get("review_only") or task.control_version != binding["control_version"] + 1:
-            raise ValueError(unavailable)
-        siblings = paused_runs_for_resume(session, task, exclude_run_id=run.id)
-        task.status, task.control_version = "open", task.control_version + 1
-        run.input_data = {
-            **run.input_data, "research": {**binding, "control_version": task.control_version},
-        }
-        resume_paused_runs(session, jobs, task, siblings)
-    try:
-        check_resume_binding(session, jobs, run)
-    except RunStopped as exc:
-        raise ValueError(f"{exc} {unavailable}") from exc
-
-
 def _steer_key(run_id: str, request_key: str) -> str:
     return "run:steer:" + fingerprint([run_id, request_key])
 
@@ -207,8 +176,7 @@ def _resume_with_steer(jobs, ledger, session, run):
     limit = min(run.budgets["model_requests"], usage["root_limit"] or run.budgets["model_requests"])
     if usage["root_used"] >= limit:
         raise ValueError("原任务剩余模型请求额度不足，不能引导并恢复。")
-    if binding := run.input_data.get("research"):
-        _resume_research(session, jobs, run, binding)
+    jobs.adapters.research.on_guided_resume(session, jobs, run)
     resumed = jobs.resume(run.id, session=session, invalidate_pending_guidance=True)
     run.outcome = {**run.outcome, GUIDED_RESUME_GENERATION: resumed["generation"]}
 
@@ -434,11 +402,6 @@ class GuidanceMiddleware(AgentMiddleware):
     """
 
     def before_model(self, state, runtime):
-        from knowledgeops_agent.knowledge.intent import (
-            interpret_user_intent,
-            publish_approved_intent,
-        )
-
         context = runtime.context
         if context.run_id != context.root_id:
             return None
@@ -448,11 +411,10 @@ class GuidanceMiddleware(AgentMiddleware):
                 delivery["status"] == "pending"
                 and delivery["target_generation"] == root["generation"]
             ):
-                result = interpret_user_intent(context, pending_payload(context.jobs, delivery))
-                apply_decision(context, delivery, result)
-        result = context.jobs.publication_intent(context.root_id)
-        if result:
-            publish_approved_intent(context, result)
+                learning = context.jobs.adapters.learning.on_guidance(
+                    context, lambda row=delivery: pending_payload(context.jobs, row),
+                )
+                apply_decision(context, delivery, {"mode": "ask", "published_ids": [], "learning": learning})
         # 即使DB已应用、图节点尚未checkpoint就崩溃，也从真实回执重新构造同ID消息。
         known = {message.id for message in state["messages"]}
         applied = applied_messages(context.jobs, context.root_id)

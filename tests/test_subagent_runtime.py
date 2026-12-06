@@ -62,7 +62,7 @@ def test_configured_role_uses_frozen_tools_skills_and_replays_child(runtime_serv
     configured = role(
         context,
         tools=["read_source", "read_web"],
-        skills=["evidence-check"],
+        skills=["code-documentation"],
     )
     root = context.jobs.get_run(context.root_id)
     segment = context.sources.get_source(root["input"]["source_ids"][0])["segments"][0]["id"]
@@ -100,7 +100,7 @@ def test_configured_role_uses_frozen_tools_skills_and_replays_child(runtime_serv
                 return
             assert "主对话隐私标识" not in str(messages)
             assert names == {"read_source", "read_file"}
-            assert "evidence-check" in system
+            assert "code-documentation" in system
             assert "/skills/guided-learning/" not in system
             if not observations:
                 yield AIMessageChunk(

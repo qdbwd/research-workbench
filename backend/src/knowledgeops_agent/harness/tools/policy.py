@@ -22,6 +22,7 @@ from knowledgeops_agent.harness.tools.groups import (
 from knowledgeops_agent.persistence.models import ToolPolicy, ToolPolicyRevision
 
 POLICY_ID = "default"
+FEATURE_DEFAULT_IDS = frozenset({"builtin:list_evidence", "builtin:search_references", "middleware:tool_search"})
 # 已发布的零版本也是恢复合同：将来增加目录项不能改变旧零版本的许可。
 # 新工具须通过当前配置显式启用；不能根据当前目录重新生成历史默认权限。
 _BASELINE_IDS = (
@@ -103,6 +104,10 @@ def with_browser_defaults(policy: dict) -> dict:
     return {**policy, "enabled": {**dict.fromkeys(sorted(BROWSER_IDS), True), **policy["enabled"]}}
 
 
+def with_feature_defaults(policy: dict) -> dict:
+    return {**policy, "enabled": {**dict.fromkeys(sorted(FEATURE_DEFAULT_IDS), True), **policy["enabled"]}}
+
+
 def _selected_ids(policy: dict, *, is_root: bool) -> set[str]:
     """已保存的许可上限；不从实时组成员推导，也不把外部MCP开关复制进来。"""
     allowed = {key for key, enabled in policy["enabled"].items() if enabled is True}
@@ -121,8 +126,8 @@ def advance_main_epochs(current: dict, updated: dict) -> None:
     """选择收窄只撤回主 Agent，不撤回子角色的独立工具许可。"""
     old = current['resolved_main_tools']
     new = updated['resolved_main_tools']
-    old_selection = set(with_browser_defaults(current)['enabled']) if old is None else set(old)
-    new_selection = set(with_browser_defaults(updated)['enabled']) if new is None else set(new)
+    old_selection = set(with_feature_defaults(with_browser_defaults(current))['enabled']) if old is None else set(old)
+    new_selection = set(with_feature_defaults(with_browser_defaults(updated))['enabled']) if new is None else set(new)
     for identifier in old_selection - new_selection:
         updated['main_epochs'][identifier] = current['main_epochs'].get(identifier, 0) + 1
 
@@ -198,7 +203,7 @@ class ToolPolicyService:
                     switches[name] = enabled
             switches = data.pop("enabled", {})
             for identifier, enabled in switches.items():
-                if current["enabled"].get(identifier, identifier in BROWSER_IDS) and not enabled:
+                if current["enabled"].get(identifier, identifier in BROWSER_IDS | FEATURE_DEFAULT_IDS) and not enabled:
                     updated["tool_epochs"][identifier] = (
                         current["tool_epochs"].get(identifier, 0) + 1
                     )
@@ -216,7 +221,9 @@ class ToolPolicyService:
             save_policy(session, current, updated)
             return deepcopy(updated)
 
-    def allowed_ids(self, binding: dict, *, is_root: bool, include_browser: bool = False) -> set[str]:
+    def allowed_ids(
+        self, binding: dict, *, is_root: bool, include_browser: bool = False, include_features: bool = False,
+    ) -> set[str]:
         """旧策略只会收窄；先核对完整历史，再与当前许可及撤回代次求交。"""
         if binding.get("id") != POLICY_ID or type(binding.get("revision")) is not int:
             raise PermissionError("工具策略绑定不兼容")
@@ -238,6 +245,8 @@ class ToolPolicyService:
             current = read_policy(session)
         if include_browser:
             binding, current = with_browser_defaults(binding), with_browser_defaults(current)
+        if include_features:
+            binding, current = with_feature_defaults(binding), with_feature_defaults(current)
         return {
             identifier
             for identifier in _selected_ids(binding, is_root=is_root)

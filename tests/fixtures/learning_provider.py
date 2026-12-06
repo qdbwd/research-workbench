@@ -39,7 +39,7 @@ class LearningProvider:
             "action": "none",
             "clear": False,
             "message_id": message["id"],
-            "root_id": payload["root_id"],
+            "root_id": payload.get("root_id"),
             "quote": "",
             "changeset_id": None,
             "expected_revision": None,

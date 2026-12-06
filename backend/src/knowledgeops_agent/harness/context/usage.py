@@ -2,11 +2,34 @@
 
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from knowledgeops_agent.app.lifecycle.access import require_conversation
 from knowledgeops_agent.harness.models.gateway import requests
 from knowledgeops_agent.persistence.models import Run, RunEvent
+
+
+def _cache_usage(usage: dict, input_tokens: int | None) -> dict:
+    """缓存命中只认供应商实报，估算输入没有对应的缓存分母。"""
+    values = {"cache_read_tokens": None, "uncached_input_tokens": None, "cache_hit_ratio": None}
+    if not input_tokens:
+        return values
+    for container, key in (
+        ("input_token_details", "cache_read"),
+        ("prompt_tokens_details", "cached_tokens"),
+        (None, "prompt_cache_hit_tokens"),
+    ):
+        source = usage.get(container) if container else usage
+        if not isinstance(source, dict) or key not in source:
+            continue
+        cached = source[key]
+        if cached is None:
+            continue
+        if type(cached) is int and 0 <= cached <= input_tokens:
+            values.update(cache_read_tokens=cached, uncached_input_tokens=input_tokens - cached,
+                          cache_hit_ratio=round(cached / input_tokens * 100, 1))
+        break
+    return values
 
 
 def context_usage(sessions, gateway, conversation_id: str, *, only_run_id: str | None = None) -> dict:
@@ -23,6 +46,16 @@ def context_usage(sessions, gateway, conversation_id: str, *, only_run_id: str |
             query = query.where(Run.id == only_run_id)
         runs = list(session.scalars(query))
         run_ids = [run.id for run in runs]
+        counts = dict(session.execute(select(Run.id, func.count()).join(
+            RunEvent, Run.id == RunEvent.run_id,
+        ).where(
+            Run.id.in_(run_ids), RunEvent.kind == "context_compacted",
+            (Run.status == "completed") | (RunEvent.data["trigger"].astext == "before_model"),
+        ).group_by(Run.id)).all())
+        # 已清理明细的 Run 使用清理前保存的本轮计数，随会话汇总时避免重复。
+        compaction_count = sum(max(counts.get(run.id, 0),
+                                   run.details_summary.get("context_usage", {}).get("compaction_count", 0))
+                               for run in runs if isinstance(run.details_summary.get("context_usage", {}), dict))
         saved = [run.details_summary["context_usage"] for run in runs
                  if isinstance(run.details_summary.get("context_usage"), dict)
                  and run.details_summary["context_usage"].get("measured_at")]
@@ -86,7 +119,8 @@ def context_usage(sessions, gateway, conversation_id: str, *, only_run_id: str |
     if saved:
         latest = max(saved, key=lambda item: datetime.fromisoformat(item["measured_at"]))
         if measured_at is None or datetime.fromisoformat(latest["measured_at"]) >= measured_at:
-            return latest
+            fields = _cache_usage({}, None)
+            return {**fields, **latest, "compaction_count": compaction_count}
     profile = gateway.capacity
     window = measured.get("model_window", profile.context_window)
     working = measured.get("working_window", profile.working_window)
@@ -108,7 +142,10 @@ def context_usage(sessions, gateway, conversation_id: str, *, only_run_id: str |
             reason = "legacy_byte_estimate"
     if basis == "manual_compaction_estimate" and manual and not manual.data.get("full_input_estimate"):
         input_tokens, reason = None, "full_prompt_unavailable"
+    cache = _cache_usage(row["usage"] or {}, input_tokens) if row and not estimated else _cache_usage({}, None)
     return {
+        **cache,
+        "compaction_count": compaction_count,
         "basis": basis,
         "model": measured.get("model", profile.model),
         "model_window": window,

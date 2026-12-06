@@ -99,6 +99,8 @@ def _entry(root: Path, directory: Path, disabled: dict, *, include_excerpt: bool
         "version": str(meta.get("metadata", {}).get("version") or digest[:12]),
         "resource": resource, "enabled": reason is None,
         "unavailable_reason": reason, "availability_status": status,
+        **({"feature_pack": meta["metadata"]["feature_pack"]}
+           if isinstance(meta.get("metadata", {}).get("feature_pack"), str) else {}),
         **({"instructions_excerpt": parts[2].strip()[:1200]} if include_excerpt else {}),
     }
 
@@ -170,7 +172,15 @@ def _invalid_entry(name: str, reason: str, *, status="invalid") -> dict:
     }
 
 
-def scan_packages(root: Path, *, excluded: set[str] | None = None) -> tuple[list[dict], list[dict]]:
+BUILTIN_SKILL_PACKS = {
+    "knowledge-maintenance": "knowledge", "guided-learning": "learning", "evidence-check": "research",
+    "academic-paper-review": "research", "systematic-literature-review": "research", "deep-research": "research",
+}
+
+
+def scan_packages(
+    root: Path, *, excluded: set[str] | None = None, feature_packs: list[str] | None = None,
+) -> tuple[list[dict], list[dict]]:
     """可选包逐个隔离；全局策略坏时关闭所有技能，不放行也不阻断普通对话。"""
     try:
         if not root.is_dir():
@@ -193,7 +203,10 @@ def scan_packages(root: Path, *, excluded: set[str] | None = None) -> tuple[list
             continue
         try:
             entry = _entry(root, directory, disabled)
-            if entry["enabled"] and entry["name"] not in (excluded or set()):
+            pack = entry.get("feature_pack", BUILTIN_SKILL_PACKS.get(entry["name"], "general"))
+            if entry["enabled"] and entry["name"] not in (excluded or set()) and (
+                feature_packs is None or pack == "general" or pack in feature_packs
+            ):
                 rows, size = _package_resources(root, entry)
                 if total + size > MAX_BUNDLE_BYTES or len(result) + len(rows) > MAX_BUNDLE_FILES:
                     raise SkillPackageError("启用技能快照超过 8 MiB 或 2048 个文件，请缩小启用范围")
@@ -210,9 +223,11 @@ def package_catalog(root: Path) -> list[dict]:
     return scan_packages(root)[0]
 
 
-def load_package_resources(root: Path, *, excluded: set[str] | None = None) -> list[dict]:
+def load_package_resources(
+    root: Path, *, excluded: set[str] | None = None, feature_packs: list[str] | None = None,
+) -> list[dict]:
     """保存已启用包的字节。脚本/模板不占初始提示词，只在需要时读取/执行。"""
-    return scan_packages(root, excluded=excluded)[1]
+    return scan_packages(root, excluded=excluded, feature_packs=feature_packs)[1]
 
 
 def snapshot_files(rows: list[dict]) -> dict[str, bytes]:

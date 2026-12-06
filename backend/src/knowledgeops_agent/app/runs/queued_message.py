@@ -7,7 +7,6 @@ from knowledgeops_agent.app.lifecycle.access import require_conversation
 from knowledgeops_agent.app.lifecycle.idempotency import freeze_request
 from knowledgeops_agent.app.lifecycle.references import replace_references
 from knowledgeops_agent.persistence.models import ChatMessage, RunDispatch, RunEvent, TaskGrant
-from knowledgeops_agent.research.autonomy import restore_latest_root
 
 
 def require_queued_message(session, run) -> ChatMessage:
@@ -66,7 +65,7 @@ def withdraw_queued_message(jobs, run_id: str) -> dict:
         run.status, run.cancel_requested = "cancelled", True
         run.outcome, run.stop_reason = {"kind": "withdrawn"}, "已撤回排队消息"
         run.finished_at = jobs.now()
-        restore_latest_root(session, run)
+        jobs.adapters.research.restore_latest_root(session, run)
         touch_messages(session, run.conversation_id)
         touch_directory(session)
         jobs._event(session, run, "queue_withdrawn", {"message_id": message_id, "status": "cancelled"})

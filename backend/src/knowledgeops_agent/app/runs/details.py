@@ -12,8 +12,6 @@ from knowledgeops_agent.persistence.models import (
     ChangeSet,
     DeliveredFile,
     Evidence,
-    EvolutionChange,
-    EvolutionJob,
     Run,
     RunArtifact,
     RunEvent,
@@ -115,7 +113,7 @@ def _captured_sources(session, run: Run) -> list[dict]:
     return items[:20]
 
 
-def task_details(sessions, run_id: str) -> dict:
+def task_details(sessions, run_id: str, *, adapters=None) -> dict:
     """资产独立于诊断期限；工具活动只投影必要字段，单步详情按需展开或沿诊断标签查看。"""
     with sessions() as session:
         run = require_readable_run(session, session.get(Run, run_id))
@@ -200,7 +198,11 @@ def task_details(sessions, run_id: str) -> dict:
             DeliveredFile.deleted_at.is_(None),
         ).order_by(DeliveredFile.created_at.desc(), DeliveredFile.id).limit(51))]
         captured_sources = _captured_sources(session, run)
-        evolution_review = _evolution_review_summary(session, run)
+        if adapters is None:
+            from knowledgeops_agent.app.services import feature_adapters
+
+            adapters = feature_adapters()
+        evolution_review = adapters.evolution.details(session, run)
         return {
             "run_id": run.id, "details_available": active,
             "tools": tools[:50], "tools_truncated": len(tools) > 50,
@@ -211,39 +213,6 @@ def task_details(sessions, run_id: str) -> dict:
             "evolution_review": evolution_review,
             "research_changes": research_changes(session, run),
         }
-
-
-def _evolution_review_summary(session, run: Run) -> dict | None:
-    """为后台复盘 Run 内联投影复盘任务状态、变更计数与差异明细，供任务详情页直接审阅/回滚。"""
-    if run.kind != "evolution_review":
-        return None
-    from knowledgeops_agent.evolution.service import change_view, job_view
-
-    job = session.scalar(select(EvolutionJob).where(EvolutionJob.run_id == run.id))
-    if job is None:
-        return None
-    rows = session.scalars(
-        select(EvolutionChange)
-        .where(EvolutionChange.job_id == job.id)
-        .order_by(EvolutionChange.created_at.asc(), EvolutionChange.id.asc())
-        .limit(30)
-    ).all()
-    counts = {
-        "applied": 0,
-        "pending_review": 0,
-        "approved": 0,
-        "rejected": 0,
-        "rolled_back": 0,
-        "skipped_conflict": 0,
-    }
-    for row in rows:
-        if row.review_state in counts:
-            counts[row.review_state] += 1
-    return {
-        "job": job_view(job),
-        "changes": [change_view(row, job_type=job.job_type, run_id=job.run_id) for row in rows],
-        "counts": counts,
-    }
 
 
 def run_process(sessions, run_id: str) -> dict:

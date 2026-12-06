@@ -122,17 +122,18 @@ def runtime_services(business_sessions, tmp_path):
 
 
 def setup_run(
-    services, mode="preview", *, budgets=None, fail=False, task="整理材料"
+    services, mode="preview", *, budgets=None, fail=False, task="整理材料", knowledge_mode=False, conversation_id=None
 ):
     module = importlib.import_module("knowledgeops_agent.harness.runtime.agent")
     jobs, knowledge, sources, ledger = services
     source = sources.import_text("固定测试材料", "重复消息可能到达，因此写入需要幂等。")
-    conversation = jobs.create_conversation()
+    conversation_id = conversation_id or jobs.create_conversation()["id"]
     run = jobs.enqueue(
-        conversation["id"],
+        conversation_id,
         task,
         request_key=str(uuid4()),
         publication_mode=mode,
+        knowledge_mode=knowledge_mode,
         source_ids=[source["id"]],
         budgets=budgets,
     )

@@ -64,7 +64,6 @@ def test_capped_worker_response_stops_without_tools_or_billable_retry(services, 
 
     services.gateway.enabled = True
     services.gateway.client = CappedProvider(shape)
-    monkeypatch.setattr(worker, "ensure_publication_intent", lambda context: {})
     conversation = services.jobs.create_conversation("模型输出上限")
     run = services.jobs.enqueue(conversation["id"], "记录计划", request_key="capped-" + shape)
     saver = InMemorySaver()
@@ -133,7 +132,6 @@ def test_normal_short_answer_is_not_guessed_to_be_truncated(services, monkeypatc
 
     services.gateway.enabled = True
     services.gateway.client = CappedProvider(finish_reason=finish_reason)
-    monkeypatch.setattr(worker, "ensure_publication_intent", lambda context: {})
     conversation = services.jobs.create_conversation()
     run = services.jobs.enqueue(conversation["id"], "回答问题", request_key="normal")
     result = worker.execute_run(
@@ -224,7 +222,6 @@ def test_completed_old_checkpoint_cannot_bypass_worker_output_check(services, mo
     saver = InMemorySaver()
     graph = completed_old_graph(saver, run["checkpoint_id"])
     monkeypatch.setattr(worker, "build_agent", lambda context, checkpointer: graph)
-    monkeypatch.setattr(worker, "ensure_publication_intent", lambda context: {})
     result = worker.execute_run(
         run["id"], run["generation"], services=services, worker_id="old-worker", checkpointer=saver
     )

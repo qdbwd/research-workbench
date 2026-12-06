@@ -306,6 +306,22 @@ GROUP_LABELS = {
 }
 
 
+def feature_tool_ids(packs: list[str]) -> list[str]:
+    """冻结功能包的本地工具边界。角色权限和即时撤回在此基础上进一步收窄。"""
+    groups = {
+        "knowledge_read": "knowledge",
+        "knowledge_maintenance": "knowledge",
+        "learning": "learning",
+    }
+    return [
+        f"{item.source}:{item.name}" for item in STATIC_TOOLS
+        if (groups.get(item.group) or (
+            "research" if item.condition == "research" else
+            "knowledge" if item.name == "sync_knowledge_files" else "core"
+        )) in packs
+    ]
+
+
 def tool_options(*, child_only: bool = False) -> list[dict]:
     """静态目录供管理入口与装配共同使用；列在目录中不等于当前任务获准使用。"""
     return [item.view() for item in STATIC_TOOLS if not child_only or item.subagent_selectable]

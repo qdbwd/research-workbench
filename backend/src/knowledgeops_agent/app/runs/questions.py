@@ -234,14 +234,14 @@ class RunQuestions:
         cancelled = False
         with self.jobs.sessions.begin() as session:
             root = self.jobs._locked(session, context.run_id)
+            if root.status != "running":
+                return self.jobs._view(root)
             if root.worker_id != context.worker_id:
                 raise PermissionError("worker owner does not match")
             if root.cancel_requested:
                 cancelled = True
             else:
-                from knowledgeops_agent.learning.budget import settle_time
-
-                settle_time(session, root)
+                context.jobs.adapters.learning.settle_time(session, root)
                 control = session.get(RunControl, root.id)
                 paused = bool(control and control.pause_requested)
                 root.status = "paused" if paused else "waiting_input"

@@ -21,6 +21,13 @@ PROJECT_ROOT = source_project_root()
 class Settings(BaseSettings):
     """基础设施配置不进入 AgentState；密钥和数据库 DSN 不出现在 repr。"""
 
+    max_active_roots: int = Field(default=3, ge=1)
+    max_active_research: int = Field(default=1, ge=1)
+    worker_concurrency: int = Field(default=6, ge=1)
+    pg_lock_timeout_ms: int = Field(default=8000, ge=1)
+    pg_idle_in_tx_timeout_ms: int = Field(default=30000, ge=1)
+    run_stall_timeout_seconds: float = Field(default=300, gt=0)
+
     model_config = SettingsConfigDict(
         env_file=PROJECT_ROOT / ".env" if PROJECT_ROOT is not None else None,
         env_file_encoding="utf-8",

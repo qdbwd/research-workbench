@@ -29,7 +29,6 @@ def test_streaming_emits_redacted_reasoning_delta_isolated_from_chat_answer(serv
 
     services.gateway.enabled = True
     services.gateway.client = ReasoningProvider()
-    monkeypatch.setattr(worker, "ensure_publication_intent", lambda context: {})
 
     conversation = services.jobs.create_conversation("思考流可观测性测试")
     run = services.jobs.enqueue(conversation["id"], "请分析原因", request_key="reasoning-delta-1")

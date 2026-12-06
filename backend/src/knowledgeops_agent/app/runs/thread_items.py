@@ -5,6 +5,7 @@ import json
 from sqlalchemy import select
 
 from knowledgeops_agent.app.conversations import message_view
+from knowledgeops_agent.app.runs.watchdog import STALL_REASON
 from knowledgeops_agent.persistence.models import (
     ChatMessage,
     ConversationEvent,
@@ -58,8 +59,9 @@ def turn_fields(run):
         "details_available": run.lifecycle_state == "active", "lifecycle_state": run.lifecycle_state,
         "resumable": run.lifecycle_state == "active" and run.format_version == 2 and (
             run.status == "paused" or (
-                run.status == "interrupted" and run.stop_reason == "服务重启，等待用户明确恢复"
-                and run.outcome.get("kind") not in {"waiting_approval", "execution_unknown"}
+                run.status == "interrupted"
+                and run.stop_reason in {"服务重启，等待用户明确恢复", STALL_REASON}
+                and run.outcome.get("kind") not in {"waiting_approval", "execution_unknown", "research_finalizing"}
             )
         ),
         "created_at": run.created_at.isoformat(),
@@ -187,7 +189,7 @@ def _final_answer(session, row, run):
     step = _step_key(session, row)
     identity = f"answer:{row.run_id}:{step}" if step else f"message:{message.id}"
     return [("item_completed", _item("assistant_text", identity, content=message.content,
-                                    message_id=message.id, status="completed", aborted=False))]
+                                    message_id=message.id, status="completed", aborted=bool(row.data.get("aborted"))))]
 
 
 def active_prompts(session, root_ids):

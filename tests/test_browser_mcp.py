@@ -681,7 +681,6 @@ def test_worker_finally_releases_root_browser_when_graph_stops(services, tmp_pat
         manager.execute(context.root_id, "launch", "navigate", {"url": origin}, timeout=5, check=lambda: None)
         raise RunStopped("cancelled")
 
-    monkeypatch.setattr(worker, "ensure_publication_intent", lambda _: {})
     monkeypatch.setattr(worker, "build_agent", stop_after_browser)
     try:
         result = worker.execute_run(run["id"], run["generation"], services=services, checkpointer=InMemorySaver())

@@ -286,6 +286,8 @@ def send_message(conversation_id: str, body: MessageInput, request: Request):
     excluded = {"browser_mode"} if body.browser_mode is None else set()
     if body.rag_scope == "auto":
         excluded.update(("rag_scope", "collection_ids"))
+    if not body.knowledge_mode:
+        excluded.add("knowledge_mode")
     if body.replace_paused_run_id is None:
         # 保持已有提交回执摘要兼容，只有实际使用替换时才加入新字段。
         excluded.update(("replace_paused_run_id", "replace_paused_generation"))
@@ -304,6 +306,7 @@ def send_message(conversation_id: str, body: MessageInput, request: Request):
         request_key=body.request_key,
         publication_mode=body.publication_mode,
         knowledge_only=body.knowledge_only,
+        knowledge_mode=body.knowledge_mode,
         browser_mode=body.browser_mode,
         delegation=body.delegation,
         reasoning=reasoning_service(request).freeze(

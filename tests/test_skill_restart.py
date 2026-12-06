@@ -60,13 +60,12 @@ def test_new_worker_resumes_original_package_or_rejects_revoked_permission(clien
     assert not output.exists()
     with services.sessions.begin() as session:
         assert session.scalar(select(RunSkillUse).where(RunSkillUse.run_id == root['id'])) is not None
-        # 只去掉技能诊断事件，验证RunSkillUse独立承担恢复事实；发布决定等
-        # 仍是恢复协议的一部分，生产清理也不会在等待中的任务删除它们。
+        # 只去掉技能诊断事件，验证 RunSkillUse 独立承担恢复事实。
         removed = session.execute(delete(RunEvent).where(
             RunEvent.run_id == root['id'], RunEvent.kind.in_(['skill_read', 'skill_materialized']),
         ))
         assert removed.rowcount >= 1
-    assert services.jobs.publication_intent(root['id']) is not None
+    assert services.jobs.publication_intent(root['id']) is None
     updated = manager.stage([('SKILL.md', b'---\nname: restore-skill\ndescription: new version\n---\nNo original scripts')], expected_revision=1)
     manager.commit(updated['id'])
     assert not (directory / 'restore-skill/scripts/run.py').exists()

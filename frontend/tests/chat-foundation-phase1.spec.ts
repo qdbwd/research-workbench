@@ -1,11 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
 
-const shotDirectory = '../artifacts/verification/exec16/round2/screenshots';
 const inputName = '发送给研发助手的消息';
 
 async function screenshot(page: Page, name: string, width: number) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-  await page.screenshot({ path: `${shotDirectory}/${name}-${width}.png`, animations: 'disabled', fullPage: true });
+  await page.screenshot({ path: test.info().outputPath(`${name}-${width}.png`), animations: 'disabled', fullPage: true });
 }
 
 test.afterEach(async ({ request }, testInfo) => {
@@ -198,7 +197,9 @@ for (const width of [1440, 390]) {
     expect(stopped.ok()).toBeTruthy();
     await expect(page.getByRole('button', { name: /发送|加入排队/ })).toBeVisible();
     await advance(a, 'stop');
-    await expect(renderedTurn.getByText('已停止生成 · 此片段未计入后续对话上下文')).toBeVisible();
+    await expect(renderedTurn.getByText('已停止', { exact: true })).toBeVisible();
+    await expect(renderedTurn.getByText('先给出灰度环境的摘要')).toBeVisible();
+    await expect(renderedTurn.getByText('此片段未计入后续对话上下文', { exact: false })).toHaveCount(0);
     await screenshot(page, 'aborted-text', width);
 
     await tray.getByRole('button', { name: '编辑排队消息' }).first().click();

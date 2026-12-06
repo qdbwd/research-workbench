@@ -80,7 +80,7 @@ def test_preview_matches_real_root_graph(client, services, knowledge_only, deleg
         }
     graph = module.build_agent(context, checkpointer=InMemorySaver())
     result = preview(
-        client, knowledge_only=knowledge_only, delegation=delegation
+        client, knowledge_only=knowledge_only, delegation=delegation, publication_mode="preview",
     )
     assert {row["name"] for row in result["tools"] if row["available"]} == set(
         graph.nodes["tools"].bound.tools_by_name
@@ -118,6 +118,7 @@ def test_child_groups_ignore_main_selection_but_respect_global_and_task_limits(c
     result = preview(client, role_id=role["id"], knowledge_only=True)
     assert {row["name"] for row in result["tools"] if row["available"]} == {
         "list_materials",
+        "list_evidence",
         "read_source",
     }
     assert result["role"]["revision"] == role["revision"]

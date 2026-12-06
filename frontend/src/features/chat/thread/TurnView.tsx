@@ -114,7 +114,7 @@ export function TurnView({ turn, anchor, onOpenEvidence, onEdit, onFork, details
   onFork: (id: string) => Promise<void>; detailsState?: unknown; forkBusy: boolean;
   forkError?: { id: string; message: string };
 }) {
-  const answer = [...turn.items].reverse().find((item) => item.kind === 'assistant_text' && !item.aborted && item.message_id);
+  const answer = [...turn.items].reverse().find((item) => item.kind === 'assistant_text' && item.message_id);
   const inProgress = turn.status === 'running' && !turn.cancel_requested;
   const waiting = turn.status === 'waiting_input' || (turn.status === 'interrupted' && turn.outcome?.kind === 'waiting_approval');
   const finished = !waiting && ['completed', 'cancelled', 'failed', 'interrupted', 'budget_exhausted'].includes(turn.status);
@@ -148,7 +148,6 @@ export function TurnView({ turn, anchor, onOpenEvidence, onEdit, onFork, details
           return <article key={item.id} className="text-sm leading-[1.75] [&_.markdown]:text-sm [&_.markdown_p:last-child]:mb-0"
             data-item-id={item.id} data-message-id={item.message_id} aria-label={item.message_id && anchor === item.message_id ? '搜索命中的消息' : undefined}>
             <Markdown text={item.content ?? ''} onOpenEvidence={onOpenEvidence} />
-            {item.aborted && <span className="mt-1.5 inline-block rounded-lg border border-line bg-canvas px-2.5 py-1 text-[11.5px] text-muted">已停止生成 · 此片段未计入后续对话上下文</span>}
           </article>;
         }
         return <TraceItem key={item.id} item={item} />;

@@ -23,8 +23,13 @@ def allowed_local_ids(context, *, is_root: bool | None = None) -> set[str]:
         binding,
         is_root=context.run_id == context.root_id if is_root is None else is_root,
         include_browser=browser_enabled,
+        include_features="feature_packs" in resources,
     )
+    if "feature_tool_ids" in resources:
+        allowed.intersection_update(resources["feature_tool_ids"])
     is_main = context.run_id == context.root_id if is_root is None else is_root
+    if not is_main and not binding.get("enabled", {}).get("middleware:tool_search"):
+        allowed.discard("middleware:tool_search")
     workspace = (context.resources or {}).get("workspace")
     if not workspace or not is_main or "middleware:read_file" not in allowed:
         allowed -= {item["id"] for item in tool_options() if item["condition"] == "workspace"}
@@ -40,7 +45,8 @@ def allowed_local_ids(context, *, is_root: bool | None = None) -> set[str]:
                 "update_plan", "task_note", "ask_clarification",
             }
         }
-        allowed.discard("middleware:tool_search")
+        if "feature_packs" not in resources:
+            allowed.discard("middleware:tool_search")
         if inputs.get("research", {}).get("review_only"):
             allowed &= {item["id"] for item in tool_options()
                         if item["effect"] == "read" and item["condition"] != "web"}
@@ -49,13 +55,16 @@ def allowed_local_ids(context, *, is_root: bool | None = None) -> set[str]:
     return allowed
 
 
-def unavailable_tools(context) -> dict[str, str]:
+def unavailable_tools(context, *, visible_packs_only: bool = False) -> dict[str, str]:
     """返回本地策略和MCP原授权服务的拒绝理由，供模型请求与执行检查共同使用。"""
     allowed = allowed_local_ids(context)
+    frozen_tools = (context.resources or {}).get("feature_tool_ids")
     denied = {
         item["name"]: "工具已关闭、未被角色选择或本运行的许可已撤回"
         for item in tool_options()
-        if item["id"] not in allowed
+        if item["id"] not in allowed and (
+            not visible_packs_only or frozen_tools is None or item["id"] in frozen_tools
+        )
     }
     if not (context.resources or {}).get("browser", {}).get("enabled") or not context.jobs.browser_config.browser_enabled:
         denied.update(dict.fromkeys(BROWSER_NAMES, "部署或本次任务未启用受控动态浏览器取证"))

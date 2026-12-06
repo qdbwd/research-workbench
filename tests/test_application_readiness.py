@@ -3,6 +3,9 @@
 from test_api_worker import client as _client
 from test_api_worker import enqueue as _enqueue
 from test_api_worker import services as _services
+from test_research_execution import create_task
+
+from knowledgeops_agent.app.runs.queue import worker_lease
 
 services, client = _services, _client
 
@@ -40,15 +43,16 @@ def test_readiness_separates_foundation_from_execution_and_caches_briefly(client
 
 
 def test_blocking_reason_mirrors_existing_claim_rules(client, services):
-    """阻塞原因来自现有领取规则：根任务组、同会话未决、worker 未就绪。"""
+    """跨会话根容量有余时继续看 Worker，同会话未决优先提报。"""
     _, first, _ = _enqueue(client)
     waiting = client.get(f"/api/readiness/runs/{first['id']}").json()
     assert waiting["reason"] == "worker_offline" and waiting["claimable"] is False
 
     assert services.jobs.claim("readiness-worker", run_id=first["id"], generation=first["generation"])
     _, second, _ = _enqueue(client)
-    busy = client.get(f"/api/readiness/runs/{second['id']}").json()
-    assert busy["reason"] == "root_group_busy" and busy["claimable"] is False
+    with worker_lease(services.engine):
+        spare = client.get(f"/api/readiness/runs/{second['id']}").json()
+        assert spare["reason"] == "claimable" and spare["claimable"] is True
 
     services.jobs.finish(first["id"], "readiness-worker", status="completed", outcome={"answer": "已完成"})
     chat, third, _ = _enqueue(client)
@@ -64,6 +68,26 @@ def test_blocking_reason_mirrors_existing_claim_rules(client, services):
     assert pending["href"].startswith("/chat/")
 
     assert client.get("/api/readiness/runs/missing-run").status_code == 404
+
+
+def test_blocking_reason_distinguishes_research_limit_and_foreground_capacity(client, services):
+    jobs = services.jobs
+    research_ids = [create_task(client)[0] for _ in range(2)]
+    active, blocked = [jobs.enqueue(cid, "研究问题", request_key=f"research-{cid}") for cid in research_ids]
+    _, b, _ = _enqueue(client)
+    _, c, _ = _enqueue(client)
+    _, d, _ = _enqueue(client)
+
+    with worker_lease(services.engine):
+        assert jobs.claim("worker", run_id=active["id"], generation=1)
+        research = client.get(f"/api/readiness/runs/{blocked['id']}").json()
+        assert research["reason"] == "research_group_busy" and research["claimable"] is False
+        assert client.get(f"/api/readiness/runs/{b['id']}").json()["claimable"] is True
+        for run in (b, c):
+            assert jobs.claim("worker", run_id=run["id"], generation=1)
+        full = client.get(f"/api/readiness/runs/{d['id']}").json()
+        assert full["reason"] == "root_group_busy" and full["claimable"] is False
+        assert "3" in full["detail"]
 
 
 def test_errors_expose_stable_code_request_id_and_action(client):

@@ -1,4 +1,4 @@
-"""真人消息到学习服务的桥。解释与发布、记忆共用一次模型调用。
+"""真人消息到学习服务的桥。
 
 候选只描述操作，真实消息、对象版本和运行代次由程序核对。每个候选及其
 回执在同一事务提交，重放不重复修订；错误候选互不授予权限或覆盖其他结果。
@@ -11,6 +11,7 @@ import json
 from contextlib import nullcontext
 from typing import Literal
 
+from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
@@ -406,3 +407,29 @@ def current_learning(context) -> dict | None:
             .limit(1)
         )
         return row.data if row else (context.resources or {}).get("learning")
+
+
+def interpret_learning_intent(context, payload: dict) -> dict:
+    """只解释活跃学习任务的配置候选，输出没有发布权限。"""
+    from knowledgeops_agent.harness.models.validation import model_output_error
+
+    root = context.jobs.guard(context.run_id, worker_id=context.worker_id)
+    payload = {key: payload[key] for key in ("message", "learning_context") if key in payload}
+    response = context.gateway.invoke(
+        [
+            SystemMessage("只判断真人是否明确要求变更学习配置。返回包含 learning 数组的 JSON。"
+                          + LEARNING_INTENT_PROMPT),
+            HumanMessage(json.dumps(payload, ensure_ascii=False)),
+        ],
+        root_id=context.root_id, run_id=context.run_id, purpose="learning_intent",
+        call_id="learning-intent-v1:" + payload["message"]["id"],
+        root_limit=root["budgets"]["model_requests"], max_tokens=5000,
+        response_format={"type": "json_object"}, extra_body={"thinking": {"type": "disabled"}},
+    )
+    try:
+        if model_output_error(response) or response.tool_calls:
+            raise ValueError("学习配置响应不完整")
+        candidates = json.loads(response.text)["learning"]
+    except (KeyError, TypeError, ValueError):
+        return {"applied": [], "errors": ["未能解析学习配置候选"]}
+    return apply_candidates(context, payload, candidates)

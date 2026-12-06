@@ -72,6 +72,9 @@ def test_effective_catalog_covers_actual_graph_including_middleware(
     actual = graph.nodes["tools"].bound.tools_by_name
     described = {row["name"]: row for row in getattr(context, "tool_catalog", [])}
     expected = {
+        "list_evidence",
+        "search_references",
+        "tool_search",
         "search_knowledge",
         "list_knowledge",
         "knowledge_history",
@@ -109,7 +112,7 @@ def test_child_directory_keeps_explicit_role_and_root_restrictions(runtime_servi
         row = session.get(Run, context.root_id)
         row.input_data = {**row.input_data, "knowledge_only": True}
     configured = role(
-        context, tools=["read_source", "read_web"], skills=["evidence-check"]
+        context, tools=["read_source", "read_web"], skills=["code-documentation"]
     )
     module.build_agent(context, checkpointer=InMemorySaver())
     child = context.jobs.start_child(

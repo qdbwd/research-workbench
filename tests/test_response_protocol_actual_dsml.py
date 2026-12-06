@@ -86,7 +86,6 @@ def test_actual_dsml_worker_self_heals_within_single_bounded_retry(services, mon
 
     services.gateway.enabled = True
     services.gateway.client = SelfHealingProvider()
-    monkeypatch.setattr(worker, "ensure_publication_intent", lambda context: {})
     conversation = services.jobs.create_conversation("协议偶发自愈回归")
     run = services.jobs.enqueue(conversation["id"], "读取材料", request_key="actual-dsml-self-heal")
     result = worker.execute_run(
@@ -117,7 +116,6 @@ def test_actual_dsml_worker_fails_after_bounded_retry_and_keeps_raw_response(
 
     services.gateway.enabled = True
     services.gateway.client = Provider()
-    monkeypatch.setattr(worker, "ensure_publication_intent", lambda context: {})
     conversation = services.jobs.create_conversation("真实协议形态回归")
     run = services.jobs.enqueue(conversation["id"], "读取材料", request_key="actual-dsml-leak")
     result = worker.execute_run(

@@ -46,6 +46,7 @@ def test_worker_entrypoint_uses_configured_log_level(tmp_path, monkeypatch):
     worker.main()
     assert len(calls) == 1
     assert "--loglevel=ERROR" in calls[0]
+    assert "--concurrency=6" in calls[0]
 
 
 def test_module_entrypoint_executes_a_real_broker_delivery(business_sessions, tmp_path):

@@ -1,14 +1,16 @@
 """应用依赖的组合根；入口构造依赖，业务代码不从全局环境寻找连接。"""
 
 from dataclasses import dataclass
-from functools import cached_property
+from functools import cache, cached_property
 
 from redis import Redis
 from sqlalchemy import create_engine
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import NullPool
 
 from knowledgeops_agent.app.lifecycle.catalog import install_reference_tracking
+from knowledgeops_agent.app.runs.adapters import AdapterRegistry
 from knowledgeops_agent.app.runs.events import RedisEventBridge
 from knowledgeops_agent.app.runs.service import RunService
 from knowledgeops_agent.core.config import Settings, create_gateway
@@ -19,6 +21,17 @@ from knowledgeops_agent.persistence.files import FileStore
 from knowledgeops_agent.persistence.maintenance import MaintenanceLease
 from knowledgeops_agent.persistence.redis import RedisBlobCache, database_namespace, redis_client
 from knowledgeops_agent.sources.service import SourceService
+
+
+@cache
+def feature_adapters() -> AdapterRegistry:
+    """API、worker 与显式构造的运行服务使用同一组无状态适配器。"""
+    from knowledgeops_agent.evolution.adapter import EvolutionAdapter
+    from knowledgeops_agent.knowledge.adapter import KnowledgeAdapter
+    from knowledgeops_agent.learning.adapter import LearningAdapter
+    from knowledgeops_agent.research.adapter import ResearchAdapter
+
+    return AdapterRegistry(KnowledgeAdapter(), ResearchAdapter(), LearningAdapter(), EvolutionAdapter())
 
 
 @dataclass
@@ -35,9 +48,11 @@ class Services:
     checkpoint_cache: RedisBlobCache | None = None
     reasoning: ReasoningService | None = None
     maintenance: MaintenanceLease | None = None
+    maintenance_engine: Engine | None = None
 
     def __post_init__(self):
         self.jobs.browser_config = self.settings
+        self.jobs.adapters = feature_adapters()
         # 显式注入的应用实例同样使用事务内引用合同，不能只在默认构造函数生效。
         self.sessions.configure(info={
             **self.sessions.kw.get("info", {}),
@@ -92,8 +107,12 @@ class Services:
             if self.runtime_redis is not None:
                 self.runtime_redis.close()
         finally:
-            if self.maintenance is not None:
-                self.maintenance.close()
+            try:
+                if self.maintenance is not None:
+                    self.maintenance.close()
+            finally:
+                if self.maintenance_engine is not None:
+                    self.maintenance_engine.dispose()
 
     def check_maintenance(self) -> None:
         if self.maintenance is not None:
@@ -104,17 +123,32 @@ def create_services(settings: Settings) -> Services:
     """构造 API/worker 一致的业务边界；不创建业务表，部署须先执行迁移。"""
     if not settings.database_url:
         raise ValueError("DATABASE_URL is required")
-    engine = create_engine(settings.database_url, pool_pre_ping=True, pool_size=8,
-                           connect_args={"connect_timeout": 5})
+    url = make_url(settings.database_url)
+    options = url.query.get("options", "")
+    if isinstance(options, tuple):
+        options = " ".join(options)
+        url = url.update_query_dict({"options": options})
+    engine = create_engine(
+        url, pool_pre_ping=True, pool_size=12, max_overflow=8,
+        connect_args={
+            "connect_timeout": 5,
+            "options": f"{options} -c lock_timeout={settings.pg_lock_timeout_ms} "
+                       f"-c idle_in_transaction_session_timeout={settings.pg_idle_in_tx_timeout_ms}",
+        },
+    )
+    maintenance_engine = create_engine(url, poolclass=NullPool, connect_args={"connect_timeout": 5})
     # 网关会初始化回执表，FileStore会创建目录，因此保护必须先于依赖构造。
     maintenance = None
     try:
-        maintenance = MaintenanceLease(engine, workspace=settings.workspace_root).acquire()
-        return _create_services(settings, engine, maintenance)
+        maintenance = MaintenanceLease(maintenance_engine, workspace=settings.workspace_root).acquire()
+        services = _create_services(settings, engine, maintenance)
+        services.maintenance_engine = maintenance_engine
+        return services
     except BaseException:
         if maintenance is not None:
             maintenance.close()
         engine.dispose()
+        maintenance_engine.dispose()
         raise
 
 
@@ -154,6 +188,8 @@ def _create_services(settings: Settings, engine: Engine, maintenance: Maintenanc
         jobs=RunService(
             sessions,
             event_bridge=bridge,
+            max_active_roots=settings.max_active_roots,
+            max_active_research=settings.max_active_research,
             mcp_session_options={
                 "max_connections": settings.mcp_session_max_connections,
                 "idle_seconds": settings.mcp_session_idle_seconds,

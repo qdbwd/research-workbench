@@ -7,6 +7,7 @@ export type DraftData = {
   selected: string[];
   mode: 'ask' | 'preview' | 'direct';
   knowledgeOnly: boolean;
+  knowledgeMode?: true;
   delegation: boolean;
   reasoning: string;
   permission: string;
@@ -24,6 +25,7 @@ export type MessageBody = {
   content: string; source_ids: string[]; publication_mode: DraftData['mode']; knowledge_only: boolean;
   delegation: boolean; reasoning_effort: string; request_key: string; browser_mode?: BrowserMode;
   rag_scope?: RagScope; collection_ids?: string[];
+  knowledge_mode?: true;
   replace_paused_run_id?: string; replace_paused_generation?: number;
 };
 export type FollowupAnchor = { nodeId: string; revisionId: string | null };
@@ -70,6 +72,7 @@ export function normalizeDraft(raw: unknown): DraftData {
   if (['ask', 'auto_review'].includes(String(value.permission))) result.permission = value.permission as string;
   if (value.browserMode === 'attach' || value.browserMode === 'launch') result.browserMode = value.browserMode;
   if (value.researchMode === true) result.researchMode = true;
+  if (value.knowledgeMode === true) result.knowledgeMode = true;
   if (typeof value.trialCase === 'string' && /^[a-z0-9-]{1,80}$/.test(value.trialCase)) result.trialCase = value.trialCase;
   if (!result.trialCase) {
     const ids = Array.isArray(value.collectionIds) ? [...new Set(value.collectionIds.filter(
@@ -239,6 +242,7 @@ export class DraftStore {
         body: { content: intent === 'send' && context ? data.content + '\n\n' + context : data.content,
           source_ids: data.selected, publication_mode: data.mode,
           knowledge_only: data.knowledgeOnly, delegation: data.delegation,
+          ...(data.knowledgeMode ? { knowledge_mode: true } : {}),
           reasoning_effort: data.reasoning, request_key: crypto.randomUUID(),
           ...(intent === 'send' && guidance ? {
             replace_paused_run_id: guidance.runId, replace_paused_generation: guidance.generation,
@@ -288,7 +292,7 @@ export class DraftStore {
       const sent = row.pending;
       // 只退休实际发送的正文版本；保留当前会话已挂载的知识集，方便多轮连续追问。
       if (sent.intent === 'guidance' && row.revision === sent.revision && sameDraft(row.data, sent.data)) {
-        row.data = { ...row.data, content: '' };
+        row.data = { ...row.data, content: '', knowledgeMode: undefined };
         row.revision += 1;
       } else if (sent.intent !== 'materials' && row.revision === sent.revision && sameDraft(row.data, sent.data)) {
         const keepMount = !sent.data.trialCase && !sent.data.researchMode;
@@ -297,6 +301,7 @@ export class DraftStore {
           content: '',
           selected: [],
           researchMode: undefined,
+          knowledgeMode: undefined,
           trialCase: undefined,
           browserMode: undefined,
           ragScope: keepMount ? row.data.ragScope : undefined,

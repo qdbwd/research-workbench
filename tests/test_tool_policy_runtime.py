@@ -199,8 +199,8 @@ def test_main_selection_and_child_groups_share_global_ceiling(runtime_services):
         def stream(self, messages, **kwargs):
             is_child = "GROUP-READER" in str(messages[0].content)
             observations = [m for m in messages if isinstance(m, ToolMessage)]
-            # 本用例保留零版本全局许可，新目录成员不能自动扩权。
-            assert self.names == ({"list_materials", "read_source"} if is_child else {"task"})
+            # 子角色只得到所选材料组内仍开启的读工具。
+            assert self.names == ({"list_materials", "read_source", "list_evidence"} if is_child else {"task"})
             if observations:
                 if is_child:
                     evidence = tool_result(observations[-1])

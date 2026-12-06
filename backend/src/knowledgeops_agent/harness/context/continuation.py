@@ -26,6 +26,8 @@ from knowledgeops_agent.persistence.models import (
 )
 from knowledgeops_agent.vendor.deerflow.task_continuity_state import normalize_task_notes
 
+USER_STOP_MARKER = "\n\n[以上回复生成至此处被用户手动停止]"
+
 
 def complete_groups(messages: list) -> list:
     """保留完整请求/观察组；尚未完成的工具提议及孤立结果不进入新run。
@@ -48,7 +50,11 @@ def complete_groups(messages: list) -> list:
             } == expected:
                 result.extend(group)
             continue
-        if not isinstance(message, (SystemMessage, ToolMessage)):
+        if not isinstance(message, (SystemMessage, ToolMessage)) and not (
+            isinstance(message, AIMessage)
+            and (message.invalid_tool_calls or message.additional_kwargs.get("tool_calls")
+                 or message.additional_kwargs.get("function_call"))
+        ):
             result.append(message)
         index += 1
     return result
@@ -192,6 +198,14 @@ def save_snapshot(session, run: Run, data: dict | None) -> str | None:
             ),
         ]
         summary = prior.get("summary", "")
+    if stopped_text := data.get("stopped_text"):
+        end = len(messages)
+        if end and messages[end - 1]["data"].get("id") == "application-receipt-" + run.id:
+            end -= 1
+        # 答复校验可跳回模型多次，图中仍有被退回的纯文本，半截正文替换这一段。
+        while end and messages[end - 1]["type"] == "ai" and not messages[end - 1]["data"].get("tool_calls"):
+            end -= 1
+        messages = [*messages[:end], message_to_dict(AIMessage(stopped_text + USER_STOP_MARKER))]
     # 只有已进入本次图状态的真人引导才计为已覆盖。数据库已接收但checkpoint
     # 尚未合并的消息不能被后续任务当作已经处理过。
     seen_guidance = max(

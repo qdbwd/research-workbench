@@ -21,9 +21,10 @@ def test_snapshot_is_immutable_and_child_inherits_root_resources(runtime_service
     _, context, _ = setup_run(runtime_services)
     service = resource_service(context)
     first = service.ensure(context)
-    assert {"guided-learning", "evidence-check", "knowledge-maintenance"} <= {
-        item["name"] for item in first["skills"]
-    }
+    assert first["feature_packs"] == ["core", "knowledge"]
+    names = {item["name"] for item in first["skills"]}
+    assert "knowledge-maintenance" in names
+    assert not {"guided-learning", "evidence-check"} & names
     assert first["policy"]["content"]
     # 部署新提示后，恢复/委派仍须使用原任务冻结的行为指令，不能暗换成新文案。
     monkeypatch.setattr("knowledgeops_agent.harness.runtime.agent.SYSTEM_PROMPT", "部署后的新行为指令")
@@ -48,7 +49,7 @@ def test_old_run_cannot_fabricate_resource_snapshot(runtime_services):
     assert len(context.gateway.ledger.records()) == 0
 
 
-def test_missing_required_policy_fails_before_intent_model_request(runtime_services, monkeypatch):
+def test_missing_required_policy_fails_before_any_model_request(runtime_services, monkeypatch):
     from types import SimpleNamespace
 
     from knowledgeops_agent.app.runs.worker import execute_run
@@ -57,7 +58,7 @@ def test_missing_required_policy_fails_before_intent_model_request(runtime_servi
     _, prepared, _ = setup_run(runtime_services, mode="ask")
     jobs.finish(prepared.run_id, "worker-test", status="completed")
     run = jobs.enqueue(
-        jobs.create_conversation()["id"], "请解释知识库", request_key="missing-policy"
+        jobs.create_conversation()["id"], "请解释知识库", request_key="missing-policy", knowledge_mode=True,
     )
     policy = importlib.import_module("knowledgeops_agent.knowledge.policy")
     monkeypatch.setattr(policy, "_POLICY_PATH", policy._POLICY_PATH.with_name("missing.md"))
@@ -86,6 +87,8 @@ def test_resource_snapshot_has_no_live_clients_or_secrets_and_detects_corruption
     assert manifest["format_version"] == 2
     assert set(manifest) == {
         "format_version",
+        "feature_packs",
+        "feature_tool_ids",
         "policy",
         "skills",
         "skill_usage_version",
@@ -121,7 +124,7 @@ def test_actual_agent_reads_skill_and_records_version_receipt(runtime_services):
 
     from langchain_core.messages import AIMessageChunk, HumanMessage, ToolMessage
 
-    module, context, _ = setup_run(runtime_services)
+    module, context, _ = setup_run(runtime_services, knowledge_mode=True)
 
     class Reader:
         def bind_tools(self, tools):

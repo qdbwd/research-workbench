@@ -1,5 +1,6 @@
 """上下文占用来自当前会话主Agent的单次输入，不是累计消费或子任务用量。"""
 
+import pytest
 from test_api_worker import client as _client
 from test_api_worker import services as _services
 
@@ -13,7 +14,7 @@ def make_run(services):
     return conversation, run
 
 
-def record(services, run, *, purpose="agent", actual=None, legacy=False, run_id=None):
+def record(services, run, *, purpose="agent", actual=None, legacy=False, run_id=None, cache=None):
     capacity = services.gateway.capacity.measure({"messages": [{"role": "user", "content": "hi"}]})
     if legacy:
         capacity["method"] = "utf8_bytes_plus_framing_v1"
@@ -23,7 +24,7 @@ def record(services, run, *, purpose="agent", actual=None, legacy=False, run_id=
     services.gateway.ledger.finish(
         reservation,
         response={"content": "ok"},
-        usage={"input_tokens": actual, "output_tokens": 10, "total_tokens": actual + 10}
+        usage={"input_tokens": actual, "output_tokens": 10, "total_tokens": actual + 10, **(cache or {})}
         if actual is not None
         else None,
     )
@@ -76,7 +77,7 @@ def test_usage_shows_token_estimate_but_never_labels_old_bytes_as_tokens(client,
 
 def test_usage_after_completed_turn_prefers_matching_compaction_estimate(client, services):
     conversation, run = make_run(services)
-    record(services, run, actual=240000)
+    record(services, run, actual=240000, cache={"prompt_cache_hit_tokens": 200000})
     latest = services.gateway.ledger.latest_agent_request(run["id"])
     after = services.gateway.capacity.measure({"messages": [{"role": "user", "content": "摘要"}]})
     services.jobs.append_event(
@@ -96,5 +97,31 @@ def test_usage_after_completed_turn_prefers_matching_compaction_estimate(client,
     assert current["basis"] == "after_turn_compaction_estimate"
     assert current["estimated"] is True
     assert current["input_tokens"] == after["input_tokens"]
+    assert current["compaction_count"] == 1
+    assert all(current[key] is None for key in ("cache_read_tokens", "uncached_input_tokens", "cache_hit_ratio"))
     record(services, run, actual=1000)
     assert client.get(endpoint).json()["basis"] == "last_model_input"
+
+
+@pytest.mark.parametrize(("cache", "expected"), [
+    ({"input_token_details": {"cache_read": 986}}, (986, 14, 98.6)),
+    ({"prompt_tokens_details": {"cached_tokens": 986}}, (986, 14, 98.6)),
+    ({"prompt_cache_hit_tokens": 986}, (986, 14, 98.6)),
+    ({"input_token_details": {"cache_read": None}, "prompt_tokens_details": {
+        "cached_tokens": 986,
+    }, "prompt_cache_hit_tokens": 8}, (986, 14, 98.6)),
+    ({"input_token_details": {"cache_read": None}, "prompt_tokens_details": {
+        "cached_tokens": None,
+    }, "prompt_cache_hit_tokens": 986}, (986, 14, 98.6)),
+    ({"input_token_details": {"cache_read": False}, "prompt_cache_hit_tokens": 986}, (None, None, None)),
+    ({"prompt_cache_hit_tokens": 0}, (0, 1000, 0.0)),
+    ({"prompt_cache_hit_tokens": 1001}, (None, None, None)),
+    ({"prompt_cache_hit_tokens": True}, (None, None, None)),
+    ({}, (None, None, None)),
+])
+def test_usage_cache_reflects_only_provider_measurement(client, services, cache, expected):
+    conversation, run = make_run(services)
+    record(services, run, actual=1000, cache=cache)
+    result = client.get(f"/api/conversations/{conversation['id']}/context-usage").json()
+    assert tuple(result[key] for key in ("cache_read_tokens", "uncached_input_tokens", "cache_hit_ratio")) == expected
+    assert result["compaction_count"] == 0

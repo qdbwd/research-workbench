@@ -148,7 +148,8 @@ def test_guidance_during_model_request_is_applied_before_tools_or_final_answer(
     assert "模型决定下一步" in state["messages"][-1].text
     delivery = context.jobs.guidance(run["id"])[0]
     assert delivery["status"] == "applied"
-    assert context.jobs.publication_intent(run["id"])["mode"] == "preview"
+    assert context.jobs.publication_intent(run["id"])["mode"] == "ask"
+    assert {record["purpose"] for record in context.gateway.ledger.records()} == {"agent"}
     assert context.knowledge.list_drafts(root_id=run["id"]) == []
     assert len([m for m in state["messages"] if m.id == "guidance-" + delivery["message_id"]]) == 1
 
@@ -169,7 +170,7 @@ def test_applied_guidance_reconstructs_state_after_database_checkpoint_gap(runti
     used = len(context.gateway.ledger.records())
     second = middleware.before_model({"messages": []}, SimpleNamespace(context=context))
     assert first["messages"] == second["messages"]
-    assert len(context.gateway.ledger.records()) == used == 1
+    assert len(context.gateway.ledger.records()) == used == 0
 
 
 def test_draft_transaction_cannot_write_while_guidance_pending(runtime_services):

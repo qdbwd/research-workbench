@@ -10,7 +10,8 @@ import logging
 import os
 import signal
 from contextlib import contextmanager, nullcontext
-from threading import Event, Thread
+from threading import Event, Semaphore, Thread
+from time import monotonic
 from uuid import uuid4
 
 from langchain_core.messages import AIMessage
@@ -18,15 +19,14 @@ from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.types import Command
 from psycopg import Connection
 from psycopg.rows import dict_row
-from pydantic import ValidationError
 
 from knowledgeops_agent.app.runs.children import ChildrenWaiting, ChildRuns
 from knowledgeops_agent.app.runs.questions import InputWaiting, RunQuestions
 from knowledgeops_agent.app.runs.queue import create_queue, worker_lease
 from knowledgeops_agent.app.runs.service import RunPaused, RunStopped
+from knowledgeops_agent.app.runs.watchdog import ProgressWatchdog
 from knowledgeops_agent.app.services import Services, create_services
 from knowledgeops_agent.core.config import get_settings
-from knowledgeops_agent.evolution.security import redact_credentials
 from knowledgeops_agent.harness.context.capacity import ContextCapacityExceeded
 from knowledgeops_agent.harness.context.continuation import from_state
 from knowledgeops_agent.harness.mcp.calls import MCPApprovalRequired, MCPCalls
@@ -43,7 +43,6 @@ from knowledgeops_agent.harness.permissions.approvals import ApprovalWaiting, Ex
 from knowledgeops_agent.harness.permissions.receipts import ExecutionUnknown
 from knowledgeops_agent.harness.runtime.agent import RunContext, build_agent, initial_messages
 from knowledgeops_agent.harness.runtime.resources import ResourceUnavailable, prepare_resources
-from knowledgeops_agent.knowledge.intent import ensure_publication_intent
 from knowledgeops_agent.persistence.checkpoints import CachedPostgresSaver
 from knowledgeops_agent.sources.pdf import parse_pdf
 from knowledgeops_agent.sources.web import WebResearchService
@@ -52,6 +51,7 @@ logger = logging.getLogger(__name__)
 _services: Services | None = None
 _worker_id = "worker-" + uuid4().hex
 _lease_connection = None
+_rag_index_slot = Semaphore(1)
 
 
 @contextmanager
@@ -88,21 +88,7 @@ def _outcome(context: RunContext, state: dict, *, stopped: bool = False) -> dict
         last = state.get("messages", [])[-1:]
         return {"kind": "research", "answer": last[0].text if last and isinstance(last[0], AIMessage)
                 and not last[0].tool_calls and not model_output_error(last[0]) else ""}
-    drafts = context.knowledge.list_drafts(root_id=context.root_id)
-    pending = [row["id"] for row in drafts if row["status"] in {"draft", "approved"}]
-    published = [row["id"] for row in drafts if row["status"] == "published"]
-    choice = context.jobs.publication_intent(context.root_id) or {}
-    published = list(dict.fromkeys([*published, *choice.get("published_ids", [])]))
-    decision = choice.get("decision", {})
-    if decision.get("action") == "approve_draft" and decision.get("changeset_id"):
-        # 跨轮事务提交后、结果事件落盘前崩溃，也按业务事实展示已保存内容。
-        # 该ID来自先前已校验并持久化的真人决定，不是当前模型自由声明。
-        try:
-            target = context.knowledge.get_draft(decision["changeset_id"])
-            if target["status"] == "published" and target["id"] not in published:
-                published.append(target["id"])
-        except (ValueError, KeyError):
-            pass
+    pending, published = context.jobs.adapters.knowledge.turn_assets(context)
     last = state.get("messages", [])[-1:]
     answer = (
         last[0].text if last and isinstance(last[0], AIMessage) and not last[0].tool_calls else ""
@@ -190,13 +176,21 @@ def execute_run(
         vector=getattr(services, "vector", None),
     )
     stop_heartbeat = Event()
+    timeout = getattr(services.settings, "run_stall_timeout_seconds", 300)
+    watchdog = ProgressWatchdog(timeout)
+    services.jobs.watch_progress(run_id, watchdog)
 
     def heartbeat() -> None:
-        while not stop_heartbeat.wait(2):
+        next_heartbeat = monotonic() + 2
+        while not stop_heartbeat.wait(min(2, timeout / 4)):
             try:
                 if _lease_connection is not None:
                     _lease_connection.check()
-                services.jobs.heartbeat(run_id, owner)
+                if watchdog.stalled() and services.jobs.interrupt_stalled(run_id, owner, generation, watchdog):
+                    return
+                if monotonic() >= next_heartbeat:
+                    services.jobs.heartbeat(run_id, owner)
+                    next_heartbeat = monotonic() + 2
             except Exception:
                 # 租约失效不能继续领取/执行新动作；具体根因在服务日志中只记类型。
                 try:
@@ -218,11 +212,10 @@ def execute_run(
     material_outcome = None
     children_wait = None
     compacted_state = None
-    from knowledgeops_agent.evolution.service import EvolutionService
 
     def finish_foreground(**kwargs):
         finished = services.jobs.finish(run_id, owner, **kwargs)
-        EvolutionService(services).on_foreground_run_finished(finished)
+        services.jobs.adapters.evolution.on_after_commit_finished(services, finished)
         return finished
 
     try:
@@ -237,14 +230,7 @@ def execute_run(
             prepare_resources(context)
             material_outcome, compacted_state = compact_context(context)
         elif run["kind"] == "evolution_review":
-            from knowledgeops_agent.evolution.runner import prepare_evolution
-            from knowledgeops_agent.evolution.skill_review import skill_manager
-
-            complete = prepare_evolution(context, run)
-            try:
-                return services.jobs.finish(run_id, owner, complete_evolution=complete)
-            finally:
-                skill_manager(services.jobs.sessions).recover()
+            return services.jobs.adapters.evolution.execute(context, run)
         elif run["kind"] == "memory_classification":
             from knowledgeops_agent.memory.classification import execute as classify_memory
 
@@ -257,18 +243,7 @@ def execute_run(
             research = run["input"].get("research")
             if research:
                 services.jobs.guard(run_id, worker_id=owner)
-            trial_case = run["input"].get("trial_case")
-            choice = ensure_publication_intent(context) if run_id == context.root_id and not research and not trial_case else {}
-            if choice.get("published_ids") and not choice.get("continue_task"):
-                # 单纯确认既有草稿已由可信服务完成，无需再耗一个模型请求解释回执。
-                material_outcome = {
-                    "kind": "published",
-                    "answer": "已保存确认的草稿，可在知识库中查看。",
-                    "answer_origin": "application_receipt",
-                    "draft_ids": [],
-                    "published_ids": choice["published_ids"],
-                }
-                return finish_foreground(status="completed", outcome=material_outcome)
+            services.jobs.adapters.learning.on_before_agent(context, run)
             with (
                 nullcontext(checkpointer)
                 if checkpointer is not None
@@ -352,11 +327,7 @@ def execute_run(
         status = "failed"
         if run["kind"] == "evolution_review":
             material_outcome = {"kind": "evolution_review_failed"}
-            if isinstance(exc, ValidationError):
-                # 校验详情可能含模型原始字段名或内容，仅呈现结构错误和数量。
-                reason = f"复盘模型响应未通过结构校验（{exc.error_count()} 项错误）"
-            else:
-                reason = redact_credentials(context.gateway._redact(str(exc)))[:500] or "复盘操作未通过校验"
+            reason = services.jobs.adapters.evolution.failure_reason(context, exc)
         elif run["kind"] in {"material", "context_compaction"}:
             # 材料适配器的业务错误已清除底层 HTTP/解析配置。
             reason = str(exc)
@@ -372,8 +343,11 @@ def execute_run(
     finally:
         stop_heartbeat.set()
         heart.join(timeout=5)
+        services.jobs.unwatch_progress(run_id, watchdog)
         if run_id == run["root_id"]:
             services.jobs.close_browser_session(run_id)
+    if watchdog.interrupted.is_set():
+        return services.jobs.get_run(run_id)
     outcome = material_outcome or _outcome(context, state, stopped=status != "completed")
     if status == "paused":
         return services.jobs.settle_pause(run_id, owner, outcome=outcome)
@@ -389,6 +363,7 @@ def execute_run(
         status=status,
         outcome=outcome,
         reason=reason,
+        aborted_response=context.aborted_response,
         continuation=from_state(context, compacted_state) if compacted_state and status == "completed"
         else from_state(context, state) if run["kind"] == "agent" else None,
     )
@@ -427,7 +402,13 @@ def index_rag_asset(job_id: str, generation: int, *, services: Services | None =
     services.check_maintenance()
     if _lease_connection is not None:
         _lease_connection.check()
-    return services.vector.index_asset(job_id, generation)
+    # 未领取就让出 Celery 线程，RAG 外盒会补发 pending 代次。
+    if not _rag_index_slot.acquire(blocking=False):
+        return None
+    try:
+        return services.vector.index_asset(job_id, generation)
+    finally:
+        _rag_index_slot.release()
 
 
 def main() -> None:
@@ -474,7 +455,7 @@ def main() -> None:
                     [
                         "worker",
                         "--pool=threads",
-                        "--concurrency=3",
+                        f"--concurrency={_services.settings.worker_concurrency}",
                         f"--loglevel={_services.settings.app_log_level.upper()}",
                         "--without-gossip",
                         "--without-mingle",

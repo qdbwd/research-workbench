@@ -526,6 +526,7 @@ class RuntimeControlMiddleware(AgentMiddleware):
                     "已有正确步骤不得省略必要的准备与作用对象。原答复仍须以已读材料为依据，"
                     "发现原答复无依据的内容应删去或纠正，而不是为了保留原文照搬错误。"
                 )
+        has_knowledge = "knowledge" in (context.resources or {}).get("feature_packs", ("knowledge",))
         controls = {
             "knowledge_policy": context.knowledge_policy_metadata,
             "preferences": MemoryService(context.jobs.sessions).effective(
@@ -552,16 +553,19 @@ class RuntimeControlMiddleware(AgentMiddleware):
             "inherited_artifacts": (context.jobs.continuation(context.root_id) or {})
             .get("content", {})
             .get("artifact_ids", []),
-            "changesets": context.jobs.related_changesets(context.run_id),
+            "changesets": context.jobs.related_changesets(context.run_id) if has_knowledge else [],
             "plan": request.state.get("plan", []),
             "final_response_feedback": [] if (protocol_repair and finalize) else feedback,
             "evidence_catalog": [] if context.gateway.capacity.input_budget_version
             else context.sources.evidence_catalog(context.root_id),
             "finalize_now": finalize,
-            "unavailable_tools": unavailable_tools(context)
+            "unavailable_tools": unavailable_tools(context, visible_packs_only=True)
             if context.resources is not None
             else {},
         }
+        if not has_knowledge:
+            for key in ("knowledge_policy", "knowledge_only", "changesets", "publication_mode", "publication_choice"):
+                controls.pop(key)
         mount_mode = root["input"].get("rag_scope")
         if mount_mode in {"all", "collections"}:
             from knowledgeops_agent.retrieval.collections import collection_names
@@ -618,7 +622,12 @@ class RuntimeControlMiddleware(AgentMiddleware):
                 "read_tool": "list_evidence",
                 "note": "目录省略项仍可分页查询；目录不代表已读所有正文。",
             }
-            if context.gateway.capacity.deferred_mcp_tools:
+            from knowledgeops_agent.harness.tools.discovery import mcp_is_deferred
+
+            search_visible = any(
+                item["name"] == "tool_search" for item in context.tool_catalog or []
+            ) and "tool_search" not in controls["unavailable_tools"]
+            if mcp_is_deferred(context) and ("feature_packs" not in (context.resources or {}) or search_visible):
                 unavailable = controls["unavailable_tools"]
                 deferred = [item for item in context.tool_catalog or []
                             if item["source"] == "mcp" and item["name"] not in unavailable]

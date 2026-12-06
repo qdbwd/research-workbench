@@ -364,7 +364,7 @@ def test_cross_turn_base_conflict_rolls_back_chat_approval(context):
 
 
 @pytest.mark.parametrize("continued", [False, True])
-def test_worker_reports_prior_publication_and_preserves_compound_task(context, continued):
+def test_worker_does_not_treat_chat_approval_as_publication_authority(context, continued):
     from types import SimpleNamespace
 
     from langchain_core.messages import AIMessageChunk
@@ -373,17 +373,9 @@ def test_worker_reports_prior_publication_and_preserves_compound_task(context, c
     context, draft = followup(
         context, "这个草稿通过，保存吧。" + ("再解释它。" if continued else "")
     )
-    response = semantic_response(
-        context,
-        action="approve_draft",
-        changeset_id=draft["id"],
-        expected_revision=1,
-        continue_task=continued,
-    )
-
     class Provider:
         def invoke(self, messages, **kwargs):
-            return AIMessage(json.dumps(response, ensure_ascii=False))
+            raise AssertionError("Worker 不能用分类模型解释发布授权")
 
         def bind_tools(self, tools):
             return self
@@ -414,13 +406,10 @@ def test_worker_reports_prior_publication_and_preserves_compound_task(context, c
         checkpointer=InMemorySaver(),
         worker_id=context.worker_id,
     )
-    assert result["status"] == "completed" and result["outcome"]["published_ids"] == [draft["id"]]
-    assert result["outcome"]["answer"] == (
-        "已完成后续解释。" if continued else "已保存确认的草稿，可在知识库中查看。"
-    )
-    if not continued:
-        assert result["outcome"]["answer_origin"] == "application_receipt"
-    assert len(context.gateway.ledger.records()) == (2 if continued else 1)
+    assert result["status"] == "completed" and result["outcome"]["published_ids"] == []
+    assert result["outcome"]["answer"] == "已完成后续解释。"
+    assert context.knowledge.get_draft(draft["id"])["status"] == "draft"
+    assert [record["purpose"] for record in context.gateway.ledger.records()] == ["agent"]
     with context.jobs.sessions() as session:
         assert session.get(TaskGrant, context.root_id) is None
     assert worker.execute_run(run["id"], run["generation"], services=services) is None

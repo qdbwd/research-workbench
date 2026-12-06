@@ -59,6 +59,7 @@ class RunContext:
     workspace_execute_timeout: int = 60
     workspace_output_limit_bytes: int = 10485760
     vector: Any = None
+    aborted_response: tuple[str, str] | None = None
 
     def __post_init__(self):
         from knowledgeops_agent.learning.budget import reserve_model

@@ -62,7 +62,9 @@ def archived_skill_names(session) -> set[str]:
     )
 
 
-def load_skills(tool_policy: dict | None = None, *, session=None) -> list[dict]:
+def load_skills(
+    tool_policy: dict | None = None, *, session=None, feature_packs: list[str] | None = None,
+) -> list[dict]:
     """冻结已启用技能的完整资源；发现时不运行脚本、不安装依赖。"""
     try:
         enabled = (tool_policy or {}).get("skill_enabled", {})
@@ -70,6 +72,7 @@ def load_skills(tool_policy: dict | None = None, *, session=None) -> list[dict]:
             resource_path("SKILLS_DIRECTORY", SKILLS_PATH),
             excluded={name for name, value in enabled.items() if not value}
             | (archived_skill_names(session) if session is not None else set()),
+            feature_packs=feature_packs,
         )
     except SkillPackageError as error:
         raise ResourceUnavailable(str(error)) from error
@@ -126,19 +129,17 @@ class ResourceService:
             if snapshot is None:
                 if context.run_id != context.root_id:
                     raise ResourceUnavailable("子任务不能替根任务构造缺失的资源清单")
-                try:
-                    policy = load_knowledge_policy()
-                except knowledge_policy.KnowledgePolicyError as error:
-                    raise ResourceUnavailable(str(error)) from error
+                packs = context.jobs.adapters.assemble_packs(session, root)
+                pack_names = [pack.name for pack in packs]
                 from knowledgeops_agent.evolution.snapshots import get_or_freeze_conversation_memory
                 from knowledgeops_agent.harness.browser.settings import frozen_browser
                 from knowledgeops_agent.harness.context.management import SUMMARY_PROMPT
                 from knowledgeops_agent.harness.mcp.registry import active_connections
                 from knowledgeops_agent.harness.runtime.agent import SYSTEM_PROMPT
                 from knowledgeops_agent.harness.subagents.registry import active_definitions
+                from knowledgeops_agent.harness.tools.catalog import feature_tool_ids
                 from knowledgeops_agent.harness.tools.configuration import lock_configuration
                 from knowledgeops_agent.harness.tools.policy import read_policy
-                from knowledgeops_agent.knowledge.intent import INTENT_PROMPT
                 from knowledgeops_agent.learning.profiles import LearningProfileService
                 from knowledgeops_agent.learning.tasks import task_view
                 from knowledgeops_agent.memory.retrieval import freeze as freeze_memory
@@ -164,7 +165,7 @@ class ResourceService:
                 else:
                     memory = freeze_memory(session, root.task[:500], topic=topic)
                 learning = None
-                if learning_task:
+                if learning_task and "learning" in pack_names:
                     learning = {
                         "task": task_view(session, learning_task),
                         "profiles": LearningProfileService(self.sessions).freeze_in(
@@ -182,25 +183,41 @@ class ResourceService:
                 skill_root = resource_path("SKILLS_DIRECTORY", SKILLS_PATH)
                 SkillManagement(self.sessions, skill_root)._recover_in(session)
                 tool_policy = read_policy(session)
+                if "knowledge" in pack_names:
+                    try:
+                        policy = load_knowledge_policy()
+                    except knowledge_policy.KnowledgePolicyError as error:
+                        raise ResourceUnavailable(str(error)) from error
+                else:
+                    policy = KnowledgePolicy(
+                        version="core-v1", sha256=hashlib.sha256(SYSTEM_PROMPT.encode()).hexdigest(),
+                        content=SYSTEM_PROMPT, resource="knowledgeops_agent/prompts/core",
+                    )
+                sections = [SYSTEM_PROMPT]
+                for pack in packs[1:]:
+                    sections.append(pack.prompt)
+                    if pack.name == "knowledge":
+                        sections.extend([policy.prompt_text, RETRIEVAL_GUIDANCE])
+                    elif pack.name == "learning":
+                        sections.append(package_resource("prompts/learning-modes.md").read_text(encoding="utf-8"))
                 skill_catalog_rows, skill_resources = scan_packages(
                     skill_root,
                     excluded={name for name, enabled in tool_policy.get("skill_enabled", {}).items() if not enabled}
                     | archived_skill_names(session),
+                    feature_packs=pack_names,
                 )
                 manifest: dict = {
                     "format_version": FORMAT_VERSION,
+                    "feature_packs": pack_names,
+                    "feature_tool_ids": feature_tool_ids(pack_names),
                     "policy": asdict(policy),
                     "skills": skill_resources,
                     "skill_usage_version": 1,
                     "prompts": {
                         "assembly_template": SYSTEM_TEMPLATE,
-                        "retrieval": RETRIEVAL_GUIDANCE,
-                        "system": SYSTEM_PROMPT,
-                        "intent": INTENT_PROMPT,
+                        "retrieval": "用已开放的历史与材料工具核对原文和范围，不将检索候选当成已核实的证据。",
+                        "system": "\n\n".join(sections),
                         "summary": SUMMARY_PROMPT,
-                        "learning": package_resource("prompts/learning-modes.md").read_text(
-                            encoding="utf-8"
-                        ),
                     },
                     "model": {
                         "provider": model_reference(context.gateway),
@@ -272,7 +289,7 @@ class ResourceService:
             root = getattr(context, "workspace_root", None)
             if root is None or str(root.resolve()) != manifest["workspace"]["root"]:
                 raise ResourceUnavailable("本运行绑定的文件工作区已变化，请以新任务继续")
-        if not knowledge_policy._POLICY_PATH.is_file():
+        if "knowledge" in manifest.get("feature_packs", ("knowledge",)) and not knowledge_policy._POLICY_PATH.is_file():
             raise ResourceUnavailable("KnowledgeOps 核心领域规则已不可用")
         from knowledgeops_agent.harness.subagents.runtime import selected_definition
 

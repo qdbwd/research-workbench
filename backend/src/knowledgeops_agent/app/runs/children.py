@@ -75,9 +75,7 @@ def sync_group_clock(jobs, session, root: Run) -> None:
         root.active_since = jobs.now()
     elif not running and root.active_since is not None:
         jobs._pause_clock(root)
-        from knowledgeops_agent.learning.budget import settle_time
-
-        settle_time(session, root)
+        jobs.adapters.learning.settle_time(session, root)
 
 
 def _done(row: Run) -> bool:
@@ -291,6 +289,8 @@ class ChildRuns:
             raise ValueError("等待须指定不重复的子任务 ID，以及 all 或 any")
         with self.jobs.sessions.begin() as session:
             root = self.jobs._locked(session, root_id)
+            if root.status != "running":
+                return self.jobs._view(root)
             if root.parent_id or root.worker_id != worker_id:
                 raise PermissionError("等待必须由当前主运行的执行者提交")
             rows = list(session.scalars(select(Run).where(Run.parent_id == root.id, Run.id.in_(ids))))

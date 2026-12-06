@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, Request
 
 from knowledgeops_agent.app.dependencies import svc
@@ -19,6 +21,7 @@ from knowledgeops_agent.harness.tools.policy import (
     ToolPolicyService,
     ToolPolicyUpdate,
     with_browser_defaults,
+    with_feature_defaults,
 )
 from knowledgeops_agent.harness.tools.preview import effective_catalog
 
@@ -72,11 +75,15 @@ def effective_tools(
     role_id: str | None = None,
     knowledge_only: bool = False,
     delegation: bool = True,
+    knowledge_mode: bool = False,
+    publication_mode: Literal["ask", "preview", "direct"] = "ask",
 ):
     return effective_catalog(
         svc(request).sessions,
         role_id=role_id,
         knowledge_only=knowledge_only,
+        knowledge_mode=knowledge_mode,
+        publication_mode=publication_mode,
         delegation=delegation,
         workspace_enabled=svc(request).settings.workspace_root is not None,
         browser_enabled=svc(request).settings.browser_enabled,
@@ -86,7 +93,7 @@ def effective_tools(
 @router.get("/api/tools/policy")
 def tool_policy(request: Request):
     # 实时目录投影新增工具默认值，持久修订及冻结快照保持原文。
-    return with_browser_defaults(ToolPolicyService(svc(request).sessions).get())
+    return with_feature_defaults(with_browser_defaults(ToolPolicyService(svc(request).sessions).get()))
 
 
 @router.get("/api/tools/policy/history")

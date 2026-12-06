@@ -23,13 +23,14 @@ from knowledgeops_agent.harness.context.capacity import ContextCapacityExceeded,
 from knowledgeops_agent.harness.models.deepseek import DeepSeekClient
 from knowledgeops_agent.harness.models.gateway import ModelCallUncertain
 from knowledgeops_agent.harness.models.steps import _digest as step_digest
-from knowledgeops_agent.harness.runtime.resources import content_hash
+from knowledgeops_agent.harness.runtime.resources import ResourceService, content_hash
 from knowledgeops_agent.persistence.models import (
     ContinuationSnapshot,
     Conversation,
     ModelStep,
     Run,
     RunArtifact,
+    RunResourceSnapshot,
 )
 
 runtime_services = _runtime_services
@@ -47,6 +48,19 @@ def _replace_json(value, replacements: dict[str, str]):
     for old, new in replacements.items():
         raw = raw.replace(old, new)
     return json.loads(raw)
+
+
+def _freeze_legacy_packless_manifest(context, baseline):
+    """从 7bef6bb 原始模型请求提取冻结正文，保留旧布局逐字节对账。"""
+    system = baseline["normalized_model_step_request_snapshot"]["messages"][0]["data"]["content"]
+    frozen = ResourceService(context.jobs.sessions).ensure(context)
+    frozen.pop("feature_packs")
+    frozen.pop("feature_tool_ids")
+    for key, tag in (("system", "operating_instructions"), ("retrieval", "retrieval_guidance")):
+        frozen["prompts"][key] = system.split(f"<{tag}>\n", 1)[1].split(f"\n</{tag}>", 1)[0]
+    with context.jobs.sessions.begin() as session:
+        row = session.get(RunResourceSnapshot, context.root_id)
+        row.content, row.content_hash = frozen, content_hash(frozen)
 
 
 def _seed_continuation(context, run, *, material_refs: list, artifact_ids: list) -> None:
@@ -610,6 +624,7 @@ def test_legacy_v0_unbound_next_step_matches_7bef6bb_byte_for_byte(
         gateway=legacy_gateway,
         workspace_root=workspace,
     )
+    _freeze_legacy_packless_manifest(legacy_ctx, baseline)
     graph = module.build_agent(legacy_ctx, checkpointer=InMemorySaver())
     config = {"configurable": {"thread_id": run["checkpoint_id"]}}
     fixed_msg = HumanMessage(baseline["fixed_message"]["content"], id=baseline["fixed_message"]["id"])
@@ -773,6 +788,7 @@ def test_legacy_v0_bound_step_with_7bef6bb_receipt_reuses_original_call_id(
 
     # 让 before_model 返回与已绑定步骤相同的 step_key，验证通过真实图恢复直接复用原 call_id 回执。
     monkeypatch.setattr("knowledgeops_agent.harness.models.steps.new_id", lambda: bound_step_key)
+    _freeze_legacy_packless_manifest(legacy_ctx, baseline)
     graph = module.build_agent(legacy_ctx, checkpointer=InMemorySaver())
     config = {"configurable": {"thread_id": run["checkpoint_id"]}}
     fixed_msg = HumanMessage(baseline["fixed_message"]["content"], id=baseline["fixed_message"]["id"])

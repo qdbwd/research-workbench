@@ -37,6 +37,8 @@ def settle_pause(jobs, run_id: str, worker_id: str, *, outcome: dict) -> dict:
     cancelled = False
     with jobs.sessions.begin() as session:
         run = jobs._locked(session, run_id)
+        if run.status != "running":
+            return jobs._view(run)
         if run.worker_id != worker_id:
             raise PermissionError("worker owner does not match")
         if run.cancel_requested:
@@ -44,9 +46,7 @@ def settle_pause(jobs, run_id: str, worker_id: str, *, outcome: dict) -> dict:
         else:
             if run.parent_id:
                 jobs._pause_clock(run)
-            from knowledgeops_agent.learning.budget import settle_time
-
-            settle_time(session, run)
+            jobs.adapters.learning.settle_time(session, run)
             run.status, run.stop_reason = "paused", "已在安全边界暂停，可从原位置继续"
             run.outcome, run.worker_id = {**outcome, "kind": "paused"}, None
             root = session.get(Run, run.root_id) if run.parent_id else run

@@ -23,6 +23,29 @@ from knowledgeops_agent.harness.models.gateway import ModelBudgetExceeded, Model
 from knowledgeops_agent.harness.runtime.resources import ResourceService
 
 
+def compact_repeated_source_results(messages: list) -> list:
+    """只精简当前请求中的重复固定片段，完整结果与 tool_call_id 继续保存在图状态。"""
+    output = []
+    seen = {}
+    for message in messages:
+        if isinstance(message, HumanMessage):
+            seen.clear()
+        elif isinstance(message, ToolMessage) and message.name == "read_source" and message.status == "success":
+            try:
+                value = json.loads(message.text)
+                key = tuple(value[field] for field in ("source_version_id", "segment_id", "start", "end", "text"))
+                previous = seen.setdefault(key, message.tool_call_id)
+            except (KeyError, ValueError, TypeError):
+                pass
+            else:
+                if previous != message.tool_call_id:
+                    message = message.model_copy(update={
+                        "content": json.dumps({"repeat_of": previous}, ensure_ascii=False),
+                    })
+        output.append(message)
+    return output
+
+
 def split_history(messages: list, *, keep: int = 8) -> tuple[list, list]:
     """保留近期消息，并把切口退到完整工具调用组之前，避免孤立 ToolMessage。"""
     cut = max(0, len(messages) - keep)
@@ -262,16 +285,20 @@ class ContextMiddleware(AgentMiddleware):
         tools = list(request.tools)
 
         system = [request.system_message] if request.system_message else []
+        core_only = (context.resources or {}).get("feature_packs") == ["core"]
+
+        def model_view(messages):
+            return compact_repeated_source_results(messages) if core_only else messages
 
         def measure(messages):
-            complete = [*system, *assemble_messages(injected, messages)]
+            complete = [*system, *assemble_messages(injected, model_view(messages))]
             return gateway.measure(complete, tools=tools, **settings)
 
         def measure_background(view):
             if view[-1].additional_kwargs.get(CONTEXT_MARKER) == TAIL_LAYOUT:
                 # 以实际尾消息承载背景，避免独立记作一轮用户消息。
                 return gateway.measure(
-                    [*system, *assemble_messages(view, previous_view)], tools=tools, **settings
+                    [*system, *assemble_messages(view, model_view(previous_view))], tools=tools, **settings
                 )
             return gateway.measure(view, **settings)
 
@@ -279,7 +306,7 @@ class ContextMiddleware(AgentMiddleware):
 
         def is_under_pressure(current_injected):
             measured = gateway.measure(
-                [*system, *assemble_messages(current_injected, previous_view)],
+                [*system, *assemble_messages(current_injected, model_view(previous_view))],
                 tools=tools,
                 **settings,
             )
@@ -327,7 +354,7 @@ class ContextMiddleware(AgentMiddleware):
         )
         response = handler(
             request.override(
-                messages=assemble_messages(injected, working_messages(history, compaction)),
+                messages=assemble_messages(injected, model_view(working_messages(history, compaction))),
                 tools=tools,
             )
         )

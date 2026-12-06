@@ -44,14 +44,16 @@ def test_root_and_two_children_claim_independently_and_wait_releases_root(jobs):
     assert service.claim("child-2", run_id=second["id"], generation=1)
     assert service.claim("duplicate", run_id=first["id"], generation=1) is None
     other = enqueue(service, "other-conversation")
-    assert service.claim("unrelated", run_id=other["id"], generation=1) is None
+    assert service.claim("unrelated", run_id=other["id"], generation=1)
     waiting = ChildRuns(service).wait(root["id"], "main", [first["id"], second["id"]])
     assert waiting["status"] == "waiting_children"
     service.guard(first["id"], worker_id="child-1")
     service.guard(second["id"], worker_id="child-2")
     with pytest.raises(Exception, match="owner"):
         service.guard(root["id"], worker_id="main")
-    assert service.claim("unrelated", run_id=other["id"], generation=1) is None
+    service.finish(other["id"], "unrelated")
+    another = enqueue(service, "other-while-waiting")
+    assert service.claim("unrelated", run_id=another["id"], generation=1)
 
 
 def test_completion_event_resumes_same_parent_once_after_all_children(jobs):

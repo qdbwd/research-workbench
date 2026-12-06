@@ -215,6 +215,7 @@ def test_concurrent_pause_during_learning_resource_freeze_never_deadlocks(
         topic="数据库",
         units=[{"key": "locks", "title": "锁序", "goal": "解释死锁与咨询锁"}],
     )
+    tasks.confirm(task["id"], expected_revision=task["revision"])
     tasks.select(task["id"])
     created = client.post(
         f"/api/conversations/{conversation['id']}/messages",

@@ -46,12 +46,14 @@ def review(client, proposal, action="publish", **overrides):
 
 
 def test_publication_freezes_versions_and_replays_the_review(client, services, skill_directory):
+    from test_research_execution import create_task
+
     case = completed_trial()
     assert client.post(ROUTE, json={"report_id": "unverified"}).status_code == 404
     assert client.get(ROUTE).json() == {"items": []}
 
     runtime = (services.jobs, services.knowledge, services.sources, services.gateway.ledger)
-    _, before, _ = setup_run(runtime)
+    _, before, _ = setup_run(runtime, conversation_id=create_task(client)[0])
     snapshots = ResourceService(services.sessions)
     resource = "/skills/evidence-check/SKILL.md"
 
@@ -80,7 +82,8 @@ def test_publication_freezes_versions_and_replays_the_review(client, services, s
     assert prepare(client)["id"] == proposal["id"]
     assert frozen(before)["content"].encode() == INITIAL
     services.jobs.cancel(before.run_id)
-    _, after, _ = setup_run(runtime)
+    services.jobs.finish(before.run_id, before.worker_id, status="cancelled")
+    _, after, _ = setup_run(runtime, conversation_id=create_task(client)[0])
     assert LESSON in frozen(after)["content"]
     assert case["report"]["id"] not in frozen(after)["content"]
     assert (skill_directory / "evidence-check/references/example.md").read_bytes() == b"Fixed reference"

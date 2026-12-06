@@ -39,19 +39,23 @@ WORKER_LEASE = text(
 )
 
 # 领取规则的部分条件与 claim() 保持一致；这里只解释原因，不改变调度。
-ACTIVE_ROOT = text(
+ACTIVE_ROOT_COUNTS = text(
     """
-    SELECT root_id FROM runs
-    WHERE status IN ('running', 'waiting_children')
-      AND root_id <> :root_id
-    ORDER BY created_at, id LIMIT 1
+    SELECT count(*) FILTER (WHERE kind <> 'evolution_review') AS foreground,
+           count(*) FILTER (WHERE kind <> 'evolution_review'
+                            AND input_data->>'research' IS NOT NULL) AS research,
+           count(*) AS total
+    FROM runs
+    WHERE parent_id IS NULL AND lifecycle_state = 'active'
+      AND status IN ('running', 'waiting_children')
     """
 )
 PENDING_IN_CONVERSATION = text(
     """
     SELECT id FROM runs
     WHERE conversation_id = :conversation_id AND parent_id IS NULL AND id <> :run_id
-      AND (status IN ('paused', 'waiting_input', 'waiting_children')
+      AND lifecycle_state = 'active' AND kind <> 'evolution_review'
+      AND (status IN ('running', 'paused', 'waiting_input', 'waiting_children')
            OR (status = 'interrupted'
                AND outcome->>'kind' IN ('waiting_approval', 'execution_unknown')))
     ORDER BY created_at, id LIMIT 1
@@ -265,12 +269,21 @@ class Readiness:
                 return {"id": run.id, "status": run.status, "claimable": False,
                         "reason": run.status, "detail": label, "action": action, "href": f"/runs/{run.id}"}
             lease = int(session.scalar(WORKER_LEASE) or 0) > 0
-            active_root = session.scalar(ACTIVE_ROOT, {"root_id": run.root_id})
-            if active_root:
-                return {"id": run.id, "status": run.status, "claimable": False,
-                        "reason": "root_group_busy", "detail": "其他根任务组正在执行，当前只允许一个活跃根任务组",
-                        "href": f"/runs/{run.id}"}
-            if run.conversation_id:
+            if run.parent_id is None:
+                foreground, research, total = session.execute(ACTIVE_ROOT_COUNTS).one()
+                jobs = self.services.jobs
+                count = total if run.kind == "evolution_review" else foreground
+                if count >= jobs.max_active_roots:
+                    return {"id": run.id, "status": run.status, "claimable": False,
+                            "reason": "root_group_busy",
+                            "detail": f"活跃根任务已达并发上限（{jobs.max_active_roots}）",
+                            "href": f"/runs/{run.id}"}
+                if run.input_data.get("research") and research >= jobs.max_active_research:
+                    return {"id": run.id, "status": run.status, "claimable": False,
+                            "reason": "research_group_busy",
+                            "detail": f"活跃研发任务已达并发上限（{jobs.max_active_research}）",
+                            "href": f"/runs/{run.id}"}
+            if run.conversation_id and run.parent_id is None and run.kind != "evolution_review":
                 pending = session.scalar(PENDING_IN_CONVERSATION,
                                         {"conversation_id": run.conversation_id, "run_id": run.id})
                 if pending:

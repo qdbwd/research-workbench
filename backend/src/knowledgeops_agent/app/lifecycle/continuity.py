@@ -47,6 +47,14 @@ def message_payload(answer: str, continuation: dict | None, *, session=None, run
             "original_sha256": hashlib.sha256(message.text.encode()).hexdigest(), "message": message_to_dict(visible)}
 
 
+def stopped_message_payload(content: str) -> dict:
+    """半截正文是可见的应用记录，没有待续执行的供应商工具协议。"""
+    message = AIMessage(content)
+    digest = hashlib.sha256(content.encode()).hexdigest()
+    return {"version": 1, "visible_sha256": digest, "original_sha256": digest,
+            "message": message_to_dict(message), "stopped_by_user": True}
+
+
 def restore_message(content: str, payload: dict) -> AIMessage:
     """正文与协议必须绑定同一条答复；损坏时明确报错，不能猜测隐藏字段。"""
     if payload.get("version") != 1 or payload.get("visible_sha256") != hashlib.sha256(content.encode()).hexdigest():

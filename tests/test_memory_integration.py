@@ -51,7 +51,6 @@ def test_api_unifies_legacy_preferences_and_general_memory(client, services):
 
 
 def _prepare_legacy_intent_snapshot(context, monkeypatch):
-    from knowledgeops_agent.knowledge import intent
     from knowledgeops_agent.memory.categories import model_catalog
 
     # 模拟升级前已进入 outbox 的意图 payload 和真实资源快照，升级后仍走原提取协议。
@@ -70,13 +69,17 @@ def _prepare_legacy_intent_snapshot(context, monkeypatch):
                 "memory_categories": model_catalog(session),
             },
         }
-    with monkeypatch.context() as patch:
-        patch.setattr(
-            intent,
-            "INTENT_PROMPT",
-            "解释发布和偏好。另有preferences数组。包含background与display_category。",
-        )
-        prepare_resources(context)
+    from knowledgeops_agent.harness.runtime.resources import content_hash
+    from knowledgeops_agent.persistence.models import RunResourceSnapshot
+
+    manifest = prepare_resources(context)
+    manifest.pop("feature_packs")
+    manifest.pop("feature_tool_ids")
+    manifest["prompts"]["intent"] = "解释发布和偏好。另有preferences数组。包含background与display_category。"
+    with context.jobs.sessions.begin() as session:
+        row = session.get(RunResourceSnapshot, context.root_id)
+        row.content, row.content_hash = manifest, content_hash(manifest)
+    prepare_resources(context)
 
 
 def test_legacy_intent_bridge_extracts_background_with_one_mock_model_call(

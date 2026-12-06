@@ -989,8 +989,8 @@ def main():
                 elif phase == "stop":
                     if not run["cancel_requested"]:
                         raise ValueError("fixture stop must be requested through the production route")
-                    jobs.abort_model_stream(run_id, second, pending_kind="", pending_text="")
-                    jobs.finish(run_id, worker, status="cancelled")
+                    visible = jobs.abort_model_stream(run_id, second, pending_kind="", pending_text="")
+                    jobs.finish(run_id, worker, status="cancelled", aborted_response=(second, visible))
                 elif phase == "finish":
                     jobs.append_event(run_id, "tool_finished", {"call_id": "inspect", "name": "读取配置", "content": "timeout: 30"})
                     jobs.finish(run_id, worker, outcome={"kind": "answered", "answer": "已经完成核对。"})

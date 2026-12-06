@@ -8,7 +8,7 @@ import re
 import tempfile
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import uuid4
@@ -113,6 +113,7 @@ class BrowserSessionManager:
         self._portal_context = self._portal = None
         self._closed = False
         self._entries: dict[str, BrowserSession] = {}
+        self._launch_slots = asyncio.Semaphore(1)
 
     def execute(self, root_id, mode, action, arguments, *, timeout, check):
         with self._lock:
@@ -154,8 +155,11 @@ class BrowserSessionManager:
 
     async def _own(self, entry):
         try:
-            with browser_lease(self.sessions, entry.mode, self.settings.browser_max_concurrent_sessions):
-                with tempfile.TemporaryDirectory(prefix="knowledgeops-browser-0064-", dir="/tmp") as temporary:
+            async with self._launch_slots if entry.mode == "launch" else nullcontext():
+                with (
+                    browser_lease(self.sessions, entry.mode, self.settings.browser_max_concurrent_sessions),
+                    tempfile.TemporaryDirectory(prefix="knowledgeops-browser-0064-", dir="/tmp") as temporary,
+                ):
                     async with self.connector(self.settings, entry.mode, Path(temporary), entry.policy) as adapter:
                         entry.adapter = adapter
                         entry.ready.set_result(None)

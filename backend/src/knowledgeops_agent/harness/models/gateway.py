@@ -848,6 +848,7 @@ class ModelGateway:
         on_chunk: Callable[[str], None] | None = None,
         on_reasoning: Callable[[str], None] | None = None,
         on_stream_tick: Callable[[], float] | None = None,
+        on_stream_progress: Callable[[], None] | None = None,
         call_id: str | None = None,
         audit_redactor: Callable[[Any], Any] | None = None,
         **kwargs: Any,
@@ -916,6 +917,8 @@ class ModelGateway:
                 def receive(chunk):
                     nonlocal first_token_ms, combined
                     reasoning = _reasoning_chunk_text(chunk)
+                    if on_stream_progress and (chunk.content or reasoning or chunk.tool_call_chunks):
+                        on_stream_progress()
                     if first_token_ms is None and (
                         chunk.content or reasoning or chunk.tool_call_chunks
                     ):

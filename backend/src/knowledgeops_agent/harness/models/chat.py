@@ -6,11 +6,13 @@ from time import monotonic
 from typing import Any
 
 from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from pydantic import Field
 
 from knowledgeops_agent.app.runs.service import RunStopped
 from knowledgeops_agent.harness.models.gateway import ModelCallCancelled
+from knowledgeops_agent.harness.models.validation import leaked_tool_protocol
 from knowledgeops_agent.harness.runtime.resources import ResourceService
 from knowledgeops_agent.harness.tools.access import (
     filter_tools,
@@ -92,8 +94,10 @@ class LedgerChatModel(BaseChatModel):
             now = monotonic()
             if now >= check_after:
                 check_after = now + STREAM_CANCEL_CHECK_SECONDS
-                if context.jobs.stream_cancel_requested(context.run_id, root_id=context.root_id):
-                    raise ModelCallCancelled("user stopped generation")
+                if context.jobs.stream_cancel_requested(
+                    context.run_id, root_id=context.root_id, worker_id=context.worker_id,
+                ):
+                    raise ModelCallCancelled("generation interrupted")
             if fragments and now >= flush_after:
                 flush()
             deadline = min(check_after, flush_after) if fragments else check_after
@@ -113,14 +117,18 @@ class LedgerChatModel(BaseChatModel):
                 on_chunk=lambda content: collect("model_delta", content),
                 on_reasoning=lambda content: collect("reasoning_delta", content),
                 on_stream_tick=tick,
+                on_stream_progress=lambda: context.jobs.note_progress(context.run_id),
                 call_id=call_id,
                 **kwargs,
             )
         except ModelCallCancelled as error:
-            # 只有时间线收到中断标记。适配器不返回 ChatResult，图不会保存半截回复。
-            context.jobs.abort_model_stream(
-                context.run_id, event_scope["call_id"], pending_kind=pending_kind, pending_text="".join(fragments),
+            # 图保留原续跑位置。可见正文由终态事务写到下一轮的延续快照。
+            text = context.jobs.abort_model_stream(
+                context.run_id, event_scope["call_id"], worker_id=context.worker_id,
+                pending_kind=pending_kind, pending_text="".join(fragments),
             )
+            if text.strip() and not leaked_tool_protocol(AIMessage(text)):
+                context.aborted_response = (event_scope["call_id"], text)
             raise RunStopped("cancelled") from error
         flush()
         context.jobs.append_event(
