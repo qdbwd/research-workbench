@@ -243,7 +243,6 @@ def execute_run(
             research = run["input"].get("research")
             if research:
                 services.jobs.guard(run_id, worker_id=owner)
-            services.jobs.adapters.learning.on_before_agent(context, run)
             with (
                 nullcontext(checkpointer)
                 if checkpointer is not None

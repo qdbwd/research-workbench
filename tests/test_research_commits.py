@@ -1,5 +1,6 @@
 """正式提交只由用户产生，使用真实 API、隔离 PG 与固定资料。"""
 
+from fixtures.research_revisions import append_legacy_brief
 from test_api_worker import client as api_client
 from test_api_worker import services as api_services
 
@@ -148,7 +149,7 @@ def test_write_branch_switch_preserves_admitted_run_and_routes_next_message(clie
     assert resumed['input']['research'] == {**old, 'control_version': 3}
 
 
-def test_commit_preview_blocks_stale_progress_and_can_fork_frozen_case(client):
+def test_commit_preview_blocks_stale_progress_and_can_fork_frozen_case(client, services):
     chat = client.post('/api/conversations', json={'trial_case': 'operations-pilot-v1'}).json()
     task = client.post(f"/api/conversations/{chat['id']}/research-task", json={
         'operation_id': 'begin', 'goal': '研发运维问答助手能否进入内部试点',
@@ -160,11 +161,7 @@ def test_commit_preview_blocks_stale_progress_and_can_fork_frozen_case(client):
     assert {item['title'] for item in preview['snapshot']['material_refs']} == {
         '值班操作手册', '服务探针说明', '试点前故障复盘', '试点问答失败记录',
     }
-    changed = client.post(branch + '/revisions', json={
-        'operation_id': 'edit', 'expected_revision_id': task['head']['id'], 'expected_control_version': 1,
-        'changes': {'brief': {'next_action': '核对规程来源'}}, 'reason': '记录下一步',
-    })
-    assert changed.status_code == 201, changed.text
+    append_legacy_brief(services, task, {'next_action': '核对规程来源'})
     body = {'operation_id': 'save', 'message': '固定基线', 'preview_hash': preview['preview_hash']}
     assert client.post(branch + '/commits', json=body).json()['code'] == 'commit_conflict'
     preview = client.get(branch + '/commit-preview').json()
@@ -289,17 +286,7 @@ def _save_snapshot(client, branch, operation_id, **fields):
     return response.json()
 
 
-def _update_snapshot_scope(client, branch, task, scope, operation):
-    response = client.post(branch + '/revisions', json={
-        'operation_id': operation, 'expected_revision_id': task['head']['id'],
-        'expected_control_version': task['control_version'], 'changes': {'brief': {'scope': scope}},
-        'reason': '校准研究范围',
-    })
-    assert response.status_code == 201, response.text
-    return response.json()
-
-
-def test_snapshot_preview_rejects_empty_commit_and_generates_message(client):
+def test_snapshot_preview_rejects_empty_commit_and_generates_message(client, services):
     _, task, base, branch = _start_snapshot_task(client)
     assert client.get(branch + '/working-diff').json()['has_changes'] is True
     first = _save_snapshot(client, branch, 'base', message='手动摘要')
@@ -312,7 +299,7 @@ def test_snapshot_preview_rejects_empty_commit_and_generates_message(client):
         'operation_id': 'empty', 'preview_hash': initial['preview_hash'],
     })
     assert empty.status_code == 409 and empty.json()['code'] == 'nothing_to_commit'
-    _update_snapshot_scope(client, branch, task, '扩大试点范围', 'update')
+    append_legacy_brief(services, task, {'scope': '扩大试点范围'})
     changed = client.get(branch + '/commit-preview').json()
     assert changed['has_changes'] is True
     second = _save_snapshot(client, branch, 'automatic')
@@ -322,15 +309,14 @@ def test_snapshot_preview_rejects_empty_commit_and_generates_message(client):
     assert [item['short_hash'] for item in branch_row['commits']] == [second['short_hash'], first['short_hash']]
 
 
-def test_snapshot_comparison_swaps_head_and_commit_across_branches(client):
+def test_snapshot_comparison_swaps_head_and_commit_across_branches(client, services):
     _, task, base, branch = _start_snapshot_task(client)
     first = _save_snapshot(client, branch, 'base', message='主分支起点')
     forked = client.post(base + '/branches', json={
         'operation_id': 'fork', 'source_commit_id': first['id'], 'name': '对照',
     }).json()
     assert forked['fork_source'] == {'branch_name': 'main', 'commit_id': first['id'], 'short_hash': first['short_hash']}
-    fork = f"{base}/branches/{forked['id']}"
-    _update_snapshot_scope(client, fork, {**task, 'head': forked['head']}, '子分支范围', 'scope')
+    append_legacy_brief(services, task, {'scope': '子分支范围'}, branch_id=forked['id'])
     head_id = f"head:{forked['id']}"
     compare = base + '/commit-comparison'
     forward = client.get(compare, params={'before': first['id'], 'after': head_id})
@@ -373,7 +359,7 @@ def test_restore_appends_and_keeps_later_history(client, services):
 
     _, task, base, branch = _start_snapshot_task(client)
     first = _save_snapshot(client, branch, 'base', message='基线')
-    changed = _update_snapshot_scope(client, branch, task, '后续固定范围', 'change')
+    changed = append_legacy_brief(services, task, {'scope': '后续固定范围'})
     second = _save_snapshot(client, branch, 'second', message='后续快照')
     with services.sessions.begin() as session:
         session.add(ResearchExperiment(
@@ -589,14 +575,14 @@ def test_restore_and_unbind_reject_unsettled_research_assets(client, services):
     assert blocked.status_code == 409 and blocked.json()['code'] == 'task_busy'
 
 
-def test_restore_accepts_other_branch_snapshot_only_within_same_task(client):
+def test_restore_accepts_other_branch_snapshot_only_within_same_task(client, services):
     _, task, base, main = _start_snapshot_task(client)
     initial = _save_snapshot(client, main, 'base', message='基线')
     forked = client.post(base + '/branches', json={
         'operation_id': 'fork', 'source_commit_id': initial['id'], 'name': '独立的验证路径',
     }).json()
     fork = f"{base}/branches/{forked['id']}"
-    _update_snapshot_scope(client, fork, {**task, 'head': forked['head']}, '使用备用环境', 'scope')
+    append_legacy_brief(services, task, {'scope': '使用备用环境'}, branch_id=forked['id'])
     source = _save_snapshot(client, fork, 'branch-work', message='备用环境范围')
     _, _, _, unrelated = _start_snapshot_task(client)
     foreign = _save_snapshot(client, unrelated, 'foreign', message='另一任务')

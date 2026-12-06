@@ -10,7 +10,7 @@ test('materials stay out of recent chats until a message, and right-click rename
   const initialPath = new URL(page.url()).pathname;
   await message.fill(title);
   await page.getByRole('button', { name: '更多设置与材料', exact: true }).click();
-  await page.getByRole('button', { name: '文件和文件夹' }).click();
+  await page.getByRole('menuitem', { name: '文件和文件夹' }).click();
   await page.getByRole('button', { name: '导入材料', exact: true }).click();
   const importer = page.getByRole('dialog', { name: '导入材料到本会话' });
   await expect(importer).toBeVisible();
@@ -113,7 +113,7 @@ test('knowledge owns review navigation and old review links still work', async (
   await page.getByRole('link', { name: '草稿与审阅', exact: true }).click();
   await expect(page).toHaveURL('/knowledge/reviews');
   await expect(page.getByRole('combobox', { name: '审阅状态' })).toHaveText('待审草稿');
-  await page.getByRole('link').filter({ hasText: draft.title }).first().click();
+  await page.locator(`a[href="/knowledge/reviews/${draft.id}"]`).click();
   await expect(page).toHaveURL(`/knowledge/reviews/${draft.id}`);
   await expect(page.getByRole('heading', { name: '审阅知识变更' })).toBeVisible();
   await page.screenshot({ path: info.outputPath('knowledge-review.png'), fullPage: true });

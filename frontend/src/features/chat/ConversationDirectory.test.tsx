@@ -120,7 +120,7 @@ it('requires the normal deletion preview when permanently deleting an archived c
   await screen.findByRole('link', { name: archived.title });
   await user.click(within(screen.getByRole('group', { name: archived.title })).getByRole('button', { name: '删除' }));
   const confirmation = screen.getByRole('dialog', { name: '删除会话' });
-  await within(confirmation).findByText(/将删除 1 条聊天消息/);
+  await within(confirmation).findByText(/聊天记录和执行过程无法恢复/);
   expect(requests.mock.calls.some(([, options]) => options?.method === 'DELETE')).toBe(false);
   await user.click(within(confirmation).getByRole('button', { name: '确认删除会话' }));
   await waitFor(() => expect(screen.queryByRole('link', { name: archived.title })).not.toBeInTheDocument());

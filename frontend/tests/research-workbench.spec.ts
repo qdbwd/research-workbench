@@ -228,10 +228,7 @@ test('deleting research with a lost response retries in place and leaves the con
   await expect(page.getByRole('button', { name: '查看研发简报' })).toHaveCount(0);
 });
 
-test('existing chat opens a persistent research brief, history and conflict recovery', async ({
-  page,
-  context,
-}, info) => {
+test('existing chat refreshes the live research brief without leaving the pane and retains history', async ({ page }, info) => {
   const created = await page.request.post('/api/conversations', { data: { title: '旧会话验收' } });
   expect(created.status()).toBe(201);
   const { id: conversationId } = await created.json();
@@ -240,11 +237,12 @@ test('existing chat opens a persistent research brief, history and conflict reco
     data: { content: '这条旧聊天应继续显示', request_key: 'research-old-message' },
   });
   expect(queued.status()).toBe(202);
+  const oldRun = await queued.json();
 
   await page.goto(chatUrl);
   await expect(page.getByText('这条旧聊天应继续显示', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: '更多设置与材料' }).click();
-  await page.getByRole('button', { name: '研发模式', exact: true }).click();
+  await page.getByRole('menuitem', { name: '研发模式', exact: true }).click();
   await page.getByRole('textbox', { name: '发送给研发助手的消息' }).fill('改善内部文档问答');
   await page.getByRole('button', { name: '开始研发', exact: true }).click();
   await expect(page.getByText('这条旧聊天应继续显示', { exact: true })).toBeVisible();
@@ -254,69 +252,50 @@ test('existing chat opens a persistent research brief, history and conflict reco
   const preview = page.getByRole('tabpanel', { name: '研发任务' });
   await expect(preview).toContainText('改善内部文档问答');
   await expect(page).toHaveURL(chatUrl);
-  await preview.getByRole('button', { name: '研发地图', exact: true }).click();
+  await preview.getByRole('tab', { name: '研发地图', exact: true }).click();
   await expect(preview.getByRole('region', { name: '研发地图', exact: true })).toBeVisible();
   await expect(preview.getByRole('link', { name: '分支与提交', exact: false })).toHaveCount(0);
   await page.getByRole('tab', { name: '会话', exact: true }).click();
   await expect(followUp).toHaveValue('下一步想核对失败案例。');
   await page.getByRole('tab', { name: '研发任务', exact: true }).click();
-  await preview.getByRole('button', { name: '进展概览', exact: true }).click();
-  await expect(preview.getByText('探索澄清', { exact: true }).first()).toBeVisible();
+  await preview.getByRole('tab', { name: '进展概览', exact: true }).click();
+  await expect(preview.getByText('探索澄清', { exact: true }).last()).toBeVisible();
   await page.screenshot({ path: info.outputPath('chat-research-tab-desktop.png') });
   await preview.getByRole('link', { name: '进入完整工作台' }).click();
   await expect(page.getByRole('heading', { name: '改善内部文档问答' })).toBeVisible();
   await expect(page.locator('[aria-current=step]')).toBeVisible();
   const workbench = new URL(page.url()).pathname;
 
-  const competing = await context.newPage();
-  await competing.goto(workbench);
-  await competing.getByRole('button', { name: '编辑简报' }).click();
-  await competing.getByLabel('研究范围').fill('第二个页面的草稿');
-  await competing.getByLabel('修订说明').fill('补上范围');
-
-  await page.getByRole('button', { name: '编辑简报' }).click();
-  await page.getByLabel('研究范围').fill('仅覆盖工程文档');
-  await page.getByLabel('修订说明').fill('先限定资料来源');
-  // 丢弃已经提交的第一次响应。用户重试时应使用原操作编号、得到原修订。
-  await page.route(
-    '**/api/research-tasks/**/revisions',
-    async (route) => {
-      const upstream = await route.fetch();
-      expect(upstream.status()).toBe(201);
-      await route.abort('failed');
-    },
-    { times: 1 },
-  );
-  await page.getByRole('button', { name: '保存修订' }).click();
-  await expect(page.getByRole('button', { name: '重试保存' })).toBeVisible();
-  const retried = page.waitForResponse(
-    (r) => r.url().endsWith('/revisions') && r.request().method() === 'POST',
-  );
-  await page.getByRole('button', { name: '重试保存' }).click();
-  const response = await retried;
-  expect(response.status()).toBe(201);
-  const saved = await response.json();
-  expect(saved.head.number).toBe(2);
-  const repeated = await page.request.post(response.url(), {
-    data: response.request().postDataJSON(),
+  const taskPath = workbench.replace('/research/', '/api/research-tasks/');
+  const initial = await (await page.request.get(taskPath)).json();
+  const revisionsPath = taskPath + '/branches/' + initial.head.branch_id + '/revisions';
+  await expect(page.getByRole('button', { name: '编辑简报' })).toHaveCount(0);
+  const retired = await page.request.post(revisionsPath, { data: {} });
+  expect(retired.status()).toBe(409);
+  expect((await retired.json()).code).toBe('brief_edit_in_chat');
+  expect((await page.request.post(`/api/__offline/exec16/${oldRun.id}/start`)).ok()).toBeTruthy();
+  expect((await page.request.post(`/api/__offline/exec16/${oldRun.id}/finish`)).ok()).toBeTruthy();
+  const updated = await page.request.post(`/api/conversations/${conversationId}/messages`, {
+    data: { content: '请调整范围并记录结论', request_key: crypto.randomUUID() },
   });
-  expect(await repeated.json()).toEqual(saved);
-
-  await competing.getByRole('button', { name: '保存修订' }).click();
-  await expect(competing.getByRole('alert')).toContainText('简报已在另一个页面更新');
-  await expect(competing.getByLabel('研究范围')).toHaveValue('第二个页面的草稿');
-  await competing.getByRole('button', { name: '核对最新版' }).click();
-  await expect(competing.getByText('仅覆盖工程文档', { exact: true })).toBeVisible();
-  await competing.getByRole('button', { name: '保留草稿并使用最新基线' }).click();
-  await expect(competing.getByLabel('研究范围')).toHaveValue('第二个页面的草稿');
-  await competing.getByRole('button', { name: '取消编辑' }).click();
-  await competing.getByRole('button', { name: '放弃修改' }).click();
-  await expect(competing.getByText('仅覆盖工程文档', { exact: true })).toBeVisible();
-
-  await page.reload();
-  await expect(page.getByText('仅覆盖工程文档', { exact: true })).toBeVisible();
+  expect(updated.status()).toBe(202);
+  const run = await updated.json();
+  await page.goto(chatUrl);
+  await page.getByRole('button', { name: '查看研发简报', exact: true }).click();
+  await expect(preview).toContainText('改善内部文档问答');
+  expect((await page.request.post(`/api/__offline/exec18/research-focus/${run.id}`, {
+    data: { goal: '改善工程文档问答', scope: '仅覆盖工程文档', key_decisions: '先核对召回丢失位置' },
+  })).ok()).toBeTruthy();
+  await expect(preview.getByText('改善工程文档问答', { exact: true })).toBeVisible();
+  await preview.getByRole('button', { name: '查看 #1 初始引子' }).click();
+  await expect(preview.getByText('#1 初始启动引子')).toBeVisible();
+  await preview.getByRole('button', { name: /范围、约束与验收口径/ }).click();
+  await expect(preview.getByText('仅覆盖工程文档', { exact: true })).toBeVisible();
+  expect((await page.request.post(`/api/runs/${run.id}/cancel`, { data: {} })).ok()).toBeTruthy();
+  expect((await page.request.post(`/api/__offline/exec16-cleanup/${conversationId}`)).ok()).toBeTruthy();
+  await page.goto(workbench);
   await page.getByRole('tab', { name: /^研究地图/ }).click();
-  const revisions = await (await page.request.get(workbench.replace('/research/', '/api/research-tasks/') + '/branches/' + saved.head.branch_id + '/revisions')).json();
+  const revisions = await (await page.request.get(revisionsPath)).json();
   const fixed = revisions.items.find((item: { number: number }) => item.number === 1).id;
   await page.goto(workbench + '?tab=map&revision=' + encodeURIComponent(fixed));
   await expect(page.getByText(/冻结研究地图快照/)).toBeVisible();
@@ -324,6 +303,7 @@ test('existing chat opens a persistent research brief, history and conflict reco
   await expect(page.getByRole('heading', { name: '固定修订 1' })).toBeVisible();
   await expect(page.getByText('仅覆盖工程文档', { exact: true })).toHaveCount(0);
   await page.getByRole('link', { name: '返回研发简报' }).click();
+  await page.getByRole('button', { name: /范围、约束与验收口径/ }).click();
   await expect(page.getByText('仅覆盖工程文档', { exact: true })).toBeVisible();
   await page.screenshot({
     path: info.outputPath('research-brief-desktop.png'),
@@ -343,7 +323,7 @@ test('concurrent activation keeps the typed goal and offers the saved brief', as
   const { id } = await created.json();
   await page.goto(`/chat/${id}`);
   await page.getByRole('button', { name: '更多设置与材料' }).click();
-  await page.getByRole('button', { name: '研发模式', exact: true }).click();
+  await page.getByRole('menuitem', { name: '研发模式', exact: true }).click();
   const input = page.getByRole('textbox', { name: '发送给研发助手的消息' });
   await input.fill('当前输入暂时保留');
   const elsewhere = await page.request.post('/api/research-tasks', {
@@ -351,7 +331,7 @@ test('concurrent activation keeps the typed goal and offers the saved brief', as
   });
   expect(elsewhere.status()).toBe(201);
   await page.getByRole('button', { name: '开始研发', exact: true }).click();
-  await expect(page.getByRole('region', { name: '待核对的提交' })).toContainText('该会话已启用研发，请打开已有简报。');
+  await expect(page.getByText('该会话已启用研发，请打开已有简报。', { exact: false })).toBeVisible();
   await expect(input).toHaveValue('当前输入暂时保留');
   await page.getByRole('button', { name: '查看研发简报', exact: true }).click();
   await expect(page.getByRole('tabpanel', { name: '研发任务' })).toContainText('另一个页面的研发目标');
@@ -364,12 +344,12 @@ test('new chat starts research once despite a lost response, then pauses, resume
   const plus = page.getByRole('button', { name: '更多设置与材料', exact: true });
   await input.fill(goal);
   await plus.click();
-  await page.getByRole('button', { name: '研发模式', exact: true }).click();
+  await page.getByRole('menuitem', { name: '研发模式', exact: true }).click();
   await page.getByRole('button', { name: '关闭研发模式' }).click();
   await expect(input).toHaveValue(goal);
   await expect(page.locator('.recent').getByRole('link', { name: goal, exact: true })).toHaveCount(0);
   await plus.click();
-  await page.getByRole('button', { name: '研发模式', exact: true }).click();
+  await page.getByRole('menuitem', { name: '研发模式', exact: true }).click();
   let submissions = 0;
   await page.route('**/api/conversations/*/research-task', async (route) => {
     if (route.request().method() !== 'POST') return route.continue();
@@ -379,7 +359,7 @@ test('new chat starts research once despite a lost response, then pauses, resume
     await route.abort('failed');
   });
   await page.getByRole('button', { name: '开始研发', exact: true }).click();
-  await expect(page.getByText('上次提交结果待核对')).toBeVisible();
+  await expect.poll(() => submissions).toBe(1);
   await page.reload();
   await expect(page).toHaveURL(/\/chat\/[a-f0-9-]+$/);
   expect(submissions).toBe(1);

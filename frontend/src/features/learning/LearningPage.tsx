@@ -1,5 +1,5 @@
 import { Select } from '../../shared/ui/Select';
-import { Plus } from 'lucide-react';
+import { ExternalLink, Plus, Trash2 } from 'lucide-react';
 import { Dialog } from '../../shared/ui/Dialog';
 import { useFeatureGuide } from '../../shared/ui/FeatureGuide';
 import { StatusPill } from '../../shared/ui/StatusPill';
@@ -43,6 +43,7 @@ export type LearningTask = {
   configuration?: Record<string, { value: string; source: { kind: string; message_id?: string } }>;
   units: Unit[];
   stop_reason?: string;
+  memory_count?: number;
 };
 const statuses: Record<string, string> = {
   draft: '待明确范围',
@@ -70,6 +71,9 @@ export function useLearningGuide(initiallyOpen = false) {
     '默认由你审阅后再发布知识草稿。可以在任务配置中为已确认范围开启通过审读后自动保存。',
   ], ['这是干嘛的？', '与研发工作台的区别', '安全与确认'], { initiallyOpen, flat: true });
 }
+
+const ended = (status: string) => ['completed', 'cancelled'].includes(status);
+const resumable = (status: string) => ['paused', 'waiting', 'partial'].includes(status);
 
 function learningTone(status?: string) {
   if (status === 'blocked' || status === 'dependency_blocked') return 'danger';
@@ -539,7 +543,7 @@ function TaskEditor({ task, changed }: { task: LearningTask; changed: () => void
               busy ||
               !task.conversation_id ||
               task.conversation_available === false ||
-              !['paused', 'waiting', 'partial'].includes(controlTask.status)
+              !resumable(controlTask.status)
             }
             onClick={() => void action('/resume', { expected_revision: controlTask.revision })}
           >
@@ -563,8 +567,61 @@ export function LearningPage() {
   return <LearningPageContent key={taskId ?? 'list'} taskId={taskId} />;
 }
 
+function LearningTaskCard({ task, changed, confirmDelete }: {
+  task: LearningTask;
+  changed: () => void;
+  confirmDelete: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const terminal = ended(task.status);
+  const settledUnits = task.units.filter((unit) => unit.status === 'published').length;
+  const conversation = task.conversation_available !== false ? task.conversation_id : null;
+  async function control(action: 'pause' | 'resume' | 'cancel') {
+    setBusy(true);
+    setError('');
+    try {
+      await send(`/api/learning-tasks/${task.id}/${action}`, { expected_revision: task.revision });
+      changed();
+    } catch (failure) {
+      setError(messageOf(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <section className="min-w-0 rounded-xl border border-line bg-white p-4">
+    <div className="flex flex-wrap items-start justify-between gap-2.5">
+      <div className="min-w-0 flex-1 max-md:basis-full">
+        <div className="flex flex-wrap items-center gap-2">
+          <StatusPill tone={learningTone(task.status)}>{statuses[task.status] ?? task.status}</StatusPill>
+          <h2 className="m-0 text-[14.5px] font-semibold [overflow-wrap:anywhere]">{task.title}</h2>
+        </div>
+        <p className="mt-1.5 mb-0 text-xs text-muted">
+          {settledUnits}/{task.units.length} 单元已保存{task.topic && ' · ' + task.topic}
+          {typeof task.memory_count === 'number' && ` · ${task.memory_count} 条关联记忆`}
+        </p>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {task.status === 'active' && <Button type="button" compact variant="secondary" disabled={busy} onClick={() => void control('pause')}>暂停</Button>}
+        {resumable(task.status) && conversation && <Button type="button" compact variant="secondary" disabled={busy}
+          onClick={() => void control('resume')}>恢复</Button>}
+        {!terminal && <Button type="button" compact variant="secondary" disabled={busy} onClick={() => void control('cancel')}>取消</Button>}
+        {conversation && <Link className="button button-secondary button-compact text-xs" to={'/chat/' + conversation}>回到对话 <ExternalLink size={12} /></Link>}
+        <Link className="button button-secondary button-compact text-xs" to={'/learning/' + task.id}>查看详情</Link>
+        {task.status !== 'active' && <Button type="button" compact variant="secondary" className="text-danger" disabled={busy}
+          onClick={confirmDelete}><Trash2 size={13} /> 删除</Button>}
+      </div>
+    </div>
+    <p className="mt-2 mb-0 text-[13px] text-control [overflow-wrap:anywhere]">{task.goal}</p>
+    {(terminal || !conversation) && <p className="mt-2 mb-0 text-xs text-muted">
+      {terminal && '此任务已结束，历史记录仅供查看。'}{!conversation && '原会话已解除关联。'}
+    </p>}
+    <ErrorBox message={error} />
+  </section>;
+}
+
 function LearningPageContent({ taskId }: { taskId?: string }) {
-  const guide = useLearningGuide(!taskId);
+  const guide = useLearningGuide();
   const [searchParams, setSearchParams] = useSearchParams();
   // 从聊天进入时直接打开创建表单，并保留原会话绑定。
   const [creating, setCreating] = useState(() => searchParams.has('conversation_id'));
@@ -581,29 +638,81 @@ function LearningPageContent({ taskId }: { taskId?: string }) {
   const [mode, setMode] = useState('interactive');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [deletingId, setDeletingId] = useState<string>();
+  const [deletionError, setDeletionError] = useState('');
+  const selectedTask = taskId ? detail.data : tasks.data?.find(({ id }) => id === deletingId);
+  const deleting = selectedTask?.id === deletingId && detail.errorStatus !== 404 ? selectedTask : undefined;
+  const deletionLoading = taskId ? detail.loading : tasks.loading;
   const pendingCreate = useRef({ fingerprint: '', key: '', conversationId: '' });
+  function closeDeletion() {
+    setDeletingId(undefined);
+    setDeletionError('');
+    setError('');
+  }
+  function openDeletion(id: string) {
+    setError('');
+    setDeletingId(id);
+    setDeletionError('');
+  }
+  useEffect(() => {
+    if (deletingId && !deleting && !deletionLoading) {
+      setDeletingId(undefined);
+      setDeletionError('');
+    }
+  }, [deletingId, deleting, deletionLoading]);
   return (
     <>
       {taskId && <BackLink to="/learning">返回学习与整理</BackLink>}
-      <PageTitle title={detail.data?.title ?? '学习与整理'} titleActions={guide.trigger}>
+      <PageTitle title={detail.data?.title ?? '知识与学习任务'} titleActions={guide.trigger}>
         {!taskId && <>
+          <Button compact onClick={() => navigate('/?draft=' + crypto.randomUUID() + '&mode=learning')}>
+            <Plus size={16} aria-hidden="true" />在对话中新建学习
+          </Button>
           <Link className="button button-secondary button-compact" to="/learning-profiles">编辑通用学习配置</Link>
-          <Button compact onClick={() => { setError(''); setCreating(true); }}>
+          <Button variant="secondary" compact onClick={() => { setError(''); setCreating(true); }}>
             <Plus size={16} aria-hidden="true" />新建学习整理任务
           </Button>
         </>}
       </PageTitle>
+      {!taskId && <p className="mb-4 text-sm text-muted">新建学习可以从对话的「知识与学习」开始。在这里查看进度、读者追问记录与已结束的任务。</p>}
       {guide.panel}
-      <ErrorBox message={(!creating ? error : '') || tasks.error || detail.error || conversations.error} />
+      <ErrorBox message={(!creating && !deleting ? error : '') || tasks.error || detail.error || conversations.error} />
       {(tasks.loading || detail.loading) && <Loading />}
+      {deleting && <Dialog title="删除学习任务" confirmation busy={busy} onClose={closeDeletion} footer={<>
+        <Button type="button" variant="secondary" compact disabled={busy} onClick={closeDeletion}>取消</Button>
+        <Button type="button" variant="danger" compact disabled={busy || deletionLoading}
+          className="min-h-8 border-[#a03e36] bg-[#a03e36] text-white hover:not-disabled:border-[#8b342d] hover:not-disabled:bg-[#8b342d] hover:not-disabled:text-white" onClick={async () => {
+          setDeletionError('');
+          setBusy(true);
+          try {
+            await send(`/api/learning-tasks/${deleting.id}`, { expected_revision: deleting.revision }, 'DELETE');
+            closeDeletion();
+            setTick((value) => value + 1);
+            refresh();
+            if (taskId) navigate('/learning');
+          } catch (failure) {
+            setDeletionError(messageOf(failure));
+            setTick((value) => value + 1);
+          } finally {
+            setBusy(false);
+          }
+        }}>确认删除任务</Button>
+      </>}>
+        <p className="font-semibold [overflow-wrap:anywhere]">{deleting.title}</p>
+        <p>将删除该任务的私有配置和学习进度。已发布知识、草稿、原聊天和全局读者画像会保留。</p>
+        <ErrorBox message={deletionError} />
+      </Dialog>}
       {taskId ? (
         detail.data && (
           <>
-            <TaskEditor
-              key={`${taskId}:${detail.data.revision}`}
-              task={detail.data}
-              changed={() => setTick((v) => v + 1)}
-            />
+            {detail.data.status !== 'active' && <Button type="button" compact variant="secondary" className="mb-2 text-danger"
+              onClick={() => openDeletion(taskId)}><Trash2 size={13} /> 删除</Button>}
+            {ended(detail.data.status) ? (
+              <p className="text-sm text-muted">此任务已结束，历史记录仅供查看。{detail.data.conversation_available === false && '原会话已解除关联。'}</p>
+            ) : (
+              <TaskEditor key={`${taskId}:${detail.data.revision}`} task={detail.data}
+                changed={() => setTick((v) => v + 1)} />
+            )}
             <CollaborationPanel
               key={`collaboration:${taskId}:${detail.data.revision}`}
               taskId={taskId}
@@ -692,29 +801,9 @@ function LearningPageContent({ taskId }: { taskId?: string }) {
             <Empty title="还没有学习任务">可先创建任务，再在对话中梳理框架。</Empty>
           )}
           <div className="grid gap-3">
-            {tasks.data?.map((task) => (
-              <section key={task.id} className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-white p-4">
-                <div className="min-w-0 flex-1 max-md:basis-full">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="m-0 text-[14.5px] font-semibold [overflow-wrap:anywhere]">{task.title}</h2>
-                    <StatusPill tone={learningTone(task.status)}>
-                      {statuses[task.status] ?? task.status}
-                      {!!task.units?.length && ' · ' + task.units.filter(unit => unit.status === 'published').length + '/' + task.units.length + ' 单元'}
-                    </StatusPill>
-                  </div>
-                  <p className="m-0 mt-1 text-xs text-muted">
-                    {task.mode === 'interactive' ? '交互学习' : '委托整理'} · {task.auto_publish ? '通过审读后自动保存' : '人工确认发布'}
-                  </p>
-                  <p className="m-0 mt-1 text-xs text-control [overflow-wrap:anywhere]">{task.goal}</p>
-                </div>
-                <div className="ml-auto flex flex-wrap items-center gap-2">
-                  <Button compact variant="secondary" disabled={tasks.loading} onClick={() => setTick(value => value + 1)}>刷新进展</Button>
-                  <Link className="button button-brand-outline button-compact" to={'/learning/' + task.id}>
-                    查看单元详情 ↗
-                  </Link>
-                </div>
-              </section>
-            ))}
+            {tasks.data?.map((task) => <LearningTaskCard key={task.id} task={task}
+              changed={() => setTick((value) => value + 1)}
+              confirmDelete={() => openDeletion(task.id)} />)}
           </div>
         </>
       )}

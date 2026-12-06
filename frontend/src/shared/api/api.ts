@@ -31,11 +31,12 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
   return response.json() as Promise<T>;
 }
 
-export function send<T>(path: string, body?: unknown, method = 'POST'): Promise<T> {
+export function send<T>(path: string, body?: unknown, method = 'POST', signal?: AbortSignal): Promise<T> {
   return api<T>(path, {
     method,
     headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
+    ...(signal && { signal }),
   });
 }
 
@@ -46,6 +47,7 @@ export function useResource<T>(path: string | null, key: number | string = 0) {
     data: T | null;
     loading: boolean;
     error: string;
+    errorStatus?: number;
   }>({ path, data: null, loading: Boolean(path), error: '' });
   useEffect(() => {
     // 数据与资源地址绑定。相同地址刷新可保留原内容；换地址则从空内容开始，
@@ -66,14 +68,15 @@ export function useResource<T>(path: string | null, key: number | string = 0) {
       })
       .catch((error: Error) => {
         if (!controller.signal.aborted && error.name !== 'AbortError')
-          setResource((previous) => ({ ...previous, error: error.message, loading: false }));
+          setResource((previous) => ({ ...previous, error: error.message, loading: false,
+            errorStatus: error instanceof ApiError ? error.status : undefined }));
       });
     return () => controller.abort();
   }, [path, key]);
   // 路由刚变化但effect尚未执行的一次render也不得泄漏旧身份的内容。
   return resource.path === path
-    ? { data: resource.data, loading: resource.loading, error: resource.error }
-    : { data: null, loading: Boolean(path), error: '' };
+    ? { data: resource.data, loading: resource.loading, error: resource.error, errorStatus: resource.errorStatus }
+    : { data: null, loading: Boolean(path), error: '', errorStatus: undefined };
 }
 
 export const messageOf = (error: unknown) => {

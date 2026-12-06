@@ -411,6 +411,7 @@ _STAGE_FIELDS = {
     "phase": ("研发阶段", "exploration"), "phase_pinned": ("阶段锁定", False),
     "custom_instructions": ("补充指令", ""), "active_capabilities": ("研发方法", []),
     "skill_names": ("补充技能", []), "capability_override": ("固定研发方法", None),
+    "current_topic_node_id": ("当前议题", None),
 }
 _ASSET_FIELDS = (
     ("material_refs", "source_version_id", "materials", "项资料"),

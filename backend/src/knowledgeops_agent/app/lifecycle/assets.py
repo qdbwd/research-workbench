@@ -38,9 +38,6 @@ def asset_plan(session, conversation_id):
     if not source_total and not draft_total:
         return {"versions_delete": 0, "versions_keep": 0, "drafts_delete": 0, "drafts_keep": 0,
                 "ready": True, "fingerprint": "empty"}
-    if not ReferenceCatalog.ready(session):
-        return {"versions_delete": 0, "versions_keep": source_total, "drafts_delete": 0,
-                "drafts_keep": draft_total, "ready": False, "fingerprint": "pending"}
     values = scan_workspace_references(session.info.get("file_store"))
     graph = reachable_assets(session, excluding_conversation=conversation_id, workspace_values=values)
     nodes = select(graph.c.node)
@@ -53,7 +50,7 @@ def asset_plan(session, conversation_id):
     ):
         kept = _node(prefix, model.id).in_(nodes)
         if model is db.ChangeSet:
-            kept = kept | (db.ChangeSet.status == "published")
+            kept = kept | (db.ChangeSet.status == "published") | (db.ChangeSet.retention_intent != "temporary")
         columns = [model.id, kept.label("kept")]
         columns += [db.SourceVersion.content_hash] if model is db.SourceVersion else [db.ChangeSet.revision, db.ChangeSet.retention_intent]
         for row in session.execute(query.with_only_columns(*columns).order_by(model.id)).yield_per(100):

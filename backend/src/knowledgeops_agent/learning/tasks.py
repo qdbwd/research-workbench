@@ -10,9 +10,12 @@ import builtins
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy.orm import load_only
 
+from knowledgeops_agent.app.lifecycle.catalog import reference_identity
 from knowledgeops_agent.app.runs.control import lock_control
+from knowledgeops_agent.persistence import models as db
 from knowledgeops_agent.persistence.models import (
     Conversation,
     LearningTask,
@@ -110,6 +113,10 @@ def task_view(session, row: LearningTask) -> dict:
     return {
         "selected": bool(conversation and conversation.deletion_state == "active" and conversation.selected_learning_task_id == row.id),
         "conversation_available": bool(conversation and conversation.deletion_state == "active"),
+        "memory_count": session.scalar(select(func.count()).select_from(db.Preference).where(
+            db.Preference.topic == row.topic, db.Preference.scope == "topic", db.Preference.status == "active",
+            db.Preference.memory_slot == "user",
+        )) if row.topic else 0,
         **{
             key: getattr(row, key)
             for key in (
@@ -146,6 +153,59 @@ def task_view(session, row: LearningTask) -> dict:
 class LearningTaskService:
     def __init__(self, sessions):
         self.sessions = sessions
+
+    def delete(self, task_id: str, *, expected_revision: int) -> dict:
+        with self.sessions.begin() as session:
+            task = self._locked(session, task_id, expected_revision)
+            units = select(LearningUnit.id).where(LearningUnit.task_id == task.id)
+            linked_runs = or_(Run.learning_task_id == task.id, Run.learning_unit_id.in_(units))
+            settled = {"completed", "cancelled", "failed", "budget_exhausted", "interrupted"}
+            unresolved = (Run.status == "interrupted") & Run.outcome["kind"].astext.in_({"waiting_approval", "execution_unknown"})
+            running = select(Run.id).where(linked_runs, or_(Run.status.not_in(settled), unresolved)).limit(1)
+            collaborating = select(db.LearningCollaboration.id).where(
+                db.LearningCollaboration.task_id == task.id,
+                db.LearningCollaboration.status == "pending",
+            ).limit(1)
+            if task.status == "active" or session.scalar(running) or session.scalar(collaborating):
+                raise ValueError("请先暂停学习任务或取消尚未结束的运行与协作，再删除。")
+            session.execute(update(Conversation).where(
+                Conversation.selected_learning_task_id == task.id,
+            ).values(selected_learning_task_id=None))
+            session.execute(update(Run).where(Run.learning_task_id == task.id).values(learning_task_id=None))
+            session.execute(update(Run).where(Run.learning_unit_id.in_(units)).values(learning_unit_id=None))
+            # 学习单元原本是草稿的活引用，解除时把临时草稿提升为独立保留。
+            unit_drafts = select(LearningUnit.draft_id).where(LearningUnit.task_id == task.id)
+            session.execute(update(db.ChangeSet).where(
+                or_(db.ChangeSet.learning_unit_id.in_(units), db.ChangeSet.id.in_(unit_drafts)),
+                db.ChangeSet.status != "published", db.ChangeSet.retention_intent == "temporary",
+            ).values(retention_intent="saved"))
+            session.execute(update(db.ChangeSet).where(db.ChangeSet.learning_unit_id.in_(units)).values(learning_unit_id=None))
+
+            # 只清理任务私有配置和衍生工作记录，保留聊天和任何知识草稿的身份。
+            profiles = select(db.LearningProfile.id).where(db.LearningProfile.task_id == task.id)
+            private_assets = (
+                (db.LearningProfileImport, db.LearningProfileImport.profile_id.in_(profiles)),
+                (db.LearningProfileRevision, db.LearningProfileRevision.profile_id.in_(profiles)),
+                (db.LearningCollaboration, db.LearningCollaboration.task_id == task.id),
+                (LearningUnit, LearningUnit.task_id == task.id),
+                (LearningTaskRevision, LearningTaskRevision.task_id == task.id),
+            )
+            owner_ids = set()
+            for model, predicate in private_assets:
+                keys = [getattr(model, col.key) for col in model.__mapper__.primary_key]
+                for row in session.scalars(select(model).options(load_only(*keys)).where(predicate)):
+                    _, owner_id = reference_identity(row)
+                    owner_ids.add(owner_id)
+            for model in (db.AssetReference, db.ArtifactRetentionReference):
+                session.execute(delete(model).where(model.owner_kind == "asset", model.owner_id.in_(owner_ids)))
+
+            # 推进记录和协作先于单元删除，配置明细先于配置指针删除。
+            session.execute(delete(db.LearningAdvance).where(db.LearningAdvance.task_id == task.id))
+            for model, predicate in private_assets:
+                session.execute(delete(model).where(predicate))
+            session.execute(delete(db.LearningProfile).where(db.LearningProfile.task_id == task.id))
+            session.delete(task)
+            return {"deleted": True, "task_id": task_id}
 
     @staticmethod
     def _locked(session, task_id: str, expected_revision: int | None = None):

@@ -10,7 +10,7 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 async function prepared(conversationId?: string) {
   const store = new DraftStore(crypto.randomUUID());
   let row = await store.open({ conversationId });
-  row = await store.save(row.scope, row.revision, { ...emptyDraft(), content: '原请求', selected: ['source'] }, 'one');
+  row = await store.save(row.scope, { ...emptyDraft(), content: '原请求', selected: ['source'] });
   return { store, row: await store.prepare(row.scope, row.revision, 'send') };
 }
 
@@ -20,7 +20,7 @@ it('reconciles a lost accepted response without posting again or clearing newer 
     post: vi.fn().mockRejectedValue(new TypeError('response lost')) };
   const uncertain = await dispatchSubmission(store, row.scope, true, http);
   expect(uncertain.pending?.state).toBe('unknown');
-  await store.save(row.scope, row.revision, { ...row.data, content: '之后输入的消息' }, 'one');
+  await store.save(row.scope, { ...row.data, content: '之后输入的消息' });
   const receipt = await reconcileSubmission(store, row.scope, http);
   expect(http.post).toHaveBeenCalledTimes(1);
   expect(http.get.mock.calls[0][0]).toContain('submission-receipt');
@@ -32,13 +32,13 @@ it('reconciles a lost accepted response without posting again or clearing newer 
 it('reconciles durable direct guidance by its original key and protects newer input', async () => {
   const store = new DraftStore(crypto.randomUUID());
   let row = await store.open({ conversationId: 'paused-chat' });
-  row = await store.save(row.scope, row.revision, { ...emptyDraft(), content: ' 补充约束 ', selected: ['source'] }, 'one');
+  row = await store.save(row.scope, { ...emptyDraft(), content: ' 补充约束 ', selected: ['source'] });
   row = await store.prepare(row.scope, row.revision, 'guidance', '', undefined, { runId: 'paused-run', generation: 7 });
   const key = row.pending!.body.request_key;
   const http = { get: vi.fn().mockResolvedValue({ state: 'accepted', run_id: 'paused-run' }),
     post: vi.fn().mockRejectedValue(new TypeError('response lost')) };
   await dispatchSubmission(store, row.scope, true, http);
-  await store.save(row.scope, row.revision, { ...row.data, content: '稍后再发送' }, 'one');
+  await store.save(row.scope, { ...row.data, content: '稍后再发送' });
   const completed = await reconcileSubmission(new DraftStore(store.namespace), row.scope, http);
   expect(http.post).toHaveBeenCalledExactlyOnceWith('/api/runs/paused-run/guide-and-resume',
     { message: '补充约束', expected_generation: 7, request_key: key });
@@ -50,7 +50,7 @@ it('reconciles durable direct guidance by its original key and protects newer in
 async function preparedGuidance() {
   const store = new DraftStore(crypto.randomUUID());
   const draft = await store.open({ conversationId: 'paused-chat' });
-  const edited = await store.save(draft.scope, draft.revision, { ...emptyDraft(), content: '保留补充约束' }, 'one');
+  const edited = await store.save(draft.scope, { ...emptyDraft(), content: '保留补充约束' });
   const row = await store.prepare(edited.scope, edited.revision, 'guidance', '', undefined,
     { runId: 'paused-run', generation: 7 });
   return { store, row };
@@ -70,7 +70,7 @@ it('clears guidance uncertainty after a negative receipt so a definite retry con
   const rejected = await dispatchSubmission(store, row.scope, false, http);
   expect(rejected.pending).toMatchObject({ state: 'rejected', uncertain: false });
   expect(http.post.mock.calls[1][1]).toMatchObject({ request_key: row.pending?.body.request_key, expected_generation: 7 });
-  const editable = await store.releaseRejected(row.scope, row.pending!.id);
+  const editable = await store.releasePending(row.scope, row.pending!.id);
   expect(editable.pending).toBeNull();
   expect(editable.data.content).toBe('保留补充约束');
 });
@@ -87,7 +87,7 @@ it('releases guidance back to editing when the target run receipt returns 404', 
     state: 'rejected', uncertain: false, error: '原暂停任务已不存在或已删除，请返回编辑后重新发送。',
   });
   expect(rejected.deleted).toBe(false);
-  const editable = await store.releaseRejected(row.scope, row.pending!.id);
+  const editable = await store.releasePending(row.scope, row.pending!.id);
   expect(editable.pending).toBeNull();
   expect(editable.conversationId).toBe('paused-chat');
   expect(editable.data.content).toBe('保留补充约束');
@@ -108,7 +108,7 @@ it('recovers creation identity after reload, and only explicit continuation send
   expect(reopened.conversationId).toBe('same-created-chat');
   expect(reopened.pending?.state).toBe('not_accepted');
   expect(http.post).toHaveBeenCalledTimes(1);
-  await store.save(row.scope, row.revision, { ...row.data, content: '修改后的草稿', knowledgeOnly: true }, 'one');
+  await store.save(row.scope, { ...row.data, content: '修改后的草稿', knowledgeOnly: true });
   const accepted = await dispatchSubmission(store, row.scope, false, http);
   expect(http.post.mock.calls[1][0]).toBe('/api/conversations/same-created-chat/messages');
   expect(http.post.mock.calls[1][1]).toEqual(row.pending?.body);
@@ -124,7 +124,7 @@ it('does not release uncertain requests on missing receipts or repeat POST durin
   expect(http.post).not.toHaveBeenCalled();
   const pending = (await store.read(row.scope)).pending!;
   expect(pending.uncertain).toBe(true);
-  await expect(store.releaseRejected(row.scope, pending.id)).rejects.toThrow('需继续核对');
+  await expect(store.releasePending(row.scope, pending.id)).rejects.toThrow('需继续核对');
 });
 
 it('returns a definite initial validation rejection to editing, but keeps uncertainty after an earlier lost response', async () => {
@@ -133,7 +133,7 @@ it('returns a definite initial validation rejection to editing, but keeps uncert
     post: vi.fn().mockRejectedValue(new ApiError('材料不可用', 422)) };
   const rejected = await dispatchSubmission(store, row.scope, true, http);
   expect(rejected.pending?.state).toBe('rejected');
-  const editable = await store.releaseRejected(row.scope, rejected.pending!.id);
+  const editable = await store.releasePending(row.scope, rejected.pending!.id);
   expect(editable.data.content).toBe('原请求');
   const next = await store.prepare(row.scope, editable.revision, 'send');
   expect(next.pending?.body.request_key).not.toBe(row.pending?.body.request_key);
@@ -144,8 +144,8 @@ it('returns a definite initial validation rejection to editing, but keeps uncert
 
 it('prevents a delayed old acknowledgement from clearing a later submission', async () => {
   const { store, row } = await prepared('chat');
-  const done = await store.complete(row.scope, row.pending!.id, 'first');
-  const edited = await store.save(row.scope, done.revision, { ...row.data, content: '下一次' }, 'one');
+  await store.complete(row.scope, row.pending!.id, 'first');
+  const edited = await store.save(row.scope, { ...row.data, content: '下一次' });
   const next = await store.prepare(row.scope, edited.revision, 'send');
   const late = await store.complete(row.scope, row.pending!.id, 'first');
   expect(late.pending?.id).toBe(next.pending?.id);
@@ -173,7 +173,7 @@ it('does not post when the durable pending identity cannot be saved', async () =
 it('reconciles a lost settings response without repeating PATCH or sending on reload', async () => {
   const store = new DraftStore(crypto.randomUUID());
   let row = await store.open({});
-  row = await store.save(row.scope, row.revision, { ...emptyDraft(), content: '原内容', permission: 'auto_review' }, 'one');
+  row = await store.save(row.scope, { ...emptyDraft(), content: '原内容', permission: 'auto_review' });
   row = await store.prepare(row.scope, row.revision, 'send');
   let settings = { permission_mode: 'ask', reasoning_effort: 'default', revision: 0 };
   const http = {
@@ -199,46 +199,42 @@ it('reconciles a lost settings response without repeating PATCH or sending on re
   ]);
 });
 
-it('preserves both edits when a remote refresh finishes after local typing has started', async () => {
+it('keeps the last write when a remote refresh finishes after local typing has started', async () => {
   const namespace = crypto.randomUUID();
   vi.stubGlobal('fetch', vi.fn(async (path: string) => Response.json(path === '/api/client-state'
     ? { namespace, contract_version: 1 } : { revision: 0 })));
   const store = new DraftStore(namespace);
   let initial = await store.open({ conversationId: 'chat' });
-  initial = await store.save(initial.scope, initial.revision, { ...emptyDraft(), content: '共同起点' }, 'other');
+  initial = await store.save(initial.scope, { ...emptyDraft(), content: '共同起点' });
   const session = new ComposerSession('chat');
   await session.start();
-  await store.save(initial.scope, initial.revision, { ...initial.data, content: '远端修改' }, 'other');
+  await store.save(initial.scope, { ...initial.data, content: '远端修改' });
   const refreshing = session.refresh();
   session.edit({ content: '基于共同起点的本地修改' });
   await refreshing;
   await session.flush();
   const kept = await store.read(initial.scope);
-  expect(kept.data.content).toBe('远端修改');
-  expect(kept.conflicts.map((copy) => copy.data.content)).toEqual(['基于共同起点的本地修改']);
+  expect(kept.data.content).toBe('基于共同起点的本地修改');
   expect(session.snapshot().data.content).toBe('基于共同起点的本地修改');
   session.stop();
 });
 
-it('refuses a stale conflict choice or discard confirmation instead of deleting a newer edit', async () => {
+it('rejects sending from a stale observed revision while keeping the latest draft', async () => {
   const { store, row } = await prepared('chat');
-  await store.complete(row.scope, row.pending!.id, 'done');
-  const current = await store.read(row.scope);
-  const other = await store.save(row.scope, current.revision, { ...current.data, content: '另一标签的更新' }, 'other');
-  await expect(store.abandon(row.scope, current.change)).rejects.toThrow('草稿已变化');
-  await expect(store.resolve(row.scope, current.change, null)).rejects.toThrow('草稿又有变化');
-  expect((await store.read(row.scope)).data.content).toBe(other.data.content);
+  const current = await store.complete(row.scope, row.pending!.id, 'done');
+  await store.save(row.scope, { ...current.data, content: '另一标签的更新' });
+  await expect(store.prepare(row.scope, current.revision, 'send')).rejects.toThrow('草稿已更新');
+  expect((await store.read(row.scope)).data.content).toBe('另一标签的更新');
 });
-
 
 it.each([false, true])('freezes the browser mode with the original message body (knowledgeOnly=%s)', async (knowledgeOnly) => {
   const store = new DraftStore(crypto.randomUUID());
   const draft = await store.open({ conversationId: 'chat' });
-  const edited = await store.save(draft.scope, draft.revision, {
+  const edited = await store.save(draft.scope, {
     ...emptyDraft(), content: '核对动态规程', browserMode: 'attach', knowledgeOnly,
-  }, 'one');
+  });
   const prepared = await store.prepare(edited.scope, edited.revision, 'send');
-  await store.save(edited.scope, prepared.revision, { ...edited.data, browserMode: 'launch' }, 'one');
+  await store.save(edited.scope, { ...edited.data, browserMode: 'launch' });
   const http = { get: vi.fn(), post: vi.fn().mockResolvedValue({ id: 'run' }) };
   await dispatchSubmission(store, edited.scope, true, http);
   expect(http.post).toHaveBeenCalledWith('/api/conversations/chat/messages', prepared.pending?.body);

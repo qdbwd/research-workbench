@@ -1,10 +1,15 @@
-"""学习任务生命周期与过渡期真人配置解释。"""
+"""学习任务生命周期与按需工具包。"""
 
 from sqlalchemy import select
 
 from knowledgeops_agent.app.runs.adapters import FeaturePack
 from knowledgeops_agent.learning import budget, coordinator
-from knowledgeops_agent.persistence.models import LearningAdvance, LearningTask
+from knowledgeops_agent.persistence.models import (
+    Conversation,
+    LearningAdvance,
+    LearningTask,
+    LearningUnit,
+)
 
 
 def has_active_learning(session, run):
@@ -31,26 +36,25 @@ class LearningAdapter:
         advance = session.scalar(select(LearningAdvance).where(LearningAdvance.run_id == run.id))
         if advance:
             advance.status = "running"
+        if run.parent_id is None and run.origin == "human" and run.learning_task_id and not run.learning_unit_id:
+            task = session.get(LearningTask, run.learning_task_id)
+            conversation = session.get(Conversation, run.conversation_id)
+            if task and conversation and conversation.selected_learning_task_id == task.id:
+                run.learning_unit_id = self.interactive_unit(session, task)
+
+    def interactive_unit(self, session, task):
+        if (task.mode != "interactive" or task.status != "active"
+                or task.confirmed_requirements_revision != task.requirements_revision):
+            return None
+        units = list(session.scalars(select(LearningUnit).where(LearningUnit.task_id == task.id)
+                                     .order_by(LearningUnit.position)))
+        by_key = {unit.key: unit for unit in units}
+        # 真人轮次按当前进度取首个可执行单元。委托模式继续由自己的调度器开新轮次。
+        return next((unit.id for unit in units if unit.status in coordinator.ELIGIBLE
+                     and all(by_key[key].status == "published" for key in unit.dependencies)), None)
 
     def automatic_binding_valid(self, session, run, conversation):
         return has_active_learning(session, run) and conversation.selected_learning_task_id == run.learning_task_id
 
     def on_turn_finished(self, session, run):
         coordinator.finished(session, run)
-
-    def on_before_agent(self, context, run):
-        if run["origin"] == "human" and run["id"] == run["root_id"]:
-            self._interpret(context, lambda: context.jobs.publication_context(run["id"]))
-
-    def on_guidance(self, context, payload):
-        return self._interpret(context, payload)
-
-    def _interpret(self, context, payload):
-        from knowledgeops_agent.learning.intent import interpret_learning_intent
-        from knowledgeops_agent.persistence.models import Run
-
-        with context.jobs.sessions() as session:
-            run = session.get(Run, context.root_id)
-            if not run or run.input_data.get("research") or not has_active_learning(session, run):
-                return {}
-        return interpret_learning_intent(context, payload())

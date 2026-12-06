@@ -65,7 +65,7 @@ test('approval survives refresh and continues the original command once; modes a
   await expect(page.getByRole('radio', { name: '思考强度：低', exact: true })).toBeChecked();
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: '更多设置与材料' }).click();
-  await page.getByRole('button', { name: '本次任务设置' }).click();
+  await page.getByRole('menuitem', { name: '本次任务设置' }).click();
   await page.getByRole('link', { name: '命令规则 ↗', exact: true }).click();
   await page.getByText('手动添加规则', { exact: true }).click();
   await chooseSelect(page.getByRole('combobox', { name: '作用域' }), 'session');

@@ -1153,17 +1153,12 @@ def test_mounted_knowledge_instruction_allows_web_fallback_unless_knowledge_only
     assert "开启仅使用已有知识库" in captured[-1]["instruction"]
 
 
-def test_research_focus_fills_blank_brief_fields_and_derives_short_title(client, services):
-    """长研发目标自动生成紧凑短标题；set_research_focus 顺带补全空白简报字段但不覆盖用户已手填内容。"""
+def test_research_focus_updates_live_brief_and_preserves_old_revisions(client, services):
+    """长研发目标自动生成紧凑短标题；set_research_focus 追加简报修订且保留已有历史。"""
     from types import SimpleNamespace
 
     from knowledgeops_agent.harness.runtime.state import RunContext
-    from knowledgeops_agent.research.contracts import (
-        BriefChange,
-        BriefPatch,
-        ReviseResearch,
-        StartResearch,
-    )
+    from knowledgeops_agent.research.contracts import StartResearch
     from knowledgeops_agent.research.service import ResearchService
     from knowledgeops_agent.research.tools import set_research_focus
 
@@ -1180,18 +1175,9 @@ def test_research_focus_fills_blank_brief_fields_and_derives_short_title(client,
     assert len(task["title"]) <= 48
     assert task["head"]["state"]["brief"]["goal"] == long_goal
 
-    # 人工预先填写 constraints 字段，后续助手调用不得覆盖它
-    revised = research.update_brief(
-        task["id"],
-        task["main_branch_id"],
-        ReviseResearch(
-            operation_id="user-fill-constraints-1",
-            expected_revision_id=task["head"]["id"],
-            expected_control_version=task["control_version"],
-            changes=BriefChange(brief=BriefPatch(constraints="用户硬约束：距离封网仅 3 周")),
-            reason="用户补充硬约束",
-        ),
-    )
+    from fixtures.research_revisions import append_legacy_brief
+
+    revised = append_legacy_brief(services, task, {"constraints": "用户硬约束：距离封网仅 3 周"})
     run = client.post(
         f"/api/conversations/{conv['id']}/messages",
         json={"content": "先分析范围并匹配专业方法", "request_key": "focus-brief-run-1"},
@@ -1212,7 +1198,7 @@ def test_research_focus_fills_blank_brief_fields_and_derives_short_title(client,
         capabilities=["technical_research"],
         reason="结合 6 份支付资料进入技术调研并补全空白简报",
         scope="6 份支付网关压测、配置与 RFC 专题材料",
-        constraints="助手试图覆盖的约束文本",
+        constraints="对话已明确封网降为两周",
         acceptance_criteria="全部结论锚定固定版本证据",
         next_action="逐项核对生产 YAML 与 V2 规范冲突",
         runtime=rt,
@@ -1226,7 +1212,7 @@ def test_research_focus_fills_blank_brief_fields_and_derives_short_title(client,
         capabilities=["technical_research"],
         reason="结合 6 份支付资料进入技术调研并补全空白简报",
         scope="6 份支付网关压测、配置与 RFC 专题材料",
-        constraints="助手试图覆盖的约束文本",
+        constraints="对话已明确封网降为两周",
         acceptance_criteria="全部结论锚定固定版本证据",
         next_action="逐项核对生产 YAML 与 V2 规范冲突",
         runtime=rt,
@@ -1238,7 +1224,8 @@ def test_research_focus_fills_blank_brief_fields_and_derives_short_title(client,
     assert latest["head"]["id"] == res["revision_id"]
     assert latest["head"]["number"] > revised["head"]["number"]
     assert brief["goal"] == long_goal
-    assert brief["constraints"] == "用户硬约束：距离封网仅 3 周"
+    assert brief["constraints"] == "对话已明确封网降为两周"
+    assert research.revision(task["id"], task["main_branch_id"], revised["head"]["id"])["state"]["brief"]["constraints"] == "用户硬约束：距离封网仅 3 周"
     assert brief["scope"] == "6 份支付网关压测、配置与 RFC 专题材料"
     assert brief["acceptance_criteria"] == "全部结论锚定固定版本证据"
     assert brief["next_action"] == "逐项核对生产 YAML 与 V2 规范冲突"

@@ -38,6 +38,13 @@ from knowledgeops_agent.app.lifecycle.access import (
 )
 from knowledgeops_agent.app.lifecycle.references import replace_references
 from knowledgeops_agent.app.runs.control import lock_control
+from knowledgeops_agent.app.runs.queue_order import (
+    GUIDED_RESUME_GENERATION,
+    ORDINARY_QUEUE_PRIORITY,
+    advance_wait_generation,
+    queue_priority,
+    resume_markers,
+)
 from knowledgeops_agent.core.config import Settings
 from knowledgeops_agent.core.pagination import page_rows
 from knowledgeops_agent.harness.sandbox.receipts import invalidate_prepared_files
@@ -62,8 +69,13 @@ if TYPE_CHECKING:
     from knowledgeops_agent.app.runs.events import RedisEventBridge
 
 TERMINAL = {"completed", "cancelled", "failed", "budget_exhausted", "interrupted"}
-GUIDED_RESUME_GENERATION = "guided_resume_generation"
 
+
+class ResumeBlocked(ValueError):
+    """运行暂时不能恢复，保留暂停位置。"""
+
+class ResumeRejected(ValueError):
+    """旧格式、绑定或额度已无法继续。"""
 
 class RunStopped(RuntimeError):
     """确定性控制信号；worker 保存部分结果，不让模型自行撤销停止。"""
@@ -883,8 +895,10 @@ class RunService:
             foreground = [root for root in active if root.kind != "evolution_review"]
             has_room = len(foreground) < self.max_active_roots
             research_room = sum(bool(root.input_data.get("research")) for root in foreground) < self.max_active_research
-            guided = func.coalesce(Run.outcome[GUIDED_RESUME_GENERATION].as_integer() == Run.generation, False)
+            rank = queue_priority(Run)
+            priority = rank < ORDINARY_QUEUE_PRIORITY
             sibling = aliased(Run)
+            sibling_rank = queue_priority(sibling)
             # 过滤后再取首行，避免同一条被暂停会话卡住的队列项挡住其他会话。
             # 显式恢复的目标优先于同会话未执行消息，包括研发整体暂停时留下的其他暂停根。
             blocked = select(sibling.id).where(
@@ -897,11 +911,12 @@ class RunService:
                     sibling.status.in_(["running", "waiting_input", "waiting_children"]),
                     and_(sibling.status == "interrupted",
                          sibling.outcome["kind"].astext.in_(["waiting_approval", "execution_unknown"])),
-                    and_(sibling.status == "paused", ~guided),
+                    and_(sibling.status == "paused", ~priority),
                     and_(sibling.status == "queued",
-                         sibling.outcome[GUIDED_RESUME_GENERATION].as_integer() == sibling.generation,
-                         or_(~guided, sibling.created_at < Run.created_at,
-                             and_(sibling.created_at == Run.created_at, sibling.id < Run.id))),
+                         sibling_rank < ORDINARY_QUEUE_PRIORITY,
+                         or_(sibling_rank < rank, and_(sibling_rank == rank,
+                             or_(sibling.created_at < Run.created_at,
+                                 and_(sibling.created_at == Run.created_at, sibling.id < Run.id))))),
                 ),
             ).correlate(Run).exists()
             earlier = select(sibling.id).where(
@@ -925,7 +940,7 @@ class RunService:
             foreground_eligible = and_(
                 has_room, Run.kind != "evolution_review", Run.parent_id.is_(None),
                 or_(research_room, Run.input_data["research"].astext.is_(None)),
-                ~blocked, or_(guided, ~earlier),
+                ~blocked, or_(priority, ~earlier),
             )
             can_review = (
                 len(active) < self.max_active_roots
@@ -1420,13 +1435,13 @@ class RunService:
 
         return settle_pause(self, run_id, worker_id, outcome=outcome)
 
-    def cancel(self, run_id: str, *, session=None) -> dict:
+    def cancel(self, run_id: str, *, session=None, stop_reason: str | None = None) -> dict:
         from knowledgeops_agent.app.runs.children import is_unsettled, unsettled_children
 
         with (self.sessions.begin() if session is None else nullcontext(session)) as session:
             run = self._locked(session, run_id)
             waiting = run.status == "interrupted" and (
-                run.kind == "evolution_review" or is_unsettled(run.status, run.outcome.get("kind"))
+                stop_reason is not None or run.kind == "evolution_review" or is_unsettled(run.status, run.outcome.get("kind"))
             )
             if run.status in TERMINAL and not waiting:
                 return self._view(run)
@@ -1469,13 +1484,13 @@ class RunService:
                 from knowledgeops_agent.persistence.models import LearningTask
 
                 task = session.get(LearningTask, run.learning_task_id)
-                if task.status == "active":
+                if task is not None and task.mode == "delegated" and task.status == "active":
                     task.status, task.stop_reason = (
                         "paused",
                         "用户取消当前运行，学习任务等待明确恢复",
                     )
             if run.status in {"queued", "paused", "waiting_input", "waiting_children"} or waiting:
-                run.status, run.stop_reason = "cancelled", "用户取消任务，已执行结果保留"
+                run.status, run.stop_reason = "cancelled", stop_reason or "用户取消任务，已执行结果保留"
                 run.outcome = {**run.outcome, "kind": "partial"}
                 run.finished_at = self.now()
                 if run.learning_unit_id and not run.parent_id:
@@ -1574,6 +1589,9 @@ class RunService:
                 if complete_evolution is None:
                     raise ValueError("复盘完成必须提供受控写回")
                 outcome = complete_evolution(session)
+            if status == "interrupted" and outcome and outcome.get("kind") in {"waiting_approval", "execution_unknown"}:
+                # 安全等待仍属于同一次显式恢复，保留当前代次的队序直至审批放行。
+                outcome = {**outcome, **resume_markers(run)}
             run.status, run.outcome, run.stop_reason = status, outcome or {}, reason
             run.finished_at = self.now()
             if run.kind == "evolution_review":
@@ -1662,7 +1680,7 @@ class RunService:
 
     def resume(
         self, run_id: str, *, budgets: dict | None = None, session=None,
-        invalidate_pending_guidance: bool = False,
+        invalidate_pending_guidance: bool = False, prioritize_paused: bool = True,
     ) -> dict:
         """仅由用户入口恢复。新预算是总上限，不重置已消费次数或活跃时长。"""
         with (self.sessions.begin() if session is None else nullcontext(session)) as session:
@@ -1673,19 +1691,21 @@ class RunService:
                 raise ValueError("真人引导已投递，来源不能作为独立任务恢复。")
             if run.outcome.get("kind") == "withdrawn":
                 raise ValueError("排队消息已撤回，不能作为独立任务恢复。")
+            if prioritize_paused and run.status == "paused":
+                self.adapters.research.on_guided_resume(session, self, run)
             try:
                 self.adapters.research.guard(session, run, self._active_ms(run))
             except RunStopped as exc:
-                raise ValueError(str(exc)) from exc
+                raise ResumeRejected(str(exc)) from exc
             if run.kind == "memory_classification" and any(
                 value != run.budgets.get(key) for key, value in (budgets or {}).items()
             ):
                 raise ValueError("分类任务仅允许一次模型请求，不能修改原分类预算；需要时请明确重新分类")
             if run.kind != "material" and run.format_version != 2:
-                raise ValueError("旧格式运行没有可信资源/延续快照；保留成果并发送新任务继续。")
+                raise ResumeRejected("旧格式运行没有可信资源/延续快照；保留成果并发送新任务继续。")
             frozen = session.get(RunResourceSnapshot, run.id)
             if frozen is not None and "feature_packs" not in frozen.content:
-                raise ValueError("旧运行资源快照可供查阅。请发送新消息继续。")
+                raise ResumeRejected("旧运行资源快照可供查阅。请发送新消息继续。")
             if run.parent_id or run.status not in {
                 "interrupted",
                 "failed",
@@ -1697,7 +1717,7 @@ class RunService:
             if session.scalar(select(Run.id).where(
                 Run.parent_id == run.id, Run.status == "running",
             ).limit(1)):
-                raise ValueError("子任务仍在收尾停止，请等待安全暂停后继续")
+                raise ResumeBlocked("子任务仍在收尾停止，请等待安全暂停后继续")
             from knowledgeops_agent.persistence.models import (
                 CommandExecution,
                 ExecutionAction,
@@ -1709,7 +1729,7 @@ class RunService:
             if session.scalar(select(RunQuestion.id).where(
                 RunQuestion.root_id == run.id, RunQuestion.status == "pending",
             ).limit(1)):
-                raise ValueError("请先处理原任务的待回答问题，再继续")
+                raise ResumeBlocked("请先处理原任务的待回答问题，再继续")
 
             if run.outcome.get("kind") == "execution_unknown" and session.scalar(select(or_(
                 select(CommandExecution.id).where(
@@ -1722,14 +1742,14 @@ class RunService:
                     Run.root_id == run.id, MCPCall.status == "running",
                 ).exists(),
             ))):
-                raise ValueError("原操作仍在停止收尾，请核对执行回执后继续。")
+                raise ResumeBlocked("原操作仍在停止收尾，请核对执行回执后继续。")
 
             if session.scalar(
                 select(ExecutionAction.id)
                 .where(ExecutionAction.root_id == run.id, ExecutionAction.status == "pending")
                 .limit(1)
             ):
-                raise ValueError("请先允许或拒绝全部待确认操作；已暂停任务仍需明确继续")
+                raise ResumeBlocked("请先允许或拒绝全部待确认操作；已暂停任务仍需明确继续")
             if session.scalar(
                 select(FileOperation.id).where(
                     FileOperation.root_id == run.id,
@@ -1742,7 +1762,7 @@ class RunService:
                     run.stop_reason = "恢复前请核对原文件操作；不会自动改写文件"
                     self._event(session, run, "execution_reconciliation_required", {"status": "interrupted"})
                     return self._view(run)
-                raise ValueError("请先核对未知或冲突的文件操作，再继续")
+                raise ResumeBlocked("请先核对未知或冲突的文件操作，再继续")
             if session.scalar(
                 select(CommandExecution.id)
                 .where(CommandExecution.root_id == run.id, CommandExecution.status == "unknown")
@@ -1757,14 +1777,14 @@ class RunService:
                         session, run, "execution_reconciliation_required", {"status": "interrupted"}
                     )
                     return self._view(run)
-                raise ValueError("请先核对未知执行结果，选择跳过或明确重试")
+                raise ResumeBlocked("请先核对未知执行结果，选择跳过或明确重试")
             if session.scalar(
                 select(MCPCall.id)
                 .join(Run, Run.id == MCPCall.run_id)
                 .where(Run.root_id == run.id, MCPCall.status == "pending")
                 .limit(1)
             ):
-                raise ValueError("请先允许或拒绝全部待确认的MCP调用，再恢复任务")
+                raise ResumeBlocked("请先允许或拒绝全部待确认的MCP调用，再恢复任务")
             limits = Budgets.model_validate({**run.budgets, **(budgets or {})}).model_dump()
             if run.learning_unit_id:
                 unit = self.adapters.learning.active_unit(session, run, run.active_ms, lock=True)
@@ -1772,17 +1792,19 @@ class RunService:
                     unit.model_calls >= unit.budgets["model_calls"]
                     or unit.tool_calls >= unit.budgets["tool_calls"]
                 ):
-                    raise ValueError("知识单元累计预算已耗尽，恢复不能清零")
+                    raise ResumeRejected("知识单元累计预算已耗尽，恢复不能清零")
             if (
                 run.tool_calls >= limits["tool_calls"]
                 or run.searches > limits["searches"]
                 or run.active_ms >= limits["active_seconds"] * 1000
             ):
-                raise ValueError("remaining budget required before resume")
+                raise ResumeRejected("remaining budget required before resume")
             self._remove_stopped_assistant_messages(session, run)
             run.budgets = limits
             was_paused = run.status == "paused"
-            run.generation += 1
+            advance_wait_generation(run)
+            if was_paused and prioritize_paused:
+                run.outcome = {**run.outcome, GUIDED_RESUME_GENERATION: run.generation}
             from knowledgeops_agent.app.runs.guidance import invalidate_on_resume
 
             if not was_paused or invalidate_pending_guidance:

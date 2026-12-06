@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
+from fixtures.research_revisions import append_legacy_brief
 from sqlalchemy import func, select
 from test_api_worker import client as _client
 from test_api_worker import services as _services
@@ -197,52 +198,21 @@ def test_activation_preserves_conversation_and_replays_exact_response(client, se
     assert services.gateway.ledger.records() == []
 
 
-def test_concurrent_revisions_keep_old_versions_and_replay_the_winner(client):
+def test_legacy_brief_write_is_disabled_and_fixed_history_remains_readable(client, services):
     task = activate(client, create_conversation(client)).json()
     base = task["head"]
-    body_a = draft(task, "same-operation", scope="用户 A 有限范围")
-    body_b = draft(task, "other-operation", scope="用户 B 有限范围")
-    with ThreadPoolExecutor(3) as pool:
-        responses = list(
-            pool.map(
-                lambda payload: client.post(path(task), json=payload), [body_a, body_a, body_b]
-            )
-        )
-    assert sorted(response.status_code for response in responses) in (
-        [201, 201, 409],
-        [201, 409, 409],
-    )
-    if responses[0].status_code == 201:
-        assert responses[1].json() == responses[0].json()
-    loser = next(response for response in responses if response.status_code == 409)
-    winner = next(response for response in responses if response.status_code == 201).json()
-    assert loser.json()["code"] == "revision_conflict"
-    assert loser.json()["current_revision_id"] == winner["head"]["id"]
-    assert winner["head"]["parent_revision_id"] == base["id"]
-    assert winner["head"]["number"] == 2
+    blocked = client.post(path(task), json=draft(task, "legacy-client", scope="用户有限范围"))
+    assert blocked.status_code == 409 and blocked.json()["code"] == "brief_edit_in_chat"
+    assert len(client.get(path(task)).json()["items"]) == 1
+    historical = append_legacy_brief(services, task, {"scope": "曾经确认的范围"})
+    assert historical["head"]["parent_revision_id"] == base["id"]
     assert client.get(f"{path(task)}/{base['id']}").json() == base
-    assert client.get(path(task)).json()["items"][0]["id"] == winner["head"]["id"]
+    assert client.get(path(task)).json()["items"][0]["id"] == historical["head"]["id"]
     assert len(client.get(path(task)).json()["items"]) == 2
-    later = client.post(path(task), json=draft(winner, "later", next_action="核对材料"))
-    assert later.status_code == 201, later.text
-    winner_body = body_a if responses[0].status_code == 201 else body_b
-    assert client.post(path(task), json=winner_body).json() == winner
-    reused = client.post(path(task), json={**winner_body, "reason": "改变请求"})
-    assert reused.status_code == 409 and reused.json()["code"] == "operation_conflict"
-    with_wrong_control = {
-        **draft(later.json(), "wrong-control", scope="过期"),
-        "expected_control_version": 999,
-    }
-    rejected = client.post(path(task), json=with_wrong_control)
-    assert rejected.status_code == 409 and rejected.json()["code"] == "control_conflict"
-    invalid = client.post(path(task), json={**with_wrong_control, "expected_control_version": True})
-    assert invalid.status_code == 422
-
     other = activate(client, create_conversation(client), operation_id="activate-two").json()
     assert client.get(f"{path(task)}/{other['head']['id']}").status_code == 404
     foreign = path(task).replace(task["main_branch_id"], other["main_branch_id"])
     assert client.get(foreign).status_code == 404
-    assert client.post(foreign, json=draft(task, "wrong-branch", scope="失败")).status_code == 404
 
 
 def test_concurrent_activation_keeps_one_binding(client, services):

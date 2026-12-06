@@ -2,23 +2,19 @@ import { Select } from '../../shared/ui/Select';
 import { Button } from '../../shared/ui/Button';
 import { Dialog } from '../../shared/ui/Dialog';
 import { useEffect, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { ComponentType, ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowUp,
   CornerDownLeft,
-  BookOpen,
   Check,
   ChevronDown,
-  FlaskConical,
-  GraduationCap,
   Paperclip,
   Play,
   Plus,
   ShieldCheck,
   SlidersHorizontal,
   Square,
-  X,
 } from 'lucide-react';
 import type { Source } from '../../shared/types/types';
 import { useResource } from '../../shared/api/api';
@@ -29,17 +25,25 @@ import {
   effectiveBrowserMode,
 } from '../tools/browserSettings';
 import { ConversationMemorySnapshot } from './ConversationMemorySnapshot';
-import { KnowledgeMount, type MountProps } from './KnowledgeMount';
 import { MaterialPickerDialog } from './MaterialPickerDialog';
 import { ModelEffortControl, type ReasoningCapabilities } from './ModelEffortControl';
+
+export type ComposerAddon = {
+  label: string;
+  description: string;
+  icon: ComponentType<{ size?: number; className?: string }>;
+  disabled?: boolean;
+  activate: () => void;
+};
 
 type Props = {
   conversationId?: string;
   snapshotEligible?: boolean;
   trial?: boolean;
-  knowledgeMount?: MountProps;
+  addons?: ComposerAddon[];
+  toolbarAddon?: ReactNode;
+  submitLabel?: string;
   onManageMaterials?: () => void;
-  onOrganizeKnowledge: () => void;
   composerReady: boolean;
   permission: string;
   reasoning: string;
@@ -66,11 +70,7 @@ type Props = {
   queueing?: boolean;
   editingQueued?: boolean;
   steer?: { activate: () => void; disabled?: boolean };
-  onViewResearch?: () => void;
-  researchLoading?: boolean;
-  onActivateResearch?: () => void;
-  onCloseResearch?: () => void;
-  researchMode: boolean;
+
 };
 
 const permissionOptions = [
@@ -250,12 +250,13 @@ export function ComposerControls(props: Props) {
               <div
                 id="composer-extra-options"
                 className="composer-popover absolute bottom-[calc(100%+10px)] left-0 z-20 grid w-[min(328px,calc(100vw-32px))] gap-0.5 rounded-2xl border border-[#e8eaed] bg-white p-1.5 shadow-[0_10px_30px_rgba(15,23,42,0.09)]"
-                role="region"
+                role="menu"
                 aria-label="更多设置与材料"
               >
                 <div className="px-2.5 pt-1.5 pb-1 text-[11px] font-medium text-muted">添加</div>
                 <button
                   type="button"
+                  role="menuitem"
                   className={menuItemClass}
                   aria-label="文件和文件夹"
                   onClick={openMaterials}
@@ -266,78 +267,17 @@ export function ComposerControls(props: Props) {
                     选择或就地导入材料
                   </span>
                 </button>
+                {props.addons?.map(({ label, description, icon: Icon, activate, disabled }) => (
+                  <button key={label} type="button" role="menuitem" aria-label={label} className={menuItemClass}
+                    disabled={disabled} onClick={() => { setOpen(false); activate(); }}>
+                    <Icon size={15} className="shrink-0 text-control" />
+                    <span className="flex min-w-0 flex-col"><span>{label}</span>
+                      <span className="truncate text-[11px] font-normal text-muted">{description}</span></span>
+                  </button>
+                ))}
                 <button
                   type="button"
-                  className={menuItemClass}
-                  aria-label="整理成知识"
-                  disabled={!props.composerReady}
-                  onClick={() => {
-                    setOpen(false);
-                    props.onOrganizeKnowledge();
-                  }}
-                >
-                  <BookOpen size={15} className="shrink-0 text-control" aria-hidden="true" />
-                  <span className="shrink-0">整理成知识</span>
-                  <span className="truncate text-xs font-normal text-muted" aria-hidden="true">
-                    将讨论提炼为知识草稿
-                  </span>
-                </button>
-                <Link
-                  className={menuItemClass}
-                  aria-label="建立学习任务"
-                  to={
-                    props.conversationId
-                      ? `/learning?conversation_id=${encodeURIComponent(props.conversationId)}`
-                      : '/learning'
-                  }
-                  onClick={() => setOpen(false)}
-                >
-                  <GraduationCap size={15} className="shrink-0 text-control" aria-hidden="true" />
-                  <span className="shrink-0">建立学习任务</span>
-                  <span className="truncate text-xs font-normal text-muted" aria-hidden="true">
-                    按专题梳理与巩固
-                  </span>
-                </Link>
-
-                <div className="px-2.5 pt-2 pb-1 text-[11px] font-medium text-muted">模式与设置</div>
-                {props.onViewResearch && (
-                  <button
-                    type="button"
-                    className={menuItemClass}
-                    aria-label="查看研发简报"
-                    onClick={() => {
-                      trigger.current?.focus();
-                      setOpen(false);
-                      props.onViewResearch?.();
-                    }}
-                  >
-                    <FlaskConical size={15} className="shrink-0 text-control" aria-hidden="true" />
-                    <span className="shrink-0">查看研发简报</span>
-                    <span className="truncate text-xs font-normal text-muted" aria-hidden="true">
-                      展开本会话研发面板
-                    </span>
-                  </button>
-                )}
-                {props.onActivateResearch && (
-                  <button
-                    type="button"
-                    className={menuItemClass}
-                    aria-label="研发模式"
-                    disabled={props.researchLoading}
-                    onClick={() => {
-                      setOpen(false);
-                      props.onActivateResearch?.();
-                    }}
-                  >
-                    <FlaskConical size={15} className="shrink-0 text-control" aria-hidden="true" />
-                    <span className="shrink-0">研发模式</span>
-                    <span className="truncate text-xs font-normal text-muted" aria-hidden="true">
-                      以研究目标启动深度调研
-                    </span>
-                  </button>
-                )}
-                <button
-                  type="button"
+                  role="menuitem"
                   className={menuItemClass}
                   aria-label="本次任务设置"
                   onClick={() => {
@@ -514,7 +454,7 @@ export function ComposerControls(props: Props) {
             )}
           </div>
 
-          {props.knowledgeMount && <KnowledgeMount {...props.knowledgeMount} />}
+          {props.toolbarAddon}
 
           <PermissionControl
             value={props.permission}
@@ -522,16 +462,7 @@ export function ComposerControls(props: Props) {
             onChange={(next) => props.changeSetting('permission_mode', next)}
           />
 
-          {props.researchMode && (
-            <Button
-              type="button"
-              className="button-quiet rounded-full bg-[#eef5f2] px-2.5 text-xs text-brand hover:bg-[#e2efe9]"
-              aria-label="关闭研发模式"
-              onClick={props.onCloseResearch}
-            >
-              <span className="max-[480px]:hidden">研发模式</span> <X size={13} />
-            </Button>
-          )}
+
         </div>
 
         <div className="composer-toolbar-right ml-auto flex min-w-0 shrink-0 items-center justify-end gap-1.5 max-md:gap-[3px]">
@@ -560,7 +491,7 @@ export function ComposerControls(props: Props) {
             className="send icon-button size-8 shrink-0 rounded-full p-1.5"
             disabled={props.disabled}
             type="submit"
-            aria-label={props.editingQueued ? '保存排队修改' : props.researchMode ? '开始研发' : props.queueing ? '加入排队' : '发送'}
+            aria-label={props.editingQueued ? '保存排队修改' : props.submitLabel ?? (props.queueing ? '加入排队' : '发送')}
             title={props.busy ? '提交中…' : props.queueing ? 'Enter 加入排队' : 'Enter 发送，Shift + Enter 换行'}
           >
             {props.editingQueued ? <Check size={17} /> : <ArrowUp size={18} strokeWidth={2.2} />}

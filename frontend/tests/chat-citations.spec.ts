@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test';
 
+const screenshots = process.env.KNOWLEDGEOPS_BROWSER_SCREENSHOTS ?? '../artifacts/verification';
+
 test('opens multiple fixed references while preserving chat on desktop and narrow screens', async ({ page }) => {
   const seed = await page.request.post('/api/__offline/chat-citation-seed');
   expect(seed.ok()).toBeTruthy();
@@ -31,13 +33,13 @@ test('opens multiple fixed references while preserving chat on desktop and narro
   await expect(viewer.getByRole('tab', { name: '紧急变更规程' })).toBeFocused();
   await expect(viewer.locator('mark')).toHaveText('当班负责人必须事前批准。');
   await expect(input).toHaveValue('提交前我还要补充一段。');
-  await page.screenshot({ path: '../artifacts/verification/chat-citations-desktop.png' });
+  await page.screenshot({ path: screenshots + '/chat-citations-desktop.png' });
 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(viewer.getByRole('button', { name: '返回会话' })).toBeVisible();
   const narrow = (await viewer.boundingBox())!;
   expect(narrow.x + narrow.width).toBeLessThanOrEqual(390);
-  await page.screenshot({ path: '../artifacts/verification/chat-citations-narrow.png' });
+  await page.screenshot({ path: screenshots + '/chat-citations-narrow.png' });
   await viewer.getByRole('button', { name: '返回会话' }).click();
   await expect(viewer).toHaveCount(0);
   await expect(first).toBeFocused();

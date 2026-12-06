@@ -564,6 +564,20 @@ def main():
                     services.lifecycle.advance(identity)
                 raise ValueError("asset cleanup did not converge")
 
+            @app.post("/api/__offline/lifecycle-assets/{source_id}/{draft_id}")
+            def reconcile_conversation_assets_offline(source_id: str, draft_id: str):
+                from sqlalchemy import or_
+
+                from knowledgeops_agent.persistence.models import CleanupJob
+
+                services.lifecycle.assets.reconcile(limit=100)
+                with sessions() as session:
+                    rows = session.execute(select(CleanupJob.id, CleanupJob.target_kind).where(or_(
+                        (CleanupJob.target_kind == "source") & (CleanupJob.target_id == source_id),
+                        (CleanupJob.target_kind == "draft") & (CleanupJob.target_id == draft_id),
+                    ))).all()
+                return {kind: advance_asset_offline(job_id)["status"] for job_id, kind in rows}
+
             @app.post("/api/__offline/knowledge-deletion-seed")
             def seed_knowledge_deletion_offline():
                 token = str(uuid4())
@@ -957,6 +971,39 @@ def main():
                                        checkpointer=offline_saver, worker_id="browser-file")
                 finally:
                     services.gateway.enabled = False
+
+            @app.post("/api/__offline/exec18/research/{task_id}/legacy-brief", status_code=201)
+            def seed_legacy_research_brief(task_id: str, body: dict):
+                from fixtures.research_revisions import append_legacy_brief
+
+                return append_legacy_brief(services, {"id": task_id}, body["brief"], branch_id=body["branch_id"])
+
+            @app.post("/api/__offline/exec18/research-focus/{run_id}")
+            def update_research_focus_offline(run_id: str, body: dict):
+                from types import SimpleNamespace
+
+                from knowledgeops_agent.research.tools import set_research_focus
+
+                worker = "browser-exec18-focus"
+                row = jobs.get_run(run_id)
+                claimed = jobs.claim(worker, run_id=run_id, generation=row["generation"])
+                if not claimed:
+                    raise ValueError("fixture research run could not be claimed")
+                context = SimpleNamespace(run_id=run_id, root_id=run_id, worker_id=worker, jobs=jobs)
+                runtime = SimpleNamespace(context=context, tool_call_id="exec18-focus")
+                focus = set_research_focus.func(
+                    phase="investigation", reason="离线验证对话维护简报", runtime=runtime, **body,
+                )
+                return {"focus": focus, "run": jobs.get_run(run_id)}
+
+            @app.post("/api/__offline/exec18/unknown/{run_id}")
+            def mark_unknown_for_delete(run_id: str):
+                from knowledgeops_agent.persistence.models import CommandExecution
+
+                with jobs.sessions.begin() as session:
+                    session.add(CommandExecution(root_id=run_id, run_id=run_id, tool_call_id="exec18-unknown",
+                        fingerprint="a" * 64, request={}, authority_epoch=0, status="unknown"))
+                return {"created": True}
 
             @app.post("/api/__offline/exec16/{run_id}/{phase}")
             def advance_chat_thread(run_id: str, phase: str):

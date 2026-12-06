@@ -3,6 +3,7 @@ import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
+import { KnowledgeMount } from './KnowledgeMount';
 import { ComposerControls } from './ComposerControls';
 
 const noop = () => {};
@@ -36,7 +37,7 @@ afterEach(() => {
 
 async function openSettings() {
   await userEvent.click(screen.getByRole('button', { name: '更多设置与材料' }));
-  await userEvent.click(screen.getByRole('button', { name: '本次任务设置' }));
+  await userEvent.click(screen.getByRole('menuitem', { name: '本次任务设置' }));
   return within(screen.getByRole('dialog', { name: '本次任务设置' }));
 }
 
@@ -99,7 +100,7 @@ it('mounts the library or selected collections and disables mounting for a trial
   const group = { id: 'ops', name: '运维规范', description: '', revision: 1, asset_count: 2,
     knowledge_count: 1, source_count: 1, chunks_total: 8, chunks_embedded: 8, updated_at: '' };
   const mount = { scope: 'auto' as const, ids: [], groups: [group], onChange };
-  const { rerender } = render(<MemoryRouter><ComposerControls {...props} knowledgeMount={mount} /></MemoryRouter>);
+  const { rerender } = render(<MemoryRouter><ComposerControls {...props} toolbarAddon={<KnowledgeMount {...mount} />} /></MemoryRouter>);
   await userEvent.click(screen.getByRole('button', { name: '挂载知识库' }));
   const auto = screen.getByRole('button', { name: /按需检索/, pressed: true });
   expect(auto).toHaveClass('bg-[#e3f1e8]', 'text-brand');
@@ -107,7 +108,7 @@ it('mounts the library or selected collections and disables mounting for a trial
   expect(screen.getByRole('button', { name: /一键挂载全库/, pressed: false })).not.toHaveTextContent('✓');
   await userEvent.click(screen.getByRole('button', { name: /一键挂载全库/ }));
   expect(onChange).toHaveBeenLastCalledWith('all', []);
-  rerender(<MemoryRouter><ComposerControls {...props} knowledgeMount={{ ...mount, scope: 'all' }} /></MemoryRouter>);
+  rerender(<MemoryRouter><ComposerControls {...props} toolbarAddon={<KnowledgeMount {...mount} scope="all" />} /></MemoryRouter>);
   await userEvent.click(screen.getByRole('button', { name: '挂载知识库' }));
   const all = screen.getByRole('button', { name: /一键挂载全库/, pressed: true });
   expect(all).toHaveClass('bg-[#e3f1e8]', 'text-brand');
@@ -122,7 +123,7 @@ it('mounts the library or selected collections and disables mounting for a trial
   expect(onChange).toHaveBeenLastCalledWith('all', []);
   await userEvent.click(screen.getByRole('button', { name: '应用所选知识集' }));
   expect(onChange).toHaveBeenLastCalledWith('collections', ['ops']);
-  rerender(<MemoryRouter><ComposerControls {...props} knowledgeMount={{ ...mount, trial: true }} /></MemoryRouter>);
+  rerender(<MemoryRouter><ComposerControls {...props} toolbarAddon={<KnowledgeMount {...mount} trial />} /></MemoryRouter>);
   expect(screen.getByRole('button', { name: '挂载知识库' })).toBeDisabled();
 });
 
@@ -193,7 +194,7 @@ it('imports text material in-place inside the material picker dialog without lea
   );
 
   await userEvent.click(screen.getByRole('button', { name: '更多设置与材料' }));
-  await userEvent.click(screen.getByRole('button', { name: '文件和文件夹' }));
+  await userEvent.click(screen.getByRole('menuitem', { name: '文件和文件夹' }));
   const dialog = within(screen.getByRole('dialog', { name: '文件和文件夹' }));
 
   await userEvent.click(dialog.getByRole('button', { name: '导入材料' }));

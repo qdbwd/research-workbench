@@ -56,6 +56,8 @@ export type ResearchTask = ResearchSummary & {
   write_branch_name?: string;
   write_version?: number;
   head: ResearchRevision;
+  initial_goal?: string;
+  current_topic?: { id: string; question: string; revision_id: string; branch_id: string } | null;
   workbench?: {
     home_conversation_title?: string | null;
     counts: {

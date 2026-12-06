@@ -46,10 +46,12 @@ export type PendingSubmission = {
   uncertain: boolean;
   error: string;
 };
+export function canReleasePending(pending: PendingSubmission) {
+  return pending.state === 'not_accepted' || (pending.state === 'rejected' && !pending.uncertain);
+}
 export type DraftRecord = {
   key: string; namespace: string; kind: 'draft'; scope: string; conversationId?: string; projectId?: string;
   revision: number; change: number; data: DraftData;
-  conflicts: { writer: string; data: DraftData; updatedAt: number }[];
   pending: PendingSubmission | null;
   lastAccepted?: { id: string; runId?: string; intent: PendingSubmission['intent']; followup?: FollowupAnchor };
   deleted: boolean; updatedAt: number;
@@ -109,24 +111,70 @@ function connect() {
   return database;
 }
 
-async function transaction<T>(mode: IDBTransactionMode, action: (rows: IDBObjectStore) => Promise<T>): Promise<T> {
-  const db = await connect();
-  const tx = db.transaction('rows', mode);
+type DraftRows = {
+  get: (key: string) => Promise<Row | undefined>;
+  put: (row: Row) => void;
+  all: (namespace: string) => Promise<Row[]>;
+};
+const memory = new Map<string, Row>();
+let memoryOnly = false;
+let memoryQueue: Promise<unknown> = Promise.resolve();
+
+function memoryTransaction<T>(action: (rows: DraftRows) => Promise<T>) {
+  const work = memoryQueue.then(async () => {
+    const changes = new Map<string, Row>();
+    const result = await action({
+      get: async (key) => structuredClone(changes.get(key) ?? memory.get(key)),
+      put: (row) => { changes.set(row.key, structuredClone(row)); },
+      all: async (namespace) => structuredClone([...new Map([...memory, ...changes]).values()].filter((row) => row.namespace === namespace)),
+    });
+    for (const [key, row] of changes) memory.set(key, row);
+    return result;
+  });
+  memoryQueue = work.catch(() => {});
+  return work;
+}
+
+async function transaction<T>(mode: IDBTransactionMode, action: (rows: DraftRows) => Promise<T>): Promise<T> {
+  if (memoryOnly) return memoryTransaction(action);
+  let tx: IDBTransaction;
+  try {
+    tx = (await connect()).transaction('rows', mode);
+  } catch {
+    memoryOnly = true;
+    return memoryTransaction(action);
+  }
+  const changes = new Map<string, Row>();
   const done = new Promise<void>((resolve, reject) => {
     tx.oncomplete = () => resolve();
     tx.onabort = () => reject(tx.error ?? new Error('草稿保存事务已中止。'));
     tx.onerror = () => reject(tx.error);
   });
-  // 提前接管拒绝，避免 action 的请求失败与事务失败触发两次未处理异常。
   void done.catch(() => {});
   try {
-    const result = await action(tx.objectStore('rows'));
+    const rows = tx.objectStore('rows');
+    const result = await action({
+      get: async (key) => {
+        const row: Row | undefined = await request(rows.get(key));
+        if (row && !changes.has(key)) memory.set(key, structuredClone(row));
+        return row;
+      },
+      put: (row) => { rows.put(row); changes.set(row.key, structuredClone(row)); },
+      all: async (namespace) => request(rows.index('namespace').getAll(namespace)),
+    });
     await done;
+    for (const [key, row] of changes) memory.set(key, row);
     return result;
   } catch (error) {
-    try { tx.abort(); } catch { /* 事务可能已因配额或请求失败中止。 */ }
+    const storageError = tx.error || (error instanceof DOMException && [
+      'QuotaExceededError', 'UnknownError', 'InvalidStateError', 'AbortError',
+      'SecurityError', 'NotAllowedError', 'TransactionInactiveError',
+    ].includes(error.name));
+    try { tx.abort(); } catch { /* 原事务可能已经结束。 */ }
     await done.catch(() => {});
-    throw error;
+    if (!storageError) throw error;
+    memoryOnly = true;
+    return memoryTransaction(action);
   }
 }
 
@@ -136,15 +184,15 @@ export class DraftStore {
   }
   private key(scope: string) { return JSON.stringify([this.namespace, 'draft', scope]); }
   private pointer(name: string) { return JSON.stringify([this.namespace, 'pointer', name]); }
-  private async load(rows: IDBObjectStore, scope: string): Promise<DraftRecord> {
-    const row: Row | undefined = await request(rows.get(this.key(scope)));
+  private async load(rows: DraftRows, scope: string): Promise<DraftRecord> {
+    const row: Row | undefined = await rows.get(this.key(scope));
     if (!row || row.kind !== 'draft') throw new Error('草稿已不存在，请重新打开页面。');
     return row;
   }
   private writable(row: DraftRecord) {
     if (row.deleted) throw new Error('会话已删除，不能恢复旧草稿或提交。');
   }
-  private put(rows: IDBObjectStore, row: DraftRecord) {
+  private put(rows: DraftRows, row: DraftRecord) {
     row.change += 1;
     row.updatedAt = Date.now();
     rows.put(row);
@@ -154,12 +202,12 @@ export class DraftStore {
   async open(address: DraftAddress): Promise<DraftRecord> {
     return transaction('readwrite', async (rows) => {
       const name = address.conversationId ? `conversation:${address.conversationId}` : 'current-new';
-      const pointer: Row | undefined = await request(rows.get(this.pointer(name)));
+      const pointer: Row | undefined = await rows.get(this.pointer(name));
       let scope = address.conversationId ? `conversation:${address.conversationId}`
         : address.newId ? `new:${address.newId}` : pointer?.scope;
       if (address.conversationId && pointer) scope = pointer.scope;
       if (!scope) scope = `new:${crypto.randomUUID()}`;
-      let existing: Row | undefined = await request(rows.get(this.key(scope)));
+      let existing: Row | undefined = await rows.get(this.key(scope));
       // 普通首页恢复未绑定的新草稿；明确打开旧 URL 则仍找到其创建回执。
       if (!address.conversationId && !address.newId && existing?.kind === 'draft' && (existing.conversationId || existing.deleted)) {
         scope = `new:${crypto.randomUUID()}`;
@@ -169,7 +217,7 @@ export class DraftStore {
       const row: DraftRecord = { key: this.key(scope), namespace: this.namespace, kind: 'draft', scope,
         conversationId: address.conversationId, projectId: address.projectId,
         revision: 0, change: 0, data: normalizeDraft(address.legacy),
-        conflicts: [], pending: null, deleted: false, updatedAt: Date.now() };
+        pending: null, deleted: false, updatedAt: Date.now() };
       rows.put({ key: this.pointer(name), namespace: this.namespace, kind: 'pointer', scope } satisfies Pointer);
       rows.put(row);
       return row;
@@ -190,33 +238,13 @@ export class DraftStore {
     });
   }
 
-  save(scope: string, expected: number, data: DraftData, writer: string) {
+  save(scope: string, data: DraftData) {
     const snapshot = structuredClone(data);
     return transaction('readwrite', async (rows) => {
       const row = await this.load(rows, scope);
       this.writable(row);
-      const own = row.conflicts.find((item) => item.writer === writer);
-      if (own || (row.revision !== expected && !sameDraft(row.data, snapshot))) {
-        // 冲突状态只能由明确选择解除；随后输入继续更新本标签副本。
-        row.conflicts = row.conflicts.filter((item) => item.writer !== writer);
-        row.conflicts.push({ writer, data: snapshot, updatedAt: Date.now() });
-      } else if (!sameDraft(row.data, snapshot)) {
-        row.data = snapshot;
-        row.revision += 1;
-      } else return row;
-      return this.put(rows, row);
-    });
-  }
-
-  resolve(scope: string, expectedChange: number, writer: string | null) {
-    return transaction('readwrite', async (rows) => {
-      const row = await this.load(rows, scope);
-      this.writable(row);
-      if (row.change !== expectedChange) throw new Error('草稿又有变化，请查看最新版本后选择。');
-      const choice = writer ? row.conflicts.find((item) => item.writer === writer)?.data : row.data;
-      if (!choice) throw new Error('所选草稿版本已变化。');
-      row.data = choice;
-      row.conflicts = [];
+      if (sameDraft(row.data, snapshot)) return row;
+      row.data = snapshot;
       row.revision += 1;
       return this.put(rows, row);
     });
@@ -228,7 +256,7 @@ export class DraftStore {
       const row = await this.load(rows, scope);
       this.writable(row);
       if (row.pending) throw new Error('请先核对上一次提交，不能另建请求。');
-      if (row.revision !== expected || row.conflicts.length) throw new Error('请先处理草稿的不同版本。');
+      if (row.revision !== expected) throw new Error('草稿已更新，请确认当前内容后重试。');
       const data = structuredClone(row.data);
       if (intent !== 'materials' && !data.content.trim()) throw new Error('请先填写消息。');
       if (intent === 'guidance' && (!row.conversationId || !guidance))
@@ -266,7 +294,7 @@ export class DraftStore {
       this.writable(row);
       if (row.pending?.id !== pendingId) return row;
       if (row.conversationId && row.conversationId !== conversationId) throw new Error('创建回执的会话身份不一致。');
-      const alias: Row | undefined = await request(rows.get(this.pointer(`conversation:${conversationId}`)));
+      const alias: Row | undefined = await rows.get(this.pointer(`conversation:${conversationId}`));
       if (alias && alias.scope !== scope) throw new Error('该会话已有另一份草稿，需先核对。');
       row.conversationId = conversationId;
       row.pending.stage = row.pending.needsSettings ? 'settings' : 'message';
@@ -292,7 +320,7 @@ export class DraftStore {
       const sent = row.pending;
       // 只退休实际发送的正文版本；保留当前会话已挂载的知识集，方便多轮连续追问。
       if (sent.intent === 'guidance' && row.revision === sent.revision && sameDraft(row.data, sent.data)) {
-        row.data = { ...row.data, content: '', knowledgeMode: undefined };
+        row.data = { ...row.data, content: '' };
         row.revision += 1;
       } else if (sent.intent !== 'materials' && row.revision === sent.revision && sameDraft(row.data, sent.data)) {
         const keepMount = !sent.data.trialCase && !sent.data.researchMode;
@@ -301,7 +329,6 @@ export class DraftStore {
           content: '',
           selected: [],
           researchMode: undefined,
-          knowledgeMode: undefined,
           trialCase: undefined,
           browserMode: undefined,
           ragScope: keepMount ? row.data.ragScope : undefined,
@@ -315,42 +342,28 @@ export class DraftStore {
     });
   }
 
-  releaseRejected(scope: string, id: string) {
+  releasePending(scope: string, id: string) {
     return transaction('readwrite', async (rows) => {
       const row = await this.load(rows, scope);
       this.writable(row);
-      if (row.pending?.id !== id || row.pending.state !== 'rejected' || row.pending.uncertain)
-        throw new Error('尚未明确拒绝，需继续核对原请求。');
+      if (row.pending?.id !== id || !canReleasePending(row.pending))
+        throw new Error('尚未确认原请求未受理，需继续核对。');
       row.pending = null;
-      return this.put(rows, row);
-    });
-  }
-
-  abandon(scope: string, expectedChange: number) {
-    return transaction('readwrite', async (rows) => {
-      const row = await this.load(rows, scope);
-      this.writable(row);
-      if (row.change !== expectedChange) throw new Error('草稿已变化，请重新核对。');
-      if (row.pending && row.pending.state !== 'rejected') throw new Error('提交结果尚未确定，不能丢弃请求身份。');
-      row.pending = null;
-      row.data = emptyDraft();
-      row.conflicts = [];
-      row.revision += 1;
       return this.put(rows, row);
     });
   }
 
   removeConversation(conversationId: string) {
     return transaction('readwrite', async (rows) => {
-      const all: Row[] = await request(rows.index('namespace').getAll(this.namespace));
+      const all: Row[] = await rows.all(this.namespace);
       const targets = all.filter((row): row is DraftRecord => row.kind === 'draft' && row.conversationId === conversationId);
       if (!targets.length) {
         const scope = `conversation:${conversationId}`;
         targets.push({ key: this.key(scope), namespace: this.namespace, kind: 'draft', scope, conversationId,
-          revision: 0, change: 0, data: emptyDraft(), conflicts: [], pending: null, deleted: true, updatedAt: Date.now() });
+          revision: 0, change: 0, data: emptyDraft(), pending: null, deleted: true, updatedAt: Date.now() });
       }
       for (const row of targets) {
-        row.deleted = true; row.data = emptyDraft(); row.conflicts = []; row.pending = null;
+        row.deleted = true; row.data = emptyDraft(); row.pending = null;
         delete row.lastAccepted;
         row.revision += 1;
         this.put(rows, row);

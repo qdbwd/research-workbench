@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test';
 
-test('opens cross-lane citations from a conversation seeded by the retained trial API', async ({ page }) => {
+const screenshots = process.env.KNOWLEDGEOPS_BROWSER_SCREENSHOTS ?? '../artifacts/verification';
+
+test('opens cross-lane citations from a conversation seeded by the retained trial API', async ({ page }, info) => {
   test.setTimeout(60_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/?draft=new');
@@ -18,7 +20,7 @@ test('opens cross-lane citations from a conversation seeded by the retained tria
   const input = page.getByRole('textbox', { name: '发送给研发助手的消息' });
   const prompt = catalog.prompts.find((item: { id: string }) => item.id === 'answer');
   await input.fill(`${prompt.text}\n请核对版本。`);
-  await page.screenshot({ path: '../artifacts/verification/trial-question-desktop.png' });
+  await page.screenshot({ path: screenshots + '/trial-question-desktop.png' });
 
   const queued = page.waitForResponse((response) => response.request().method() === 'POST'
     && /\/api\/conversations\/[^/]+\/messages$/.test(response.url()));
@@ -40,10 +42,10 @@ test('opens cross-lane citations from a conversation seeded by the retained tria
   await expect(viewer.locator('mark')).toContainText('当班负责人事前批准');
   await page.getByRole('link', { name: '值班操作手册', exact: true }).click();
   await expect(viewer.locator('mark')).toContainText('错误率');
-  await page.screenshot({ path: '../artifacts/verification/trial-answer-desktop.png' });
+  await page.screenshot({ path: info.outputPath('trial-answer-desktop.png') });
 });
 
-test('starts research on a fresh copy and fixes the trial materials in its brief', async ({ page }) => {
+test('starts research on a fresh copy and fixes the trial materials in its brief', async ({ page }, info) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const catalog = await (await page.request.get('/api/research-trial')).json();
   const created = await page.request.post('/api/conversations', {
@@ -53,10 +55,10 @@ test('starts research on a fresh copy and fixes the trial materials in its brief
   const { id } = await created.json();
   await page.goto(`/chat/${id}`);
   await page.getByRole('button', { name: '更多设置与材料' }).click();
-  await page.getByRole('button', { name: '研发模式', exact: true }).click();
+  await page.getByRole('menuitem', { name: '研发模式', exact: true }).click();
   const prompt = catalog.prompts.find((item: { mode: string }) => item.mode === 'research');
   await page.getByRole('textbox', { name: '发送给研发助手的消息' }).fill(prompt.text);
-  await page.screenshot({ path: '../artifacts/verification/trial-start-narrow.png' });
+  await page.screenshot({ path: info.outputPath('trial-start-narrow.png') });
   const started = page.waitForResponse((response) => response.request().method() === 'POST'
     && /\/api\/conversations\/[^/]+\/research-task$/.test(response.url()));
   await page.getByRole('button', { name: '开始研发', exact: true }).click();

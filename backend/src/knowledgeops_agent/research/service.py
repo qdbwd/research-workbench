@@ -1,6 +1,7 @@
 """研究状态的持久化边界。真人变更与回执同事务，不触发执行。"""
 
 from sqlalchemy import func, or_, select, tuple_, update
+from sqlalchemy.orm import object_session
 
 from knowledgeops_agent.app.conversations import fingerprint, touch_messages
 from knowledgeops_agent.app.lifecycle.asset_references import (
@@ -30,7 +31,6 @@ from knowledgeops_agent.research.contracts import (
     BriefPatch,
     ControlResearch,
     ResearchCommand,
-    ReviseResearch,
     SetResearchFocus,
     StartResearch,
     SwitchResearchWriteBranch,
@@ -85,6 +85,16 @@ def revision_view(row):
 
 
 def task_view(task, head, branch):
+    session = object_session(head)
+    initial = head if head.branch_id == task.main_branch_id and head.number == 1 else session.scalar(
+        select(ResearchRevision).where(ResearchRevision.branch_id == task.main_branch_id, ResearchRevision.number == 1),
+    )
+    current_topic = None
+    if topic_id := head.state.get("current_topic_node_id"):
+        from knowledgeops_agent.research.maps import load, researchable_node
+
+        if node := researchable_node(load(session, head), topic_id):
+            current_topic = {"id": topic_id, "question": node["question"], "revision_id": head.id, "branch_id": branch.id}
     return {
         "id": task.id,
         "title": task.title,
@@ -96,8 +106,19 @@ def task_view(task, head, branch):
         "write_branch_name": branch.name,
         "write_version": task.write_version,
         "control_version": task.control_version,
+        "initial_goal": initial.state.get("brief", {}).get("goal", "") if initial else "",
+        "current_topic": current_topic,
         "head": revision_view(head),
     }
+
+
+def notify_revision(session, task, branch, revision, *, run_id=None, bridge=None):
+    if task.home_conversation_id and branch.id == task.writing_branch_id:
+        from knowledgeops_agent.app.runs.conversation_events import append_conversation_event
+
+        append_conversation_event(session, task.home_conversation_id, "research_state_changed", {
+            "task_id": task.id, "branch_id": branch.id, "revision_id": revision.id,
+        }, run_id=run_id, bridge=bridge or session.info.get("conversation_event_bridge"))
 
 
 def detach_conversation(session, conversation_id):
@@ -694,63 +715,3 @@ class ResearchService:
                 "items": items,
                 "next_before": items[-1]["number"] if len(rows) > limit else None,
             }
-
-    def update_brief(self, task_id: str, branch_id: str, body: ReviseResearch):
-        key = "research:update:" + fingerprint([task_id, branch_id, body.operation_id])
-        request_hash = fingerprint(body.model_dump(exclude={"operation_id"}, exclude_unset=True))
-        with self.sessions.begin() as session:
-            lock_control(session)
-            task = session.get(ResearchTask, task_id, with_for_update=True)
-            branch = (
-                session.scalar(
-                    select(ResearchBranch)
-                    .where(
-                        ResearchBranch.id == branch_id,
-                        ResearchBranch.task_id == task_id,
-                    )
-                    .with_for_update()
-                )
-                if task is not None and task.deleted_at is None
-                else None
-            )
-            if branch is None:
-                raise KeyError("没有找到该任务的研究分支。")
-            prior = _read_receipt(session, key, request_hash)
-            if prior is not None:
-                return prior
-            require_writable_branch(branch)
-            if task.control_version != body.expected_control_version:
-                raise ResearchConflict(
-                    "control_conflict",
-                    "任务状态已更新。请核对最新版后再保存。",
-                    task=task,
-                    branch=branch,
-                )
-            if branch.head_revision_id != body.expected_revision_id:
-                raise ResearchConflict(
-                    "revision_conflict",
-                    "简报已在另一个页面更新。请核对最新版后再保存。",
-                    task=task,
-                    branch=branch,
-                )
-            if task.status != "open":
-                raise ResearchConflict("task_unavailable", "当前任务状态不允许编辑简报。")
-
-            head = session.get(ResearchRevision, branch.head_revision_id)
-            brief = {**head.state["brief"], **body.changes.brief.model_dump(exclude_unset=True)}
-            if brief != head.state["brief"]:
-                from knowledgeops_agent.research.autonomy import SCOPE_KEYS, invalidate
-
-                if any(brief[key] != head.state["brief"].get(key, "") for key in SCOPE_KEYS):
-                    invalidate(session, task.id, "研究范围已更新，请核对新版后重新授权。", branch_id=branch.id)
-                head = _append(
-                    session,
-                    branch,
-                    {**head.state, "brief": brief},
-                    parent=head,
-                    reason=body.reason,
-                    origin="brief_edit",
-                )
-            selected = session.get(ResearchBranch, task.writing_branch_id)
-            current = head if selected.id == branch.id else session.get(ResearchRevision, selected.head_revision_id)
-            return _save_receipt(session, key, request_hash, task_view(task, current, selected))

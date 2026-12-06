@@ -1,10 +1,12 @@
 """研发会话进入真实 Run/Agent 循环，模型供应商使用本地确定性替身。"""
 
 import json
+from types import SimpleNamespace
 
 import pytest
 from fixtures.execution_provider import ExecutionProvider
 from fixtures.prompt_layout import runtime_background
+from fixtures.research_revisions import append_legacy_brief
 from langchain_core.messages import AIMessageChunk
 from langgraph.checkpoint.memory import InMemorySaver
 from test_api_worker import client as api_client
@@ -43,6 +45,38 @@ def submit(client, chat, key="inspect"):
     return response.json()
 
 
+def focus_runtime(services, run, call_id, *, worker="focus-worker"):
+    return SimpleNamespace(tool_call_id=call_id, context=SimpleNamespace(
+        jobs=services.jobs, run_id=run["id"], root_id=run["id"], worker_id=worker,
+    ))
+
+
+def test_set_research_focus_advances_matching_permit_without_changing_budget(client, services):
+    from test_research_autonomy import authorize
+
+    from knowledgeops_agent.research.tools import set_research_focus
+
+    _, task = create_task(client)
+    base = f"/api/research-tasks/{task['id']}"
+    grant = authorize(client, task)
+    assert grant.is_success, grant.text
+    permit = grant.json()["permit"]
+    run = services.jobs.get_run(permit["run_id"])
+    assert services.jobs.claim("focus-worker", run_id=run["id"], generation=run["generation"])
+    before = client.get(base + "/autonomy").json()
+    assert before["scope_revision_id"] == task["head"]["id"]
+    result = set_research_focus.func(
+        phase="investigation", reason="修订本次核对范围", scope="核对连接池",
+        runtime=focus_runtime(services, run, "permit-moves"),
+    )
+    current = client.get(base + "/autonomy").json()
+    assert current == {**before, "scope_revision_id": result["revision_id"]}
+    assert result["revision_id"] != before["scope_revision_id"]
+    latest = services.jobs.get_run(run["id"])
+    assert latest["status"] == "running" and latest["generation"] == run["generation"]
+    assert latest["input"]["research"]["research_revision_id"] == current["scope_revision_id"]
+
+
 @pytest.mark.parametrize("invalidate", [None, "before", "during"])
 def test_research_message_binds_real_model_request_and_rejects_stale_goal(client, services, invalidate):
     chat, task = create_task(client)
@@ -51,18 +85,7 @@ def test_research_message_binds_real_model_request_and_rejects_stale_goal(client
     services.gateway.enabled, services.gateway.client = True, provider
 
     def change_goal():
-        active = client.get(f"/api/research-tasks/{task['id']}").json()
-        changed = client.post(
-            f"/api/research-tasks/{task['id']}/branches/{task['main_branch_id']}/revisions",
-            json={
-                "operation_id": "change-goal",
-                "expected_revision_id": active["head"]["id"],
-                "expected_control_version": active["control_version"],
-                "changes": {"brief": {"goal": "改用另一批文档"}},
-                "reason": "用户修改研究目标",
-            },
-        )
-        assert changed.status_code == 201, changed.text
+        append_legacy_brief(services, task, {"goal": "改用另一批文档"})
 
     if invalidate == "before":
         change_goal()
@@ -155,6 +178,9 @@ def test_assistant_changes_focus_in_run_only_as_a_separate_decision(client, serv
             ]
             args = json.dumps({
                 "phase": "investigation", "capabilities": ["technical_research"], "reason": "目标已明确",
+                "goal": "核对线上检索", "key_decisions": "先对照缓存", "next_action": "排查召回",
+                "blockers": "缺日志", "scope": "线上", "constraints": "只读",
+                "acceptance_criteria": "保留根因证据",
             })
             if not calls:
                 yield AIMessageChunk("", tool_call_chunks=[
@@ -179,6 +205,11 @@ def test_assistant_changes_focus_in_run_only_as_a_separate_decision(client, serv
         for event in services.jobs.events(run["id"])
     )
     current = client.get(f"/api/research-tasks/{task['id']}").json()
+    assert current["initial_goal"] == task["head"]["state"]["brief"]["goal"]
+    assert current["head"]["state"]["brief"]["goal"] == "核对线上检索"
+    assert current["head"]["state"]["brief"]["key_decisions"] == "先对照缓存"
+    assert current["head"]["state"]["brief"]["scope"] == "线上"
+    assert current["head"]["id"] != task["head"]["id"]
     assert current["head"]["state"]["active_capabilities"] == ["technical_research"]
     assert current["head"]["state"]["phase"] == "investigation"
     assert list(runtime_background(provider.requests[-1])["research"]["methods"]) == [
@@ -291,7 +322,6 @@ def test_workbench_v2_stage_projection_and_optional_focus(client):
 
 
 def test_frozen_v1_methods_and_v2_stage_projection(client, services):
-    from types import SimpleNamespace
 
     from knowledgeops_agent.app.conversations import fingerprint
     from knowledgeops_agent.persistence.models import ResearchMethodBundle, ResearchRevision
@@ -316,10 +346,9 @@ def test_frozen_v1_methods_and_v2_stage_projection(client, services):
 
     run = submit(client, chat, "legacy-focus")
     assert services.jobs.claim("legacy-focus", run_id=run["id"], generation=run["generation"])
-    context = SimpleNamespace(jobs=services.jobs, run_id=run["id"], root_id=run["id"], worker_id="legacy-focus")
     set_research_focus.func(
         phase="investigation", reason="保留旧任务的已选方法",
-        runtime=SimpleNamespace(context=context, tool_call_id="legacy-focus"),
+        runtime=focus_runtime(services, run, "legacy-focus", worker="legacy-focus"),
     )
     state = client.get(f"/api/research-tasks/{task['id']}").json()["head"]["state"]
     assert state["phase"] == "investigation" and state["active_capabilities"] == ["technical_research"]
@@ -352,12 +381,7 @@ def test_focused_managed_skill_and_assistant_stage_lock(client, services, monkey
         assert client.get(base).json()["workbench"]["available_skills"] == [
             {"name": "fixed-method", "description": "固定核对方法"},
         ]
-    revise = f"{base}/branches/{task['main_branch_id']}/revisions"
-    fixed = client.post(revise, json={
-        "operation_id": "set-scope", "expected_revision_id": task["head"]["id"],
-        "expected_control_version": task["control_version"],
-        "changes": {"brief": {"scope": "真人已确认的范围"}}, "reason": "限制范围",
-    }).json()
+    fixed = append_legacy_brief(services, task, {"scope": "真人已确认的范围"})
     body = {
         "operation_id": "pin-stage", "expected_revision_id": fixed["head"]["id"],
         "expected_control_version": task["control_version"], "phase": "validation",
@@ -383,7 +407,7 @@ def test_focused_managed_skill_and_assistant_stage_lock(client, services, monkey
                 "name": "set_research_focus", "id": f"stage-{index}", "index": 0,
                 "args": json.dumps({
                     "phase": self.stages[index], "reason": "已有固定证据",
-                    "scope": "不能覆盖已有文本", "constraints": "仅离线验证",
+                    "scope": "按对话更新研究范围", "constraints": "仅离线验证",
                 }, ensure_ascii=False),
             }])
 
@@ -394,7 +418,7 @@ def test_focused_managed_skill_and_assistant_stage_lock(client, services, monkey
     assert result["status"] == "completed", result
     assert any("锁定当前研发阶段" in str(message.content) for message in provider.followups)
     state = client.get(base).json()["head"]["state"]
-    assert state["brief"]["scope"] == "真人已确认的范围"
+    assert state["brief"]["scope"] == "按对话更新研究范围"
     assert state["brief"]["constraints"] == "仅离线验证"
     assert state["phase"] == "validation"
     background = runtime_background(provider.requests[0])["research"]
@@ -432,13 +456,8 @@ def test_focused_managed_skill_and_assistant_stage_lock(client, services, monkey
         "operation_id": "fork-focus", "source_commit_id": commit.json()["id"], "name": "焦点分支",
     })
     assert fork.is_success, fork.text
-    brief = client.post(revise, json={
-        "operation_id": "update-brief-after-focus", "expected_revision_id": current["head"]["id"],
-        "expected_control_version": current["control_version"],
-        "changes": {"brief": {"key_decisions": "人工下一步"}}, "reason": "补充人工决定",
-    })
-    assert brief.is_success, brief.text
+    brief = append_legacy_brief(services, task, {"key_decisions": "人工下一步"})
     from knowledgeops_agent.persistence.models import ResearchRevision
     with services.sessions() as session:
-        for revision_id in (fork.json()["head"]["id"], brief.json()["head"]["id"]):
+        for revision_id in (fork.json()["head"]["id"], brief["head"]["id"]):
             assert "run_change" not in session.get(ResearchRevision, revision_id).state

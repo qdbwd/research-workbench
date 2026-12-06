@@ -1,5 +1,6 @@
+import { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Pencil, Sparkles } from 'lucide-react';
+import { ChevronDown, ChevronRight, Sparkles } from 'lucide-react';
 import { Button } from '../../shared/ui/Button';
 import { returnLinkState } from '../../shared/ui/Workbench';
 import type { ResearchRevision } from './api';
@@ -16,15 +17,6 @@ export const briefFields = [
 
 export type Brief = Record<(typeof briefFields)[number]['name'], string>;
 
-const emptyHints: Record<Exclude<(typeof briefFields)[number]['name'], 'goal'>, string> = {
-  scope: '待补充（首轮推进时助手会自动归纳）',
-  constraints: '待补充（例如时间窗口、兼容性或成本边界）',
-  acceptance_criteria: '待补充（例如结论需锚定固定版本证据）',
-  key_decisions: '研究推进中逐步沉淀',
-  blockers: '暂无阻塞',
-  next_action: '点击「自主推进」或让助手草拟简报开始调研',
-};
-
 export const sampleBrief: Brief = {
   goal: '比较内部文档检索方案',
   scope: '用现有技术文档和人工标注问题核对召回结果。',
@@ -35,126 +27,81 @@ export const sampleBrief: Brief = {
   next_action: '整理包含缩写、别名和跨段引用的十个查询。',
 };
 
+const briefRow = 'grid min-w-0 gap-1 md:grid-cols-[8rem_minmax(0,1fr)]';
+const briefValue = 'm-0 whitespace-pre-wrap text-[13px] leading-relaxed text-ink [overflow-wrap:anywhere]';
+
 export function ResearchBrief({
-  brief,
-  title = '研发简报',
-  materials,
-  onEdit,
-  onAutoDraft,
-  autoDraftBusy = false,
-  autoDraftNotice,
-  autoDraftChat,
+  brief, title, materials, initialGoal, phase, topic, onOpenTopic, onAutoDraft,
+  autoDraftBusy = false, autoDraftNotice, autoDraftChat,
 }: {
   brief: Brief;
   title?: string;
   materials?: ResearchRevision['state']['material_refs'];
-  onEdit?: () => void;
+  initialGoal?: string;
+  phase?: string;
+  topic?: { id: string; question: string } | null;
+  onOpenTopic?: (id: string) => void;
   onAutoDraft?: () => void;
   autoDraftBusy?: boolean;
   autoDraftNotice?: string;
   autoDraftChat?: string | null;
 }) {
   const location = useLocation();
+  const [initial, showInitial] = useState(false);
+  const [boundaries, showBoundaries] = useState(false);
   const returnToWorkbench = returnLinkState(location, '返回研发工作台');
-  const detailFields = briefFields.slice(1) as readonly {
-    name: Exclude<(typeof briefFields)[number]['name'], 'goal'>;
-    label: string;
-    max: number;
-  }[];
-  const hasBlankFields = detailFields.some(({ name }) => !brief[name]?.trim());
-
-  return (
-    <section className="min-w-0 rounded-2xl border border-line bg-white p-5 md:p-6">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
-        <h2 className="m-0 text-base font-semibold text-ink">{title}</h2>
-        <div className="flex flex-wrap items-center gap-2">
-          {onAutoDraft && hasBlankFields && (
-            <Button
-              type="button"
-              className="button-secondary text-xs text-brand"
-              disabled={autoDraftBusy}
-              onClick={onAutoDraft}
-            >
-              <Sparkles size={13} aria-hidden="true" />
-              {autoDraftBusy ? '助手正在补全…' : '让助手补全空白项'}
-            </Button>
-          )}
-          {onEdit && (
-            <Button type="button" className="button-secondary rounded-full text-xs" onClick={onEdit}>
-              <Pencil size={13} aria-hidden="true" /> 编辑简报
-            </Button>
-          )}
-        </div>
+  const topicLabel = [phase, topic?.question].filter(Boolean).join(' · ');
+  return <section aria-label={title || '实时研发态势看板'} className="flex min-w-0 flex-col gap-3.5 rounded-[14px] border border-line bg-white p-4">
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#f1f3f5] pb-2.5">
+      {title ? <h2 className="m-0 text-sm font-semibold text-ink">{title}</h2>
+        : <span className="text-xs text-muted">实时研发态势看板 · 随对话更新并保留修订</span>}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {onAutoDraft && briefFields.slice(1).some(({ name }) => !brief[name]?.trim()) && <Button type="button" variant="secondary" compact disabled={autoDraftBusy} onClick={onAutoDraft}>
+          <Sparkles size={13} />{autoDraftBusy ? '助手正在补全…' : '让助手补全空白项'}
+        </Button>}
+        {initialGoal && <Button type="button" variant="secondary" compact aria-expanded={initial}
+          onClick={() => showInitial(!initial)}>{initial ? '隐藏' : '查看'} #1 初始引子</Button>}
       </div>
-
-      <div className="mb-4">
-        <div className="mb-1.5 text-xs font-semibold text-muted">研发目标</div>
-        <div className="rounded-xl border border-[#eef0f2] bg-canvas px-4 py-3.5 text-sm leading-relaxed whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">
-          {brief.goal || <span className="text-muted">未填写</span>}
-        </div>
-      </div>
-
-      {autoDraftNotice && (
-        <p
-          role="status"
-          className="mb-4 rounded-xl border border-[#cde0d8] bg-[#eef5f2] px-3.5 py-2.5 text-xs text-brand"
-        >
-          {autoDraftNotice}
-        </p>
-      )}
-
-      {autoDraftBusy && <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#cde0d8] bg-[#eef5f2] px-3.5 py-3 text-xs text-brand">
-        <div role="progressbar" aria-label="助手正在补全空白项" className="flex items-center gap-2">
-          <span className="size-2.5 shrink-0 animate-pulse rounded-full bg-brand motion-reduce:animate-none" />
-          助手正在读取已有材料并补全空白项…
-        </div>
-        {autoDraftChat && <Link className="button button-secondary button-compact text-xs" to={autoDraftChat}>查看对话实时过程 ↗</Link>}
-      </div>}
-
-      <dl className="m-0 grid min-w-0 gap-3 md:grid-cols-2">
-        {detailFields.map(({ name, label }) => {
-          const val = brief[name]?.trim();
-          return (
-            <div
-              key={name}
-              className={`min-w-0 rounded-xl border px-3.5 py-3 ${
-                val
-                  ? 'border-[#eef0f2] bg-white'
-                  : 'border-dashed border-line bg-[#fcfcfd]'
-              }`}
-            >
-              <dt className="text-xs font-semibold text-muted">{label}</dt>
-              <dd
-                className={`mt-1.5 mb-0 ml-0 text-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] ${
-                  val ? 'text-ink' : 'text-xs text-[#9ca3af]'
-                }`}
-              >
-                {val || emptyHints[name]}
-              </dd>
-            </div>
-          );
-        })}
-      </dl>
-
-      {Boolean(materials?.length) && (
-        <section className="mt-4 border-t border-line pt-4">
-          <h3 className="m-0 text-xs font-semibold text-muted">
-            启动时关联的材料（{materials?.length}）
-          </h3>
-          <div className="mt-2 flex flex-wrap gap-2">
-            {materials?.map((item) => (
-              <Link
-                key={item.source_version_id}
-                to={`/sources/${encodeURIComponent(item.source_id)}?version=${encodeURIComponent(item.source_version_id)}`}
-                state={returnToWorkbench}
-                className="inline-flex items-center rounded-full border border-line bg-canvas px-3 py-1 text-xs font-medium text-brand hover:border-[#cde0d8] hover:bg-[#eef5f2] hover:no-underline"
-              >
-                {item.title}
-              </Link>
-            ))}
-          </div>
-        </section>
-      )}
-    </section>
-  );
+    </div>
+    {initial && <div className="rounded-[10px] border border-dashed border-[#cde0d8] bg-[#eef5f2] px-3 py-2.5 text-[12.5px] text-control [overflow-wrap:anywhere]">
+      <strong className="text-brand">#1 初始启动引子</strong> {initialGoal}
+    </div>}
+    {autoDraftNotice && <p role="status" className="m-0 rounded-xl bg-[#eef5f2] px-3.5 py-2.5 text-xs text-brand">{autoDraftNotice}</p>}
+    {autoDraftBusy && <div role="progressbar" aria-label="助手正在补全空白项" className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#eef5f2] p-3 text-xs text-brand">
+      <span>助手正在读取材料并补全空白项…</span>
+      {autoDraftChat && <Link className="button button-secondary button-compact text-xs" to={autoDraftChat}>查看对话实时过程 ↗</Link>}
+    </div>}
+    <dl className="m-0 grid gap-3">
+      <div className={briefRow}><dt className="text-xs font-semibold text-muted">研究目标</dt><dd className={briefValue}>{brief.goal || '待填写'}</dd></div>
+      <div className={briefRow}><dt className="text-xs font-semibold text-muted">当前焦点</dt><dd className={briefValue}>
+        {topic && onOpenTopic ? <Button type="button" variant="secondary" compact
+          className="max-w-full rounded-full border-[#cde0d8] bg-[#eef5f2] text-brand"
+          title={topicLabel} onClick={() => onOpenTopic(topic.id)}><span className="truncate">{topicLabel}</span></Button>
+          : topicLabel || '暂无议题'}
+      </dd></div>
+      <div className={briefRow}><dt className="text-xs font-semibold text-muted">阶段结论与决策</dt>
+        <dd className={briefValue}>{brief.key_decisions || <span className="text-muted">待沉淀</span>}</dd></div>
+      <div className={briefRow}><dt className="text-xs font-semibold text-muted">下一步</dt><dd className={briefValue}>
+        {brief.next_action || <span className="text-muted">待明确</span>}
+        {brief.blockers ? <p className="mt-1 mb-0 text-danger">阻塞 · {brief.blockers}</p>
+          : <span className="ml-2 text-xs text-muted">（当前无阻塞）</span>}
+      </dd></div>
+    </dl>
+    <div className="border-t border-[#f1f3f5] pt-2.5">
+      <Button type="button" className="button-quiet" compact aria-expanded={boundaries} onClick={() => showBoundaries(!boundaries)}>
+        范围、约束与验收口径（3 项）{boundaries ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+      </Button>
+      {boundaries && <dl className="mt-2.5 mb-0 grid gap-3 rounded-[10px] border border-line bg-canvas p-3">
+        {briefFields.slice(1, 4).map(({ name, label }) => <div key={name} className={briefRow}>
+          <dt className="text-xs font-semibold text-muted">{label}</dt><dd className={briefValue}>{brief[name] || '待填写'}</dd>
+        </div>)}
+      </dl>}
+    </div>
+    {Boolean(materials?.length) && <section className="border-t border-line pt-3">
+      <h3 className="m-0 text-xs font-semibold text-muted">启动时关联的材料（{materials?.length}）</h3>
+      <div className="mt-2 flex flex-wrap gap-2">{materials?.map((item) => <Link key={item.source_version_id}
+        to={`/sources/${encodeURIComponent(item.source_id)}?version=${encodeURIComponent(item.source_version_id)}`}
+        state={returnToWorkbench} className="button button-secondary button-compact rounded-full text-xs">{item.title}</Link>)}</div>
+    </section>}
+  </section>;
 }

@@ -161,7 +161,9 @@ def queue_after_decisions(jobs, root_id: str, *, session=None) -> dict | None:
             .limit(1)
         ):
             return None
-        root.generation += 1
+        from knowledgeops_agent.app.runs.queue_order import advance_wait_generation
+
+        advance_wait_generation(root)
         for delivery in session.scalars(
             select(MessageDelivery).where(
                 MessageDelivery.target_root_id == root.id, MessageDelivery.status == "pending"

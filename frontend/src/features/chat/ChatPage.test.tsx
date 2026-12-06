@@ -335,7 +335,7 @@ it('reviews the research brief and map in a closable tab without leaving the con
   expect(screen.getByText('核对问答失败的原因')).toBeVisible();
   expect(screen.getByRole('link', { name: '进入完整工作台' })).toHaveAttribute('href', '/research/pilot');
   expect(screen.queryByRole('link', { name: /独立实验|分支与提交|研发成果/ })).not.toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: '研发地图' }));
+  await user.click(screen.getByRole('tab', { name: '研发地图' }));
   expect(await screen.findByText('研究地图还没有主题。')).toBeVisible();
   await user.click(screen.getByRole('button', { name: '关闭研发任务标签' }));
   expect(input).toBeVisible();
@@ -363,15 +363,16 @@ it('starts knowledge organization from the composer without sending or taking pu
   await waitFor(() => expect(input).toBeEnabled());
   await user.type(input, '只整理检查点的恢复条件。');
   await user.click(screen.getByRole('button', { name: '更多设置与材料' }));
-  await user.click(screen.getByRole('button', { name: '整理成知识' }));
-  expect(input).toHaveValue('请将相关讨论或材料整理成知识库文章。\n\n只整理检查点的恢复条件。');
+  await user.click(screen.getByRole('menuitem', { name: '知识与学习' }));
+  expect(input).toHaveValue('只整理检查点的恢复条件。');
   expect(input).toHaveFocus();
   expect(submissions).toHaveLength(0);
   await sendMessage(user);
   await waitFor(() => expect(submissions).toEqual([expect.objectContaining({
-    content: '请将相关讨论或材料整理成知识库文章。\n\n只整理检查点的恢复条件。',
-    publication_mode: 'ask',
+    content: '只整理检查点的恢复条件。',
+    publication_mode: 'preview',
     knowledge_only: false,
+    knowledge_mode: true,
   })]));
 });
 
@@ -402,7 +403,8 @@ it.each([true, false])('binds learning-task creation to the current conversation
   expect(screen.queryByRole('heading', { name: '对话' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '删除会话' })).not.toBeInTheDocument();
   await user.click(await screen.findByRole('button', { name: '更多设置与材料' }));
-  await user.click(screen.getByRole('link', { name: '建立学习任务' }));
+  await user.click(await screen.findByRole('menuitem', { name: '知识与学习' }));
+  await user.click(await screen.findByRole('link', { name: '学习页' }));
   await waitFor(() => expect(screen.getByRole('combobox', { name: '会话' }))
     .toHaveTextContent(listed ? '当前研究会话' : '当前会话'));
   expect(requests).toEqual([]);
@@ -461,7 +463,7 @@ it('shows only provider-declared reasoning levels and submits the selected value
   await waitFor(() => expect(submissions[0].reasoning_effort).toBe('max'));
 });
 
-it('shows model-input context percentage and explains its measurement basis', async () => {
+it('shows model-input context percentage and reports when cache measurements are absent', async () => {
   configureFetch(
     vi.fn(async (url: string) => {
       if (url.endsWith('/context-usage'))
@@ -493,10 +495,8 @@ it('shows model-input context percentage and explains its measurement basis', as
   expect(screen.getByText('50%')).toBeVisible();
   await userEvent.click(screen.getByRole('button', { name: '上下文 50%' }));
   expect(screen.getByText('131.1k / 262.1k')).toBeInTheDocument();
-  await userEvent.click(screen.getByRole('button', { name: /最近一次模型输入（供应商用量）/ }));
-  const detail = screen.getByText(/131,072/);
-  expect(detail).toHaveTextContent('262,144');
-  expect(detail).toHaveTextContent('供应商用量');
+  expect(screen.getByText('模型未返回缓存复用用量。')).toBeVisible();
+  expect(screen.getByText(/达到 90.0%/)).toBeVisible();
 });
 
 it('reuses an uncertain request key but creates a fresh key after confirmed success', async () => {
@@ -526,7 +526,7 @@ it('reuses an uncertain request key but creates a fresh key after confirmed succ
   await sendMessage(user);
   expect(await screen.findByText('网络波动，正在自动重连…')).toBeInTheDocument();
   expect(input).toHaveValue('继续');
-  await user.click(await screen.findByRole('button', { name: '继续原提交' }));
+  await user.click(await screen.findByRole('button', { name: '重试' }));
   await waitFor(() => expect(input).toHaveValue(''));
   await user.type(input, '继续');
   await sendMessage(user);
@@ -557,7 +557,7 @@ it('keeps the original request frozen while changed options remain in the next d
     </MemoryRouter>,
   );
   await user.click(await screen.findByRole('button', { name: '更多设置与材料' }));
-  await user.click(screen.getByRole('button', { name: '本次任务设置' }));
+  await user.click(screen.getByRole('menuitem', { name: '本次任务设置' }));
   expect(screen.queryByRole('checkbox', { name: '允许辅助模型' })).not.toBeInTheDocument();
   let option = screen.getByRole('checkbox', { name: '仅使用知识库' });
   expect(option).not.toBeChecked();
@@ -568,11 +568,11 @@ it('keeps the original request frozen while changed options remain in the next d
   expect(await screen.findByText('网络波动，正在自动重连…')).toBeInTheDocument();
   expect(submissions[0].knowledge_only).toBe(false);
   await user.click(screen.getByRole('button', { name: '更多设置与材料' }));
-  await user.click(screen.getByRole('button', { name: '本次任务设置' }));
+  await user.click(screen.getByRole('menuitem', { name: '本次任务设置' }));
   option = screen.getByRole('checkbox', { name: '仅使用知识库' });
   await user.click(option);
   await user.click(screen.getByRole('button', { name: '完成' }));
-  await user.click(await screen.findByRole('button', { name: '继续原提交' }));
+  await user.click(await screen.findByRole('button', { name: '重试' }));
   await waitFor(() => expect(submissions).toHaveLength(2));
   expect(submissions[1].knowledge_only).toBe(false);
   expect(submissions[1].request_key).toBe(submissions[0].request_key);
@@ -602,7 +602,7 @@ it('lets the user turn subagent delegation off without forcing it back on', asyn
     </MemoryRouter>,
   );
   await user.click(await screen.findByRole('button', { name: '更多设置与材料' }));
-  await user.click(screen.getByRole('button', { name: '本次任务设置' }));
+  await user.click(screen.getByRole('menuitem', { name: '本次任务设置' }));
   const option = screen.getByRole('checkbox', { name: '允许子Agent分工' });
   if ((option as HTMLInputElement).checked) await user.click(option);
   await user.click(screen.getByRole('button', { name: '完成' }));
@@ -612,7 +612,7 @@ it('lets the user turn subagent delegation off without forcing it back on', asyn
   await waitFor(() => expect(submissions).toHaveLength(1));
   expect(submissions[0].delegation).toBe(false);
   await user.click(screen.getByRole('button', { name: '更多设置与材料' }));
-  await user.click(screen.getByRole('button', { name: '本次任务设置' }));
+  await user.click(screen.getByRole('menuitem', { name: '本次任务设置' }));
   expect(screen.getByRole('checkbox', { name: '允许子Agent分工' })).not.toBeChecked();
 });
 
@@ -676,7 +676,7 @@ it('updates an assistant item in place while preserving an expanded reasoning it
   render(<MemoryRouter initialEntries={['/chat/chat-proc']}><Routes>
     <Route path="/chat/:conversationId" element={<ChatPage />} />
   </Routes></MemoryRouter>);
-  const toggle = await screen.findByRole('button', { name: /思考过程/ });
+  const toggle = await screen.findByRole('button', { name: /已思考|思考中/ });
   await userEvent.click(toggle);
   const original = screen.getByText('渠道 B').closest('article');
   expect(TestStream.latest.url).toBe('/api/conversations/chat-proc/events?after=1');
@@ -686,7 +686,7 @@ it('updates an assistant item in place while preserving an expanded reasoning it
     TestStream.latest.push(4, 'turn_finished', { turn: { id: 'run-proc-1', status: 'completed' } });
   });
   expect(screen.getByText('渠道 B 的连接池已满。').closest('article')).toBe(original);
-  expect(screen.getByRole('button', { name: '思考过程' })).toBe(toggle);
+  expect(screen.getByRole('button', { name: /已思考/ })).toBe(toggle);
   expect(toggle).toHaveAttribute('aria-expanded', 'true');
   expect(screen.getByText('核对渠道 B 的连接池。')).toBeVisible();
   expect(reads.filter((url) => /\/messages\/page|\/runs\/page|\/process|\/tools\//.test(url))).toEqual([]);

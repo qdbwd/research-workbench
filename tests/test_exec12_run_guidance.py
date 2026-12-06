@@ -5,6 +5,7 @@ from threading import Barrier
 
 import pytest
 from fixtures.prompt_layout import runtime_background
+from fixtures.research_revisions import append_legacy_brief
 from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from sqlalchemy import select
@@ -176,16 +177,7 @@ def test_collective_guidance_cancels_drifted_sibling_and_releases_queue(client, 
     cid, task = create_task(client)
     old = submit(client, cid)
     base = f"/api/research-tasks/{task['id']}"
-    current = client.get(base).json()
-    changed = client.post(
-        f"{base}/branches/{task['main_branch_id']}/revisions",
-        json={
-            "operation_id": "revise", "expected_revision_id": current["head"]["id"],
-            "expected_control_version": current["control_version"],
-            "changes": {"brief": {"goal": "改用另一批日志"}}, "reason": "用户修改研究范围",
-        },
-    )
-    assert changed.status_code == 201, changed.text
+    append_legacy_brief(services, task, {"goal": "改用另一批日志"})
     selected = submit(client, cid, key="new-head")
     current = client.get(base).json()
     paused = client.post(base + "/control", json={
@@ -224,15 +216,8 @@ def dirty_permits_at_savepoint(services, monkeypatch):
     return dirty_permits
 
 
-def _revise_next_action(client, base, task):
-    current = client.get(base).json()
-    changed = client.post(f"{base}/branches/{task['main_branch_id']}/revisions", json={
-        "operation_id": "next-action", "expected_revision_id": current["head"]["id"],
-        "expected_control_version": current["control_version"],
-        "changes": {"brief": {"next_action": "先比对最新日志"}}, "reason": "更新下一步安排",
-    })
-    assert changed.status_code == 201, changed.text
-    return changed.json()
+def _revise_next_action(services, task):
+    return append_legacy_brief(services, task, {"next_action": "先比对最新日志"})
 
 
 @pytest.mark.parametrize("resume_action", ["guide-and-resume", "control"])
@@ -247,7 +232,7 @@ def test_collective_resume_keeps_permit_active_after_drifted_sibling(
     drifted_id = permit["run_id"]
     jobs = services.jobs
     # 仅编辑下一步，制造修订漂移并保留自主授权的原范围。
-    current = _revise_next_action(client, base, task)
+    current = _revise_next_action(services, task)
     binding = jobs.get_run(drifted_id)["input"]["research"]
     assert binding["research_revision_id"] != current["head"]["id"]
     assert binding["control_version"] == current["control_version"]
@@ -288,6 +273,208 @@ def test_collective_resume_keeps_permit_active_after_drifted_sibling(
     assert permit["id"] not in dirty_permits_at_savepoint
 
 
+def test_collective_resume_keeps_temporarily_blocked_sibling_paused(client, services):
+    from knowledgeops_agent.persistence.models import RunQuestion
+
+    cid, task = create_task(client)
+    base = f"/api/research-tasks/{task['id']}"
+    blocked = submit(client, cid, key="will-need-answer")
+    healthy = submit(client, cid, key="healthy-paused")
+    latest = client.get(base).json()
+    paused = client.post(base + "/control", json={
+        "operation_id": "pause-both", "action": "pause", "expected_control_version": latest["control_version"],
+    }).json()
+    with services.sessions.begin() as session:
+        session.add(RunQuestion(run_id=blocked["id"], root_id=blocked["id"], tool_call_id="prior-question",
+            kind="clarification", request={"question": "需明确证据范围"}, authority_epoch=0))
+    response = client.post(base + "/control", json={
+        "operation_id": "resume-healthy", "action": "resume", "expected_control_version": paused["control_version"],
+    })
+    assert response.status_code == 200, response.text
+    assert services.jobs.get_run(blocked["id"])["status"] == "paused"
+    assert services.jobs.get_run(healthy["id"])["status"] == "queued"
+    assert services.jobs.claim("healthy-worker", run_id=healthy["id"], generation=2)["status"] == "running"
+
+
+@pytest.mark.parametrize("via_guidance", [False, True])
+def test_approval_resume_keeps_priority_over_paused_sibling(client, services, via_guidance):
+    from knowledgeops_agent.harness.permissions.approvals import queue_after_decisions
+    from knowledgeops_agent.persistence.models import ExecutionAction, RunQuestion
+
+    jobs = services.jobs
+    cid, task = create_task(client)
+    base = f"/api/research-tasks/{task['id']}/control"
+    sibling = submit(client, cid, key="paused-sibling")
+    target = submit(client, cid, key="resumed-target")
+    paused = client.post(base, json={
+        "operation_id": "pause-for-review", "action": "pause",
+        "expected_control_version": task["control_version"],
+    })
+    assert paused.is_success, paused.text
+    with services.sessions.begin() as session:
+        session.add(RunQuestion(run_id=sibling["id"], root_id=sibling["id"], tool_call_id="sibling-question",
+            kind="clarification", request={"question": "需明确证据范围"}, authority_epoch=0))
+    if via_guidance:
+        response = client.post(_urls(target["id"])[0], json={
+            "request_key": "resume-with-guidance", "expected_generation": 1, "message": "先核对日志。",
+        })
+    else:
+        response = client.post(base, json={
+            "operation_id": "resume-for-review", "action": "resume",
+            "expected_control_version": paused.json()["control_version"],
+        })
+    assert response.is_success, response.text
+    assert jobs.get_run(sibling["id"])["status"] == "paused"
+    claimed = jobs.claim("review-worker", run_id=target["id"], generation=2)
+    assert claimed["status"] == "running"
+    jobs.finish(target["id"], "review-worker", status="interrupted", outcome={"kind": "waiting_approval"})
+    # 写入真实审批行，模拟外部工具批准已持久化，直接检验审批后的再入队。
+    with services.sessions.begin() as session:
+        action = ExecutionAction(root_id=target["id"], run_id=target["id"], tool_call_id="reviewed-tool",
+            tool_name="execute", arguments={}, fingerprint="a" * 64, workspace="/workspace", cwd="/workspace",
+            authority_epoch=claimed["authority_epoch"], batch_key="approval", position=0, origin="user")
+        session.add(action)
+        session.flush()
+        action_id = action.id
+    assert queue_after_decisions(jobs, target["id"]) is None
+    with services.sessions.begin() as session:
+        session.get(ExecutionAction, action_id).status = "approved"
+    queued = queue_after_decisions(jobs, target["id"])
+    assert queued["status"] == "queued" and queued["generation"] == 3
+    resumed = jobs.claim("approved-worker", run_id=target["id"], generation=3)
+    assert resumed is not None and resumed["status"] == "running"
+
+
+def _claim_resumed_target_with_paused_sibling(client, services, *, via_guidance: bool, worker: str):
+    from knowledgeops_agent.persistence.models import RunQuestion
+
+    jobs = services.jobs
+    cid, task = create_task(client)
+    base = f"/api/research-tasks/{task['id']}/control"
+    sibling = submit(client, cid, key="paused-sibling")
+    target = submit(client, cid, key="resumed-target")
+    paused = client.post(base, json={
+        "operation_id": "pause-for-wait", "action": "pause",
+        "expected_control_version": task["control_version"],
+    })
+    assert paused.is_success, paused.text
+    with services.sessions.begin() as session:
+        session.add(RunQuestion(run_id=sibling["id"], root_id=sibling["id"], tool_call_id="sibling-question",
+            kind="clarification", request={"question": "需明确证据范围"}, authority_epoch=0))
+    if via_guidance:
+        response = client.post(_urls(target["id"])[0], json={
+            "request_key": "resume-with-guidance", "expected_generation": 1, "message": "先核对日志。",
+        })
+    else:
+        response = client.post(base, json={
+            "operation_id": "resume-for-wait", "action": "resume",
+            "expected_control_version": paused.json()["control_version"],
+        })
+    assert response.is_success, response.text
+    assert jobs.get_run(sibling["id"])["status"] == "paused"
+    claimed = jobs.claim(worker, run_id=target["id"], generation=2)
+    assert claimed is not None and claimed["status"] == "running"
+    if via_guidance:
+        from types import SimpleNamespace
+
+        from knowledgeops_agent.app.runs.guidance import apply_decision
+
+        context = SimpleNamespace(jobs=jobs, root_id=target["id"], run_id=target["id"], worker_id=worker)
+        for delivery in jobs.guidance(target["id"]):
+            if delivery["status"] == "pending":
+                apply_decision(context, delivery, {"mode": "ask", "published_ids": [], "continue_task": True})
+    return target
+
+
+@pytest.mark.parametrize("via_guidance", [False, True])
+def test_question_wait_resume_keeps_priority_over_paused_sibling(client, services, via_guidance):
+    from types import SimpleNamespace
+
+    from knowledgeops_agent.app.runs.questions import QuestionAnswer, RunQuestions
+    from knowledgeops_agent.app.runs.queue_order import (
+        COLLECTIVE_RESUME_GENERATION,
+        GUIDED_RESUME_GENERATION,
+    )
+
+    jobs = services.jobs
+    questions = RunQuestions(jobs)
+    target = _claim_resumed_target_with_paused_sibling(
+        client, services, via_guidance=via_guidance, worker="question-worker",
+    )
+    marker = GUIDED_RESUME_GENERATION if via_guidance else COLLECTIVE_RESUME_GENERATION
+
+    context = SimpleNamespace(jobs=jobs, root_id=target["id"], run_id=target["id"], worker_id="question-worker")
+    question = questions.ensure(context, "clarify-1", {"question": "请确认需要核对的分支"})
+    waiting = questions.settle_wait(context, {})
+    assert waiting["status"] == "waiting_input"
+    assert waiting["outcome"].get(marker) == 2
+
+    questions.answer(target["id"], question["id"], QuestionAnswer(
+        kind="text", value="核对最新提交分支", expected_revision=question["revision"],
+    ))
+    queued = jobs.get_run(target["id"])
+    assert queued["status"] == "queued" and queued["generation"] == 3
+    resumed = jobs.claim("answered-worker", run_id=target["id"], generation=3)
+    assert resumed is not None and resumed["status"] == "running"
+
+    # 若在落盘前已请求暂停，进入 paused 时不得保留恢复优先级标记。
+    context_paused = SimpleNamespace(
+        jobs=jobs, root_id=target["id"], run_id=target["id"], worker_id="answered-worker",
+    )
+    questions.ensure(context_paused, "clarify-2", {"question": "是否需要继续扩展"})
+    jobs.pause(target["id"])
+    paused_wait = questions.settle_wait(context_paused, {})
+    assert paused_wait["status"] == "paused"
+    assert GUIDED_RESUME_GENERATION not in paused_wait["outcome"]
+    assert COLLECTIVE_RESUME_GENERATION not in paused_wait["outcome"]
+
+
+@pytest.mark.parametrize("via_guidance", [False, True])
+@pytest.mark.parametrize("finish_before_wait", [False, True])
+def test_children_wait_resume_keeps_priority_over_paused_sibling(
+    client, services, via_guidance, finish_before_wait,
+):
+    from knowledgeops_agent.app.runs.children import ChildRuns
+    from knowledgeops_agent.app.runs.queue_order import (
+        COLLECTIVE_RESUME_GENERATION,
+        GUIDED_RESUME_GENERATION,
+    )
+
+    jobs = services.jobs
+    children = ChildRuns(jobs)
+    target = _claim_resumed_target_with_paused_sibling(
+        client, services, via_guidance=via_guidance, worker="children-worker",
+    )
+    marker = GUIDED_RESUME_GENERATION if via_guidance else COLLECTIVE_RESUME_GENERATION
+
+    child = jobs.start_child(target["id"], "核对子证据", operation_key="wait-child-1")
+    assert jobs.claim("child-worker", run_id=child["id"], generation=child["generation"])["status"] == "running"
+    if finish_before_wait:
+        jobs.finish(child["id"], "child-worker", status="completed", outcome={"answer": "子证据已完成"})
+        waited = children.wait(target["id"], "children-worker", [child["id"]])
+        assert waited["status"] == "queued" and waited["generation"] == 3
+        assert waited["outcome"].get(marker) == 3
+    else:
+        waited = children.wait(target["id"], "children-worker", [child["id"]])
+        assert waited["status"] == "waiting_children"
+        assert waited["outcome"].get(marker) == 2
+        jobs.finish(child["id"], "child-worker", status="completed", outcome={"answer": "子证据已完成"})
+        queued = jobs.get_run(target["id"])
+        assert queued["status"] == "queued" and queued["generation"] == 3
+        assert queued["outcome"].get(marker) == 3
+
+    resumed = jobs.claim("children-resumed-worker", run_id=target["id"], generation=3)
+    assert resumed is not None and resumed["status"] == "running"
+
+    # 若在落盘前已请求暂停，进入 paused 时不得保留恢复优先级标记。
+    second = jobs.start_child(target["id"], "后续核对", operation_key="wait-child-2")
+    jobs.pause(target["id"])
+    paused_wait = children.wait(target["id"], "children-resumed-worker", [second["id"]])
+    assert paused_wait["status"] == "paused"
+    assert GUIDED_RESUME_GENERATION not in paused_wait["outcome"]
+    assert COLLECTIVE_RESUME_GENERATION not in paused_wait["outcome"]
+
+
 def test_collective_resume_keeps_direct_cancellation_after_drifted_sibling(client, services):
     cid, task = create_task(client)
     base = f"/api/research-tasks/{task['id']}"
@@ -300,7 +487,7 @@ def test_collective_resume_keeps_direct_cancellation_after_drifted_sibling(clien
         direct.input_data = {
             **direct.input_data, "research": {**direct.input_data["research"], "review_only": True},
         }
-    current = _revise_next_action(client, base, task)
+    current = _revise_next_action(services, task)
     selected = submit(client, cid, key="new-head")
     paused = client.post(base + "/control", json={
         "operation_id": "pause", "action": "pause", "expected_control_version": current["control_version"],
@@ -331,16 +518,7 @@ def test_stale_research_guidance_changes_neither_run_nor_task(client, services, 
     base = f"/api/research-tasks/{task['id']}"
     current = client.get(base).json()
     if how == "drift":
-        changed = client.post(
-            f"{base}/branches/{task['main_branch_id']}/revisions",
-            json={
-                "operation_id": "changed", "expected_revision_id": current["head"]["id"],
-                "expected_control_version": current["control_version"],
-                "changes": {"brief": {"goal": "另一个研究目标"}}, "reason": "改变研究范围",
-            },
-        )
-        assert changed.status_code == 201, changed.text
-        current = client.get(base).json()
+        current = append_legacy_brief(services, task, {"goal": "另一个研究目标"})
     paused = client.post(base + "/control", json={
         "operation_id": "pause", "action": "pause", "expected_control_version": current["control_version"],
     })

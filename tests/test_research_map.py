@@ -2,10 +2,13 @@
 
 import json
 
+import pytest
 from fixtures.prompt_layout import tool_result
+from fixtures.research_revisions import append_legacy_brief
 from langchain_core.messages import AIMessageChunk, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
-from test_research_execution import BriefReader, create_task, submit
+from sqlalchemy import select
+from test_research_execution import BriefReader, create_task, focus_runtime, submit
 from test_research_execution import client as research_client
 from test_research_execution import services as research_services
 
@@ -24,6 +27,63 @@ def update_node(client, task, nonce, node):
         "expected_revision_id": task["head"]["id"],
         "operation": {"action": "save", "node": node},
     })
+
+
+def test_set_research_focus_rejects_missing_or_deferred_map_node(client, services):
+    from knowledgeops_agent.persistence.models import new_id
+    from knowledgeops_agent.research.tools import set_research_focus
+
+    chat, task = create_task(client)
+    response = update_node(client, task, "deferred", {
+        "question": "复核连接池", "criteria": "压测完成", "required": False,
+        "status": "deferred", "reason": "等待日志",
+    })
+    assert response.is_success, response.text
+    mapped = response.json()
+    run = submit(client, chat)
+    assert services.jobs.claim("focus-worker", run_id=run["id"], generation=run["generation"])
+    base = f"/api/research-tasks/{task['id']}"
+    before = client.get(base).json()
+    for call_id, node_id in (("unknown", new_id()), ("deferred", mapped["map"]["nodes"][0]["id"])):
+        with pytest.raises(ValueError, match="当前地图"):
+            set_research_focus.func(
+                phase="investigation", reason="核对此议题", current_topic_node_id=node_id,
+                runtime=focus_runtime(services, run, call_id),
+            )
+    current = client.get(base).json()
+    assert current["current_topic"] is None and current["head"]["id"] == before["head"]["id"]
+
+
+def test_map_removal_clears_focus_and_publishes_revision_event(client, services):
+    from knowledgeops_agent.persistence.models import ConversationEvent, ResearchRevision
+    from knowledgeops_agent.research.tools import set_research_focus
+
+    chat, task = create_task(client)
+    response = update_node(client, task, "add-topic", {"question": "复核连接池", "criteria": "压测完成"})
+    assert response.is_success, response.text
+    node_id = response.json()["map"]["nodes"][0]["id"]
+    run = submit(client, chat)
+    assert services.jobs.claim("focus-worker", run_id=run["id"], generation=run["generation"])
+    focus = set_research_focus.func(
+        phase="investigation", reason="核对此议题", current_topic_node_id=node_id,
+        runtime=focus_runtime(services, run, "focus-map"),
+    )
+    base = f"/api/research-tasks/{task['id']}"
+    current = client.get(base).json()
+    assert current["current_topic"]["id"] == node_id
+    removed = client.post(base + "/map", json={
+        "operation_id": "remove-topic", "expected_revision_id": focus["revision_id"],
+        "expected_control_version": current["control_version"], "operation": {"action": "remove", "node_id": node_id},
+    })
+    assert removed.is_success, removed.text
+    result = removed.json()["task"]
+    assert result["current_topic"] is None and result["head"]["id"] != focus["revision_id"]
+    with services.sessions() as session:
+        assert session.get(ResearchRevision, focus["revision_id"]).state["current_topic_node_id"] == node_id
+        event = session.scalar(select(ConversationEvent).where(
+            ConversationEvent.conversation_id == chat, ConversationEvent.kind == "research_state_changed",
+        ).order_by(ConversationEvent.sequence.desc()).limit(1))
+        assert event.data == {"task_id": task["id"], "branch_id": task["main_branch_id"], "revision_id": result["head"]["id"]}
 
 
 def test_adopt_new_node_from_fixed_commit_into_explicit_branch(client, services):
@@ -95,12 +155,7 @@ def test_adopt_new_node_from_fixed_commit_into_explicit_branch(client, services)
 
     # 预览后目标简报变化也会阻止写入。
     fork_path = f"{root}/branches/{fork['id']}"
-    changed = client.post(fork_path + "/revisions", json={
-        "operation_id": "advance-target", "expected_revision_id": fork["head"]["id"],
-        "expected_control_version": task["control_version"], "changes": {"brief": {"next_action": "补齐范围"}},
-        "reason": "先校验另一个条件",
-    })
-    assert changed.status_code == 201, changed.text
+    append_legacy_brief(services, task, {"next_action": "补齐范围"}, branch_id=fork["id"])
     command = {**params, "operation_id": "adopt", "preview_hash": plan["preview_hash"], "reason": "补上确认过的诊断"}
     assert client.post(adopt_route, json=command).status_code == 409
     target = next(row for row in client.get(root + "/branches").json()["items"] if row["id"] == fork["id"])

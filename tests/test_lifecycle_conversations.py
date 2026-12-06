@@ -55,7 +55,7 @@ def test_preview_is_read_only_and_pending_or_unknown_work_blocks_delete(conversa
     late = runs.enqueue(chat["id"], "新的执行", request_key=db.new_id())
     with pytest.raises(ValueError):
         cleaner.admit(chat["id"], expected_version=preview["version"])
-    assert not cleaner.preview(chat["id"])["eligible"]
+    assert cleaner.preview(chat["id"])["eligible"]  # 尚未领取的消息可随会话安全取消。
     runs.cancel(late["id"])
     with cleaner.sessions.begin() as session:
         session.add(db.CommandExecution(root_id=run["id"], run_id=run["id"], tool_call_id="unknown",

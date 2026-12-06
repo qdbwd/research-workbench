@@ -36,6 +36,11 @@ from knowledgeops_agent.research.service import (
 MAX_NODES = 80
 
 
+def researchable_node(nodes, node_id):
+    node = nodes.get(node_id)
+    return node if node and node["status"] not in {"resolved", "deferred"} else None
+
+
 def load(session, revision):
     identity = revision.state.get("map_ref")
     if identity is None:
@@ -230,6 +235,8 @@ def _write(session, task, branch, head, nodes, reason, *, actor, origin, adoptio
             *preserved, *({"kind": "map_evidence", **evidence.projection(session, identifier)} for identifier in references),
         ],
     }
+    if (topic_id := state.get("current_topic_node_id")) and not researchable_node(nodes, topic_id):
+        state["current_topic_node_id"] = None
     records = {key: entry for key, entry in state.get("node_adoptions", {}).items() if key in nodes}
     if adoption:
         state["adopted_from"] = adoption
@@ -240,6 +247,9 @@ def _write(session, task, branch, head, nodes, reason, *, actor, origin, adoptio
     new = _append(
         session, branch, state, parent=head, reason=reason, origin=origin, actor=actor, run_change=run_change,
     )
+    from knowledgeops_agent.research.service import notify_revision
+
+    notify_revision(session, task, branch, new, run_id=(run_change or {}).get("run_id"))
     writing = branch if task.writing_branch_id == branch.id else session.get(ResearchBranch, task.writing_branch_id)
     current = new if writing.id == branch.id else session.get(ResearchRevision, writing.head_revision_id)
     return {"task": task_view(task, current, writing), "map": _map_view(session, new, nodes)}

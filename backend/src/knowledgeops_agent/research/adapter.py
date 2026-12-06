@@ -28,7 +28,7 @@ def _resume_research(session, jobs, run):
         run.input_data = {
             **run.input_data, "research": {**binding, "control_version": task.control_version},
         }
-        resume_paused_runs(session, jobs, task, siblings)
+        resume_paused_runs(session, jobs, task, siblings, require_progress=False)
     try:
         check_resume_binding(session, jobs, run)
     except RunStopped as exc:

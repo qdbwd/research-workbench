@@ -414,14 +414,17 @@ class ModelLedger:
         self.total_limit = total_limit
         self.legacy_project_accounting = legacy_project_accounting
 
-    def pending_root_calls(self, root_id: str) -> list[str]:
+    def pending_root_calls(self, root_id: str, *, include_reserved: bool = True) -> list[str]:
         """清理资格只读接口；未确认结局的预占不能随终态任务一起遗忘。"""
         with self.engine.connect() as connection:
-            return list(connection.scalars(select(requests.c.id).where(
+            query = select(requests.c.id).where(
                 requests.c.scope == self.scope,
                 requests.c.root_id == root_id,
                 or_(requests.c.status.not_in(SETTLED_REQUESTS), requests.c.finished_at.is_(None)),
-            ).order_by(requests.c.id)))
+            ).order_by(requests.c.id)
+            if not include_reserved:
+                query = query.where(requests.c.status != "reserved")
+            return list(connection.scalars(query))
 
     def settled_root_at(self, root_id: str) -> datetime | None:
         """保留期也要覆盖晚结算的请求，不以Run更早的结束时刻替代。"""

@@ -14,7 +14,7 @@ SETTLED = frozenset({"completed", "cancelled", "failed", "budget_exhausted"})
 
 
 class LifecycleLedger(Protocol):
-    def pending_root_calls(self, root_id: str) -> list[str]: ...
+    def pending_root_calls(self, root_id: str, *, include_reserved: bool = True) -> list[str]: ...
 
     def settled_root_at(self, root_id: str) -> datetime | None: ...
 
@@ -35,7 +35,8 @@ class LifecycleService:
             raise KeyError("root run not found")
         return row
 
-    def _dependencies(self, session, root: db.Run, *, allow_missing_finished=False) -> tuple[list[str], datetime | None]:
+    def _dependencies(self, session, root: db.Run, *, allow_missing_finished=False,
+                      allow_live_reservations=False) -> tuple[list[str], datetime | None]:
         """检查可靠交接而非表是否为空；已知完成回执不永久钉住详情。"""
         blockers: list[str] = []
         settled: list[datetime] = []
@@ -93,7 +94,9 @@ class LifecycleService:
             if row.updated_at is not None:
                 settled.append(row.updated_at)
         try:
-            blockers.extend(f"model_request:{identity}:unknown" for identity in self.ledger.pending_root_calls(root.id))
+            calls = (self.ledger.pending_root_calls(root.id, include_reserved=False) if allow_live_reservations
+                     else self.ledger.pending_root_calls(root.id))
+            blockers.extend(f"model_request:{identity}:unknown" for identity in calls)
             model_settled = self.ledger.settled_root_at(root.id)
             if model_settled is not None:
                 settled.append(model_settled)

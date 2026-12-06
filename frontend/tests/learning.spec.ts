@@ -54,7 +54,7 @@ test('two units, genuine feedback, manual role document, review and pause resume
       r.url().endsWith(`/api/conversations/${task.conversation_id}/messages`) &&
       r.request().method() === 'POST',
   );
-  await page.getByRole('button', { name: '发送', exact: true }).click();
+  await page.getByRole('button', { name: /^(发送|加入排队)$/ }).click();
   const human = await (await accepted).json();
   expect(human.origin).toBe('human');
   await expect(
@@ -64,7 +64,7 @@ test('two units, genuine feedback, manual role document, review and pause resume
   const humanResult = await (await page.request.post(`/api/__offline/execute/${human.id}`)).json();
   expect(humanResult.status).toBe('completed');
   task = await (await page.request.get(`/api/learning-tasks/${taskId}`)).json();
-  expect(task.configuration.examples.value).toBe('使用SQL例子');
+  expect(task.configuration.examples).toBeUndefined();
   const memories = await (await page.request.get('/api/memories')).json();
   // 新任务将长期记忆写入交给后台复盘。此处仅执行真人学习运行。
   expect(memories.some((m: { content: string }) => m.content === '解释先给具体例子')).toBe(false);

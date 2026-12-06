@@ -138,7 +138,7 @@ function WorkspaceLayout() {
               </div>
             </Dialog>}
           </aside>
-          <main className="main ml-[clamp(214px,25vw,296px)] min-w-0 flex-1 px-11 pt-[35px] pb-[42px] max-lg:p-7 max-md:ml-0 max-md:px-4 max-md:py-6 has-[.chat-page]:flex has-[.chat-page]:min-h-0 has-[.chat-page]:flex-col has-[.chat-page]:px-0 has-[.chat-page]:pt-0 has-[.chat-page]:pb-4 max-md:has-[.chat-page]:pb-[max(10px,env(safe-area-inset-bottom))]">
+          <main className="main ml-[clamp(214px,25vw,296px)] min-w-0 flex-1 px-11 pt-[35px] pb-[42px] max-lg:p-7 max-md:ml-0 max-md:px-4 max-md:py-6 has-[.chat-page]:flex has-[.chat-page]:min-h-0 has-[.chat-page]:flex-col has-[.chat-page]:px-0 has-[.chat-page]:pt-0 has-[.chat-page]:pb-0 max-md:has-[.chat-page]:pb-[env(safe-area-inset-bottom)]">
             <div className="main-content mx-auto w-full max-w-[1160px] has-[.chat-page]:flex has-[.chat-page]:min-h-0 has-[.chat-page]:max-w-none has-[.chat-page]:flex-1 has-[.chat-page]:flex-col">
               <ErrorBox message={settings.error} />
               <Outlet context={settings.data} />

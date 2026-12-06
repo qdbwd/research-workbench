@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest';
 import 'fake-indexeddb/auto';
 import { StrictMode, useEffect } from 'react';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useComposerDraft } from './useComposerDraft';
 import { ComposerRecovery } from './ComposerRecovery';
@@ -10,11 +10,14 @@ import { emptyDraft } from './drafts/store';
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-function Editor({ id, changed }: { id?: string; changed: (session: ComposerSession) => void }) {
-  const { session, state } = useComposerDraft(undefined, id);
+function Editor({ id, conversationId, changed }: { id?: string; conversationId?: string; changed: (session: ComposerSession) => void }) {
+  const { session, state } = useComposerDraft(conversationId, id);
   useEffect(() => changed(session), [session, changed]);
   return <><p>{state.ready ? 'ready' : 'loading'}</p><textarea aria-label="draft" value={state.data.content}
-    onChange={(event) => session.edit({ content: event.target.value })} /></>;
+    onChange={(event) => session.edit({ content: event.target.value })} />
+    <ComposerRecovery state={state} session={session} />
+    <button disabled={!state.record || !!state.record.pending || !state.data.content || state.busy}
+      onClick={() => void session.submit('send')}>发送</button></>;
 }
 
 it('keeps the same editor when its allocated draft identity is written to the URL', async () => {
@@ -35,51 +38,123 @@ it('keeps the same editor when its allocated draft identity is written to the UR
   expect(screen.getByRole('textbox')).toHaveValue('地址变化期间的输入');
 });
 
-it('avoids flickering draft status text and discard button during fast saves', () => {
-  vi.useFakeTimers();
-  const baseState: ComposerState = {
+it('keeps ordinary drafts and pending local saves out of the visible composer', () => {
+  const state: ComposerState = {
     data: { ...emptyDraft(), content: '正在输入的文字' },
-    record: {
-      key: 'ns::new:1', namespace: 'ns', kind: 'draft', scope: 'new:1', revision: 1, change: 1, deleted: false,
-      data: { ...emptyDraft(), content: '正在输入的文字' }, conflicts: [], pending: null, updatedAt: 0,
-    },
-    ready: true, saving: 1, busy: false, persisted: false, error: '', storageError: '', completed: null,
+    record: null, ready: true, saving: 1, busy: false, persisted: false, error: '', completed: null,
   };
   const session = {} as ComposerSession;
-  const { rerender } = render(<ComposerRecovery state={baseState} session={session} />);
-  expect(screen.getByRole('status')).toHaveTextContent('草稿已保存到本浏览器');
-  expect(screen.getByRole('button', { name: '放弃草稿' })).toBeEnabled();
-
-  act(() => { vi.advanceTimersByTime(450); });
-  expect(screen.getByRole('status')).toHaveTextContent('正在保存草稿…');
-
-  rerender(<ComposerRecovery state={{ ...baseState, saving: 0, persisted: true }} session={session} />);
-  expect(screen.getByRole('status')).toHaveTextContent('草稿已保存到本浏览器');
-  vi.useRealTimers();
+  const { rerender } = render(<ComposerRecovery state={state} session={session} />);
+  expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  rerender(<ComposerRecovery state={{ ...state, saving: 0, persisted: true }} session={session} />);
+  expect(screen.queryByRole('status')).not.toBeInTheDocument();
 });
 
-it('rejects stale discard when another tab writes a newer draft version (CAS)', async () => {
-  const ns = crypto.randomUUID();
-  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ namespace: ns, contract_version: 1 })));
+it('closes a composer error when there is no pending submission', async () => {
+  const namespace = crypto.randomUUID();
+  vi.stubGlobal('fetch', async () => Response.json({ namespace, contract_version: 1 }));
+  let session!: ComposerSession;
+  render(<Editor conversationId="chat" changed={(value) => { session = value; }} />);
+  await screen.findByText('ready');
+  await act(() => session.submit('send'));
+  expect(screen.getByText('请先填写消息。')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+  expect(screen.queryByRole('status')).not.toBeInTheDocument();
+});
+
+it('uses page memory when IndexedDB is unavailable, including draft reopen', async () => {
+  vi.resetModules();
+  vi.stubGlobal('indexedDB', undefined);
+  const namespace = crypto.randomUUID();
+  vi.stubGlobal('fetch', async () => Response.json({ namespace, contract_version: 1 }));
   const { ComposerSession } = await import('./drafts/session');
-  const tabA = new ComposerSession(undefined, 'cas-test');
-  const tabB = new ComposerSession(undefined, 'cas-test');
-  await tabA.start();
-  await tabB.start();
-  tabA.edit({ content: '标签页 A 的旧草稿' });
-  await tabA.flush();
-  const staleChange = tabA.snapshot().record!.change;
+  const first = new ComposerSession('storage-failure');
+  await first.start();
+  first.edit({ content: '保存在本页' });
+  await first.flush();
+  first.stop();
+  const second = new ComposerSession('storage-failure');
+  await second.start();
+  expect(second.snapshot().data.content).toBe('保存在本页');
+  expect(second.snapshot().error).toBe('');
+  second.stop();
+});
 
-  // 标签页 B 随后写入更新的草稿，推进持久化 change 版本
-  await tabB.refresh();
-  tabB.edit({ content: '标签页 B 的新草稿' });
-  await tabB.flush();
+it.each(['not_accepted', 'rejected'] as const)('releases %s on close so the draft can be sent again', async (state) => {
+  const namespace = crypto.randomUUID();
+  let posts = 0;
+  vi.stubGlobal('fetch', async (url: string, options?: RequestInit) => {
+    if (url === '/api/client-state') return Response.json({ namespace, contract_version: 1 });
+    if (options?.method !== 'POST') return Response.json({ state: 'not_accepted' });
+    posts += 1;
+    if (posts === 1) return Response.json({ detail: '发送失败' }, { status: state === 'rejected' ? 422 : 503 });
+    return Response.json({ id: 'new-run' });
+  });
+  let session!: ComposerSession;
+  render(<Editor conversationId="chat" changed={(value) => { session = value; }} />);
+  await screen.findByText('ready');
+  await act(async () => { session.edit({ content: '保留待发送内容' }); await session.flush(); });
+  fireEvent.click(screen.getByRole('button', { name: '发送' }));
+  await waitFor(() => {
+    expect(session.snapshot().busy).toBe(false);
+    expect(session.snapshot().record?.pending?.state).toBe(state === 'rejected' ? 'rejected' : 'unknown');
+  });
+  if (state === 'not_accepted') await act(() => session.check());
+  expect(session.snapshot().record?.pending?.state).toBe(state);
+  fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: '发送' })).toBeEnabled());
+  expect(screen.getByRole('textbox')).toHaveValue('保留待发送内容');
+  fireEvent.click(screen.getByRole('button', { name: '发送' }));
+  await waitFor(() => expect(session.snapshot().completed?.id).toBeTruthy());
+  expect(posts).toBe(2);
+});
 
-  // 标签页 A 拿旧的 expectedChange 发起 discard，必须被 CAS 拒绝而不能抹掉标签页 B 的内容
-  await tabA.discard(staleChange);
-  expect(tabA.snapshot().error).toBeTruthy();
-  await tabB.refresh();
-  expect(tabB.snapshot().data.content).toBe('标签页 B 的新草稿');
-  tabA.stop();
-  tabB.stop();
+it('keeps receipt recovery available while submission acceptance is unknown', async () => {
+  const namespace = crypto.randomUUID();
+  vi.stubGlobal('fetch', async (url: string) => url === '/api/client-state'
+    ? Response.json({ namespace, contract_version: 1 })
+    : Response.json({ detail: '连接断开' }, { status: 503 }));
+  let session!: ComposerSession;
+  render(<Editor conversationId="chat" changed={(value) => { session = value; }} />);
+  await screen.findByText('ready');
+  await act(async () => { session.edit({ content: '核对原请求' }); await session.flush(); });
+  fireEvent.click(screen.getByRole('button', { name: '发送' }));
+  await waitFor(() => expect(session.snapshot().record?.pending).toMatchObject({ state: 'unknown', uncertain: true }));
+  expect(screen.queryByRole('button', { name: '关闭' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '重试' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: '发送' })).toBeDisabled();
+});
+
+it('offers recovery after client-state initialization fails and preserves input entered before retry', async () => {
+  const namespace = crypto.randomUUID();
+  let attempts = 0;
+  vi.stubGlobal('fetch', async () => ++attempts === 1
+    ? Response.json({ detail: '数据身份暂不可用' }, { status: 503 })
+    : Response.json({ namespace, contract_version: 1 }));
+  let session!: ComposerSession;
+  render(<Editor changed={(value) => { session = value; }} />);
+  await screen.findByText('数据身份暂不可用');
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: '重试前的输入' } });
+  fireEvent.click(screen.getByRole('button', { name: '重试' }));
+  await waitFor(() => expect(session.snapshot().persisted).toBe(true));
+  expect(screen.getByRole('textbox')).toHaveValue('重试前的输入');
+  expect(screen.getByRole('button', { name: '发送' })).toBeEnabled();
+  expect(screen.queryByRole('status')).not.toBeInTheDocument();
+});
+
+it('falls back to memory when an open IndexedDB transaction becomes inactive', async () => {
+  const { IDBObjectStore } = await import('fake-indexeddb');
+  const namespace = crypto.randomUUID();
+  vi.stubGlobal('fetch', async () => Response.json({ namespace, contract_version: 1 }));
+  let session!: ComposerSession;
+  render(<Editor conversationId="chat" changed={(value) => { session = value; }} />);
+  await screen.findByText('ready');
+  const write = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(() => {
+    throw new DOMException('transaction inactive', 'TransactionInactiveError');
+  });
+  try {
+    await act(async () => { session.edit({ content: '保存到内存的变更' }); await session.flush(); });
+    expect(write).toHaveBeenCalled();
+    expect(session.snapshot().record?.data.content).toBe('保存到内存的变更');
+  } finally { write.mockRestore(); }
 });

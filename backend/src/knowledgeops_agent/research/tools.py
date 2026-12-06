@@ -7,10 +7,12 @@ from pydantic import BeforeValidator, Field
 
 from knowledgeops_agent.app.conversations import fingerprint
 from knowledgeops_agent.app.runs.children import unsettled_children
-from knowledgeops_agent.persistence.models import OperationReceipt, ResearchRevision
-from knowledgeops_agent.research.autonomy import active_permit
+from knowledgeops_agent.persistence.models import OperationReceipt, ResearchRevision, ResearchTask
+from knowledgeops_agent.research.autonomy import _matches_scope, active_permit, latest
 from knowledgeops_agent.research.contracts import (
+    BriefText,
     DeliveryContent,
+    GoalText,
     Identity,
     NodeStatus,
     RemoveResearchNode,
@@ -23,7 +25,12 @@ from knowledgeops_agent.research.contracts import (
 )
 from knowledgeops_agent.research.execution import active_binding
 from knowledgeops_agent.research.methods import canonical_capabilities, fixed_bundle
-from knowledgeops_agent.research.service import _append, _read_receipt, _save_receipt
+from knowledgeops_agent.research.service import (
+    _append,
+    _read_receipt,
+    _save_receipt,
+    notify_revision,
+)
 
 
 @tool
@@ -257,34 +264,25 @@ def continue_research(
         return _save_receipt(session, key, request_hash, {"recorded": True, **intent})
 
 
-_ASSISTANT_BRIEF_FIELDS = (
-    "scope",
-    "constraints",
-    "acceptance_criteria",
-    "key_decisions",
-    "blockers",
-    "next_action",
-)
-
-
 @tool
 def set_research_focus(
     phase: ResearchPhase,
     reason: Annotated[str, Field(min_length=1, max_length=1000)],
     runtime: ToolRuntime[Any],
     capabilities: Annotated[list[ResearchCapability] | None, Field(max_length=3)] = None,
-    scope: Annotated[str | None, Field(max_length=4000)] = None,
-    constraints: Annotated[str | None, Field(max_length=4000)] = None,
-    acceptance_criteria: Annotated[str | None, Field(max_length=4000)] = None,
-    key_decisions: Annotated[str | None, Field(max_length=4000)] = None,
-    blockers: Annotated[str | None, Field(max_length=4000)] = None,
-    next_action: Annotated[str | None, Field(max_length=4000)] = None,
+    scope: BriefText | None = None,
+    constraints: BriefText | None = None,
+    acceptance_criteria: BriefText | None = None,
+    key_decisions: BriefText | None = None,
+    blockers: BriefText | None = None,
+    next_action: BriefText | None = None,
+    goal: GoalText | None = None,
+    current_topic_node_id: Annotated[str | None, Field(max_length=36)] = None,
 ) -> dict:
-    """在探索、调研、验证或综合阶段之间调整焦点、匹配专业方法，并可顺带补全研发简报中空白字段。
+    """更新研发阶段、方法和实时简报。只提交需要改动的字段，空字符串可清除非目标字段或当前议题。
 
-    只在阶段、方法或简报实质变化时单独调用。不要与其他工具同批。不能覆盖用户固定的方法，
-    且简报字段默认只填充空白项，不会覆盖用户已手动填写的内容（亦不修改研发目标 goal）。
-    不启动后台任务、不改变授权或预算。需要真人决定时先独立补问。
+    同一工具调用只追加一次不可变修订，保留初始目标与所有历史版本。不能改动固定的阶段和方法。
+    单独调用以便后续步骤读取最新简报。不会增加预算或启动后台任务。
     """
     context = runtime.context
     if context.run_id != context.root_id or not runtime.tool_call_id:
@@ -302,11 +300,17 @@ def set_research_focus(
             ("key_decisions", key_decisions),
             ("blockers", blockers),
             ("next_action", next_action),
+            ("goal", goal),
         )
-        if isinstance(value, str) and value.strip()
+        if value is not None
     }
+    if goal is not None and not proposed_brief["goal"]:
+        raise ValueError("研究目标不能为空。")
     key = "research:run-focus:" + fingerprint([context.run_id, runtime.tool_call_id])
-    request_hash = fingerprint([phase, active if capabilities is not None else None, reason, proposed_brief])
+    request = [phase, active if capabilities is not None else None, reason, proposed_brief]
+    if current_topic_node_id is not None:
+        request.append(current_topic_node_id)
+    request_hash = fingerprint(request)
     with context.jobs.sessions.begin() as session:
         root, _ = context.jobs.execution_guard(session, context.run_id, context.worker_id)
         binding = root.input_data.get("research")
@@ -323,25 +327,34 @@ def set_research_focus(
         if capabilities is None:
             if override is not None:
                 active = override
-            elif head.state.get("method_bundle_ref") and fixed_bundle(session, head.state["method_bundle_ref"])["version"] == 1:
+            elif phase == head.state["phase"] or (
+                head.state.get("method_bundle_ref") and fixed_bundle(session, head.state["method_bundle_ref"])["version"] == 1
+            ):
                 active = head.state["active_capabilities"]
         if override is not None and override != active:
             raise PermissionError("用户已固定专业方法，请保持当前选择。")
         current_brief = dict(head.state.get("brief") or {})
-        updated_brief = dict(current_brief)
-        filled_fields: list[str] = []
-        for field in _ASSISTANT_BRIEF_FIELDS:
-            if field in proposed_brief and not str(current_brief.get(field) or "").strip():
-                updated_brief[field] = proposed_brief[field]
-                filled_fields.append(field)
+        updated_brief = {**current_brief, **proposed_brief}
+        updated_fields = [field for field in proposed_brief if current_brief.get(field, "") != updated_brief[field]]
+        filled_fields = [field for field in updated_fields if not current_brief.get(field) and updated_brief[field]]
+        current_topic = head.state.get("current_topic_node_id")
+        next_topic = current_topic if current_topic_node_id is None else current_topic_node_id.strip() or None
+        if next_topic and current_topic_node_id is not None:
+            from knowledgeops_agent.research.maps import load, researchable_node
+
+            if not researchable_node(load(session, head), next_topic):
+                raise ValueError("请选择当前地图上尚未解决或推迟的议题。")
         focus_changed = (
             head.state["phase"] != phase
             or head.state["active_capabilities"] != active
-            or bool(filled_fields)
+            or bool(updated_fields)
+            or next_topic != current_topic
         )
         if focus_changed:
             if unsettled_children(session, root.id):
                 raise ValueError("先收齐当前子任务或明确取消，再调整研究焦点。")
+            permit = latest(session, branch.task_id, branch.id)
+            follows_head = permit and permit.status == "active" and _matches_scope(session, permit, head)
             head = _append(
                 session, branch, {
                     **head.state,
@@ -350,10 +363,13 @@ def set_research_focus(
                     "active_capabilities": active,
                     "capability_source": "user" if override is not None else "assistant",
                     "capability_reason": reason,
+                    "current_topic_node_id": next_topic,
                 },
                 parent=head, reason=reason, origin="model_focus", actor="assistant",
                 run_change={"run_id": root.id, "filled_brief_fields": filled_fields},
             )
+            if follows_head:
+                permit.scope_revision_id = head.id
             root.input_data = {
                 **root.input_data, "research": {**binding, "research_revision_id": head.id},
             }
@@ -363,9 +379,12 @@ def set_research_focus(
             from knowledgeops_agent.app.lifecycle.catalog import reference_value
 
             replace_asset_references(session, "run_input", root.id, reference_value(session, root))
+            notify_revision(session, session.get(ResearchTask, branch.task_id), branch, head,
+                            run_id=root.id, bridge=context.jobs.event_bridge)
         return _save_receipt(session, key, request_hash, {
             "phase": phase,
             "capabilities": active,
             "filled_brief_fields": filled_fields,
+            "updated_fields": updated_fields,
             "revision_id": head.id,
         })

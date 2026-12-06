@@ -21,7 +21,6 @@ from knowledgeops_agent.persistence.models import (
     OperationReceipt,
     Run,
     RunDispatch,
-    RunEvent,
     TaskGrant,
 )
 
@@ -169,7 +168,7 @@ def steer_receipt(jobs, run_id: str, request_key: str, *, resumed_only=False) ->
 
 
 def _resume_with_steer(jobs, ledger, session, run):
-    from knowledgeops_agent.app.runs.service import GUIDED_RESUME_GENERATION
+    from knowledgeops_agent.app.runs.queue_order import GUIDED_RESUME_GENERATION
 
     usage = ledger.summary(run.id)
     # 不申请新额度。独立账本与运行预算共同限制原有剩余额度。
@@ -289,51 +288,6 @@ def invalidate_on_resume(jobs, session, run) -> None:
         )
 
 
-def pending_payload(jobs, delivery: dict) -> dict:
-    """每条真实原话独立解释；默认模式来自本root已应用决定，不从模型历史恢复。"""
-    with jobs.sessions() as session:
-        message = session.get(ChatMessage, delivery["message_id"])
-        if delivery["source_run_id"] is None:
-            received = session.scalar(select(RunEvent).where(
-                RunEvent.run_id == delivery["target_root_id"], RunEvent.kind == "guidance_pending",
-                RunEvent.data["id"].as_string() == delivery["id"],
-            ))
-        else:
-            received = session.scalar(select(RunEvent).where(
-                RunEvent.run_id == delivery["source_run_id"], RunEvent.kind.in_(["queued", "guidance_received"]),
-            ))
-        frozen = received.data.get("publication_context", {}) if received else {}
-        events = list(
-            session.scalars(
-                select(RunEvent)
-                .where(
-                    RunEvent.run_id == delivery["target_root_id"],
-                    RunEvent.kind == "publication_intent",
-                )
-                .order_by(RunEvent.sequence.desc())
-            )
-        )
-        prior: dict = next(
-            (
-                event.data
-                for event in events
-                if event.data.get("authority_epoch", 0) < delivery["authority_epoch"]
-            ),
-            {},
-        )
-        root = jobs.get_run(delivery["target_root_id"])
-        return {
-            "message": {"id": message.id, "content": message.content},
-            "root_id": delivery["target_root_id"],
-            "ui_mode": prior.get("mode", root["input"]["publication_mode"]),
-            "candidates": frozen.get("candidates", []),
-            "candidates_truncated": frozen.get("candidates_truncated", False),
-            "known_preferences": frozen.get("known_preferences", []),
-            **({"memory_categories": frozen["memory_categories"]} if "memory_categories" in frozen else {}),
-            "learning_context": frozen.get("learning_context", {}),
-        }
-
-
 def apply_decision(context, delivery: dict, result: dict) -> dict:
     """解释结果仅在相同运行代次和顺序内生效；比它新的消息仍保持写入屏障。"""
     jobs = context.jobs
@@ -411,10 +365,7 @@ class GuidanceMiddleware(AgentMiddleware):
                 delivery["status"] == "pending"
                 and delivery["target_generation"] == root["generation"]
             ):
-                learning = context.jobs.adapters.learning.on_guidance(
-                    context, lambda row=delivery: pending_payload(context.jobs, row),
-                )
-                apply_decision(context, delivery, {"mode": "ask", "published_ids": [], "learning": learning})
+                apply_decision(context, delivery, {"mode": "ask", "published_ids": [], "learning": {}})
         # 即使DB已应用、图节点尚未checkpoint就崩溃，也从真实回执重新构造同ID消息。
         known = {message.id for message in state["messages"]}
         applied = applied_messages(context.jobs, context.root_id)

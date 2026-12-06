@@ -52,13 +52,12 @@ test('records the completed operations pilot from real fixed commits and a sandb
   }, 201);
   const base = '/api/research-tasks/' + task.id;
   const main = base + '/branches/' + task.main_branch_id;
-  await post(main + '/revisions', {
-    operation_id: 'pilot-brief', expected_revision_id: task.head.id, expected_control_version: task.control_version,
-    changes: { brief: {
+  await post('/api/__offline/exec18/research/' + task.id + '/legacy-brief', {
+    branch_id: task.main_branch_id,
+    brief: {
       scope: '用现行规程、值班手册和三条失败记录，核对上线前问答的证据路径。',
       acceptance_criteria: '逐条定位失败阶段，复查对应实验回执，并给出能否试点及开放条件。',
-    } },
-    reason: '确认本次研发的范围和验收要求。',
+    },
   }, 201);
   const baseline = await commit(main, 'pilot-baseline', '固定试点资料与问题');
   const branch = await post(base + '/branches', {
@@ -128,7 +127,8 @@ test('records the completed operations pilot from real fixed commits and a sandb
   const displayEvidence = evidence.map(({ id, text, title, version, start, end, knowledge_version_id }) => ({
     id, text, title, version, start, end, kind: knowledge_version_id ? 'knowledge' : 'material',
   }));
-  writeFileSync('../artifacts/verification/operations-pilot-completed.json', JSON.stringify({
+  const verification = process.env.KNOWLEDGEOPS_VERIFICATION_DIR ?? '../artifacts/verification';
+  writeFileSync(verification + '/operations-pilot-completed.json', JSON.stringify({
     schema_version: 1,
     key: catalog.key,
     title: catalog.title,

@@ -30,6 +30,7 @@ from knowledgeops_agent.harness.skills.packages import (
 from knowledgeops_agent.knowledge import policy as knowledge_policy
 from knowledgeops_agent.knowledge.policy import KnowledgePolicy, load_knowledge_policy
 from knowledgeops_agent.persistence.models import (
+    LearningTask,
     ResourceRevocation,
     Run,
     RunEvent,
@@ -296,10 +297,10 @@ class ResourceService:
         selected_definition(context, manifest)
         with self.sessions() as session:
             run = session.get(Run, context.root_id)
-            delegated_unit = bool(run and run.learning_unit_id)
-            from knowledgeops_agent.persistence.models import LearningTask
-
-            task = session.get(LearningTask, run.learning_task_id) if delegated_unit else None
+            bound_unit = bool(run and run.learning_unit_id)
+            task = session.get(LearningTask, run.learning_task_id) if bound_unit and run.learning_task_id else None
+            # 交互学习也能绑定单元，读者和审读工具只在按需调用时检查。
+            delegated_unit = bound_unit and (task is None or task.mode == "delegated")
             automatic_publication = bool(task and task.auto_publish)
         if delegated_unit:
             from knowledgeops_agent.harness.subagents.registry import SubagentRegistry

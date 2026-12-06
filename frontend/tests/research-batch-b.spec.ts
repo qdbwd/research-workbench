@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
-const outputDirectory = '/workspace/artifacts/verification/exec12/screenshots';
+const outputDirectory = process.env.KNOWLEDGEOPS_BROWSER_SCREENSHOTS ?? '/workspace/artifacts/verification/exec12/screenshots';
 const goal = '支付网关高可用架构压测与容灾方案调研';
 const question = '下游通道超时级联雪崩熔断阈值';
 
@@ -153,7 +153,7 @@ for (const width of [1440, 390]) {
       await route.abort('failed');
     });
     await page.getByRole('button', { name: '发送', exact: true }).click();
-    await expect(page.getByText('上次提交结果待核对')).toBeVisible();
+    await expect.poll(() => acceptedRun).toBeDefined();
     await page.reload();
     await expect(page).toHaveURL(new RegExp(chatPath + '$'));
     expect(submitted).toBe(1);

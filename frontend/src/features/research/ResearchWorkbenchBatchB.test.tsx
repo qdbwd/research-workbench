@@ -133,13 +133,13 @@ it('locks a chosen stage and previews the frozen phase text without offering man
   });
 });
 
-it('shows the pinned stage and skill count in the conversation pane with bordered inactive tabs', async () => {
+it('shows the shared topic and the two compact research pane tabs', async () => {
   vi.stubGlobal('fetch', async () => Response.json(map));
-  const pinned = { ...task, head: { ...task.head, state: { ...task.head.state, phase_pinned: true, skill_names: ['deep-research'] } } };
-  render(<MemoryRouter><ResearchChatPane task={pinned} onChanged={vi.fn()} /></MemoryRouter>);
-  expect(screen.getByText('手动锁定 · 1 项聚焦技能')).toBeVisible();
+  const pinned = { ...task, current_topic: { ...node, revision_id: task.head.id, branch_id: task.main_branch_id } };
+  render(<MemoryRouter><ResearchChatPane task={pinned} /></MemoryRouter>);
+  expect(screen.getByRole('button', { name: new RegExp(node.question) })).toBeVisible();
   expect(screen.queryByText(/专业方法/)).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: '研发地图' })).toHaveClass('border-line', 'bg-white');
+  expect(screen.getByRole('tab', { name: '研发地图' })).toHaveAttribute('aria-selected', 'false');
 });
 
 it('opens a deep-linked node in reading mode, switches to the graph, and saves without a change reason', async () => {
@@ -306,6 +306,8 @@ it.each([200, 404])('resolves brief progress after the run returns HTTP %i', asy
     <Route path="/research/:taskId" element={<ResearchPage />} />
   </Routes></MemoryRouter>);
   const fill = await screen.findByRole('button', { name: '让助手补全空白项' });
+  expect(screen.queryByText('已定范围')).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: /范围、约束与验收口径/ }));
   expect(screen.getByText('已定范围')).toBeVisible();
   await user.click(fill);
   expect(await screen.findByRole('progressbar', { name: '助手正在补全空白项' })).toBeVisible();

@@ -254,6 +254,8 @@ def stop_runs(session, task, *, cancel=False, skip_run_id=None):
 
 def resume_task(session, task):
     """用户明确恢复时复用未结束Run，不创建新预算；若已完成则推进下一步。"""
+    if task.mode != "delegated":
+        return
     from knowledgeops_agent.app.runs.service import RunService
     from knowledgeops_agent.learning.intent import BoundSessions
 
@@ -270,6 +272,7 @@ def resume_task(session, task):
             Run.learning_task_id == task.id,
             Run.parent_id.is_(None),
             Run.learning_unit_id.is_not(None),
+            Run.origin == "automatic",
         )
         .order_by(Run.created_at.desc())
         .limit(1)

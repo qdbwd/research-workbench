@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { DeleteConversationDialog } from './DeleteConversationDialog';
 import { BackgroundDeletions } from './BackgroundDeletions';
@@ -65,6 +65,29 @@ it('blocks unresolved execution and does not cancel it', async () => {
   await screen.findByText('有执行结果尚未核实，需先完成核对。');
   expect(screen.getByRole('button', { name: '确认删除会话' })).toBeDisabled();
 });
+it('cancels the active root and uses the new preview version to delete', async () => {
+  const requests = vi.fn(async (url: string, options?: RequestInit) => {
+    if (options?.method === 'DELETE') return Response.json({ status: 'pending' });
+    if (url.endsWith('/cancel')) return Response.json({ status: 'running' });
+    if (url.endsWith('/deletion-preview')) {
+      return Response.json(requests.mock.calls.some(([path]) => path.endsWith('/cancel'))
+        ? { ...preview, version: 'b'.repeat(64), active_run_ids: [] }
+        : { ...preview, eligible: false, active_run_ids: ['root'], has_hard_blockers: false });
+    }
+    return Response.json({ status: 'cancelled' });
+  });
+  vi.stubGlobal('fetch', requests);
+  const onDeleted = show();
+  fireEvent.click(await screen.findByRole('button', { name: '停止并删除' }));
+  await waitFor(() => expect(onDeleted).toHaveBeenCalledOnce());
+  expect(requests.mock.calls.filter(([, options]) => ['POST', 'DELETE'].includes(options?.method ?? ''))
+    .map(([path, options]) => [path, options?.method])).toEqual([
+    ['/api/runs/root/cancel', 'POST'], ['/api/conversations/chat', 'DELETE'],
+  ]);
+  expect(requests.mock.calls.find(([, options]) => options?.method === 'DELETE')?.[1]?.body).toBe(
+    JSON.stringify({ expected_version: 'b'.repeat(64) }),
+  );
+});
 it('keeps a changed preview open without resubmitting deletion', async () => {
   const requests = vi.fn(async (_url: string, options?: RequestInit) =>
     options?.method === 'DELETE'
@@ -79,6 +102,53 @@ it('keeps a changed preview open without resubmitting deletion', async () => {
   await screen.findByText('请重新预览');
   expect(onDeleted).not.toHaveBeenCalled();
   expect(requests.mock.calls.filter(([, options]) => options?.method === 'DELETE')).toHaveLength(1);
+});
+it('aborts a stop preview on unmount and ignores a late eligible response', async () => {
+  let poll: RequestInit | undefined;
+  let resolvePoll!: (value: Response) => void;
+  const pending = new Promise<Response>((resolve) => { resolvePoll = resolve; });
+  let stopped = false;
+  const requests = vi.fn(async (url: string, options?: RequestInit) => {
+    if (url.endsWith('/cancel')) {
+      stopped = true;
+      return Response.json({ status: 'running' });
+    }
+    if (url.endsWith('/deletion-preview')) {
+      if (!stopped) return Response.json({ ...preview, eligible: false, active_run_ids: ['root'] });
+      poll = options;
+      return pending;
+    }
+    return Response.json({ status: 'completed' });
+  });
+  vi.stubGlobal('fetch', requests);
+  const onDeleted = show();
+  fireEvent.click(await screen.findByRole('button', { name: '停止并删除' }));
+  await waitFor(() => expect(poll).toBeDefined());
+  cleanup();
+  await act(async () => resolvePoll(Response.json(preview)));
+  expect(poll?.signal?.aborted).toBe(true);
+  expect(requests.mock.calls.some(([, options]) => options?.method === 'DELETE')).toBe(false);
+  expect(onDeleted).not.toHaveBeenCalled();
+});
+
+it('automatically refreshes the dialog into the hard blocker state after stopping', async () => {
+  let stopped = false;
+  const requests = vi.fn(async (url: string, options?: RequestInit) => {
+    if (url.endsWith('/cancel')) {
+      stopped = true;
+      return Response.json({ status: 'running' });
+    }
+    if (options?.method === 'DELETE') return Response.json({ status: 'completed' });
+    return Response.json({ ...preview, eligible: false, active_run_ids: ['root'],
+      has_hard_blockers: stopped, blockers: stopped ? ['command:one:unknown'] : [] });
+  });
+  vi.stubGlobal('fetch', requests);
+  show();
+  fireEvent.click(await screen.findByRole('button', { name: '停止并删除' }));
+  expect(await screen.findByText('当前不能删除')).toBeVisible();
+  expect(screen.getByRole('button', { name: '确认删除会话' })).toBeDisabled();
+  expect(screen.queryByText(/该会话仍有正在执行的任务/)).not.toBeInTheDocument();
+  expect(requests.mock.calls.some(([, options]) => options?.method === 'DELETE')).toBe(false);
 });
 it('finds failure from the global feed and retries only from its original conversation handler', async () => {
   localStorage.setItem('knowledgeops:pending-conversation-deletions', '["chat"]');

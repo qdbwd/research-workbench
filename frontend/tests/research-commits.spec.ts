@@ -1,6 +1,9 @@
 import { chooseSelect } from './choose-select';
 import { expect, test, type Page } from '@playwright/test';
 
+const screenshots = process.env.KNOWLEDGEOPS_BROWSER_SCREENSHOTS ?? '../artifacts/verification/exec12/screenshots';
+const adoptionScreenshots = process.env.KNOWLEDGEOPS_BROWSER_SCREENSHOTS ?? '../artifacts/verification';
+
 async function openVersionsFromChat(page: Page) {
   await page.getByRole('button', { name: '更多研发操作' }).click();
   await page.getByRole('menuitem', { name: '打开完整工作台' }).click();
@@ -71,9 +74,9 @@ test('reviews a fixed trial commit and forks it without moving the conversation'
   const conclusions = page.getByText('以现行值班操作手册为依据。', { exact: true });
   await expect(conclusions).toHaveCount(2);
   await expect(conclusions.last()).toBeVisible();
-  await page.screenshot({ path: '../artifacts/verification/exec12/screenshots/snapshot-1440.png', fullPage: true });
+  await page.screenshot({ path: `${screenshots}/snapshot-1440.png`, fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.screenshot({ path: '../artifacts/verification/exec12/screenshots/snapshot-390.png', fullPage: true });
+  await page.screenshot({ path: `${screenshots}/snapshot-390.png`, fullPage: true });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole('button', { name: '从此快照分叉' }).click();
   const fork = page.getByRole('dialog', { name: '从提交创建分支' });
@@ -100,7 +103,7 @@ test('reviews a fixed trial commit and forks it without moving the conversation'
       tag: node.tagName, cls: node.className, text: node.textContent?.slice(0, 45), right: node.getBoundingClientRect().right,
     }));
   })).toEqual([]);
-  await page.screenshot({ path: '../artifacts/verification/exec12/screenshots/split-clean-390.png', fullPage: true });
+  await page.screenshot({ path: `${screenshots}/split-clean-390.png`, fullPage: true });
   await page.getByRole('button', { name: /^已关联会话/ }).click();
   await page.getByRole('menuitem', { name: '打开当前对话' }).click();
   await expect(composer).toHaveValue('稍后核对故障复盘');
@@ -197,7 +200,7 @@ test('adopts one node from a fixed comparison into another branch', async ({ pag
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
     await expect(page.getByText('手册在组装上下文时被截断。', { exact: true })).toBeVisible();
-    await page.screenshot({ path: '../artifacts/verification/exec12/screenshots/split-diff-' + width + '.png', fullPage: true });
+    await page.screenshot({ path: `${screenshots}/split-diff-${width}.png`, fullPage: true });
   }
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.getByRole('button', { name: '← 采纳左侧', exact: true }).click();
@@ -208,21 +211,20 @@ test('adopts one node from a fixed comparison into another branch', async ({ pag
   await expect(dialog.getByText('手册在组装上下文时被截断。', { exact: true })).toBeVisible();
   await expect(dialog.getByText('目标地图尚无此节点。')).toBeVisible();
   await dialog.getByLabel('采纳理由').fill('保留这条排查线继续验证');
-  const bumped = await page.request.post(targetPath + '/revisions', { data: {
-    operation_id: 'bump-while-previewing', expected_control_version: task.control_version,
-    expected_revision_id: target.head.id, changes: { brief: { next_action: '先核对交接范围' } }, reason: '更新目标进展',
+  const bumped = await page.request.post(`/api/__offline/exec18/research/${task.id}/legacy-brief`, { data: {
+    branch_id: target.id, brief: { next_action: '先核对交接范围' },
   } });
   expect(bumped.status()).toBe(201);
   await dialog.getByRole('button', { name: '确认采纳', exact: true }).click();
   await dialog.getByRole('button', { name: '刷新目标进展', exact: true }).click();
   await dialog.getByRole('button', { name: '生成采纳预览' }).click();
   await expect(dialog.getByLabel('采纳理由')).toHaveValue('保留这条排查线继续验证');
-  await page.screenshot({ path: '../artifacts/verification/research-cross-adoption-desktop.png' });
+  await page.screenshot({ path: `${adoptionScreenshots}/research-cross-adoption-desktop.png` });
   const desktop = page.viewportSize()!;
   await page.setViewportSize({ width: 390, height: 844 });
   const bounds = (await dialog.boundingBox())!;
   expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
-  await page.screenshot({ path: '../artifacts/verification/research-cross-adoption-narrow.png' });
+  await page.screenshot({ path: `${adoptionScreenshots}/research-cross-adoption-narrow.png` });
   await page.setViewportSize(desktop);
   await dialog.getByRole('button', { name: '确认采纳', exact: true }).click();
   await expect(dialog).toHaveCount(0);

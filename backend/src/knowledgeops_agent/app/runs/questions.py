@@ -97,7 +97,9 @@ def queue_after_answers(jobs, root_id: str, *, session=None) -> dict | None:
                 MCPCall.run_id == run.id, MCPCall.status.in_(["pending", "reviewing"]),
             ).limit(1)):
                 continue
-            run.generation += 1
+            from knowledgeops_agent.app.runs.queue_order import advance_wait_generation
+
+            advance_wait_generation(run)
             if run.id == root.id:
                 for delivery in session.scalars(select(MessageDelivery).where(
                     MessageDelivery.target_root_id == root.id, MessageDelivery.status == "pending",
@@ -246,7 +248,10 @@ class RunQuestions:
                 paused = bool(control and control.pause_requested)
                 root.status = "paused" if paused else "waiting_input"
                 root.stop_reason = "等待你的回答；已暂停任务仍需明确继续" if paused else "等待你的回答，执行资源已释放"
-                root.outcome, root.worker_id = {**outcome, "kind": "waiting_input"}, None
+                from knowledgeops_agent.app.runs.queue_order import resume_markers
+
+                markers = resume_markers(root) if root.status == "waiting_input" else {}
+                root.outcome, root.worker_id = {**outcome, "kind": "waiting_input", **markers}, None
                 from knowledgeops_agent.app.runs.children import sync_group_clock
 
                 sync_group_clock(self.jobs, session, session.get(Run, root.root_id))

@@ -54,10 +54,11 @@ export const ResearchDockLip = forwardRef<
     trial?: boolean;
     workingElsewhereBranch?: string | null;
     onOpenPanel: () => void;
+    onOpenTopic?: (id: string) => void;
     onChanged: (task: ResearchTask) => void;
   }
 >(function ResearchDockLip(
-  { task, isRunning = false, trial = false, workingElsewhereBranch, onOpenPanel, onChanged },
+  { task, isRunning = false, trial = false, workingElsewhereBranch, onOpenPanel, onOpenTopic, onChanged },
   panelTriggerRef,
 ) {
   const location = useLocation();
@@ -385,6 +386,12 @@ export const ResearchDockLip = forwardRef<
         </div>
       </div>
 
+      {task.current_topic && onOpenTopic && <div className="order-last flex min-w-0 basis-full">
+        <Button type="button" variant="secondary" compact className="max-w-full rounded-full border-[#cde0d8] bg-[#eef5f2] text-brand"
+          title={task.current_topic.question} onClick={() => onOpenTopic(task.current_topic!.id)}>
+          <span className="min-w-0 truncate">当前议题 · {task.current_topic.question}</span>
+        </Button>
+      </div>}
       {!confirmingCancel && !confirmingUnbind && error && (
         <div className="w-full">
           <ErrorBox message={error} />

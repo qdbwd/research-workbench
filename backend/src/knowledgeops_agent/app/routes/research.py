@@ -27,13 +27,16 @@ from knowledgeops_agent.research.contracts import (
     ResearchCommand,
     RestoreResearchCommit,
     ReviewDelivery,
-    ReviseResearch,
     SaveResearchCommit,
     SetResearchFocus,
     StartResearch,
     SwitchResearchWriteBranch,
 )
-from knowledgeops_agent.research.service import FocusSkillUnavailable, ResearchService
+from knowledgeops_agent.research.service import (
+    FocusSkillUnavailable,
+    ResearchConflict,
+    ResearchService,
+)
 
 router = APIRouter()
 
@@ -296,9 +299,9 @@ def revisions(
     return service(request).revisions(task_id, branch_id, limit, before)
 
 
-@router.post("/api/research-tasks/{task_id}/branches/{branch_id}/revisions", status_code=201)
-def revise(task_id: str, branch_id: str, body: ReviseResearch, request: Request):
-    return service(request).update_brief(task_id, branch_id, body)
+@router.post("/api/research-tasks/{task_id}/branches/{branch_id}/revisions")
+def revise(task_id: str, branch_id: str):
+    raise ResearchConflict("brief_edit_in_chat", "请在对话中更新研发简报。")
 
 
 @router.get("/api/research-tasks/{task_id}/branches/{branch_id}/revisions/{revision_id}")

@@ -20,7 +20,7 @@ test('groups chats without moving their content or draft', async ({ page, reques
   const draft = page.getByRole('textbox', { name: '发送给研发助手的消息' });
   await draft.fill('检查回滚规则');
   await expect(sidebar.getByRole('link', { name: '检查回滚规则' })).toHaveCount(0);
-  await expect(page.getByText('草稿已保存到本浏览器')).toBeVisible();
+  await expect(page.getByRole('button', { name: '发送', exact: true })).toBeEnabled();
   await page.reload();
   await expect(draft).toHaveValue('检查回滚规则');
   await page.getByRole('button', { name: '发送', exact: true }).click();

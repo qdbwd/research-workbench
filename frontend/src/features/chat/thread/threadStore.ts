@@ -135,7 +135,10 @@ type ThreadView = { path?: string; anchor?: string | null; snapshot: ThreadSnaps
 const empty: ThreadView = { snapshot: null, error: '', reconnecting: false, loading: false };
 
 /** 会话切换时关闭旧订阅；同一窗口内，状态与条目的增量只消费连续序号。 */
-export function useThreadStore(conversationId: string | undefined, anchor: string | null) {
+export function useThreadStore(conversationId: string | undefined, anchor: string | null,
+  onEvent?: (event: ThreadEvent) => void) {
+  const notify = useRef(onEvent);
+  useEffect(() => { notify.current = onEvent; }, [onEvent]);
   const path = conversationId ? `/api/conversations/${encodeURIComponent(conversationId)}` : undefined;
   const [view, render] = useState<ThreadView>(empty);
   const current = useRef(view);
@@ -201,6 +204,7 @@ export function useThreadStore(conversationId: string | undefined, anchor: strin
           if (event.sequence <= snapshot.event_cursor) return;
           if (event.sequence !== snapshot.event_cursor + 1) throw new Error('事件序号不连续');
           publish({ ...current.current, snapshot: reduceThreadEvent(snapshot, event), reconnecting: false });
+          notify.current?.(event);
         } catch {
           // 原生自动重连从最后收到的 ID 恢复；发现缓存异常时则从最后应用的 ID 恢复。
           closeStream();

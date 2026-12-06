@@ -1,13 +1,16 @@
 import { Button } from '../../shared/ui/Button';
 import { useEffect, useId, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight } from 'lucide-react';
 import { messageOf, send, terminal, useResource } from '../../shared/api/api';
 import type { Run } from '../../shared/types/types';
-import { ScrollPanel } from '../../shared/ui/ScrollPanel';
+import { StatusPill } from '../../shared/ui/StatusPill';
 
 type Usage = {
   basis?: string;
   input_tokens: number | null;
+  cache_read_tokens?: number | null;
+  uncached_input_tokens?: number | null;
+  cache_hit_ratio?: number | null;
+  compaction_count?: number | null;
   model_window: number;
   working_window: number;
   percentage: number | null;
@@ -63,7 +66,6 @@ export function ContextUsage({
   const [submitting, setSubmitting] = useState(false);
   const [accepted, setAccepted] = useState(false);
   const [actionError, setActionError] = useState('');
-  const [showMeta, setShowMeta] = useState(false);
   const key = useRef('');
   const watched = useRef('');
   const [open, setOpen] = useState(false);
@@ -133,13 +135,10 @@ export function ContextUsage({
   const inputTokens = data?.input_tokens ?? 0;
   const remainingTokens = known && workingWindow > 0 ? Math.max(0, workingWindow - inputTokens) : 0;
   const sourceTag = data?.estimated ? '本地估计' : '供应商用量';
-  const basisLabel =
-    data?.basis === 'manual_compaction_estimate'
-      ? '主动压缩后工作上下文'
-      : data?.basis === 'after_turn_compaction_estimate'
-        ? '轮末压缩后工作上下文'
-        : '最近一次模型输入';
-
+  const cacheRead = data?.estimated ? null : data?.cache_read_tokens;
+  const uncached = data?.estimated ? null : data?.uncached_input_tokens;
+  const cacheRatio = data?.estimated ? null : data?.cache_hit_ratio;
+  const compactionCount = data?.compaction_count ?? 0;
   const rows = data?.components
     ? COMPONENT_META.map((item) => ({
         ...item,
@@ -186,9 +185,9 @@ export function ContextUsage({
         <span className="sr-only">{usageLabel}</span>
       </Button>
 
-      {open && <div id={panelId} className="context-usage-details scrollbar-subtle absolute right-3.5 bottom-[58px] z-20 max-h-[65dvh] w-[min(324px,calc(100%_-_24px))] overflow-y-auto rounded-xl border border-line bg-white p-4 whitespace-normal shadow-[0_12px_32px_rgba(15,23,42,0.12)]">
+      {open && <div id={panelId} role="dialog" aria-label="上下文窗口占用" className="context-usage-details scrollbar-subtle absolute right-3.5 bottom-[58px] z-20 max-h-[65dvh] w-[min(332px,calc(100%_-_24px))] overflow-y-auto rounded-[14px] border border-line bg-white p-[15px] whitespace-normal shadow-[0_12px_32px_rgba(15,23,42,0.12)]">
         {/* 顶栏：标题 + 总占用率 + 精确 token 配额 */}
-        <div className="mb-2.5">
+        <div className="mb-2.5 flex items-start justify-between gap-2"><div>
           <div className="text-[11px] font-medium text-muted">上下文窗口</div>
           <div className="mt-1 flex items-baseline justify-between gap-2">
             <strong className="context-usage-heading text-sm font-semibold text-ink tabular-nums">
@@ -203,12 +202,12 @@ export function ContextUsage({
               </span>
             )}
           </div>
-        </div>
+        </div>{compactionCount > 0 && <StatusPill tone="success">已压缩 {compactionCount} 次</StatusPill>}</div>
 
         {/* 分段彩色进度条 */}
         {known && (
           <div
-            className="mb-3.5 flex h-2 w-full overflow-hidden rounded-full bg-[#f3f4f6]"
+            className="mb-3 flex h-[7px] w-full overflow-hidden rounded-full bg-[#f3f4f6]"
             aria-hidden="true"
           >
             {rows.length > 0 ? (
@@ -218,8 +217,8 @@ export function ContextUsage({
                 return (
                   <span
                     key={item.key}
-                    className={`${item.color} h-full first:rounded-l-full last:rounded-r-full`}
-                    style={{ width: `${Math.max(widthPct, 0.6)}%` }}
+                    className={`${item.color} h-full shrink-0`}
+                    style={{ width: `${widthPct}%` }}
                   />
                 );
               })
@@ -244,8 +243,7 @@ export function ContextUsage({
 
         {/* 组成明细列表（对齐图二：色点 + 类别 + 紧凑 token + 占比） */}
         {known && rows.length > 0 && (
-          <ScrollPanel title="上下文组成" height="max-h-[170px]">
-          <dl className="m-0 space-y-1.5 px-3 py-2 text-xs">
+          <dl className="m-0 space-y-1.5 text-xs">
             {rows.map((item) => (
               <div key={item.key} className="flex items-center justify-between gap-2">
                 <dt className="flex min-w-0 items-center gap-2 text-ink">
@@ -279,51 +277,31 @@ export function ContextUsage({
               </div>
             )}
           </dl>
-          </ScrollPanel>
         )}
 
-        {/* 可展开的详细口径说明（收起时保持卡片极致清爽） */}
-        {(known || data?.model_window) && (
-          <div className="mt-3 border-t border-line pt-2.5">
-            <Button variant="secondary" compact
-              type="button"
-              aria-expanded={showMeta}
-              onClick={() => setShowMeta((v) => !v)}
-              className="text-[11px]"
-            >
-              {showMeta ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-              <span>
-                {basisLabel}（{sourceTag}）· 窗口与压缩参数
+        {known && <div className="mt-3 space-y-1.5 border-t border-line pt-2.5 text-xs">
+          {typeof cacheRead === 'number' && typeof uncached === 'number' ? <>
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium text-ink">缓存复用上下文</span>
+              <span className="inline-flex items-center gap-2 tabular-nums">
+                <strong>{formatCompactTokens(cacheRead)}</strong>
+                {typeof cacheRatio === 'number' && <span className="rounded-full border border-[#cde0d8] bg-[#eef5f2] px-1.5 text-brand">
+                  {cacheRatio.toFixed(1) + '%'}
+                </span>}
               </span>
-            </Button>
-            {showMeta && (
-              <div className="mt-2 space-y-1 rounded-lg bg-canvas p-2.5 text-[11px] leading-relaxed text-control">
-                {known && (
-                  <p className="m-0">
-                    精确计数：{format(inputTokens)} / {format(workingWindow)} tokens（{sourceTag}）。
-                  </p>
-                )}
-                {data?.model_window ? (
-                  <p className="m-0">
-                    工作窗口 {format(data.working_window)} / 模型容量 {format(data.model_window)} tokens；
-                    {data.summary_trigger_basis === 'input_tokens' ? '输入上下文' : '总占用'}超过{' '}
-                    {format(data.summary_trigger_tokens)} 触发自动压缩（预留输出 {format(data.output_reserve)} + 余量 {format(data.framing_reserve)}）。
-                  </p>
-                ) : null}
-                <p className="m-0 text-muted">
-                  各分项为本地估算，总量以实际请求计数为准；这不是会话累计 token 消费。
-                </p>
-              </div>
-            )}
-          </div>
-        )}
+            </div>
+            <div className="flex items-center justify-between gap-2 text-muted">
+              <span>本步新增输入</span><span className="tabular-nums">{formatCompactTokens(uncached)}</span>
+            </div>
+          </> : <p className="m-0 text-muted">{data?.estimated ? '当前占用为估算，暂无缓存实报。' : '模型未返回缓存复用用量。'}</p>}
+        </div>}
 
         {/* 底部操作区：立即压缩上下文 */}
         <div className="context-compaction-action mt-3 border-t border-line pt-3">
           <Button
             type="button"
             className="secondary button-secondary small w-full text-xs"
-            disabled={submitting || accepted || compacting || !control.data?.available}
+            disabled={!known || submitting || accepted || compacting || !control.data?.available}
             onClick={async () => {
               setSubmitting(true);
               setActionError('');
@@ -348,7 +326,9 @@ export function ContextUsage({
             {submitting || accepted || compacting ? '正在压缩…' : '立即压缩上下文'}
           </Button>
           <p className="mt-1.5 mb-0 text-[11px] text-muted">
-            生成工作摘要并保留原聊天记录（消耗少量模型请求）。
+            {data?.summary_trigger_tokens && workingWindow > 0
+              ? `达到 ${formatPct(data.summary_trigger_tokens, workingWindow)}（${formatCompactTokens(data.summary_trigger_tokens)}）时自动压缩 · 保留原聊天记录`
+              : '压缩保留原聊天记录'}
           </p>
           {control.data?.reason && <p className="mt-1 mb-0 text-[11px] text-control">{control.data.reason}</p>}
           {control.data?.run && terminal(control.data.run.status) && (

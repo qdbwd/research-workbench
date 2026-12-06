@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -90,6 +90,13 @@ def learning_router() -> APIRouter:
     @router.get("/learning-tasks/{task_id}")
     def get_task(task_id: str, request: Request):
         return tasks(request).get(task_id)
+
+    @router.delete("/learning-tasks/{task_id}")
+    def delete_task(task_id: str, body: Expected, request: Request):
+        try:
+            return tasks(request).delete(task_id, expected_revision=body.expected_revision)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
 
     @router.patch("/learning-tasks/{task_id}")
     def update_task(task_id: str, body: TaskUpdate, request: Request):

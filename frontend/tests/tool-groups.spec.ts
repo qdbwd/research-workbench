@@ -3,9 +3,19 @@ import { mkdir } from 'node:fs/promises';
 
 const screenshots = (process.env.KNOWLEDGEOPS_VERIFICATION_DIR ?? '/workspace/artifacts/verification') + '/tool-groups';
 
+test.afterEach(async ({ request }, info) => {
+  const restore = info.annotations.find((entry) => entry.type === 'original-tool-policy')?.description;
+  if (!restore) return;
+  const current = await (await request.get('/api/tools/policy')).json();
+  const response = await request.patch('/api/tools/policy', {
+    data: { ...JSON.parse(restore), expected_revision: current.revision },
+  });
+  expect(response.ok()).toBeTruthy();
+});
+
 test('editable tool groups show real role impact, preserve explicit tools, and work in a narrow dialog', async ({
   page,
-}) => {
+}, info) => {
   test.setTimeout(60000);
   await mkdir(screenshots, { recursive: true });
   const errors: string[] = [];
@@ -52,6 +62,10 @@ test('editable tool groups show real role impact, preserve explicit tools, and w
   expect(roleResponse.status()).toBe(201);
   const role = await roleResponse.json();
   const policy = await (await page.request.get('/api/tools/policy')).json();
+  // 浏览器规格共享隔离库。恢复主角色工具，让后续研发用例继续调用地图和交付工具。
+  info.annotations.push({ type: 'original-tool-policy', description: JSON.stringify({
+    main_tools: policy.main_tools, main_tool_groups: policy.main_tool_groups,
+  }) });
   expect(
     (
       await page.request.patch('/api/tools/policy', {

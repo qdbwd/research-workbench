@@ -152,7 +152,7 @@ for (const width of [1440, 390]) {
     await input.press('Alt+Enter');
     const renderedTurn = page.locator(`[data-turn-id="${a}"]`);
     await expect(renderedTurn.getByText('等待当前步骤完成…')).toBeVisible();
-    const reasoning = renderedTurn.getByRole('button', { name: '思考过程', exact: true }).first();
+    const reasoning = renderedTurn.getByRole('button', { name: /(?:已思考|思考中)/ }).first();
     await reasoning.click();
     const cursor = (await turns()).event_cursor;
     await advance(a, 'apply');

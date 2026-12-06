@@ -28,22 +28,20 @@ export async function removeConversationDraft(conversationId: string) {
 
 export type ComposerState = {
   data: DraftData; record: DraftRecord | null; ready: boolean; saving: number; busy: boolean;
-  persisted: boolean; error: string; storageError: string;
+  persisted: boolean; error: string; initializationFailed?: boolean;
   completed: { id: string; conversationId: string; intent: PendingSubmission['intent']; followup?: FollowupAnchor } | null;
 };
 
-/** 每个页面独立编辑缓冲，持久层负责跨标签 CAS。网络期间仍可立即保存后续输入。 */
+/** 每个页面独立编辑缓冲，并发正文按最后一次写入保存。网络期间仍可立即保存后续输入。 */
 export class ComposerSession {
   private state: ComposerState = { data: emptyDraft(), record: null, ready: false, saving: 0,
-    busy: false, persisted: false, error: '', storageError: '', completed: null };
+    busy: false, persisted: false, error: '', completed: null };
   private listeners = new Set<() => void>();
   private queue: Promise<unknown> = Promise.resolve();
   private store: DraftStore | null = null;
   private writer = crypto.randomUUID();
   private generation = 0;
   private editEpoch = 0;
-  // 编辑缓冲所基于的正文版本。后台读到新记录不代表用户已看过并基于它编辑。
-  private editingRevision = 0;
   private detach = () => {};
   constructor(private conversationId?: string, private newId?: string, private projectId?: string) {
     if (newId === 'new') this.newId = crypto.randomUUID();
@@ -60,23 +58,18 @@ export class ComposerSession {
     return work;
   }
   private apply(record: DraftRecord, preserveEditor = false) {
-    const own = record.conflicts.find((item) => item.writer === this.writer);
-    if (!preserveEditor) this.editingRevision = record.revision;
     this.publish({ record,
-      data: record.deleted ? emptyDraft() : preserveEditor ? this.state.data : own?.data ?? record.data,
+      data: record.deleted ? emptyDraft() : preserveEditor ? this.state.data : record.data,
       persisted: !preserveEditor || this.state.persisted });
   }
   private notify() {
     if (this.store && this.state.record) broadcastDraftChange({ namespace: this.store.namespace,
       scope: this.state.record.scope, conversationId: this.state.record.conversationId, writer: this.writer });
   }
-  private storageFailure(error: unknown) {
-    this.publish({ persisted: false, storageError: `草稿尚未保存，当前输入仍在本页。发送前需恢复保存：${messageOf(error)}` });
-  }
-
   start = async () => {
     const generation = ++this.generation;
     this.detach();
+    this.publish({ ready: false, error: '', initializationFailed: false });
     try {
       const client = await api<{ namespace: string; contract_version: number }>('/api/client-state');
       if (client.contract_version !== 1) throw new Error('浏览器草稿协议不兼容，请刷新应用。');
@@ -88,21 +81,21 @@ export class ComposerSession {
       if (this.conversationId) clearComposerDraft(this.conversationId);
       const preserve = this.editEpoch > 0 && !this.state.persisted;
       this.apply(record, preserve);
-      this.publish({ ready: true, storageError: '', persisted: !preserve });
+      this.publish({ ready: true, persisted: !preserve });
       if (preserve) {
-        const saved = await store.save(record.scope, sameDraft(record.data, emptyDraft()) ? record.revision : -1, this.state.data, this.writer);
-        this.editingRevision = saved.revision;
+        const saved = await store.save(record.scope, this.state.data);
+        if (generation !== this.generation) return;
         this.apply(saved, true);
-        this.publish({ persisted: true, storageError: '' });
+        this.publish({ persisted: true });
       }
       const onChange = (change: Change) => {
         if (change.namespace !== store.namespace || change.writer === this.writer) return;
         if (change.scope !== this.state.record?.scope && (!change.conversationId || change.conversationId !== this.state.record?.conversationId)) return;
         if (change.deleted) {
           this.publish({ data: emptyDraft(), record: this.state.record ? { ...this.state.record,
-            deleted: true, pending: null, conflicts: [], data: emptyDraft() } : null });
+            deleted: true, pending: null, data: emptyDraft() } : null });
           if (change.conversationId) void store.removeConversation(change.conversationId)
-            .then(() => this.refresh()).catch((failure) => this.storageFailure(failure));
+            .then(() => this.refresh()).catch(() => {});
           return;
         }
         void this.refresh();
@@ -115,25 +108,19 @@ export class ComposerSession {
         try { onChange(JSON.parse(event.newValue) as Change); } catch { /* 无效通知不读取或提交正文。 */ }
       };
       const focus = () => { void this.refresh(true); };
-      const unload = (event: BeforeUnloadEvent) => {
-        if (this.state.saving || (!this.state.persisted && this.state.data.content)) {
-          event.preventDefault(); event.returnValue = '';
-        }
-      };
       window.addEventListener(eventName, local);
       window.addEventListener('storage', storage);
       window.addEventListener('focus', focus);
       window.addEventListener('online', focus);
-      window.addEventListener('beforeunload', unload);
       this.detach = () => {
         channel?.close();
         window.removeEventListener(eventName, local); window.removeEventListener('storage', storage);
         window.removeEventListener('focus', focus); window.removeEventListener('online', focus);
-        window.removeEventListener('beforeunload', unload);
       };
       if (record.pending) await this.check();
     } catch (failure) {
-      if (generation === this.generation) { this.publish({ ready: true }); this.storageFailure(failure); }
+      if (generation === this.generation)
+        this.publish({ ready: true, error: messageOf(failure), initializationFailed: !this.state.record });
     }
   };
   stop = () => { this.generation += 1; this.detach(); };
@@ -151,24 +138,18 @@ export class ComposerSession {
     this.publish({ data, saving: this.state.saving + 1, persisted: false });
     void this.serial(async () => {
       if (!this.store || !this.state.record) throw new Error('浏览器存储尚未就绪。');
-      const record = await this.store.save(this.state.record.scope, this.editingRevision, data, this.writer);
-      this.editingRevision = record.revision;
+      const record = await this.store.save(this.state.record.scope, data);
       const done = this.editEpoch === epoch;
       // 单次写入完成合并为一次状态发布，避免连续键入时多次重渲染整个聊天页。
       this.publish({
         record,
         data: record.deleted ? emptyDraft() : this.state.data,
         persisted: done ? true : this.state.persisted,
-        storageError: done ? '' : this.state.storageError,
         saving: Math.max(0, this.state.saving - 1),
       });
       this.notify();
-    }).catch((failure) => {
-      this.publish({
-        persisted: false,
-        saving: Math.max(0, this.state.saving - 1),
-        storageError: `草稿尚未保存，当前输入仍在本页。发送前需恢复保存：${messageOf(failure)}`,
-      });
+    }).catch(() => {
+      this.publish({ persisted: false, saving: Math.max(0, this.state.saving - 1) });
     });
   };
 
@@ -183,7 +164,7 @@ export class ComposerSession {
         const client = await api<{ namespace: string }>('/api/client-state');
         if (client.namespace !== this.store.namespace) {
           this.store = null;
-          this.storageFailure(new Error('应用数据身份已变化，请重新打开页面。'));
+          this.publish({ error: '应用数据身份已变化，请重新打开页面。' });
           return;
         }
         try { await api(`/api/conversations/${this.state.record.conversationId}/runtime-settings`); }
@@ -220,11 +201,9 @@ export class ComposerSession {
       const prepared = await this.serial(async () => {
         if (!this.store || !this.state.record) throw new Error('请先保存草稿，再提交。');
         if (!this.state.persisted) {
-          if (this.state.storageError) throw new Error('请先保存草稿，再提交。');
-          const saved = await this.store.save(this.state.record.scope, this.editingRevision, this.state.data, this.writer);
-          if (!saved.conflicts.length) this.editingRevision = saved.revision;
+          const saved = await this.store.save(this.state.record.scope, this.state.data);
           this.apply(saved, true);
-          this.publish({ persisted: !saved.conflicts.length, storageError: '' });
+          this.publish({ persisted: true });
         }
         const value = await this.store.prepare(this.state.record.scope, this.state.record.revision, intent, context, followup, guidance);
         this.apply(value, true);
@@ -259,34 +238,20 @@ export class ComposerSession {
     if (this.state.record.deleted) throw new Error('会话已删除。');
   };
 
-  resolve = async (writer: string | null, expectedChange: number) => {
+  clearError = () => this.publish({ error: '' });
+
+  releasePending = async () => {
+    const { record, busy } = this.state;
+    const store = this.store;
+    if (busy || !store || !record?.pending) return;
+    const pendingId = record.pending.id;
+    this.publish({ busy: true, error: '' });
     try {
       await this.serial(async () => {
-        if (!this.store || !this.state.record) return;
-        const row = await this.store.resolve(this.state.record.scope, expectedChange, writer);
-        this.apply(row); this.publish({ error: '', persisted: true }); this.notify();
-      });
-    } catch (failure) { this.publish({ error: messageOf(failure) }); await this.refresh(); }
-  };
-  discard = async (expectedChange: number) => {
-    const epoch = this.editEpoch;
-    try {
-      await this.serial(async () => {
-        if (!this.store || !this.state.record) return;
-        const row = await this.store.abandon(this.state.record.scope, expectedChange);
-        const preserve = this.editEpoch !== epoch;
-        this.editingRevision = row.revision;
-        this.apply(row, preserve);
-        this.publish({ error: '', storageError: '', persisted: !preserve });
+        this.apply(await store.releasePending(record.scope, pendingId), true);
         this.notify();
       });
     } catch (failure) { this.publish({ error: messageOf(failure) }); }
-  };
-  editRejected = async () => {
-    try {
-      if (!this.store || !this.state.record?.pending) return;
-      this.apply(await this.store.releaseRejected(this.state.record.scope, this.state.record.pending.id), true);
-      this.notify();
-    } catch (failure) { this.publish({ error: messageOf(failure) }); }
+    finally { this.publish({ busy: false }); }
   };
 }

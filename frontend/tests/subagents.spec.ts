@@ -125,7 +125,7 @@ test('chat omits retired auxiliary toggle and persists the user-controlled deleg
 }) => {
   await page.goto('/');
   await page.getByRole('button', { name: '更多设置与材料' }).click();
-  await page.getByRole('button', { name: '本次任务设置' }).click();
+  await page.getByRole('menuitem', { name: '本次任务设置' }).click();
   await expect(page.getByRole('checkbox', { name: '允许辅助模型', exact: true })).toHaveCount(0);
   const delegation = page.getByRole('checkbox', { name: '允许子Agent分工', exact: true });
   await delegation.uncheck();
@@ -143,7 +143,7 @@ test('chat omits retired auxiliary toggle and persists the user-controlled deleg
   expect(first.input).not.toHaveProperty('auxiliary');
   await page.reload();
   await page.getByRole('button', { name: '更多设置与材料' }).click();
-  await page.getByRole('button', { name: '本次任务设置' }).click();
+  await page.getByRole('menuitem', { name: '本次任务设置' }).click();
   await expect(page.getByRole('checkbox', { name: '允许辅助模型', exact: true })).toHaveCount(0);
   await expect(page.locator('.message.user')).toHaveCount(1);
   const settings = await (await page.request.get('/api/settings')).json();
@@ -154,8 +154,8 @@ test('chat omits retired auxiliary toggle and persists the user-controlled deleg
   expect(saved.input).toMatchObject({ delegation: false });
   expect(saved.input).not.toHaveProperty('auxiliary');
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: '取消任务', exact: true }).click();
-  await expect(page.getByText('已取消', { exact: true })).toBeVisible();
+  // 夹具只验证发出前后授权和离线边界，清理尚未领取的运行。
+  expect((await page.request.post(`/api/runs/${first.id}/cancel`, { data: {} })).ok()).toBe(true);
   const cancelled = await (await page.request.get(`/api/runs/${first.id}`)).json();
   expect(cancelled.status).toBe('cancelled');
   await writeFile(

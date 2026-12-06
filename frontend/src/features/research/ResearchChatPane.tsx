@@ -1,200 +1,68 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { ExternalLink, FlaskConical } from 'lucide-react';
-import { useResource } from '../../shared/api/api';
+import { ExternalLink } from 'lucide-react';
+import { Button } from '../../shared/ui/Button';
 import { returnLinkState } from '../../shared/ui/Workbench';
 import type { Run } from '../../shared/types/types';
 import { LiveRunPanel } from '../runs/LiveRunPanel';
 import { EmbeddedResearchMap } from './ResearchMapPage';
-import { ResearchControls } from './ResearchControls';
-import {
-  displayResearchTitle,
-  researchApi,
-  researchPath,
-  researchPhases,
-  researchStatuses,
-  type ResearchTask,
-} from './api';
-import type { ResearchMap } from './mapApi';
+import { ResearchBrief } from './ResearchBrief';
+import { displayResearchTitle, researchPath, researchPhases, type ResearchTask } from './api';
 
-const sections = [
-  ['brief', '进展概览'],
-  ['map', '研发地图'],
-] as const;
+const sections = [['brief', '进展概览'], ['map', '研发地图']] as const;
+type Section = (typeof sections)[number][0];
+type TopicRequest = { id: string };
 
-/** 会话内轻量研发面板：聚焦高频进度概览与地图快览；完整编辑、实验、分支提交与验收统一在研发工作台进行。 */
 export function ResearchChatPane({
-  task,
-  onChanged,
-  activeRun,
-  onRunChanged,
-  onOpenChat,
-  onOpenEvidence,
+  task, activeRun, onRunChanged, onOpenChat, onOpenEvidence, requestedTopic,
 }: {
   task: ResearchTask;
-  onChanged: (task: ResearchTask) => void;
   activeRun?: Run | null;
   onRunChanged?: () => void;
   onOpenChat?: () => void;
   onOpenEvidence?: (id: string, label: string, trigger: HTMLAnchorElement) => void;
+  requestedTopic?: TopicRequest;
 }) {
   const location = useLocation();
-  const returnToChat = returnLinkState(location, '返回对话');
-  const [section, setSection] = useState<(typeof sections)[number][0]>('brief');
-  const [mapFocus, setMapFocus] = useState<string>();
-  const map = useResource<ResearchMap>(
-    `${researchApi(task.id)}/map?revision_id=${encodeURIComponent(task.head.id)}`,
-  );
-  const { brief, phase, phase_pinned, skill_names } = task.head.state;
-  const focusMode = phase_pinned ? '手动锁定' : '助手自动推进';
-  const skillCount = skill_names?.length ?? 0;
-  const allNodes = map.data?.nodes ?? [];
-  const resolvedCount = allNodes.filter((node) => node.status === 'resolved').length;
-  const focus = allNodes.find((node) => node.status === 'investigating');
-  const supported = allNodes.find(
-    (node) => node.conclusion && node.evidence.some((item) => item.available),
-  );
-  const materialCount = task.head.state.material_refs?.length ?? 0;
-
-  const fields = [
-    ['研发目标', brief.goal],
-    ['当前焦点议题', focus?.question || researchPhases[phase]],
-    ['最新有依据结论', supported?.conclusion],
-    ['下一步', brief.next_action],
-    ['当前阻塞', brief.blockers],
-  ];
-
-  return (
-    <div className="mx-auto w-full max-w-5xl p-6 max-md:p-3">
-      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <h1
-            className="m-0 text-xl font-semibold text-ink [overflow-wrap:anywhere]"
-            title={task.title}
-          >
-            {displayResearchTitle(task.title, 40)}
-          </h1>
-          <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
-            <span className="rounded-full border border-[#cde0d8] bg-[#eef5f2] px-2.5 py-0.5 font-medium text-brand">
-              {researchStatuses[task.status] ?? task.status}
-            </span>
-            <span className="inline-flex items-center gap-1 rounded-full border border-line bg-canvas px-2.5 py-0.5 text-control">
-              <FlaskConical size={12} aria-hidden="true" />
-              {researchPhases[phase] ?? phase}
-            </span>
-            <span className="rounded-full border border-line bg-[#f3f4f6] px-2.5 py-0.5 text-control">
-              {focusMode} · {skillCount} 项聚焦技能
-            </span>
-            <span className="rounded-full border border-line bg-white px-2.5 py-0.5 text-muted">
-              写入 {task.write_branch_name ?? 'main'} · V{task.head.number}
-            </span>
-          </div>
-        </div>
-        <Link
-          to={researchPath(task.id)}
-          state={returnToChat}
-          className="button button-secondary rounded-full text-xs"
-        >
-          <ExternalLink size={13} aria-hidden="true" /> 进入完整工作台
-        </Link>
+  const tabsId = useId();
+  const [view, setView] = useState<{ section: Section; request?: TopicRequest; node?: string }>({ section: 'brief' });
+  const externalTopic = requestedTopic && view.request !== requestedTopic ? requestedTopic.id : undefined;
+  const section = externalTopic ? 'map' : view.section;
+  const node = externalTopic ?? view.node;
+  const choose = (next: Section, node?: string) => setView({ section: next, request: requestedTopic, node });
+  const phase = researchPhases[task.head.state.phase];
+  return <div className="mx-auto w-full max-w-[836px] px-7 py-5 max-md:p-3">
+    <header className="mb-3.5 flex flex-wrap items-center justify-between gap-2.5">
+      <div className="min-w-0">
+        <h2 className="m-0 text-[17px] font-semibold [overflow-wrap:anywhere]">{displayResearchTitle(task.title, 60)}</h2>
+        <p className="mt-0.5 mb-0 text-xs text-muted">分支 {task.write_branch_name ?? 'main'} · {phase} · {task.head.state.material_refs?.length ?? 0} 份固定材料</p>
       </div>
-
-      {/* 4 格精简进度条 */}
-      <div className="mb-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-        <div className="rounded-xl border border-[#eef0f2] bg-canvas px-3.5 py-2.5">
-          <div className="text-[11px] text-muted">地图议题</div>
-          <div className="mt-0.5 text-sm font-semibold text-ink">
-            {resolvedCount} 已解决 / 共 {allNodes.length}
-          </div>
-        </div>
-        <div className="rounded-xl border border-[#eef0f2] bg-canvas px-3.5 py-2.5">
-          <div className="text-[11px] text-muted">关联材料</div>
-          <div className="mt-0.5 text-sm font-semibold text-ink">{materialCount} 份固定材料</div>
-        </div>
-        <div className="rounded-xl border border-[#eef0f2] bg-canvas px-3.5 py-2.5">
-          <div className="text-[11px] text-muted">当前分支与版本</div>
-          <div className="mt-0.5 text-sm font-semibold text-ink">
-            {task.write_branch_name ?? 'main'} · V{task.head.number}
-          </div>
-        </div>
-        <div className="rounded-xl border border-[#eef0f2] bg-canvas px-3.5 py-2.5">
-          <div className="text-[11px] text-muted">阶段推进与聚焦技能</div>
-          <div className="mt-0.5 truncate text-sm font-semibold text-brand">
-            {focusMode} · {skillCount} 项技能
-          </div>
-        </div>
+      <div className="flex flex-wrap gap-2">
+        <Link to={researchPath(task.id)} state={returnLinkState(location, '返回对话')}
+          className="button button-secondary button-compact text-xs">进入完整工作台 <ExternalLink size={13}/></Link>
+        {onOpenChat && <Button type="button" variant="secondary" compact onClick={onOpenChat}>回到对话</Button>}
       </div>
-
-      <nav aria-label="研发任务页面" className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2.5">
-        <div className="flex flex-wrap gap-1.5">
-          {sections.map(([id, label]) => (
-            <button
-              type="button"
-              className={`research-pane-section cursor-pointer rounded-full border px-3.5 py-1 text-xs font-medium transition-colors ${
-                section === id
-                  ? 'border-[#cde0d8] bg-[#eef5f2] text-brand'
-                  : 'border-line bg-white text-control hover:bg-canvas hover:text-ink'
-              }`}
-              aria-pressed={section === id}
-              key={id}
-              onClick={() => {
-                setMapFocus(undefined);
-                setSection(id);
-              }}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      </nav>
-
-      {activeRun && onRunChanged && (
-        <LiveRunPanel
-          key={`research-live-${activeRun.id}`}
-          initial={activeRun}
-          variant="card"
-          onChanged={onRunChanged}
-          onOpenChat={onOpenChat}
-          onOpenEvidence={onOpenEvidence}
-        />
-      )}
-
-      {section === 'brief' && (
-        <section className="rounded-2xl border border-line bg-white p-5">
-          <dl className="m-0 grid gap-3.5">
-            {fields.map(([label, value]) => (
-              <div key={label} className="grid gap-1 sm:grid-cols-[7.5rem_minmax(0,1fr)]">
-                <dt className="text-xs font-semibold text-muted">{label}</dt>
-                <dd className="m-0 text-sm leading-relaxed whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">
-                  {value || <span className="text-xs text-[#9ca3af]">暂无</span>}
-                  {label === '最新有依据结论' && supported && (
-                    <button
-                      type="button"
-                      className="button-quiet ml-2 rounded-full text-xs text-brand"
-                      onClick={() => {
-                        setMapFocus(supported.id);
-                        setSection('map');
-                      }}
-                    >
-                      查看地图依据
-                    </button>
-                  )}
-                </dd>
-              </div>
-            ))}
-          </dl>
-          {map.error && (
-            <p role="status" className="mt-4 text-xs text-control">
-              暂时读不到地图结论，请在研发地图重试。
-            </p>
-          )}
-          <div className="mt-4 border-t border-line pt-4">
-            <ResearchControls task={task} onChanged={onChanged} />
-          </div>
-        </section>
-      )}
-
-      {section === 'map' && <EmbeddedResearchMap taskId={task.id} initialNodeId={mapFocus} />}
+    </header>
+    <div role="tablist" aria-label="研发任务页面" className="mb-3.5 flex gap-4 border-b border-line"
+      onKeyDown={(event) => {
+        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+        event.preventDefault();
+        const next = event.key === 'Home' ? 'brief' : event.key === 'End' ? 'map' : section === 'brief' ? 'map' : 'brief';
+        choose(next);
+        document.getElementById(`${tabsId}-${next}`)?.focus();
+      }}>
+      {sections.map(([id, label]) => <button key={id} type="button" role="tab" id={`${tabsId}-${id}`}
+        className="border-b-2 border-transparent px-1 py-2 text-[13px] text-control aria-selected:border-brand aria-selected:font-semibold aria-selected:text-brand"
+        aria-selected={section === id} tabIndex={section === id ? 0 : -1} aria-controls={`${tabsId}-panel`}
+        onClick={() => choose(id)}>{label}</button>)}
     </div>
-  );
+    <div role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${section}`}>
+      {section === 'brief'
+        ? <ResearchBrief brief={task.head.state.brief} initialGoal={task.initial_goal} phase={phase}
+            topic={task.current_topic} onOpenTopic={(id) => choose('map', id)} />
+        : <EmbeddedResearchMap key={node ?? 'map'} taskId={task.id} initialNodeId={node} onChanged={onRunChanged} />}
+    </div>
+    {activeRun && onRunChanged && <div className="mt-3.5"><LiveRunPanel key={activeRun.id} initial={activeRun} variant="card"
+      onChanged={onRunChanged} onOpenChat={onOpenChat} onOpenEvidence={onOpenEvidence} /></div>}
+  </div>;
 }

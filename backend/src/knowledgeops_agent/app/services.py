@@ -173,6 +173,7 @@ def _create_services(settings: Settings, engine: Engine, maintenance: Maintenanc
                 max_events=settings.redis_event_max_entries,
                 ttl_seconds=settings.redis_event_ttl_seconds,
             )
+            sessions.kw["info"]["conversation_event_bridge"] = bridge
         if settings.redis_checkpoint_cache_enabled:
             cache = RedisBlobCache(
                 client,

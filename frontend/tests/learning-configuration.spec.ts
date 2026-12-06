@@ -126,7 +126,13 @@ test('ordinary chat and interactive tasks keep one conversation and never schedu
       },
     })
   ).json();
+  const confirmed = await page.request.post(`/api/learning-tasks/${task.id}/confirm`, {
+    data: { expected_revision: task.revision },
+  });
+  expect(confirmed.ok()).toBeTruthy();
   await page.reload();
+  await page.getByRole('button', { name: '更多设置与材料' }).click();
+  await page.getByRole('menuitem', { name: '知识与学习' }).click();
   await expect(page.getByText('交互学习兼容检查', { exact: true }).first()).toBeVisible();
   await send('本任务请用SQL例子。');
   await page.reload();
@@ -135,7 +141,7 @@ test('ordinary chat and interactive tasks keep one conversation and never schedu
   ).toBeVisible();
   await expect(page.getByText('本任务请用SQL例子。', { exact: true })).toBeVisible();
   const latest = await (await page.request.get(`/api/learning-tasks/${task.id}`)).json();
-  expect(latest.configuration.examples.value).toBe('使用SQL例子');
+  expect(latest.configuration.examples).toBeUndefined();
   const runs = await (
     await page.request.get(`/api/runs/page?conversation_id=${conversationId}&roots_only=true`)
   ).json();

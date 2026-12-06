@@ -21,6 +21,7 @@ export function Dialog({
   icon,
   headerActions,
   neutralBackdrop = false,
+  confirmation = false,
 }: {
   title: string;
   children: ReactNode;
@@ -35,6 +36,7 @@ export function Dialog({
   icon?: ReactNode;
   headerActions?: ReactNode;
   neutralBackdrop?: boolean;
+  confirmation?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -102,29 +104,31 @@ export function Dialog({
         }
       }}
       className={`fixed max-w-none border border-line bg-white p-0 text-ink shadow-xl open:flex open:flex-col ${
-        neutralBackdrop ? 'backdrop:bg-black/35 backdrop:backdrop-blur-[1px]' : 'backdrop:bg-[#102e27]/35'
+        confirmation ? 'backdrop:bg-[#0f172a]/36 shadow-[0_20px_50px_rgba(15,23,42,0.2)]'
+          : neutralBackdrop ? 'backdrop:bg-black/35 backdrop:backdrop-blur-[1px]' : 'backdrop:bg-[#102e27]/35'
       } ${
         placement === 'side'
           ? 'inset-y-0 right-0 left-auto m-0 h-dvh max-h-none w-[min(520px,100%)] rounded-l-2xl max-md:rounded-none'
-          : `inset-0 m-auto max-h-[90dvh] rounded-2xl max-md:max-h-[94dvh] ${size === 'wide' ? 'w-[min(800px,calc(100%_-_24px))]' : size === 'small'
+          : `inset-0 m-auto max-h-[90dvh] rounded-2xl max-md:max-h-[94dvh] ${confirmation ? 'w-[min(440px,calc(100%_-_32px))]' : size === 'wide' ? 'w-[min(800px,calc(100%_-_24px))]' : size === 'small'
             ? 'w-[min(384px,calc(100%_-_20px))]' : size === 'compact'
               ? 'w-[min(576px,calc(100%_-_20px))]' : size === 'medium'
                 ? 'w-[min(672px,calc(100%_-_24px))]' : size === 'narrow'
                   ? 'w-[min(512px,calc(100%_-_32px))]' : 'w-[min(800px,calc(100%_-_32px))] max-md:w-[calc(100%_-_20px)]'}`
       }`}
     >
-      <header className={`flex shrink-0 items-center justify-between gap-4 border-b border-line max-md:px-4 ${
-        size && size !== 'medium' && size !== 'wide' ? 'px-5 py-3.5' : 'px-6 py-4'
+      <header className={`flex shrink-0 items-center justify-between gap-4 ${
+        confirmation ? 'px-5 pt-[18px] pb-3' : `border-b border-line max-md:px-4 ${
+          size && size !== 'medium' && size !== 'wide' ? 'px-5 py-3.5' : 'px-6 py-4'}`
       }`}>
         <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           {icon && <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-[#eef5f2] text-brand" aria-hidden="true">{icon}</span>}
           <div className="min-w-0">
-            <h2 id={titleId} className={`m-0 break-words font-semibold ${size === 'medium' || size === 'wide' ? 'text-base' : size ? 'text-sm' : 'text-lg'}`}>{title}</h2>
+            <h2 id={titleId} className={`m-0 break-words font-semibold ${confirmation ? 'text-[15px]' : size === 'medium' || size === 'wide' ? 'text-base' : size ? 'text-sm' : 'text-lg'}`}>{title}</h2>
             {subtitle && <p id={`${titleId}-description`} className="m-0 mt-0.5 text-[11px] text-muted">{subtitle}</p>}
           </div>
           {headerActions}
         </div>
-        <Button
+        {!confirmation && <Button
           type="button"
           aria-label={`关闭${title}`}
           disabled={busy}
@@ -133,16 +137,17 @@ export function Dialog({
           compact
         >
           <X size={15} strokeWidth={1.75} aria-hidden="true" />
-        </Button>
+        </Button>}
       </header>
-      <div className={scrollBody
+      <div className={confirmation ? 'scrollbar-subtle flex min-h-0 flex-col gap-[9px] overflow-y-auto overscroll-contain px-5 text-[13px] leading-[1.65] text-control [&>p]:m-0' : scrollBody
         ? `scrollbar-subtle min-h-0 overflow-y-auto overscroll-contain max-md:px-4 ${(size === 'medium' || size === 'wide') ? 'p-6' : size === 'narrow' ? 'p-5' : size ? 'px-5 py-4' : 'px-6 py-5'} ${placement === 'side' ? 'grow' : ''}`
         : 'flex min-h-0 flex-1 flex-col overflow-hidden'}>
         {children}
       </div>
       {footer && (
-        <footer className={`flex shrink-0 flex-wrap items-center justify-end border-t border-line max-md:px-4 ${
-          (size === 'medium' || size === 'wide') ? 'gap-2 bg-canvas px-6 py-3.5' : size ? 'gap-2 bg-canvas px-5 py-3' : 'gap-3 bg-white px-6 py-4'
+        <footer className={`flex shrink-0 flex-wrap items-center justify-end ${
+          confirmation ? 'gap-2 px-5 pt-4 pb-[18px]' : `border-t border-line max-md:px-4 ${
+            (size === 'medium' || size === 'wide') ? 'gap-2 bg-canvas px-6 py-3.5' : size ? 'gap-2 bg-canvas px-5 py-3' : 'gap-3 bg-white px-6 py-4'}`
         }`}>
           {footerStart && <div className="mr-auto text-xs text-control">{footerStart}</div>}
           {footer}

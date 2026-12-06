@@ -15,6 +15,7 @@ from knowledgeops_agent.app.conversations import (
 from knowledgeops_agent.app.lifecycle.access import require_conversation
 from knowledgeops_agent.app.lifecycle.references import replace_references
 from knowledgeops_agent.app.runs.control import lock_control
+from knowledgeops_agent.app.runs.conversation_events import append_conversation_event
 from knowledgeops_agent.harness.runtime.resources import content_hash
 from knowledgeops_agent.persistence.models import (
     ChatMessage,
@@ -37,6 +38,12 @@ class EmptyConversation(ValueError):
 
 def _inflight_roots():
     return select(Run.conversation_id).where(Run.parent_id.is_(None), Run.status.in_(INFLIGHT_ROOT_STATUSES))
+
+
+def _notify_directory_change(session, row):
+    append_conversation_event(session, row.id, "conversation_meta_updated", {
+        "conversation": conversation_summary(row),
+    }, bridge=session.info.get("conversation_event_bridge"))
 
 
 class ConversationManagement:
@@ -65,6 +72,8 @@ class ConversationManagement:
                 update_conversation_unread(session, row, False)
             elif manual_unread is not None:
                 update_conversation_unread(session, row, manual_unread)
+            if directory_changed:
+                _notify_directory_change(session, row)
             return conversation_summary(row)
 
     def archive_project(self, project_id: str):
@@ -85,6 +94,7 @@ class ConversationManagement:
                 if row.id not in active_ids:
                     row.archived_at = now
                     update_conversation_unread(session, row, False)
+                    _notify_directory_change(session, row)
                     archived_ids.append(row.id)
             if archived_ids:
                 touch_directory(session)

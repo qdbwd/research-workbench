@@ -21,7 +21,12 @@ from knowledgeops_agent.learning.collaboration import (
 )
 from knowledgeops_agent.learning.tasks import LearningTaskService
 from knowledgeops_agent.persistence.files import FileStore
-from knowledgeops_agent.persistence.models import LearningUnit, Run, SubagentDefinition
+from knowledgeops_agent.persistence.models import (
+    LearningTask,
+    LearningUnit,
+    Run,
+    SubagentDefinition,
+)
 
 runtime_services = _runtime_services
 
@@ -184,6 +189,19 @@ def test_real_children_read_entire_material_and_share_publication_gate(collabora
         runtime=SimpleNamespace(context=context, tool_call_id="review-call"),
     ), identity="review-replay")
     assert replay["id"] == rows[1]["id"] and len(context.gateway.ledger.records()) == count
+
+
+def test_interactive_learning_can_request_reader_and_reviewer(collaboration):
+    _, context, _, task, draft = collaboration
+    with context.jobs.sessions.begin() as session:
+        session.get(LearningTask, task["id"]).mode = "interactive"
+    provider = run_collaboration(collaboration)
+    reports = LearningCollaborationService(context.jobs.sessions).list(task["id"])
+    assert [(row["role"], row["status"]) for row in reports] == [
+        ("reader", "completed"), ("reviewer", "completed"),
+    ]
+    assert provider.child_inputs
+    assert context.knowledge.get_draft(draft["id"])["status"] != "published"
 
 
 def test_forged_or_stale_review_cannot_publish_but_exact_human_takeover_can(collaboration):

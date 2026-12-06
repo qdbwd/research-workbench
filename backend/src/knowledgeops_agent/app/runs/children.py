@@ -111,7 +111,9 @@ def queue_if_ready(jobs, session, root: Run) -> bool:
     guided = pending_guidance(session, root)
     if not ready and not guided:
         return False
-    root.generation += 1
+    from knowledgeops_agent.app.runs.queue_order import advance_wait_generation
+
+    advance_wait_generation(root)
     root.status, root.worker_id, root.stop_reason = "queued", None, None
     for delivery in session.scalars(select(MessageDelivery).where(
         MessageDelivery.target_root_id == root.id, MessageDelivery.status == "pending",
@@ -302,7 +304,10 @@ class ChildRuns:
             if root.status == "cancelled":
                 root.finished_at = self.jobs.now()
             root.worker_id = None
-            root.outcome = {**(outcome or {}), "kind": "waiting_children"}
+            from knowledgeops_agent.app.runs.queue_order import resume_markers
+
+            markers = resume_markers(root) if root.status == "waiting_children" else {}
+            root.outcome = {**(outcome or {}), "kind": "waiting_children", **markers}
             root.stop_reason = "等待子任务结果，主执行槽已释放" if root.status == "waiting_children" else "已按当前停止要求保留原等待位置"
             self.jobs._event(session, root, "waiting_children", {"status": root.status, "ids": ids, "mode": mode})
             queue_if_ready(self.jobs, session, root)

@@ -1,13 +1,12 @@
-import { useState } from 'react';
-import { Check, ChevronDown, ChevronRight, Copy, GitFork, Pencil } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Check, ChevronDown, ChevronRight, Copy, FileText, GitFork, Globe2, Pencil, Search, Terminal, Users } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Button } from '../../../shared/ui/Button';
 import { Markdown } from '../../../shared/ui/components';
 import type { Message } from '../../../shared/types/types';
-import { RunOutputSummaryCard } from '../RunOutputSummaryCard';
 import type { ThreadItem, ThreadTurn } from './threadStore';
 
-const miniButton = 'grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg border border-line text-control hover:bg-canvas disabled:opacity-45';
+const miniButton = 'inline-flex h-7 min-w-7 shrink-0 cursor-pointer items-center justify-center rounded-[7px] border border-transparent px-1.5 text-muted hover:bg-[#f3f4f6] hover:text-ink hover:no-underline disabled:opacity-45';
 const timeLabel = (value: string) => new Date(value).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 type OpenEvidence = (id: string, label: string, trigger: HTMLAnchorElement) => void;
 type EditMessage = (id: string, text: string) => Promise<void>;
@@ -15,14 +14,19 @@ export type TurnContent = Pick<ThreadTurn, 'id' | 'request_key' | 'status' | 'ca
   'created_at' | 'finished_at' | 'stop_reason' | 'output_counts' | 'user_message' | 'items'>;
 
 function CopyButton({ text, label, className = miniButton }: { text: string; label: string; className?: string }) {
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState(0);
+  useEffect(() => {
+    if (!copied) return;
+    const timeout = window.setTimeout(() => setCopied(0), 1500);
+    return () => window.clearTimeout(timeout);
+  }, [copied]);
   return <button type="button" className={className} title={label} aria-label={label}
     onClick={async () => {
       try {
         await navigator.clipboard.writeText(text);
-        setCopied(true);
-      } catch { setCopied(false); }
-    }}>{copied ? <Check size={13} className="text-brand" aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}</button>;
+        setCopied((count) => count + 1);
+      } catch { setCopied(0); }
+    }}>{copied ? <Check size={14} className="text-brand" aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}</button>;
 }
 
 function UserBubble({ message, anchor, pending = false, onOpenEvidence, onEdit }: {
@@ -63,7 +67,7 @@ function UserBubble({ message, anchor, pending = false, onOpenEvidence, onEdit }
         {message.created_at && <time dateTime={message.created_at}>{timeLabel(message.created_at)}</time>}
         <CopyButton text={message.content} label="复制消息" className={mini} />
         {onEdit && !pending && <button type="button" className={mini} title="编辑并从此重发" aria-label="编辑并从此重发"
-          onClick={() => setEdit(message.content)}><Pencil size={13} aria-hidden="true" /></button>}
+          onClick={() => setEdit(message.content)}><Pencil size={14} aria-hidden="true" /></button>}
       </div>
     </>}
   </article>;
@@ -75,54 +79,106 @@ const itemStatus: Record<string, string> = {
 };
 function display(value: unknown) { return typeof value === 'string' ? value : JSON.stringify(value, null, 2); }
 
+const processKinds = new Set<ThreadItem['kind']>(['reasoning', 'tool_call', 'subagent']);
+const liveStatuses = new Set(['running', 'active', 'started']);
+const failedStatuses = new Set(['failed', 'error']);
+
+function groupTimeline(items: ThreadItem[]) {
+  const parts: (ThreadItem | ThreadItem[])[] = [];
+  for (const item of items) {
+    if (processKinds.has(item.kind)) {
+      const previous = parts.at(-1);
+      if (Array.isArray(previous)) previous.push(item);
+      else parts.push([item]);
+    } else if (item.kind !== 'steer' || item.status !== 'stale') {
+      parts.push(item);
+    }
+  }
+  return parts;
+}
+
 function TraceItem({ item }: { item: ThreadItem }) {
   const [open, setOpen] = useState(false);
   const Arrow = open ? ChevronDown : ChevronRight;
-  if (item.kind === 'reasoning') {
-    return <div className="flex flex-col gap-1" data-item-id={item.id}>
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
-        className="flex cursor-pointer items-center gap-1.5 self-start rounded-md px-1.5 py-0.5 text-xs font-medium text-control hover:bg-canvas">
-        <Arrow size={14} aria-hidden="true" />思考过程{['running', 'active', 'started'].includes(item.status ?? '') ? ' · 思考中…' : ''}
-      </button>
-      {open && <div className="ml-2 max-h-40 overflow-auto whitespace-pre-wrap border-l-2 border-[#cde0d8] px-3 py-1.5 text-xs leading-relaxed text-control">{item.content}</div>}
-    </div>;
-  }
-  const status = itemStatus[item.status ?? ''] ?? '完成';
   const name = item.name === 'ask_clarification' ? '补问' : item.name ?? (item.kind === 'subagent' ? '子任务' : '工具调用');
+  const Icon = item.kind === 'subagent' ? Users : name.includes('search') ? Search :
+    name.includes('browser') ? Globe2 : /shell|exec|command/.test(name) ? Terminal : FileText;
+  const failed = failedStatuses.has(item.status ?? '');
+  const running = liveStatuses.has(item.status ?? '');
   const time = item.duration_ms === undefined ? '' : ' · ' + (item.duration_ms / 1000).toFixed(2) + 's';
-  return <div data-item-id={item.id} className={`overflow-hidden rounded-[10px] border border-line ${item.status === 'skipped' ? 'border-dashed bg-[#fafafa]' : 'bg-white'}`}>
+  const details = [item.arguments, item.result ?? item.content].filter((value) => value !== undefined).map(display).join('\n');
+  return <div data-item-id={item.id} className="flex flex-col gap-[5px]">
     <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
-      className="flex w-full cursor-pointer items-center justify-between gap-2 px-[11px] py-[7px] text-left text-[12.5px] text-ink hover:bg-canvas">
-      <span className="flex min-w-0 items-center gap-1.5">
-        <Arrow size={14} className="shrink-0" aria-hidden="true" />
-        <strong className="truncate font-semibold">{name}</strong>
-        {item.summary && <span className="truncate text-xs text-muted">{item.summary}</span>}
+      className="flex w-full cursor-pointer items-center gap-[7px] rounded-[7px] px-1 py-1 pr-2 text-left text-[12.5px] text-control hover:bg-canvas aria-expanded:bg-canvas">
+      <Icon size={14} className="shrink-0 text-muted" aria-hidden="true" />
+      <span className="min-w-0 truncate font-medium">{name}</span>
+      <span className="min-w-0 flex-1 truncate text-muted">{item.summary}</span>
+      <span className={`inline-flex shrink-0 items-center gap-1 text-[11.5px] tabular-nums ${failed ? 'font-medium text-danger' : running ? 'text-brand' : 'text-[#9ca3af]'}`}>
+        {running && <span className="size-1.5 animate-pulse rounded-full bg-current motion-reduce:animate-none" />}
+        {itemStatus[item.status ?? ''] ?? '完成'}{time}<Arrow size={14} aria-hidden="true" />
       </span>
-      <span className="shrink-0 rounded-full border border-line bg-canvas px-2 py-0.5 text-[11px] text-control">{status}{time}</span>
     </button>
-    {open && <div className="max-h-[140px] overflow-auto whitespace-pre-wrap border-t border-line bg-canvas px-[11px] py-2 font-mono text-[11.5px] text-control [overflow-wrap:anywhere]">
-      {item.arguments !== undefined && <div>{display(item.arguments)}</div>}
-      {(item.result ?? item.content) !== undefined && <div>{display(item.result ?? item.content)}</div>}
-      {item.capture?.image_url && <a href={item.capture.image_url} target="_blank" rel="noreferrer">查看浏览器截图</a>}
+    {open && <div className={`ml-[18px] overflow-hidden rounded-[10px] border ${failed ? 'border-[#f3c8c4] bg-[#fdf2f2]' : 'border-line bg-canvas'}`}>
+      <div className={`flex items-center justify-between gap-2 border-b px-2.5 py-1.5 text-[11.5px] ${failed ? 'border-[#f3c8c4] bg-[#fbe5e4] text-danger' : 'border-line bg-[#f3f4f6] text-muted'}`}>
+        <span>调用入参 / 返回摘要</span>
+        {details && <CopyButton text={details} label="复制工具结果" className={miniButton + ' !h-[22px]'} />}
+      </div>
+      {details ? <pre className="m-0 max-h-[150px] overflow-auto whitespace-pre-wrap px-[11px] py-[9px] font-mono text-[11.5px] leading-relaxed text-control [overflow-wrap:anywhere]">{details}</pre>
+        : running && <p className="m-0 px-[11px] py-[9px] text-[11.5px] text-muted">等待工具返回…</p>}
+      {item.capture?.image_url && <div className="flex flex-wrap justify-between gap-2 border-t border-line bg-white px-[11px] py-1.5 text-[11.5px]">
+        <span className="text-muted">已归档浏览器截图</span>
+        <a className="text-brand" href={item.capture.image_url} target="_blank" rel="noreferrer">查看浏览器截图 ↗</a>
+      </div>}
+    </div>}
+  </div>;
+}
+
+function ProcessGroup({ items, running }: { items: ThreadItem[]; running: boolean }) {
+  const [open, setOpen] = useState(false);
+  const tools = items.filter(({ kind }) => kind !== 'reasoning');
+  const failures = tools.filter(({ status }) => failedStatuses.has(status ?? '')).length;
+  const activeTool = [...tools].reverse().find(({ status }) => liveStatuses.has(status ?? ''));
+  const elapsed = items.reduce((total, item) => total + (item.duration_ms ?? 0), 0);
+  const firstTime = Date.parse(items[0].created_at ?? '');
+  const lastItem = items[items.length - 1];
+  const lastTime = Date.parse(lastItem.created_at ?? '') + (lastItem.duration_ms ?? 0);
+  const seconds = Math.round(Math.max(elapsed, Number.isFinite(lastTime - firstTime) ? lastTime - firstTime : 0) / 1000);
+  const Arrow = open ? ChevronDown : ChevronRight;
+  return <div className="flex flex-col gap-1.5">
+    <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
+      className="inline-flex cursor-pointer items-center gap-1.5 self-start rounded-[7px] py-[3px] pr-1.5 pl-0.5 text-[12.5px] font-medium text-muted hover:bg-canvas hover:text-ink">
+      {running && <span className="size-1.5 animate-pulse rounded-full bg-brand motion-reduce:animate-none" />}
+      <span>{running ? (activeTool?.name ? '思考中 · 正在调用 ' + activeTool.name + '…' : '思考中') :
+        (seconds > 0 ? `已思考 ${seconds} 秒` : '已思考') + (tools.length ? ` · ${tools.length} 个步骤` : '')}
+        {failures > 0 && `（${failures} 项失败）`}</span>
+      <Arrow size={14} aria-hidden="true" />
+    </button>
+    {open && <div className="flex flex-col gap-[7px] pl-1.5">
+      {items.map((item) => item.kind === 'reasoning'
+        ? item.content && <p key={item.id} data-item-id={item.id} className="m-0 whitespace-pre-wrap text-[13px] leading-[1.72] text-muted [overflow-wrap:anywhere]">{item.content}</p>
+        : <TraceItem key={item.id} item={item} />)}
     </div>}
   </div>;
 }
 
 /** 时间线条目和展开状态的身份来自持久 ID，结束事件只补齐对应条目。 */
-export function TurnView({ turn, anchor, onOpenEvidence, onEdit, onFork, detailsState, forkBusy, forkError }: {
+export function TurnView({ turn, anchor, onOpenEvidence, onEdit, onFork, detailsState, forkBusy, forkError, footer }: {
   turn: TurnContent; anchor: string | null; onOpenEvidence: OpenEvidence; onEdit?: EditMessage;
   onFork: (id: string) => Promise<void>; detailsState?: unknown; forkBusy: boolean;
+  footer?: ReactNode;
   forkError?: { id: string; message: string };
 }) {
   const answer = [...turn.items].reverse().find((item) => item.kind === 'assistant_text' && item.message_id);
-  const inProgress = turn.status === 'running' && !turn.cancel_requested;
+  const inProgress = ['running', 'waiting_children'].includes(turn.status) && !turn.cancel_requested;
   const waiting = turn.status === 'waiting_input' || (turn.status === 'interrupted' && turn.outcome?.kind === 'waiting_approval');
   const finished = !waiting && ['completed', 'cancelled', 'failed', 'interrupted', 'budget_exhausted'].includes(turn.status);
-  const stopReason = !waiting && ['failed', 'budget_exhausted', 'interrupted'].includes(turn.status) && turn.stop_reason;
+  const stopReason = !waiting && ['cancelled', 'failed', 'budget_exhausted', 'interrupted'].includes(turn.status) && turn.stop_reason;
   const status = inProgress ? '处理中…' : waiting ? '等待你的确认' : turn.status === 'paused' ? '已暂停'
     : turn.status === 'interrupted' ? (turn.stop_reason?.startsWith('服务重启') ? '服务重启已中断' : '已中断')
     : turn.status === 'budget_exhausted' ? '预算已用尽' : turn.status === 'failed' ? '执行失败'
     : turn.status === 'cancelled' ? '已停止' : '';
+  const parts = groupTimeline(turn.items);
+  const activePart = [...parts].reverse().find((item) => Array.isArray(item) || item.kind !== 'steer' || item.status !== 'pending');
   const time = turn.finished_at ?? turn.created_at;
   return <section className="flex flex-col gap-2.5" data-turn-id={turn.id}>
     {turn.user_message && <UserBubble message={turn.user_message} anchor={anchor} onOpenEvidence={onOpenEvidence}
@@ -137,31 +193,32 @@ export function TurnView({ turn, anchor, onOpenEvidence, onEdit, onFork, details
       {turn.status === 'queued' && <p className="m-0 flex items-center gap-2 text-[12.5px] text-muted">
         <span className="size-1.5 animate-pulse rounded-full bg-current" />另一个任务正在执行，当前消息排队等待中…
       </p>}
-      {turn.items.map((item) => {
-        if (item.kind === 'reasoning' && !item.content) return null;
+      {parts.map((item) => {
+        if (Array.isArray(item)) return <ProcessGroup key={item[0].id} items={item}
+          running={inProgress && item === activePart} />;
         if (item.kind === 'steer' || item.kind === 'user_message') {
           if (item.status === 'stale') return null;
           return <UserBubble key={item.id} message={{ id: item.message_id ?? item.id, content: item.content ?? '', created_at: item.created_at ?? '' }}
             anchor={anchor} pending={item.status === 'pending'} onEdit={item.message_id ? onEdit : undefined} onOpenEvidence={onOpenEvidence} />;
         }
         if (item.kind === 'assistant_text' || item.kind === 'turn_attachment') {
-          return <article key={item.id} className="text-sm leading-[1.75] [&_.markdown]:text-sm [&_.markdown_p:last-child]:mb-0"
+          return <article key={item.id} className="text-[14.5px] leading-[1.82] [&_.markdown]:text-[14.5px] [&_.markdown_p:last-child]:mb-0"
             data-item-id={item.id} data-message-id={item.message_id} aria-label={item.message_id && anchor === item.message_id ? '搜索命中的消息' : undefined}>
             <Markdown text={item.content ?? ''} onOpenEvidence={onOpenEvidence} />
           </article>;
         }
-        return <TraceItem key={item.id} item={item} />;
+        return null;
       })}
-      {finished && <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-muted" aria-label="回复操作">
+      {finished && <div className="mt-0.5 flex flex-wrap items-center gap-0.5 text-muted" aria-label="回复操作">
         {answer?.content && <CopyButton text={answer.content} label="复制回复" />}
         {answer?.message_id && <button type="button" className={miniButton} title="分支到新聊天" aria-label="分支到新聊天"
           disabled={forkBusy} onClick={() => void onFork(answer.message_id!)}><GitFork size={14} aria-hidden="true" /></button>}
         <Link to={`/runs/${turn.id}`} state={detailsState}
-          className="inline-flex items-center rounded-full border border-line bg-white px-2.5 py-0.5 text-[11px] font-medium text-control hover:bg-canvas hover:no-underline">任务详情</Link>
+          className={miniButton + ' text-xs font-medium'}>任务详情</Link>
         {time && <time dateTime={time} className="ml-1 text-[11px]">{timeLabel(time)}</time>}
       </div>}
+      {footer}
       {stopReason && <p role="status" className="m-0 text-xs text-muted">{stopReason}</p>}
-      {turn.output_counts && <RunOutputSummaryCard runId={turn.id} counts={turn.output_counts} showDetails={false} />}
       {forkError && (forkError.id === turn.user_message?.id || turn.items.some(({ message_id }) => message_id === forkError.id))
         && <p role="alert" className="m-0 text-xs text-danger">{forkError.message}</p>}
     </div>

@@ -150,12 +150,13 @@ def _active_unit(session, root: Run) -> tuple[LearningTask, LearningUnit]:
         raise ValueError("当前运行未绑定知识单元，请先确认框架并由任务调度启动单元")
     conversation = session.get(Conversation, task.conversation_id)
     if (
-        task.mode != "delegated"
+        task.mode not in {"delegated", "interactive"}
         or task.status != "active"
         or task.confirmed_requirements_revision != task.requirements_revision
+        or conversation is None
         or conversation.selected_learning_task_id != task.id
     ):
-        raise PermissionError("委托任务尚未确认、已暂停、已切换或已取消")
+        raise PermissionError("学习任务尚未确认、已暂停、已切换或已取消")
     return task, unit
 
 
@@ -423,7 +424,8 @@ def publication_permission(session, draft: ChangeSet, actor_run_id: str | None) 
     task_id = root.learning_task_id if root else None
     unit = session.get(LearningUnit, draft.learning_unit_id) if draft.learning_unit_id else None
     task = session.get(LearningTask, unit.task_id if unit else task_id) if unit or task_id else None
-    if not task or (not unit and task.mode != "delegated"):
+    # 交互学习沿用用户对本轮或具体草稿的发布决定。审读授权只属于托管流程。
+    if not task or task.mode != "delegated":
         return False
     # 可信UI/聊天已经绑定精确草稿修订；人工接管不冒充自动审读通过。
     if draft.status == "approved" and draft.approved_at is not None:

@@ -14,7 +14,6 @@ import { Dialog } from '../../shared/ui/Dialog';
 import { Empty, ErrorBox, Loading } from '../../shared/ui/components';
 import { BackLink, returnLinkState, WorkbenchHeading, WorkbenchPanel } from '../../shared/ui/Workbench';
 import { ResearchBrief } from './ResearchBrief';
-import { ResearchBriefEditor } from './ResearchBriefEditor';
 import { ResearchCommits } from './ResearchCommits';
 import { ResearchControls } from './ResearchControls';
 import { EmbeddedResearchDeliveries } from './ResearchDeliveries';
@@ -351,9 +350,7 @@ function CurrentResearch({
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const [observed, setObserved] = useState<ResearchTask | null>(null);
-  const [editing, setEditing] = useState(false);
   const [adjusting, setAdjusting] = useState<ResearchPhase | null>(null);
-  const [confirmation, setConfirmation] = useState(false);
   const [draftSubmitting, setDraftSubmitting] = useState(false);
   const [draftRun, setDraftRun] = useState<string | null>(null);
   const draftRequest = useRef<string | null>(null);
@@ -376,14 +373,12 @@ function CurrentResearch({
     '交叉核对正反证据、边界与实验',
     '查漏补缺、结构化结论与固定交付',
   ];
-  const endpoint = researchApi(task.id) + revisionSuffix(task.write_branch_id ?? task.main_branch_id);
 
   function remember(snapshot: ResearchTask) {
     setObserved((prior) => (prior && isNewerResearchTask(prior, snapshot) ? prior : snapshot));
   }
 
   function selectTab(tab: ResearchTab) {
-    setEditing(false);
     setParams(
       (previous) => {
         const next = new URLSearchParams(previous);
@@ -493,7 +488,6 @@ function CurrentResearch({
                 <GitBranch size={12} aria-hidden="true" /> {git?.branch_name ?? task.write_branch_name ?? 'main'} · {commitLabel}
                 {changes > 0 ? ` + ${changes} 处未提交变更` : ''}
               </span>
-              {confirmation && <span role="status" className="font-medium text-brand">简报已保存</span>}
             </div>
           </div>
           <div className="relative flex flex-wrap items-center gap-2 max-md:w-full">
@@ -506,7 +500,7 @@ function CurrentResearch({
             {task.status === 'open' && <Button className="button-secondary button-compact text-xs text-brand" onClick={() => setAdjusting(task.head.state.phase)}>
               阶段纠偏与任务偏好
             </Button>}
-            {!editing && <ResearchControls task={task} onChanged={(snapshot) => { remember(snapshot); onRefresh(); }} />}
+            <ResearchControls task={task} onChanged={(snapshot) => { remember(snapshot); onRefresh(); }} />
           </div>
         </div>
         <h1 className="m-0 text-[17px] font-semibold text-ink [overflow-wrap:anywhere]">{task.title}</h1>
@@ -585,40 +579,12 @@ function CurrentResearch({
       {/* Tab 1: 简报与方法 */}
       {activeTab === 'brief' && (
         <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_18rem]">
-          {editing ? (
-            <ResearchBriefEditor
-              initial={task}
-              endpoint={endpoint}
-              onCancel={() => setEditing(false)}
-              onObserved={remember}
-              onSaved={(response) => {
-                remember(response);
-                setConfirmation(true);
-                setEditing(false);
-                onRefresh();
-              }}
-            />
-          ) : (
-            <ResearchBrief
-              brief={task.head.state.brief}
-              onEdit={
-                task.status === 'open'
-                  ? () => {
-                      setEditing(true);
-                      setConfirmation(false);
-                    }
-                  : undefined
-              }
-              onAutoDraft={
-                task.status === 'open' && task.home_conversation_id
-                  ? () => void requestAutoDraftBrief()
-                  : undefined
-              }
-              autoDraftBusy={draftBusy}
-              autoDraftNotice={draftNotice}
-              autoDraftChat={chat}
-            />
-          )}
+          <ResearchBrief brief={task.head.state.brief} initialGoal={task.initial_goal}
+            phase={researchPhases[task.head.state.phase]} topic={task.current_topic}
+            onOpenTopic={(node) => setParams({ tab: 'map', node }, { state: location.state })}
+            onAutoDraft={task.status === 'open' && chat ? () => void requestAutoDraftBrief() : undefined}
+            autoDraftBusy={draftBusy} autoDraftNotice={draftNotice} autoDraftChat={chat} />
+
 
           <aside className="grid gap-4">
             <WorkbenchPanel title="工作区与提交状态">

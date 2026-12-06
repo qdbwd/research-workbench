@@ -6,6 +6,7 @@ import json
 from sqlalchemy import case, delete, func, select, update
 
 from knowledgeops_agent.app.lifecycle.assets import (
+    asset_plan,
     collect_source_files,
     detach_conversation_assets,
 )
@@ -19,6 +20,16 @@ from knowledgeops_agent.learning.tasks import LearningTaskService
 from knowledgeops_agent.persistence import models as db
 
 PRESERVED = ["独立保存或仍被使用的材料", "知识文档及版本", "独立保存或仍被引用的草稿", "已交付文件", "长期记忆正文", "学习目标与配置"]
+SUSPENDED = {"paused", "waiting_input", "queued", "interrupted"}
+EXECUTING = {"running", "waiting_children"}
+CANCELLABLE_ROOTS = SUSPENDED | EXECUTING
+LIVE_SIDE_EFFECTS = {"command", "file_operation", "mcp_call"}
+CANCELLED_DEPENDENCIES = {
+    "question": {"pending"}, "control": {"pause_requested"},
+    "file_operation": {"prepared"}, "execution_action": {"pending", "reviewing"},
+    "mcp_call": {"pending", "reviewing", "approved", "waiting_input"},
+    "mcp_continuation": {"waiting", "ready"},
+}
 
 
 def completed_deletion_view(conversation):
@@ -49,17 +60,63 @@ class ConversationCleaner:
         children = session.scalars(select(db.Run.id).where(db.Run.root_id.in_(self._roots(conversation_id)), db.Run.parent_id.is_not(None)))
         return [_digest(["conversation", conversation_id]), *(_digest(["child", child]) for child in children)]
 
+    def _cancellable_dependencies(self, session, conversation_id, roots):
+        cancel_ids = [root.id for root in roots if root.status in CANCELLABLE_ROOTS]
+        if not cancel_ids:
+            return set()
+        # 同会话的两端可能属于不同运行树。只有待取消的目标根会撤下未应用的引导。
+        deliveries = session.scalars(select(db.MessageDelivery.id).join(db.ChatMessage).where(
+            db.MessageDelivery.target_root_id.in_(cancel_ids), db.MessageDelivery.status == "pending",
+            db.ChatMessage.conversation_id == conversation_id,
+            (db.MessageDelivery.source_run_id.is_(None) | db.MessageDelivery.source_run_id.in_(self._runs(conversation_id))),
+        ))
+        cancelled = {f"message_delivery:{identity}:pending" for identity in deliveries}
+        # 委托轮次收束时在同一事务内结算推进回执。其他来源或未知状态继续阻断。
+        advances = session.execute(select(db.LearningAdvance.id, db.LearningAdvance.status)
+            .join(db.Run, db.Run.id == db.LearningAdvance.run_id)
+            .join(db.LearningTask, db.LearningTask.id == db.LearningAdvance.task_id).where(
+                db.Run.id.in_(cancel_ids), db.Run.origin == "automatic",
+                db.Run.learning_task_id == db.LearningAdvance.task_id,
+                db.Run.learning_unit_id == db.LearningAdvance.unit_id,
+                db.LearningTask.conversation_id == conversation_id, db.LearningTask.mode == "delegated",
+                db.LearningAdvance.status.in_({"queued", "running", "interrupted"}),
+            ))
+        cancelled.update(f"learning_advance:{identity}:{status}" for identity, status in advances)
+        return cancelled
+
     def _preview(self, session, conversation_id):
         row = session.get(db.Conversation, conversation_id)
         if row is None:
             raise KeyError("conversation not found")
         roots = list(session.scalars(select(db.Run).where(db.Run.id.in_(self._roots(conversation_id))).order_by(db.Run.id)))
         blockers = []
+        active_run_ids = []
+        live_blockers = []
         if row.deletion_state != "active":
             blockers.append("conversation:" + row.deletion_state)
+        cancelled = self._cancellable_dependencies(session, conversation_id, roots)
         for root in roots:
-            dependencies, _ = self.details.eligibility._dependencies(session, root)
-            blockers.extend(dependencies)
+            active = root.status in EXECUTING or bool(session.scalar(select(db.Run.id).where(
+                db.Run.root_id == root.id, db.Run.status.in_(EXECUTING),
+            ).limit(1)))
+            if active:
+                active_run_ids.append(root.id)
+            dependencies, _ = self.details.eligibility._dependencies(session, root, allow_live_reservations=active)
+            for dependency in dependencies:
+                kind, target_id, state = dependency.split(":", 2) if dependency.count(":") == 2 else (dependency, "", "")
+                if kind == "run" and state in EXECUTING and active:
+                    live_blockers.append(dependency)
+                elif kind in LIVE_SIDE_EFFECTS and state == "running" and active:
+                    live_blockers.append(dependency)
+                elif dependency in cancelled:
+                    continue
+                elif root.status in CANCELLABLE_ROOTS and (
+                    state in CANCELLED_DEPENDENCIES.get(kind, ())
+                    or (kind == "run" and target_id == root.id and state in SUSPENDED)
+                ):
+                    continue
+                else:
+                    blockers.append(dependency)
             if root.lifecycle_state not in {"active", "expired"}:
                 blockers.append("run_cleanup_in_progress:" + root.id)
         snapshots = select(db.ContinuationSnapshot.id).where(db.ContinuationSnapshot.conversation_id == conversation_id)
@@ -67,7 +124,17 @@ class ConversationCleaner:
         if session.scalar(select(db.Run.id).where(db.Run.continuation_snapshot_id.in_(snapshots),
             db.Run.id.not_in(self._runs(conversation_id))).limit(1)):
             blockers.append("snapshot_used_by_other_conversation")
+        blockers.extend(f"research_experiment:{identity}:{status}" for identity, status in session.execute(
+            select(db.ResearchExperiment.id, db.ResearchExperiment.status).join(db.ResearchBranch)
+            .join(db.ResearchTask, db.ResearchTask.id == db.ResearchBranch.task_id).where(
+                db.ResearchTask.home_conversation_id == conversation_id,
+                db.ResearchExperiment.status.in_({"unknown", "running", "dispatched", "cancel_requested"}),
+            )
+        ))
+        assets = asset_plan(session, conversation_id)
         counts = {
+            "unpublished_drafts": assets["drafts_delete"],
+            "exclusive_temp_sources": assets["versions_delete"],
             "messages": session.scalar(select(func.count()).select_from(db.ChatMessage).where(db.ChatMessage.conversation_id == conversation_id)),
             "runs": session.scalar(select(func.count()).select_from(db.Run).where(db.Run.id.in_(self._runs(conversation_id)))),
             "snapshots": session.scalar(select(func.count()).select_from(db.ContinuationSnapshot).where(db.ContinuationSnapshot.conversation_id == conversation_id)),
@@ -79,11 +146,13 @@ class ConversationCleaner:
         }
         tasks = list(session.execute(select(db.LearningTask.id, db.LearningTask.revision).where(db.LearningTask.conversation_id == conversation_id).order_by(db.LearningTask.id)))
         version = hashlib.sha256(json.dumps([row.id, row.deletion_state, row.user_sequence, row.runtime_revision,
-            row.latest_snapshot_id, counts, [tuple(task) for task in tasks],
-            [(r.id, r.status, r.generation, r.event_sequence, r.lifecycle_state) for r in roots], sorted(set(blockers))], sort_keys=True).encode()).hexdigest()
+            row.latest_snapshot_id, counts, assets["fingerprint"], [tuple(task) for task in tasks],
+            [(r.id, r.status, r.generation, r.event_sequence, r.lifecycle_state) for r in roots],
+            sorted(set(blockers + live_blockers))], sort_keys=True).encode()).hexdigest()
         return {"conversation_id": row.id, "title": row.title if row.deletion_state == "active" else "已删除会话",
-                "state": row.deletion_state, "version": version, "eligible": not blockers,
-                "blockers": sorted(set(blockers)), "counts": counts,
+                "state": row.deletion_state, "version": version, "eligible": not blockers and not active_run_ids,
+                "blockers": sorted(set(blockers + live_blockers)), "counts": counts,
+                "active_run_ids": active_run_ids, "has_hard_blockers": bool(blockers),
                 "preserved": [*PRESERVED, "研发简报与版本"] if counts["research_tasks"] else PRESERVED}
 
     def preview(self, conversation_id):
@@ -108,6 +177,14 @@ class ConversationCleaner:
                 raise ValueError("会话状态已变化，请重新预览后删除。")
             if not preview["eligible"]:
                 raise ValueError("会话仍有未完成或待核对的执行：" + ", ".join(preview["blockers"]))
+            suspended = session.scalars(select(db.Run.id).where(
+                db.Run.id.in_(self._roots(conversation_id)), db.Run.status.in_(SUSPENDED),
+            )).all()
+            for identity in suspended:
+                self.run_service.cancel(identity, session=session, stop_reason="会话已删除，挂起任务已取消。")
+            session.flush()
+            if suspended and not self._preview(session, conversation_id)["eligible"]:
+                raise ValueError("停止后仍有执行结果待交接或核对。请重新预览。")
             conversation.deletion_state, conversation.deletion_requested_at = "deleting", self.now()
             from knowledgeops_agent.app.conversations import touch_directory
 

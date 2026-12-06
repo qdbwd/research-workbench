@@ -2,7 +2,8 @@
 
 from sqlalchemy import select
 
-from knowledgeops_agent.app.runs.service import RunStopped
+from knowledgeops_agent.app.runs.queue_order import COLLECTIVE_RESUME_GENERATION
+from knowledgeops_agent.app.runs.service import ResumeBlocked, ResumeRejected, RunStopped
 from knowledgeops_agent.persistence.models import (
     ResearchBranch,
     ResearchDelivery,
@@ -112,31 +113,45 @@ def paused_runs_for_resume(session, task, *, exclude_run_id=None):
     return runs
 
 
-def resume_paused_runs(session, jobs, task, runs):
+def resume_paused_runs(session, jobs, task, runs, *, require_progress=True):
     """任务恢复与合法兄弟入队同事务，过期兄弟不能继续占住会话暂停屏障。"""
     from knowledgeops_agent.research.autonomy import apply_control as control_permit
 
     control_permit(session, task, "resume")
     session.flush()
     before_pause = task.control_version - 2  # 暂停与恢复各推进一次。
+    blocked, resumed = None, []
     for run in runs:
         binding = run.input_data["research"]
         if (run.cancel_requested or run.conversation_id != task.home_conversation_id
                 or binding.get("review_only") or binding["control_version"] != before_pause):
-            jobs.cancel(run.id, session=session)
+            jobs.cancel(run.id, session=session, stop_reason="原暂停运行已过期，未在当前研发版本下恢复。")
             continue
         # 先在外层事务刷入前序取消，保存点只负责当前兄弟运行。
         session.flush()
         try:
-            # 过期绑定、耗尽额度或不可恢复的安全点只撤回这条兄弟运行。
+            # 暂时无法恢复的兄弟继续保持暂停，旧绑定才退场。
             with session.begin_nested():
                 run.input_data = {
                     **run.input_data, "research": {**binding, "control_version": task.control_version},
                 }
                 check_resume_binding(session, jobs, run)
-                jobs.resume(run.id, session=session)
-        except (RunStopped, ValueError):
-            jobs.cancel(run.id, session=session)
+                session.flush()
+                jobs.resume(run.id, session=session, prioritize_paused=False)
+                resumed.append(run)
+        except (RunStopped, ResumeRejected) as exc:
+            jobs.cancel(run.id, session=session, stop_reason=str(exc))
+        except ResumeBlocked as exc:
+            blocked = exc
+            run.input_data = {
+                **run.input_data, "research": {**binding, "control_version": task.control_version},
+            }
+    if require_progress and blocked and not resumed:
+        raise blocked
+    if blocked:
+        for run in resumed:
+            # 从顶檐集体恢复时，仍需人工处理的兄弟不得挡住已恢复运行的领取。
+            run.outcome = {**run.outcome, COLLECTIVE_RESUME_GENERATION: run.generation}
 
 
 def apply_control(session, jobs, task, action):
@@ -197,6 +212,7 @@ def background(session, binding):
         "focus_skills": available(session, names=state.get("skill_names", []), include_excerpt=True),
         "capabilities": state["active_capabilities"],
         "brief": state["brief"],
+        "current_topic_node_id": state.get("current_topic_node_id"),
         "material_refs": state["material_refs"],
         "method_bundle_ref": state["method_bundle_ref"],
         "has_research_map": bool(state.get("map_ref")),
