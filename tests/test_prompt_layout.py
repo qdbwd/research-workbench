@@ -56,6 +56,16 @@ def _freeze_legacy_packless_manifest(context, baseline):
     frozen = ResourceService(context.jobs.sessions).ensure(context)
     frozen.pop("feature_packs")
     frozen.pop("feature_tool_ids")
+    policy = system.split("<application_policy>\n", 1)[1].split("\n</application_policy>", 1)[0]
+    heading, body = policy.split("\n", 1)
+    _, version, digest = heading[1:-1].split("；")
+    frozen["policy"] = {
+        "version": version.removeprefix("版本="),
+        "sha256": digest.removeprefix("SHA-256="),
+        "content": body,
+        "resource": "knowledgeops_agent/prompts/knowledge_policy.md",
+    }
+    assert hashlib.sha256(body.encode()).hexdigest() == frozen["policy"]["sha256"]
     for key, tag in (("system", "operating_instructions"), ("retrieval", "retrieval_guidance")):
         frozen["prompts"][key] = system.split(f"<{tag}>\n", 1)[1].split(f"\n</{tag}>", 1)[0]
     with context.jobs.sessions.begin() as session:

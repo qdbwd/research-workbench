@@ -38,6 +38,8 @@ def test_conversation_detach_preserves_library_and_library_delete_removes_source
     cleaner, sources, _ = assets
     chat = RunService(cleaner.sessions).create_conversation("会话视图")
     shared = sources.import_text("共享资料", "共享原件", origin="fixture:shared", conversation_id=chat["id"])
+    with cleaner.sessions.begin() as session:
+        session.add(db.SourceUse(source_id=shared["id"], owner_kind="conversation", owner_id=chat["id"]))
     # 仅从会话视图移出，不删除 L1 材料库原件。
     preview_conv = cleaner.preview("source", shared["id"], conversation_id=chat["id"])
     assert preview_conv["counts"] == {"delete": 0, "keep": 0}
@@ -113,11 +115,23 @@ def test_active_conversation_attachment_cannot_be_detached_before_pending_execut
     runs = RunService(cleaner.sessions)
     chat = runs.create_conversation("尚未完成")
     source = sources.import_text("执行输入", "task input", conversation_id=chat["id"])
+    with cleaner.sessions.begin() as session:
+        session.add(db.SourceUse(source_id=source["id"], owner_kind="conversation", owner_id=chat["id"]))
     runs.enqueue(chat["id"], "分析附件", request_key="pending")
     preview = cleaner.preview("source", source["id"], conversation_id=chat["id"])
     assert not preview["eligible"]
     with pytest.raises(ValueError, match="所属任务"):
         cleaner.admit("source", source["id"], conversation_id=chat["id"], expected_version=preview["version"])
+
+
+def test_library_delete_blocks_queued_attachment_without_conversation_use(assets):
+    cleaner, sources, _ = assets
+    runs = RunService(cleaner.sessions)
+    chat = runs.create_conversation("尚未处理")
+    source = sources.import_text("待分析材料", "正文", conversation_id=chat["id"])
+    runs.enqueue(chat["id"], "先读取附件", request_key="pending-source", source_ids=[source["id"]])
+    assert sources.list_sources(conversation_id=chat["id"], include_library=False) == []
+    assert not cleaner.preview("source", source["id"])["eligible"]
 
 
 def test_blob_registration_and_cleanup_lock_order_does_not_deadlock(assets, monkeypatch):

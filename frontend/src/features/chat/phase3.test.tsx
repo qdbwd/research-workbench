@@ -32,12 +32,24 @@ it('groups consecutive process steps and splits them at an applied steer', () =>
     ] }} /></MemoryRouter>);
   fireEvent.click(screen.getByRole('button', { name: /1 个步骤.*1 项失败/ }));
   expect(screen.getByText('开始检查')).toBeVisible();
-  fireEvent.click(screen.getByRole('button', { name: /ls.*失败/ }));
+  fireEvent.click(screen.getByRole('button', { name: /浏览工作区.*失败/ }));
+  expect(screen.getByText('ls')).toBeVisible();
   expect(screen.getByText('读取失败')).toBeVisible();
   expect(screen.getByRole('link', { name: /查看浏览器截图/ })).toHaveAttribute('href', '/api/runs/turn/captures/png');
   expect(screen.getByText('换个目录')).toBeVisible();
   expect(screen.queryByText('检查新目录')).not.toBeInTheDocument();
   expect(screen.getByRole('link', { name: '任务详情' })).toHaveClass('border-transparent', 'h-7');
+});
+
+it('keeps the historical research goal and hides its empty assistant turn', () => {
+  render(<MemoryRouter><TurnView anchor={null} onOpenEvidence={() => {}} onFork={async () => {}}
+    forkBusy={false} turn={{ id: 'legacy', kind: 'research_start', status: 'completed', created_at: '', finished_at: null,
+      outcome: {}, cancel_requested: false, stop_reason: null, items: [],
+      user_message: { id: 'goal', run_id: 'legacy', role: 'user', content: '历史研发目标', created_at: '' },
+    }} /></MemoryRouter>);
+  expect(screen.getByText('历史研发目标')).toBeVisible();
+  expect(screen.queryByText('研发助手')).not.toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: '任务详情' })).not.toBeInTheDocument();
 });
 
 it('shows pending tool output and resets copy feedback after 1.5 seconds', async () => {

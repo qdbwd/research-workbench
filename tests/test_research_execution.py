@@ -31,6 +31,7 @@ class BriefReader(ExecutionProvider):
 def create_task(client):
     chat = client.post("/api/conversations", json={"title": "诊断验收"}).json()["id"]
     response = client.post(f"/api/conversations/{chat}/research-task", json={
+        "auto_run": False,
         "operation_id": "start", "goal": "检查内部问答的证据在哪一步丢失",
     })
     assert response.status_code == 201, response.text
@@ -248,6 +249,7 @@ def test_active_stage_method_is_preserved_after_compaction_and_resume(client, se
 
     chat = client.post("/api/conversations", json={"title": "产品设计探索"}).json()["id"]
     started = client.post(f"/api/conversations/{chat}/research-task", json={
+        "auto_run": False,
         "operation_id": "product-start", "goal": "明确企业知识助手的文档交接问题与首版验收目标",
     }).json()
     base = f"/api/research-tasks/{started['id']}"

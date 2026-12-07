@@ -13,7 +13,7 @@ async function capture(page: Page, name: string, width: typeof widths[number]) {
     fullPage: true, animations: 'disabled' });
 }
 
-test('resumes the exact paused generation by Enter and keeps knowledge controls in a separate dialog', async ({ page }) => {
+test('replaces the exact paused generation on Enter and keeps knowledge controls in a separate dialog', async ({ page }) => {
   const chat = await (await page.request.post('/api/conversations', { data: { title: '支付网关评审会话' } })).json();
   const messagePath = `/api/conversations/${chat.id}/messages`;
   const run = await (await page.request.post(messagePath, {
@@ -23,10 +23,6 @@ test('resumes the exact paused generation by Enter and keeps knowledge controls 
   const paused = await page.request.post(runPath + '/pause');
   expect(paused.ok()).toBeTruthy();
   expect((await paused.json()).status).toBe('paused');
-  const queued = await (await page.request.post(messagePath, {
-    data: { content: '之后核对重试策略', request_key: crypto.randomUUID() },
-  })).json();
-  expect(queued.status).toBe('queued');
   const collection = await page.request.post('/api/retrieval/collections', {
     data: { name: 'EXEC-12 支付网关高可用专题', description: '' },
   });
@@ -35,9 +31,9 @@ test('resumes the exact paused generation by Enter and keeps knowledge controls 
   for (const width of widths) {
     await resize(page, width);
     await page.goto(`/chat/${chat.id}`);
-    await expect(page.getByText('任务已暂停', { exact: true })).toBeVisible();
+    await expect(page.getByText('已暂停', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: '继续任务', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: '使用指南', exact: true })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: '取消排队' })).toBeVisible();
     await capture(page, 'paused-guidance', width);
     await page.getByRole('button', { name: '挂载知识库' }).click();
     const menu = page.getByRole('region', { name: '知识库挂载范围' });
@@ -67,22 +63,25 @@ test('resumes the exact paused generation by Enter and keeps knowledge controls 
 
   const input = page.getByRole('textbox', { name: '发送给研发助手的消息' });
   await input.fill('仅分析发生在渠道 B 的超时。');
-  const response = page.waitForResponse((item) => item.url().endsWith(runPath + '/guide-and-resume'));
+  const response = page.waitForResponse((item) => item.url().endsWith(messagePath) && item.request().method() === 'POST');
   await input.press('Enter');
-  const resumed = await response;
-  expect(resumed.status()).toBe(202);
-  expect(await resumed.json()).toMatchObject({ run_id: run.id, generation: run.generation + 1,
-    guidance: { target_generation: run.generation + 1, status: 'pending' } });
+  const replaced = await response;
+  expect(replaced.status()).toBe(202);
+  expect(replaced.request().postDataJSON()).toMatchObject({
+    content: '仅分析发生在渠道 B 的超时。',
+    replace_paused_run_id: run.id,
+    replace_paused_generation: run.generation,
+  });
   await expect(page.getByText('仅分析发生在渠道 B 的超时。', { exact: true })).toBeVisible();
   await expect(input).toHaveValue('');
-  await expect(page.getByText('任务已暂停', { exact: true })).toHaveCount(0);
-  expect((await (await page.request.get(`/api/runs/${queued.id}`)).json()).status).toBe('queued');
+  await expect(page.getByRole('button', { name: '继续任务', exact: true })).toHaveCount(0);
+  expect((await (await page.request.get(runPath)).json()).status).toBe('cancelled');
 });
 
 test('switches writing branches in the chat dock and rebinds a clean conversation while preserving the original', async ({ page }) => {
   const prior = await (await page.request.post('/api/conversations', { data: { title: '原研发会话' } })).json();
   const started = await page.request.post(`/api/conversations/${prior.id}/research-task`, {
-    data: { operation_id: crypto.randomUUID(), goal: '核对渠道连接池瓶颈及保护策略' },
+    data: { auto_run: false, operation_id: crypto.randomUUID(), goal: '核对渠道连接池瓶颈及保护策略' },
   });
   expect(started.status()).toBe(201);
   const task = await started.json();
@@ -130,7 +129,7 @@ test('the workbench removes and reconnects the conversation without deleting the
   const first = await (await page.request.post('/api/conversations', { data: { title: '已关联支付路线' } })).json();
   const idle = await (await page.request.post('/api/conversations', { data: { title: '空闲研发笔记' } })).json();
   const response = await page.request.post(`/api/conversations/${first.id}/research-task`, {
-    data: { operation_id: crypto.randomUUID(), goal: '核对主线流量阈值' },
+    data: { auto_run: false, operation_id: crypto.randomUUID(), goal: '核对主线流量阈值' },
   });
   expect(response.status()).toBe(201);
   const task = await response.json();

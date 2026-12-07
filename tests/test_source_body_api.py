@@ -43,11 +43,11 @@ def test_conversation_upload_and_save_share_one_fixed_version(client, services):
     conversation = services.jobs.create_conversation("本次资料")
     upload = client.post(f"/api/sources/upload?conversation_id={conversation['id']}",
                          files={"file": ("附件.md", "# 会话附件".encode(), "text/markdown")}).json()
-    # 非试用聊天上传直接进入 L1 材料库，同时关联本会话视图；/save 保持幂等 200。
+    # 非试用聊天上传直接进入 L1 材料库，/save 保持幂等。
     assert upload["independently_saved"] is True
     assert client.get("/api/sources").json()[0]["id"] == upload["id"]
     scoped = client.get(f"/api/sources?conversation_id={conversation['id']}&include_library=false").json()
-    assert scoped[0]["id"] == upload["id"]
+    assert scoped == []
     saved = client.post(f"/api/sources/{upload['id']}/save").json()
     assert saved["independently_saved"] is True and saved["version_id"] == upload["version_id"]
     assert client.get("/api/sources").json()[0]["id"] == upload["id"]

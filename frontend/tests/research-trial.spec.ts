@@ -65,10 +65,12 @@ test('starts research on a fresh copy and fixes the trial materials in its brief
   const response = await started;
   expect(response.status()).toBe(201);
   const task = await response.json();
+  expect(task.initial_run).toMatchObject({ kind: 'agent', status: 'queued' });
   expect(task.head.state.material_refs.map((material: { title: string }) => material.title).sort()).toEqual([
     '值班操作手册', '服务探针说明', '试点前故障复盘', '试点问答失败记录',
   ].sort());
   await expect(page).toHaveURL(`/chat/${task.home_conversation_id}`);
   await page.getByRole('button', { name: '查看研发简报' }).click();
   await expect(page.getByRole('tabpanel', { name: '研发任务' })).toContainText('比较改进方案');
+  expect((await page.request.post(`/api/runs/${task.initial_run_id}/cancel`, { data: {} })).ok()).toBe(true);
 });

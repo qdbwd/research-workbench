@@ -63,7 +63,7 @@ export function useLearningChat(conversationId: string | undefined, revision: st
   const [params, setParams] = useSearchParams();
   useEffect(() => {
     if (conversationId || params.get('mode') !== 'learning' || !state.ready || state.record?.pending || state.record?.deleted) return;
-    if (!state.data.knowledgeMode) session.edit({ knowledgeMode: true, mode: 'preview', researchMode: undefined });
+    if (!state.data.knowledgeMode) session.edit({ knowledgeMode: true });
     const next = new URLSearchParams(params);
     next.delete('mode');
     setParams(next, { replace: true });
@@ -76,7 +76,7 @@ export function useLearningChat(conversationId: string | undefined, revision: st
     label: '知识与学习', description: '整理入库、专题梳理与学习巩固', icon: BookOpen,
     disabled: !state.ready || Boolean(state.record?.pending || state.record?.deleted),
     activate: () => {
-      if (!state.data.knowledgeMode) session.edit({ knowledgeMode: true, mode: 'preview', researchMode: undefined });
+      if (!state.data.knowledgeMode) session.edit({ knowledgeMode: true });
     },
   };
   const topBannerSlot = state.data.knowledgeMode && (
@@ -94,7 +94,7 @@ export function useLearningChat(conversationId: string | undefined, revision: st
         <Link className="button button-secondary button-compact !h-[26px] rounded-full !px-2 text-[11.5px]"
           to={active ? '/learning/' + encodeURIComponent(active.id) : base}>学习页 <ExternalLink size={12} /></Link>
         <Button type="button" variant="secondary" compact className="size-[26px] !rounded-full !p-0"
-          aria-label="退出知识与学习" onClick={() => session.edit({ knowledgeMode: undefined, mode: 'ask' })}><X size={13} /></Button>
+          aria-label="退出知识与学习" onClick={() => session.edit({ knowledgeMode: undefined })}><X size={13} /></Button>
       </div>
     </section>
   );

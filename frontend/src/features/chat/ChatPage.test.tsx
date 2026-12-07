@@ -59,6 +59,39 @@ it('reloads knowledge collections when the workspace version changes', async () 
   expect(screen.queryByText('原知识集')).not.toBeInTheDocument();
 });
 
+it('hydrates the previous run settings, keeping stale collections and browser mode out of submission', async () => {
+  const submissions: Record<string, unknown>[] = [];
+  configureFetch(async (url, options) => {
+    if (url.endsWith('/snapshot')) return Response.json(testSnapshot('old-chat', {
+      last_run_preferences: {
+        rag_scope: 'auto', collection_ids: [], stale_collection_ids: ['deleted-collection'],
+        knowledge_mode: true, publication_mode: 'direct', knowledge_only: true, delegation: false, browser_mode: 'launch',
+      },
+    }));
+    if (url.endsWith('/messages') && options?.method === 'POST') {
+      submissions.push(JSON.parse(String(options.body)));
+      return Response.json({ id: 'run' }, { status: 202 });
+    }
+    return Response.json(url.includes('/page') ? { items: [], next_cursor: null } : []);
+  });
+  const user = userEvent.setup();
+  render(<MemoryRouter initialEntries={['/chat/old-chat']}><Routes>
+    <Route path="/chat/:conversationId" element={<ChatPage />} />
+  </Routes></MemoryRouter>);
+  const input = await screen.findByRole('textbox', { name: '发送给研发助手的消息' });
+  const box = within(input.closest('form')!);
+  expect(await box.findByText('知识集已失效，已降级为按需检索')).toBeVisible();
+  expect(box.getByText('仅使用知识库', { exact: true })).toBeVisible();
+  expect(box.getByText('已关子Agent分工')).toBeVisible();
+  expect(box.queryByText(/网页取证：/)).not.toBeInTheDocument();
+  await user.type(input, '继续核对原文');
+  await sendMessage(user);
+  await waitFor(() => expect(submissions).toHaveLength(1));
+  expect(submissions[0]).toMatchObject({ publication_mode: 'direct', knowledge_mode: true, knowledge_only: true, delegation: false });
+  expect(submissions[0]).not.toHaveProperty('browser_mode');
+  expect(submissions[0]).not.toHaveProperty('collection_ids');
+});
+
 it('submits on Enter while keeping Shift+Enter for newline', async () => {
   const posts: string[] = [];
   configureFetch(async (url, options) => {
@@ -370,7 +403,7 @@ it('starts knowledge organization from the composer without sending or taking pu
   await sendMessage(user);
   await waitFor(() => expect(submissions).toEqual([expect.objectContaining({
     content: '只整理检查点的恢复条件。',
-    publication_mode: 'preview',
+    publication_mode: 'ask',
     knowledge_only: false,
     knowledge_mode: true,
   })]));
@@ -616,7 +649,7 @@ it('lets the user turn subagent delegation off without forcing it back on', asyn
   expect(screen.getByRole('checkbox', { name: '允许子Agent分工' })).not.toBeChecked();
 });
 
-it('shows deleted mounted collection as removable stale chip so users can clear it before sending', async () => {
+it('drops collections deleted during an open chat and leaves a dismissible explanation', async () => {
   let collections = [{ id: 'col-gone', name: '临时知识集', asset_count: 1, chunks_embedded: 1, chunks_total: 1 }];
   configureFetch(async (url) => {
     if (url === '/api/retrieval/collections') return Response.json(collections);
@@ -647,9 +680,11 @@ it('shows deleted mounted collection as removable stale chip so users can clear 
   // 模拟后台删除该知识集后刷新工作区
   collections = [];
   rerender(view(1));
-  expect(await screen.findByText('已失效知识集')).toBeVisible();
-  await user.click(screen.getByRole('button', { name: '移除挂载 已失效知识集' }));
-  await waitFor(() => expect(screen.queryByText('已失效知识集')).not.toBeInTheDocument());
+  const notice = '知识集已失效，已降级为按需检索';
+  expect(await screen.findByText(notice)).toBeVisible();
+  expect(screen.queryByRole('button', { name: '移除挂载 临时知识集' })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '清除失效提示' }));
+  await waitFor(() => expect(screen.queryByText(notice)).not.toBeInTheDocument());
 });
 
 it('updates an assistant item in place while preserving an expanded reasoning item', async () => {
@@ -814,4 +849,73 @@ it('skips auto-clearing unread state when opening an archived conversation', asy
   await screen.findByText(/该会话已归档/);
   await waitFor(() => expect(activityFetched).toBe(true));
   expect(patches).toEqual([]);
+});
+
+it('clears stale researchMode and unblocks normal chat sending when a research task binds concurrently', async () => {
+  class RaceStream extends EventTarget {
+    static latest: RaceStream;
+    constructor(readonly url: string) { super(); RaceStream.latest = this; }
+    close() {}
+    push(sequence: number, kind: string, data: unknown) {
+      this.dispatchEvent(new MessageEvent('conversation', { data: JSON.stringify({ sequence, kind, data }) }));
+    }
+  }
+  vi.stubGlobal('EventSource', RaceStream);
+  let boundTask: Record<string, unknown> | null = null;
+  const postedUrls: string[] = [];
+  configureFetch(async (url, options) => {
+    if (options?.method === 'POST') postedUrls.push(url);
+    if (url === '/api/conversations/chat-race/snapshot') {
+      return Response.json(testSnapshot('chat-race', { turns: [] }));
+    }
+    if (url === '/api/conversations/chat-race/research-task' && !options?.method) {
+      return Response.json(boundTask);
+    }
+    if (url === '/api/conversations/chat-race/messages' && options?.method === 'POST') {
+      return Response.json({ id: 'run-normal-1', status: 'queued' }, { status: 201 });
+    }
+    if (url === '/api/conversations/chat-race/runs') return Response.json([]);
+    if (url.includes('/page')) return Response.json({ items: [], next_cursor: null });
+    return Response.json([]);
+  });
+
+  const user = userEvent.setup();
+  render(
+    <MemoryRouter initialEntries={['/chat/chat-race']}>
+      <Routes>
+        <Route path="/chat/:conversationId" element={<ChatPage />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+  const plus = await screen.findByRole('button', { name: '更多设置与材料' });
+  await user.click(plus);
+  await user.click(await screen.findByRole('menuitem', { name: '研发模式' }));
+  expect(await screen.findByRole('button', { name: '关闭研发模式' })).toBeVisible();
+
+  const input = screen.getByRole('textbox');
+  await user.type(input, '继续排查支付网关超时');
+
+  // 模拟另一标签页同时将该会话绑定到研发任务并触发会话级研发状态事件
+  boundTask = {
+    id: 'rt-race-1',
+    title: '并发绑定任务',
+    status: 'open',
+    control_version: 1,
+    home_conversation_id: 'chat-race',
+    main_branch_id: 'rb-1',
+    write_branch_id: 'rb-1',
+    branches: [{ id: 'rb-1', name: 'main', archived_at: null, head_revision_id: 'rr-2' }],
+    head: { id: 'rr-2', number: 2, phase: 'exploration', state: { brief: { goal: '并发绑定任务' }, map: { nodes: [] }, material_refs: [] } },
+    autonomy: null,
+  };
+  await act(async () => {
+    RaceStream.latest.push(2, 'research_state_changed', { task_id: 'rt-race-1' });
+  });
+
+  // 绑定后旧「研发模式」关闭胶囊消失，但输入框不锁死且可正常发送普通消息
+  await waitFor(() => expect(screen.queryByRole('button', { name: '关闭研发模式' })).not.toBeInTheDocument());
+  const sendButton = screen.getByRole('button', { name: '发送' });
+  await waitFor(() => expect(sendButton).toBeEnabled());
+  await user.click(sendButton);
+  await waitFor(() => expect(postedUrls).toContain('/api/conversations/chat-race/messages'));
 });

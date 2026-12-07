@@ -199,7 +199,8 @@ class RunService:
         )
         return require_writable_run(session, run)
 
-    def _event(self, session, run: Run, kind: str, data: dict, *, projection_data: dict | None = None) -> None:
+    def _event(self, session, run: Run, kind: str, data: dict, *, projection_data: dict | None = None,
+               before_projection: Callable[[], None] | None = None) -> None:
         # 调用者已持有运行行锁；序号分配和事件插入不可分离。
         require_writable_run(session, run)
         from knowledgeops_agent.app.activity import record_result
@@ -219,6 +220,8 @@ class RunService:
             self.note_progress(run.root_id)
         if self.event_bridge:
             self.event_bridge.stage(session, row)
+        if before_projection:
+            before_projection()
         if run.conversation_id and run.parent_id is None and run.kind != "evolution_review":
             from knowledgeops_agent.app.runs.conversation_events import stage_run_projection
 
@@ -455,6 +458,8 @@ class RunService:
         collection_ids: list[str] | None = None,
         replace_paused_run_id: str | None = None,
         replace_paused_generation: int | None = None,
+        session=None,
+        before_queued_projection: Callable[[dict], None] | None = None,
     ) -> dict:
         """可信用户入口原子保存消息和任务；重复请求必须具有相同内容与选项。"""
         if not task.strip() or len(task) > 100000 or not 1 <= len(request_key) <= 200:
@@ -491,7 +496,7 @@ class RunService:
             inputs["reasoning"] = reasoning
         if replace_paused_run_id is not None:
             inputs["replaces_paused"] = {"id": replace_paused_run_id, "generation": replace_paused_generation}
-        with self.sessions.begin() as session:
+        with (self.sessions.begin() if session is None else nullcontext(session)) as session:
             # 同会话重试串行化；跨会话相同 key 被唯一约束拒绝。
             from knowledgeops_agent.app.runs.control import lock_control
 
@@ -636,6 +641,7 @@ class RunService:
                         session, message, selected_task_id,
                     ),
                 },
+                before_projection=(lambda: before_queued_projection(self._view(run))) if before_queued_projection else None,
             )
             return self._view(run)
 

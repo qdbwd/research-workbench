@@ -148,7 +148,7 @@ export function MaterialPickerDialog({
 
   return (
     <Dialog
-      title={importing ? '导入材料到本会话' : '文件和文件夹'}
+      title={importing ? '导入材料' : '文件和文件夹'}
       busy={importBusy}
       onClose={onClose}
       footer={
@@ -172,7 +172,7 @@ export function MaterialPickerDialog({
                 disabled={importBusy || !title.trim() || !content.trim()}
                 onClick={() => void submitText()}
               >
-                {importBusy ? '正在保存…' : '保存并关联'}
+                {importBusy ? '正在保存…' : '保存到材料库'}
               </Button>
             )}
             {importKind === 'url' && (
@@ -271,7 +271,7 @@ export function MaterialPickerDialog({
               <textarea
                 aria-label="新材料内容"
                 rows={4}
-                placeholder="粘贴正文，保存后直接关联到本次对话…"
+                placeholder="粘贴要保存的材料正文…"
                 disabled={importBusy}
                 value={content}
                 onChange={(event) => setContent(event.target.value)}
@@ -292,7 +292,7 @@ export function MaterialPickerDialog({
                 className="rounded-xl"
               />
               <p className="m-0 text-xs text-muted">
-                后台抓取公开网页正文并绑定到当前会话，当前输入框草稿不会丢失。
+                后台抓取并保存公开网页正文。输入框中的草稿会保留。
               </p>
             </div>
           )}

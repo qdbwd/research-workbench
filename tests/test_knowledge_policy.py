@@ -22,6 +22,16 @@ def test_packaged_policy_delivers_identifiable_rules_to_prompt():
     assert policy.sha256 in policy.prompt_text
 
 
+def test_current_model_prompt_and_domain_policy_use_research_workbench_name():
+    from knowledgeops_agent.harness.runtime.agent import SYSTEM_PROMPT
+    from knowledgeops_agent.knowledge.policy import load_knowledge_policy
+
+    assert "你是研发助手（Research Workbench）" in SYSTEM_PROMPT
+    assert "研发助手（Research Workbench）" in load_knowledge_policy().prompt_text
+    assert "KnowledgeOps" not in SYSTEM_PROMPT
+    assert "KnowledgeOps" not in load_knowledge_policy().prompt_text
+
+
 def test_missing_policy_stops_instead_of_returning_empty_rules(tmp_path, monkeypatch):
     policy_module = importlib.import_module("knowledgeops_agent.knowledge.policy")
     monkeypatch.setattr(policy_module, "_POLICY_PATH", tmp_path / "absent.md")

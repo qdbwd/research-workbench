@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ExternalLink, FileText } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import { messageOf, send, useResource } from '../../shared/api/api';
@@ -52,20 +52,32 @@ export function useKnowledgeChat(
   const [published, setPublished] = useState<Set<string>>(new Set());
   const [refresh, setRefresh] = useState(0);
   const groups = useResource<Collection[]>(isTrial ? null : retrievalPath + '/collections', version);
+  const { collectionIds, ragScope, staleCollectionIds } = state.data;
+  useEffect(() => {
+    if (isTrial || !state.ready || state.record?.deleted || state.record?.pending || state.saving
+      || groups.loading || groups.error || !Array.isArray(groups.data) || ragScope !== 'collections' || !collectionIds?.length) return;
+    const available = new Set(groups.data.map((group) => group.id));
+    const remaining = collectionIds.filter((id) => available.has(id));
+    if (remaining.length === collectionIds.length) return;
+    session.edit({ ragScope: remaining.length ? 'collections' : undefined, collectionIds: remaining.length ? remaining : undefined,
+      staleCollectionIds: [...new Set([...(staleCollectionIds ?? []), ...collectionIds.filter((id) => !available.has(id))])] });
+  }, [collectionIds, groups.data, groups.error, groups.loading, isTrial, ragScope, session,
+    staleCollectionIds, state.ready, state.record, state.saving]);
   const drafts = useResource<{ items: ChangeSet[] }>(conversationId
     ? '/api/changesets/page?conversation_id=' + encodeURIComponent(conversationId) : null, revision + ':' + refresh);
   const mount: MountProps = {
     scope: state.data.ragScope ?? 'auto', ids: state.data.collectionIds ?? [], groups: groups.data ?? [],
     loading: groups.loading, error: groups.error, trial: isTrial,
-    disabled: !state.ready || Boolean(state.record?.deleted || state.record?.pending || state.data.researchMode),
+    disabled: !state.ready || Boolean(state.record?.deleted || state.record?.pending),
     onChange: (scope, ids) => session.edit({
       ragScope: scope === 'auto' ? undefined : scope,
       collectionIds: scope === 'collections' ? ids : undefined,
+      staleCollectionIds: undefined,
     }),
   };
   return {
     toolbar: <KnowledgeMount {...mount} />,
-    beforeInput: !state.data.researchMode && <MountedKnowledgeChips {...mount} />,
+    beforeInput: mount.scope !== 'auto' && !isTrial ? <MountedKnowledgeChips {...mount} /> : null,
     footer: (runId: string) => drafts.data?.items?.filter((draft) =>
       draft.root_id === runId && !draft.content_removed && !published.has(draft.id)
       && ['draft', 'approved'].includes(draft.status)).map((draft) => (

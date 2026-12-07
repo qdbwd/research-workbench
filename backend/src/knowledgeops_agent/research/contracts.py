@@ -48,6 +48,17 @@ class StartResearch(Input):
     operation_id: OperationId
     goal: GoalText
     source_ids: list[Identity] = Field(default_factory=list, max_length=30)
+    auto_run: bool = True
+    rag_scope: Literal["auto", "all", "collections"] = "auto"
+    collection_ids: list[Identity] = Field(default_factory=list, max_length=10)
+    knowledge_mode: bool = False
+    publication_mode: Literal["ask", "preview", "direct"] = "ask"
+    knowledge_only: bool = False
+    delegation: bool = True
+    browser_mode: Literal["launch", "attach"] | None = None
+    reasoning_effort: Annotated[str, Field(min_length=1, max_length=32)] | None = None
+    expected_runtime_revision: Annotated[int, Field(ge=0)] | None = None
+    budgets: dict | None = None
 
 
 class ResearchCommand(Input):

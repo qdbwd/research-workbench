@@ -2,7 +2,8 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Check, ChevronDown, ChevronRight, Copy, FileText, GitFork, Globe2, Pencil, Search, Terminal, Users } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Button } from '../../../shared/ui/Button';
-import { Markdown } from '../../../shared/ui/components';
+import { Markdown, type OpenMarkdownFile } from '../../../shared/ui/components';
+import { toolLabel } from '../../../shared/toolLabels';
 import type { Message } from '../../../shared/types/types';
 import type { ThreadItem, ThreadTurn } from './threadStore';
 
@@ -11,7 +12,7 @@ const timeLabel = (value: string) => new Date(value).toLocaleTimeString('zh-CN',
 type OpenEvidence = (id: string, label: string, trigger: HTMLAnchorElement) => void;
 type EditMessage = (id: string, text: string) => Promise<void>;
 export type TurnContent = Pick<ThreadTurn, 'id' | 'request_key' | 'status' | 'cancel_requested' | 'outcome' |
-  'created_at' | 'finished_at' | 'stop_reason' | 'output_counts' | 'user_message' | 'items'>;
+  'created_at' | 'finished_at' | 'stop_reason' | 'output_counts' | 'user_message' | 'items'> & { kind?: ThreadTurn['kind'] };
 
 function CopyButton({ text, label, className = miniButton }: { text: string; label: string; className?: string }) {
   const [copied, setCopied] = useState(0);
@@ -29,9 +30,9 @@ function CopyButton({ text, label, className = miniButton }: { text: string; lab
     }}>{copied ? <Check size={14} className="text-brand" aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}</button>;
 }
 
-function UserBubble({ message, anchor, pending = false, onOpenEvidence, onEdit }: {
+function UserBubble({ message, anchor, pending = false, onOpenEvidence, onOpenFile, onEdit }: {
   message: Pick<Message, 'content' | 'id' | 'created_at'>;
-  anchor: string | null; pending?: boolean; onOpenEvidence: OpenEvidence; onEdit?: EditMessage;
+  anchor: string | null; pending?: boolean; onOpenEvidence: OpenEvidence; onOpenFile?: OpenMarkdownFile; onEdit?: EditMessage;
 }) {
   const [edit, setEdit] = useState<string>();
   const [sending, setSending] = useState(false);
@@ -60,7 +61,7 @@ function UserBubble({ message, anchor, pending = false, onOpenEvidence, onEdit }
       </div>
     </form> : <>
       <div className={`max-w-[82%] rounded-[20px] border px-4 py-2.5 text-sm leading-relaxed text-ink [overflow-wrap:anywhere] max-md:max-w-[92%] max-md:px-3.5 max-md:py-2 [&_.markdown]:text-sm [&_.markdown_p:last-child]:mb-0 ${pending ? 'border-dashed border-[#cde0d8] bg-[#eef5f2]' : 'border-line bg-[#fafafa] shadow-[0_1px_2px_rgba(15,23,42,0.03)]'}`}>
-        <Markdown text={message.content} onOpenEvidence={onOpenEvidence} />
+        <Markdown text={message.content} onOpenEvidence={onOpenEvidence} onOpenFile={onOpenFile} />
       </div>
       <div className="flex items-center gap-1.5 pr-1 text-[11px] text-muted">
         {pending && <span>等待当前步骤完成…</span>}
@@ -100,9 +101,10 @@ function groupTimeline(items: ThreadItem[]) {
 function TraceItem({ item }: { item: ThreadItem }) {
   const [open, setOpen] = useState(false);
   const Arrow = open ? ChevronDown : ChevronRight;
-  const name = item.name === 'ask_clarification' ? '补问' : item.name ?? (item.kind === 'subagent' ? '子任务' : '工具调用');
-  const Icon = item.kind === 'subagent' ? Users : name.includes('search') ? Search :
-    name.includes('browser') ? Globe2 : /shell|exec|command/.test(name) ? Terminal : FileText;
+  const rawName = item.name ?? '';
+  const name = toolLabel(rawName, item.kind === 'subagent' ? '子任务' : '工具调用');
+  const Icon = item.kind === 'subagent' ? Users : rawName.includes('search') ? Search :
+    rawName.includes('browser') ? Globe2 : /shell|exec|command/.test(rawName) ? Terminal : FileText;
   const failed = failedStatuses.has(item.status ?? '');
   const running = liveStatuses.has(item.status ?? '');
   const time = item.duration_ms === undefined ? '' : ' · ' + (item.duration_ms / 1000).toFixed(2) + 's';
@@ -120,7 +122,7 @@ function TraceItem({ item }: { item: ThreadItem }) {
     </button>
     {open && <div className={`ml-[18px] overflow-hidden rounded-[10px] border ${failed ? 'border-[#f3c8c4] bg-[#fdf2f2]' : 'border-line bg-canvas'}`}>
       <div className={`flex items-center justify-between gap-2 border-b px-2.5 py-1.5 text-[11.5px] ${failed ? 'border-[#f3c8c4] bg-[#fbe5e4] text-danger' : 'border-line bg-[#f3f4f6] text-muted'}`}>
-        <span>调用入参 / 返回摘要</span>
+        <span className="min-w-0">调用入参 / 返回摘要 {rawName && <code className="ml-1 rounded bg-white/70 px-1 font-mono text-muted [overflow-wrap:anywhere]">{rawName}</code>}</span>
         {details && <CopyButton text={details} label="复制工具结果" className={miniButton + ' !h-[22px]'} />}
       </div>
       {details ? <pre className="m-0 max-h-[150px] overflow-auto whitespace-pre-wrap px-[11px] py-[9px] font-mono text-[11.5px] leading-relaxed text-control [overflow-wrap:anywhere]">{details}</pre>
@@ -148,7 +150,7 @@ function ProcessGroup({ items, running }: { items: ThreadItem[]; running: boolea
     <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
       className="inline-flex cursor-pointer items-center gap-1.5 self-start rounded-[7px] py-[3px] pr-1.5 pl-0.5 text-[12.5px] font-medium text-muted hover:bg-canvas hover:text-ink">
       {running && <span className="size-1.5 animate-pulse rounded-full bg-brand motion-reduce:animate-none" />}
-      <span>{running ? (activeTool?.name ? '思考中 · 正在调用 ' + activeTool.name + '…' : '思考中') :
+      <span>{running ? (activeTool?.name ? '思考中 · 正在' + toolLabel(activeTool.name) + '…' : '思考中') :
         (seconds > 0 ? `已思考 ${seconds} 秒` : '已思考') + (tools.length ? ` · ${tools.length} 个步骤` : '')}
         {failures > 0 && `（${failures} 项失败）`}</span>
       <Arrow size={14} aria-hidden="true" />
@@ -162,8 +164,9 @@ function ProcessGroup({ items, running }: { items: ThreadItem[]; running: boolea
 }
 
 /** 时间线条目和展开状态的身份来自持久 ID，结束事件只补齐对应条目。 */
-export function TurnView({ turn, anchor, onOpenEvidence, onEdit, onFork, detailsState, forkBusy, forkError, footer }: {
+export function TurnView({ turn, anchor, onOpenEvidence, onOpenFile, onEdit, onFork, detailsState, forkBusy, forkError, footer }: {
   turn: TurnContent; anchor: string | null; onOpenEvidence: OpenEvidence; onEdit?: EditMessage;
+  onOpenFile?: OpenMarkdownFile;
   onFork: (id: string) => Promise<void>; detailsState?: unknown; forkBusy: boolean;
   footer?: ReactNode;
   forkError?: { id: string; message: string };
@@ -180,10 +183,12 @@ export function TurnView({ turn, anchor, onOpenEvidence, onEdit, onFork, details
   const parts = groupTimeline(turn.items);
   const activePart = [...parts].reverse().find((item) => Array.isArray(item) || item.kind !== 'steer' || item.status !== 'pending');
   const time = turn.finished_at ?? turn.created_at;
+  const silentStart = turn.kind === 'research_start' && turn.status === 'completed'
+    && !turn.items.length && !turn.stop_reason && !turn.outcome?.message;
   return <section className="flex flex-col gap-2.5" data-turn-id={turn.id}>
-    {turn.user_message && <UserBubble message={turn.user_message} anchor={anchor} onOpenEvidence={onOpenEvidence}
+    {turn.user_message && <UserBubble message={turn.user_message} anchor={anchor} onOpenEvidence={onOpenEvidence} onOpenFile={onOpenFile}
       onEdit={turn.status === 'optimistic' ? undefined : onEdit} />}
-    <div className="flex flex-col gap-[9px] pl-0.5">
+    {!silentStart && <div className="flex flex-col gap-[9px] pl-0.5">
       <div className="flex items-center gap-2">
         <span className="text-xs font-semibold text-brand">研发助手</span>
         {status && <span className="inline-flex items-center gap-1.5 text-[11.5px] text-muted">
@@ -199,12 +204,13 @@ export function TurnView({ turn, anchor, onOpenEvidence, onEdit, onFork, details
         if (item.kind === 'steer' || item.kind === 'user_message') {
           if (item.status === 'stale') return null;
           return <UserBubble key={item.id} message={{ id: item.message_id ?? item.id, content: item.content ?? '', created_at: item.created_at ?? '' }}
-            anchor={anchor} pending={item.status === 'pending'} onEdit={item.message_id ? onEdit : undefined} onOpenEvidence={onOpenEvidence} />;
+            anchor={anchor} pending={item.status === 'pending'} onEdit={item.message_id ? onEdit : undefined}
+            onOpenEvidence={onOpenEvidence} onOpenFile={onOpenFile} />;
         }
         if (item.kind === 'assistant_text' || item.kind === 'turn_attachment') {
           return <article key={item.id} className="text-[14.5px] leading-[1.82] [&_.markdown]:text-[14.5px] [&_.markdown_p:last-child]:mb-0"
             data-item-id={item.id} data-message-id={item.message_id} aria-label={item.message_id && anchor === item.message_id ? '搜索命中的消息' : undefined}>
-            <Markdown text={item.content ?? ''} onOpenEvidence={onOpenEvidence} />
+            <Markdown text={item.content ?? ''} onOpenEvidence={onOpenEvidence} onOpenFile={onOpenFile} />
           </article>;
         }
         return null;
@@ -219,8 +225,8 @@ export function TurnView({ turn, anchor, onOpenEvidence, onEdit, onFork, details
       </div>}
       {footer}
       {stopReason && <p role="status" className="m-0 text-xs text-muted">{stopReason}</p>}
-      {forkError && (forkError.id === turn.user_message?.id || turn.items.some(({ message_id }) => message_id === forkError.id))
-        && <p role="alert" className="m-0 text-xs text-danger">{forkError.message}</p>}
-    </div>
+    </div>}
+    {forkError && (forkError.id === turn.user_message?.id || turn.items.some(({ message_id }) => message_id === forkError.id))
+      && <p role="alert" className="m-0 text-xs text-danger">{forkError.message}</p>}
   </section>;
 }

@@ -83,7 +83,10 @@ export function ResearchBrief({
         <dd className={briefValue}>{brief.key_decisions || <span className="text-muted">待沉淀</span>}</dd></div>
       <div className={briefRow}><dt className="text-xs font-semibold text-muted">下一步</dt><dd className={briefValue}>
         {brief.next_action || <span className="text-muted">待明确</span>}
-        {brief.blockers ? <p className="mt-1 mb-0 text-danger">阻塞 · {brief.blockers}</p>
+        {brief.blockers ? <div className="mt-2 flex flex-wrap items-start gap-2 rounded-[10px] border border-[#eed7ab] bg-[#fef8ec] px-3 py-2">
+          <span className="rounded-full border border-[#eed7ab] px-2 py-0.5 text-[11px] font-medium text-[#8a5a18]">待核实缺口 / 阻塞</span>
+          <p className="m-0 min-w-0 flex-1 text-ink [overflow-wrap:anywhere]">{brief.blockers}</p>
+        </div>
           : <span className="ml-2 text-xs text-muted">（当前无阻塞）</span>}
       </dd></div>
     </dl>

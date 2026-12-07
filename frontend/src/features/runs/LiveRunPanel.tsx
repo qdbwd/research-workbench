@@ -4,59 +4,11 @@ import { Activity, ChevronDown, ChevronRight, Square } from 'lucide-react';
 import { api, messageOf, send, terminal } from '../../shared/api/api';
 import { Badge, ErrorBox, Markdown } from '../../shared/ui/components';
 import { Button } from '../../shared/ui/Button';
+import { toolLabel } from '../../shared/toolLabels';
 import type { Guidance, Run, RunEvent } from '../../shared/types/types';
 import { LiveToolSteps, type TimelineStep } from './LiveToolSteps';
 import { RunPauseControl } from './RunPauseControl';
 import { formatDuration, isAutomaticResearch, runKindLabels, runTitle } from './runPresentation';
-
-const TOOL_LABELS: Record<string, string> = {
-  list_materials: '查看材料列表',
-  inspect_material: '查看材料详情',
-  read_source: '阅读材料正文',
-  list_evidence: '查看已读证据',
-  search_references: '检索参考资料',
-  search_knowledge: '检索知识库',
-  history_search: '检索对话历史',
-  memory_search: '检索长期记忆',
-  list_knowledge: '浏览知识库目录',
-  knowledge_history: '查看知识版本历史',
-  read_knowledge: '阅读知识文章',
-  prepare_changes: '起草知识变更',
-  publish_changes: '发布知识变更',
-  read_changeset: '读取知识变更',
-  revise_changeset: '修订知识变更',
-  reject_changeset: '驳回知识变更',
-  read_research_map: '查看研究地图',
-  update_research_map: '更新研究地图',
-  set_research_focus: '调整研究焦点',
-  continue_research: '安排下一轮推进',
-  submit_research_delivery: '提交研发成果',
-  propose_research_experiment: '提出验证实验',
-  read_research_experiment: '读取实验结果',
-  search_web: '网页搜索',
-  read_web: '读取网页',
-  browser_navigate: '导航到网页',
-  browser_observe: '观察页面',
-  browser_click: '点击取证控件',
-  browser_wait: '等待页面内容',
-  browser_back: '返回上一个页面',
-  browser_capture: '采集网页证据',
-  browser_close: '关闭浏览器会话',
-  read_file: '读取工作区文件',
-  write_file: '写入工作区文件',
-  edit_file: '编辑工作区文件',
-  import_file: '导入工作区文件',
-  present_files: '交付文件',
-  execute: '执行工作区命令',
-  task: '委派子任务',
-  start_async_task: '启动异步子任务',
-  wait_async_tasks: '等待子任务结果',
-};
-
-function toolLabel(name: unknown): string {
-  const raw = String(name ?? '').trim();
-  return TOOL_LABELS[raw] ?? (raw || '执行工具');
-}
 
 const credentialKey = /^(?:authorization|api[_-]?key|password|secret|(?:access[_-]?)?token)$/i;
 

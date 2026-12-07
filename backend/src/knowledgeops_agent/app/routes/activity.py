@@ -14,6 +14,7 @@ router = APIRouter()
 class ReadInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     version: int = Field(ge=0, le=2**63 - 1, strict=True)
+    preserve_manual_unread: bool = False
 
 
 @router.get("/api/activity")
@@ -37,4 +38,6 @@ def management(request: Request, kind: Literal["mcp", "deletion"],
 
 @router.post("/api/activity/runs/{run_id}/read")
 def mark_read(run_id: str, body: ReadInput, request: Request):
-    return ApplicationActivity(svc(request).sessions).mark_read(run_id, body.version)
+    return ApplicationActivity(svc(request).sessions).mark_read(
+        run_id, body.version, preserve_manual_unread=body.preserve_manual_unread,
+    )

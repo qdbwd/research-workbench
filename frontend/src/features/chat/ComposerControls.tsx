@@ -374,9 +374,9 @@ export function ComposerControls(props: Props) {
                   {props.setBrowserMode && (
                     <div className="min-w-0 rounded-xl border border-[#eef0f2] bg-canvas p-3">
                       <label className="m-0 text-xs font-semibold text-ink">
-                        动态浏览器取证（本次任务）
+                        动态浏览器取证
                         <Select
-                          aria-label="本次任务浏览器模式"
+                          aria-label="会话浏览器模式"
                           className="mt-1.5 rounded-xl"
                           value={browserMode}
                           disabled={
@@ -443,7 +443,7 @@ export function ComposerControls(props: Props) {
 
             {pickingMaterials && (
               <MaterialPickerDialog
-                conversationId={props.conversationId}
+                conversationId={props.trial ? props.conversationId : undefined}
                 materials={props.materials}
                 initialSelected={props.selected}
                 composerReady={props.composerReady}

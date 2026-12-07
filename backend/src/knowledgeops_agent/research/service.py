@@ -1,4 +1,4 @@
-"""研究状态的持久化边界。真人变更与回执同事务，不触发执行。"""
+"""研究状态的持久化边界。变更与回执同事务，首轮运行通过外盒投递。"""
 
 from sqlalchemy import func, or_, select, tuple_, update
 from sqlalchemy.orm import object_session
@@ -328,16 +328,24 @@ class ResearchService:
 
             return _save_receipt(session, key, request_hash, _new_task(session, conversation_id, title, brief))
 
-    def start_from_chat(self, conversation_id: str, body: StartResearch):
+    def start_from_chat(self, conversation_id: str, body: StartResearch, *, freeze_reasoning=None):
         """同事务登记目标消息、固定材料、简报与回执。丢失响应可只读查回。"""
         key = "research:start:" + fingerprint([conversation_id, body.operation_id])
-        request_hash = fingerprint(body.model_dump(exclude={"operation_id"}))
+        legacy_fields = {"goal", "source_ids"}
+        payload = body.model_dump(exclude={"operation_id", *legacy_fields}, exclude_defaults=True)
+        request_hash = fingerprint({**body.model_dump(include=legacy_fields), **payload})
         with self.sessions.begin() as session:
             lock_control(session)
             conversation = _conversation(session, conversation_id)
             prior = _read_receipt(session, key, request_hash)
             if prior is not None:
                 return prior
+            if conversation.archived_at is not None:
+                raise ResearchConflict("conversation_archived", "会话已归档，请先恢复后再开始研发。")
+            if body.auto_run and conversation.trial_case and (body.rag_scope != "auto" or body.collection_ids):
+                raise ResearchConflict("trial_knowledge_mount", "试用会话不能挂载全库或知识集。")
+            if body.auto_run and body.expected_runtime_revision not in (None, conversation.runtime_revision):
+                raise ResearchConflict("runtime_revision_conflict", "会话运行设置已变化，请刷新后重试。")
             bound = session.scalar(select(ResearchTask).where(ResearchTask.home_conversation_id == conversation_id))
             if bound is not None:
                 if bound.status not in {"closed", "completed"}:
@@ -364,6 +372,34 @@ class ResearchService:
                 materials.append({"source_id": source.id, "source_version_id": version.id, "title": source.title})
             task = _new_task(session, conversation_id, _derive_task_title(body.goal),
                              BriefPatch(goal=body.goal).model_dump(), materials)
+            if body.auto_run:
+                from knowledgeops_agent.harness.permissions.settings import settings_view
+
+                default_effort = settings_view(conversation)["reasoning_effort"]
+                effort = body.reasoning_effort or default_effort
+                reasoning = conversation.runtime_settings.get("reasoning_binding") if effort == default_effort else None
+                if reasoning is None and freeze_reasoning:
+                    reasoning = freeze_reasoning(effort)
+                def save_start(run):
+                    nonlocal task
+                    task_row = session.get(ResearchTask, task["id"])
+                    branch = session.get(ResearchBranch, task_row.writing_branch_id)
+                    head = session.get(ResearchRevision, branch.head_revision_id)
+                    task = {**task_view(task_row, head, branch), "initial_run_id": run["id"], "initial_run": run}
+                    # 回执随业务行先 flush，最后才取得会话事件序号叶子锁。
+                    _save_receipt(session, key, request_hash, task)
+
+                self.jobs.enqueue(
+                    conversation_id, body.goal, session=session,
+                    request_key="research-start:" + fingerprint([conversation_id, body.operation_id]),
+                    publication_mode=body.publication_mode, knowledge_only=body.knowledge_only,
+                    knowledge_mode=body.knowledge_mode, delegation=body.delegation,
+                    reasoning=reasoning,
+                    source_ids=selected, browser_mode=body.browser_mode, rag_scope=body.rag_scope,
+                    collection_ids=body.collection_ids, budgets=body.budgets,
+                    before_queued_projection=save_start,
+                )
+                return task
             _record_goal_message(session, conversation, task, body.goal)
             return _save_receipt(session, key, request_hash, task)
 

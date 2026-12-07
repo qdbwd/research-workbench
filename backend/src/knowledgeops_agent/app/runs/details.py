@@ -11,12 +11,11 @@ from knowledgeops_agent.harness.tools.catalog import tool_options
 from knowledgeops_agent.persistence.models import (
     ChangeSet,
     DeliveredFile,
-    Evidence,
+    KnowledgeVersion,
     Run,
     RunArtifact,
     RunEvent,
     Source,
-    SourceSegment,
     SourceUse,
     SourceVersion,
 )
@@ -47,34 +46,36 @@ def _extract_error_summary(raw_content: str | None) -> str | None:
 
 
 def _captured_sources(session, run: Run) -> list[dict]:
-    """收集本次运行抓取或读取到的未删除来源材料，便于在任务详情页在线阅读与一键保存到材料库。"""
+    """聚合本次显式抓拍和导入。普通检索证据仍可通过引用回看。"""
     target_root = run.id if run.parent_id is None else run.root_id
     source_ids: list[str] = []
-    seen: set[str] = set()
+    versions: dict[str, str | None] = {}
 
-    def _add(sid: str | None) -> None:
-        if sid and sid not in seen:
-            seen.add(sid)
+    def _add(sid: str | None, version_id: str | None = None) -> None:
+        if sid and sid not in versions:
             source_ids.append(sid)
+            versions[sid] = version_id
+        elif sid and not versions[sid]:
+            versions[sid] = version_id
 
-    _add(run.outcome.get("source_id") if isinstance(run.outcome, dict) else None)
-    for sid in session.scalars(
-        select(SourceVersion.source_id)
+    if isinstance(run.outcome, dict):
+        _add(run.outcome.get("source_id"), run.outcome.get("source_version_id"))
+    for sid, version_id in session.execute(
+        select(SourceVersion.source_id, SourceVersion.id)
         .join(RunArtifact, RunArtifact.promoted_version_id == SourceVersion.id)
         .where(RunArtifact.run_id == run.id)
         .order_by(RunArtifact.created_at.desc())
         .limit(20)
     ):
-        _add(sid)
-    for sid in session.scalars(
-        select(SourceVersion.source_id)
-        .join(SourceSegment, SourceSegment.source_version_id == SourceVersion.id)
-        .join(Evidence, Evidence.source_segment_id == SourceSegment.id)
-        .where(Evidence.root_id == target_root)
-        .order_by(Evidence.created_at.desc())
+        _add(sid, version_id)
+    for sid, version_id in session.execute(
+        select(SourceVersion.source_id, SourceVersion.id).select_from(RunEvent)
+        .join(SourceVersion, SourceVersion.id == RunEvent.data["source_version_id"].astext)
+        .where(RunEvent.run_id == target_root, RunEvent.kind == "browser_capture")
+        .order_by(RunEvent.sequence.desc())
         .limit(30)
     ):
-        _add(sid)
+        _add(sid, version_id)
     for sid in session.scalars(
         select(SourceUse.source_id)
         .where(SourceUse.owner_kind == "run", SourceUse.owner_id == target_root)
@@ -83,11 +84,14 @@ def _captured_sources(session, run: Run) -> list[dict]:
         _add(sid)
     if not source_ids:
         return []
-    rows = session.scalars(
-        select(Source)
+    current_version = select(SourceVersion.id).where(SourceVersion.source_id == Source.id).order_by(
+        SourceVersion.number.desc(),
+    ).limit(1).scalar_subquery()
+    rows = session.execute(
+        select(Source, current_version)
         .where(Source.id.in_(source_ids[:20]), Source.deleted_at.is_(None))
     ).all()
-    by_id = {row.id: row for row in rows}
+    by_id = {source.id: (source, version_id) for source, version_id in rows}
     library_ids = set(
         session.scalars(
             select(SourceUse.source_id).where(
@@ -96,14 +100,15 @@ def _captured_sources(session, run: Run) -> list[dict]:
             )
         )
     )
-    suffix = f"?conversation_id={quote(run.conversation_id)}" if run.conversation_id else ""
     items = []
     for sid in source_ids:
-        src = by_id.get(sid)
-        if src is None:
+        if sid not in by_id:
             continue
+        src, version_id = by_id[sid]
+        suffix = f"?conversation_id={quote(src.trial_conversation_id)}" if src.trial_conversation_id else ""
         items.append({
             "id": src.id,
+            "version_id": versions[sid] or version_id,
             "title": src.title,
             "kind": src.kind,
             "origin": src.origin,
@@ -198,6 +203,10 @@ def task_details(sessions, run_id: str, *, adapters=None) -> dict:
             DeliveredFile.deleted_at.is_(None),
         ).order_by(DeliveredFile.created_at.desc(), DeliveredFile.id).limit(51))]
         captured_sources = _captured_sources(session, run)
+        publications = session.execute(select(
+            KnowledgeVersion.document_id.label("id"), KnowledgeVersion.id.label("version_id"), KnowledgeVersion.title,
+        ).where(KnowledgeVersion.root_id == run.id)
+            .order_by(KnowledgeVersion.created_at.desc(), KnowledgeVersion.id).limit(50)).mappings()
         if adapters is None:
             from knowledgeops_agent.app.services import feature_adapters
 
@@ -210,6 +219,7 @@ def task_details(sessions, run_id: str, *, adapters=None) -> dict:
             "deliveries": deliveries[:50], "deliveries_truncated": len(deliveries) > 50,
             "captured_sources": captured_sources,
             "screenshots": screenshots,
+            "published_documents": [dict(row) for row in publications],
             "evolution_review": evolution_review,
             "research_changes": research_changes(session, run),
         }

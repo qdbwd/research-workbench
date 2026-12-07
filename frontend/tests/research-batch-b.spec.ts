@@ -23,7 +23,7 @@ for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: width === 1440 ? 980 : 844 });
     const conversation = await (await request.post('/api/conversations', { data: { title: goal } })).json();
     const task = await (await request.post('/api/conversations/' + conversation.id + '/research-task', {
-      data: { operation_id: 'exec11-start', goal },
+      data: { auto_run: false, operation_id: 'exec11-start', goal },
     })).json();
     const research = '/research/' + task.id;
     const api = '/api/research-tasks/' + task.id;
@@ -182,7 +182,7 @@ for (const width of [1440, 390]) {
     expect(requests).toBe(0);
     await capture(page, 'chat-output-collapsed', width);
     await card.getByRole('button', { name: '展开', exact: true }).click();
-    await expect(card.getByRole('link', { name: /查看并验收/ })).toBeVisible();
+    await expect(card.getByRole('link', { name: '查看成果', exact: true })).toBeVisible();
     expect(requests).toBe(1);
     await capture(page, 'chat-output-expanded', width);
     await card.getByRole('button', { name: '预览简摘' }).click();
@@ -190,7 +190,11 @@ for (const width of [1440, 390]) {
     await expect(card.locator('strong', { hasText: '固定压测结论' })).toBeVisible();
     await expect(card.getByRole('link', { name: '固定压测样本' })).toBeVisible();
     await capture(page, 'chat-delivery-diagnosis', width);
-    await card.getByRole('link', { name: /查看并验收/ }).click();
+    await card.getByRole('link', { name: '查看成果', exact: true }).click();
+    const preview = page.getByRole('region', { name: '资料查看器' });
+    await expect(preview.getByRole('heading', { name: '定位检索与生成故障' })).toBeVisible();
+    await expect(preview.locator('strong', { hasText: '固定压测结论' })).toBeVisible();
+    await preview.getByRole('link', { name: '全屏打开' }).click();
     const report = page.getByRole('article').filter({ has: page.getByRole('heading', { name: '定位检索与生成故障' }) });
     await expect(report.locator('strong', { hasText: '固定压测结论' })).toBeVisible();
     await expect(report.getByRole('link', { name: '固定压测样本' })).toBeVisible();

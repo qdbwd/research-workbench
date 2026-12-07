@@ -314,6 +314,10 @@ def test_research_search_references_allows_materials_when_web_disabled(client, s
     res = search_references.func(query="熔断阈值", scope="material", runtime=rt)
     assert res["scope"] == "material"
     assert any(ev["asset_id"] == src["id"] for ev in res["evidence"])
+    assert client.get(f"/api/runs/{auto_run['id']}/summary").json()["captured_sources"] == []
+    active = client.get(f"/api/conversations/{chat}/snapshot").json()
+    turn = next(item for item in active["turns"] if item["id"] == auto_run["id"])
+    assert turn["output_counts"]["total"] == 0
     # 联网搜索仍严格被 knowledge_only 拒绝
     with pytest.raises(PermissionError, match="knowledge-only"):
         search_web.func(query="熔断", runtime=rt)
@@ -785,9 +789,11 @@ def test_run_summary_captured_sources_screenshots_and_tool_call_details(client, 
         json={"content": "核对浏览器抓取与工具报错", "request_key": "run-detail-ux-1"},
     ).json()
     services.jobs.claim("detail-ux-worker", run_id=run["id"], generation=run["generation"])
-    # 登记读取证据，使来源关联到本运行
+    # 只读已有材料不会被算为本次抓拍；显式重新采集即使去重也算产出。
     detail = services.sources.get_source(src["id"], root_id=run["id"])
     services.sources.read_segment(detail["segments"][0]["id"], root_id=run["id"])
+    assert client.get(f"/api/runs/{run['id']}/summary").json()["captured_sources"] == []
+    services.sources.retain_source(src["id"], root_id=run["id"], record_run_capture=True)
     # 登记截图产物与一条失败工具调用事件
     with services.sessions.begin() as session:
         shot = RunArtifact(
@@ -831,10 +837,11 @@ def test_run_summary_captured_sources_screenshots_and_tool_call_details(client, 
     body = summary.json()
     assert len(body["captured_sources"]) == 1
     cap = body["captured_sources"][0]
+    assert cap["version_id"] == src["version_id"]
     assert cap["id"] == src["id"]
     # 三层存储模型：非试用会话导入材料直接进入材料库。
     assert cap["independently_saved"] is True
-    assert f"conversation_id={conv['id']}" in cap["view_url"]
+    assert cap["view_url"] == f"/sources/{src['id']}"
     assert [s["id"] for s in body["screenshots"]] == [shot_id]
     assert body["tools"][0]["status"] == "error"
     assert "PermissionError: 该材料片段已在知识库中排除检索，不可读取。" in (body["tools"][0]["error"] or "")
@@ -1173,7 +1180,7 @@ def test_research_focus_updates_live_brief_and_preserves_old_revisions(client, s
     research = ResearchService(services.sessions, services.jobs)
     task = research.start_from_chat(
         conv["id"],
-        StartResearch(operation_id="short-title-op-1", goal=long_goal, source_ids=[]),
+        StartResearch(operation_id="short-title-op-1", goal=long_goal, source_ids=[], auto_run=False),
     )
     assert len(task["title"]) <= 48
     assert task["head"]["state"]["brief"]["goal"] == long_goal

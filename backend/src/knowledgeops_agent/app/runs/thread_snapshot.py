@@ -19,6 +19,7 @@ from knowledgeops_agent.persistence.models import (
     ConversationEvent,
     ConversationEventClock,
     MessageDelivery,
+    RagCollection,
     Run,
 )
 
@@ -149,6 +150,29 @@ def _turn(run, messages, projected, counts):
             "user_message": message_view(initial) if initial else None}
 
 
+def _last_run_preferences(session, cid):
+    inputs = session.scalar(select(Run.input_data).where(
+        Run.conversation_id == cid, Run.parent_id.is_(None), Run.lifecycle_state == "active",
+        Run.kind == "agent", Run.origin == "human",
+        func.coalesce(Run.outcome["kind"].astext, "").not_in(("guidance", "withdrawn")),
+    ).order_by(Run.conversation_sequence.desc().nullslast(), Run.created_at.desc(), Run.id.desc()).limit(1))
+    if inputs is None:
+        return None
+    ids = inputs.get("collection_ids") or []
+    valid = set(session.scalars(select(RagCollection.id).where(RagCollection.id.in_(ids)))) if ids else set()
+    scope = inputs.get("rag_scope", "auto")
+    return {
+        "rag_scope": "auto" if scope == "collections" and not valid else scope,
+        "collection_ids": [identity for identity in ids if identity in valid],
+        "stale_collection_ids": [identity for identity in ids if identity not in valid],
+        "knowledge_mode": inputs.get("knowledge_mode", False),
+        "publication_mode": inputs.get("publication_mode", "ask"),
+        "knowledge_only": inputs.get("knowledge_only", False),
+        "delegation": inputs.get("delegation", True),
+        "browser_mode": inputs.get("browser_mode_requested"),
+    }
+
+
 def thread_snapshot(sessions, cid, *, cursor=None, message_id=None, queue_after=0, limit=40):
     with sessions.begin() as session:
         session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
@@ -173,10 +197,12 @@ def thread_snapshot(sessions, cid, *, cursor=None, message_id=None, queue_after=
         prompts = active_prompts(session, [*waiting, *([running] if running else [])])
         return {
             "conversation": {**conversation_summary(conversation),
+                             "trial_case": conversation.trial_case,
                              "selected_learning_task_id": conversation.selected_learning_task_id,
                              "forked_from_conversation_id": conversation.forked_from_conversation_id,
                              "forked_from_message_id": conversation.forked_from_message_id,
                              "runtime_settings": settings_view(conversation), "runtime_revision": conversation.runtime_revision},
+            "last_run_preferences": _last_run_preferences(session, cid),
             "event_cursor": event_cursor, "active_turn_id": running, "waiting_turn_ids": waiting,
             "turns": [_turn(run, messages[run.id], items[run.id], counts[run.id]) for run in page],
             "older_cursor": older, "newer_cursor": newer, "queue": queue,

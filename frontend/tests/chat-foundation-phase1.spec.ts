@@ -25,7 +25,7 @@ test('390px toolbar keeps the real 100% context indicator, model effort and stee
   testInfo.annotations.push({ type: 'exec16-conversation', description: id });
   const conversation = '/api/conversations/' + id;
   const research = await page.request.post(conversation + '/research-task', {
-    data: { operation_id: crypto.randomUUID(), goal: '验证写入分支与移动端底栏布局' },
+    data: { auto_run: false, operation_id: crypto.randomUUID(), goal: '验证写入分支与移动端底栏布局' },
   });
   expect(research.ok()).toBeTruthy();
   const queued = await page.request.post(conversation + '/messages', {

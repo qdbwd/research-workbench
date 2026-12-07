@@ -58,9 +58,11 @@ def test_start_in_an_empty_chat_records_goal_once_and_controls_lifecycle(client,
     assert [row["content"] for row in messages] == [body["goal"]]
     with services.sessions() as session:
         run = session.get(Run, messages[0]["run_id"])
-        assert run.kind == "research_start"
-        assert run.status == "completed"
-        assert not session.scalar(select(RunDispatch.run_id).where(RunDispatch.run_id == run.id))
+        assert run.kind == "agent"
+        assert run.status == "queued"
+        assert session.scalar(select(RunDispatch.run_id).where(RunDispatch.run_id == run.id)) == run.id
+        assert task["initial_run_id"] == task["initial_run"]["id"] == run.id
+        assert task["head"]["origin"] == "method_binding"
 
     control = f"/api/research-tasks/{task['id']}/control"
     pause = {"operation_id": "pause-one", "expected_control_version": 1, "action": "pause"}
@@ -90,6 +92,56 @@ def test_start_in_an_empty_chat_records_goal_once_and_controls_lifecycle(client,
 
 def path(task):
     return f"/api/research-tasks/{task['id']}/branches/{task['main_branch_id']}/revisions"
+
+
+def test_research_start_without_auto_run_keeps_legacy_goal_record(client, services):
+    cid = create_conversation(client)
+    response = client.post(f"/api/conversations/{cid}/research-task", json={
+        "operation_id": "setup-only", "goal": "保存目标", "auto_run": False,
+    })
+    assert response.status_code == 201, response.text
+    assert response.json()["head"]["origin"] == "activation"
+    with services.sessions() as session:
+        run = session.scalar(select(Run).where(Run.conversation_id == cid))
+        assert (run.kind, run.status) == ("research_start", "completed")
+        assert not session.scalar(select(RunDispatch.run_id).where(RunDispatch.run_id == run.id))
+
+
+def test_research_auto_start_rejects_invalid_scope_and_archive_atomically(client, services):
+    ordinary = create_conversation(client)
+    archived = create_conversation(client)
+    trial = client.post("/api/conversations", json={"trial_case": "operations-pilot-v1"}).json()["id"]
+    assert client.patch(f"/api/conversations/{archived}", json={"archived": True}).is_success
+    for cid, preferences, status in (
+        (ordinary, {"rag_scope": "collections", "collection_ids": ["missing"]}, 404),
+        (ordinary, {"expected_runtime_revision": 999}, 409),
+        (trial, {"rag_scope": "all"}, 409),
+        (archived, {}, 409),
+    ):
+        url = f"/api/conversations/{cid}/research-task"
+        result = client.post(url, json={"operation_id": "rejected", "goal": "初始化失败", **preferences})
+        assert result.status_code == status, result.text
+        assert client.get(url).json() is None
+        assert client.get(url + "/start-receipt?operation_id=rejected").json() == {"state": "not_accepted"}
+        with services.sessions() as session:
+            assert not session.scalar(select(Run.id).where(Run.conversation_id == cid))
+
+
+def test_research_auto_start_uses_existing_worker_quota(client, services):
+    body = {"operation_id": "auto-start", "goal": "依序运行", "knowledge_mode": True,
+            "knowledge_only": True, "publication_mode": "preview", "delegation": False}
+    roots = []
+    for _ in range(2):
+        cid = create_conversation(client)
+        result = client.post(f"/api/conversations/{cid}/research-task", json=body)
+        assert result.status_code == 201, result.text
+        roots.append(result.json()["initial_run_id"])
+    assert services.jobs.claim("first-research", run_id=roots[0], generation=1)
+    assert not services.jobs.claim("second-research", run_id=roots[1], generation=1)
+    with services.sessions() as session:
+        queued = session.get(Run, roots[1])
+        assert queued.status == "queued"
+        assert all(queued.input_data[key] == body[key] for key in ("knowledge_mode", "knowledge_only", "publication_mode", "delegation"))
 
 
 def test_delete_research_replays_and_preserves_chat_and_other_binding(client):

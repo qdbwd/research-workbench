@@ -22,6 +22,23 @@ def finish(jobs, run, *, status="completed", outcome=None):
     return jobs.finish(run["id"], "activity-worker", status=status, outcome=outcome or {"answer": "已完成的公开结果"})
 
 
+def test_automatic_read_preserves_manual_unread(client, services):
+    chat, run = queued(client)
+    finish(services.jobs, run)
+    with services.sessions.begin() as session:
+        session.get(db.Conversation, chat["id"]).manual_unread = True
+    url = f"/api/activity?conversation_ids={chat['id']}"
+    status = client.get(url).json()["conversations"][chat["id"]]
+    assert status["run_unread"] and status["manual_unread"]
+    read = client.post(f"/api/activity/runs/{run['id']}/read", json={
+        "version": client.get("/api/activity/runs?view=unread").json()["items"][0]["result_version"],
+        "preserve_manual_unread": True,
+    })
+    assert read.status_code == 200, read.text
+    status = client.get(url).json()["conversations"][chat["id"]]
+    assert status["unread"] and status["manual_unread"] and not status["run_unread"]
+
+
 def test_root_results_are_unread_and_late_read_cannot_clear_newer_version(client, services):
     chat, run = queued(client)
     first = finish(services.jobs, run, status="failed", outcome={"answer": "保留第一版进展"})

@@ -149,10 +149,11 @@ def test_empty_extraction_and_search_failure_are_not_successful_sources(
         ),
     )
     service = module.WebResearchService(
-        sources, reader=reader, searcher=Mock(side_effect=TimeoutError("private diagnostic"))
+        sources, reader=reader, searcher=Mock(side_effect=TimeoutError("private diagnostic")), sleep=lambda _: None,
     )
-    with pytest.raises(ValueError, match="search.*TimeoutError"):
+    with pytest.raises(ValueError, match="网页搜索暂不可用.*read_web") as failure:
         service.search("test")
+    assert "private diagnostic" not in str(failure.value)
     with pytest.raises(ValueError, match="extract"):
         service.read("https://example.org/empty", root_id="root")
     assert sources.list_sources() == []

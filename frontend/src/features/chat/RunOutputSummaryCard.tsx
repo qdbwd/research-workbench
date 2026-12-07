@@ -10,12 +10,14 @@ import { briefFields } from '../research/ResearchBrief';
 import { researchPath, researchPhases, type ResearchPhase } from '../research/api';
 import { nodeStatuses } from '../research/mapApi';
 import { BrowserScreenshotButton } from '../runs/BrowserScreenshotButton';
+import { filePreview, screenshotPreview, sourcePreview, type OpenPreview, type PreviewTabSpec } from './preview/spec';
 
 type RunOutputs = {
   drafts: { id: string; title: string | null; status: string }[];
   deliveries: { id: string; name: string; bytes: number; url: string; view_url: string }[];
-  captured_sources?: { id: string; title: string; view_url: string; independently_saved: boolean }[];
+  captured_sources?: { id: string; version_id?: string | null; title: string; view_url: string; independently_saved: boolean }[];
   screenshots?: { id: string }[];
+  published_documents?: { id: string; version_id: string; title: string }[];
   research_changes?: {
     task_id: string;
     branch_id: string;
@@ -31,6 +33,7 @@ const outputLabels: [Exclude<keyof RunOutputCounts, 'total'>, string][] = [
   ['research_deliveries', '份研发成果'], ['research_map_updates', '项地图变更'],
   ['research_focus_updates', '项简报与阶段更新'], ['research_experiments', '项实验'],
   ['drafts', '份知识草稿'], ['deliveries', '份交付文件'], ['captured_sources', '份采集资料'],
+  ['screenshots', '张网页截图'], ['published_documents', '篇已发布知识'],
 ];
 
 const fieldNames: Record<string, string> = Object.fromEntries(briefFields.map(({ name, label }) => [name, label]));
@@ -38,7 +41,9 @@ const sectionClass = 'grid min-w-0 gap-2 rounded-xl border border-line bg-white 
 const pillClass = 'inline-flex w-fit rounded-full border border-[#cde0d8] bg-[#eef5f2] px-2 py-0.5 text-[11px] font-medium text-brand';
 const textLink = 'button button-secondary button-compact text-xs';
 
-export function RunOutputSummaryCard({ runId, counts, showDetails = true }: { runId: string; counts: RunOutputCounts; showDetails?: boolean }) {
+export function RunOutputSummaryCard({ runId, counts, showDetails = true, onOpenPreview }: {
+  runId: string; counts: RunOutputCounts; showDetails?: boolean; onOpenPreview?: OpenPreview;
+}) {
   const panel = useId();
   const diagnosis = useId();
   const [open, setOpen] = useState(false);
@@ -50,7 +55,15 @@ export function RunOutputSummaryCard({ runId, counts, showDetails = true }: { ru
   if (!counts.total) return null;
   const task = data?.research_changes;
   const workbench = task ? researchPath(task.task_id) : null;
-  const labels = outputLabels.filter(([key]) => counts[key] > 0).map(([key, label]) => counts[key] + ' ' + label);
+  const labels = outputLabels.filter(([key]) => (counts[key] ?? 0) > 0).map(([key, label]) => counts[key] + ' ' + label);
+
+  function previewLink(path: string, label: string, spec?: PreviewTabSpec, className = textLink + ' ml-auto') {
+    return <Link to={path} className={className} onClick={(event) => {
+      if (!spec || !onOpenPreview || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
+      event.preventDefault();
+      onOpenPreview(spec, event.currentTarget);
+    }}>{label}</Link>;
+  }
 
   function toggle() {
     setRequested(true);
@@ -87,9 +100,14 @@ export function RunOutputSummaryCard({ runId, counts, showDetails = true }: { ru
             className="ml-auto text-xs" aria-expanded={showDiagnosis} aria-controls={diagnosis} onClick={() => setShowDiagnosis(!showDiagnosis)}>
             {showDiagnosis ? '收起简摘' : '预览简摘'} <ChevronDown size={13} aria-hidden="true" className={showDiagnosis ? 'rotate-180' : ''} />
           </Button>}
-          <Link className={`button button-compact text-xs ${task.delivery.diagnosis_excerpt ? '' : 'ml-auto'}`} to={workbench + '?tab=deliveries&delivery=' + encodeURIComponent(task.delivery.id)}>
-            {task.delivery.status === 'submitted' ? '查看并验收 ↗' : '查看成果 ↗'}
-          </Link>
+          {(() => {
+            const id = encodeURIComponent(task.delivery.id);
+            const fullUrl = `${workbench}?tab=deliveries&delivery=${id}`;
+            return previewLink(fullUrl, onOpenPreview ? '查看成果' : task.delivery.status === 'submitted' ? '查看并验收 ↗' : '查看成果 ↗', {
+              id: `research_delivery:${id}`, kind: 'research_delivery', label: task.delivery.title, fullUrl,
+              endpoint: `/api/research-tasks/${encodeURIComponent(task.task_id)}/deliveries/${id}`,
+            });
+          })()}
         </div>
         {task.delivery.diagnosis_excerpt && <div id={diagnosis} hidden={!showDiagnosis}
           className="border-t border-line pt-2 text-xs text-control">
@@ -127,33 +145,58 @@ export function RunOutputSummaryCard({ runId, counts, showDetails = true }: { ru
       {workbench && task?.experiments.map((item) => <section key={item.id} className={sectionClass}>
         <div className="flex flex-wrap items-center gap-2"><span className={pillClass}>独立实验</span>
           <span className="text-xs text-control">{item.question}</span>
-          <Link className={textLink + ' ml-auto'} to={workbench + '?tab=experiments&attempt=' + encodeURIComponent(item.id)}>查看实验 ↗</Link>
+          {previewLink(workbench + '?tab=experiments&attempt=' + encodeURIComponent(item.id), '查看实验 ↗', {
+            id: `research_experiment:${item.id}`, kind: 'research_experiment', label: item.question,
+            endpoint: `/api/research-tasks/${encodeURIComponent(task.task_id)}/experiments/${encodeURIComponent(item.id)}`,
+            fullUrl: workbench + '?tab=experiments&attempt=' + encodeURIComponent(item.id),
+          })}
         </div>
       </section>)}
       {data?.captured_sources?.map((item) => <section key={item.id} className={sectionClass}>
         <div className="flex flex-wrap items-center gap-2"><span className={pillClass}>采集资料</span><strong className="text-xs">{item.title}</strong>
-          <Link to={item.view_url} className={textLink + ' ml-auto'}>查看正文</Link>
+          {previewLink(item.view_url, '查看正文', sourcePreview(item.id, item.title, item.view_url, item.version_id))}
         </div>
       </section>)}
       {!!data?.screenshots?.length && <section className={sectionClass}>
         <div className="flex flex-wrap items-center gap-2">
           <span className={pillClass}>网页截图</span>
-          {data.screenshots.map((item) => <BrowserScreenshotButton key={item.id} runId={runId} artifactId={item.id} />)}
+          {data.screenshots.map((item) => {
+            const spec = screenshotPreview(runId, item.id);
+            return onOpenPreview ? <span key={item.id}>{previewLink(spec.fullUrl, '查看取证截图 (PNG)', spec)}</span>
+              : <BrowserScreenshotButton key={item.id} runId={runId} artifactId={item.id} />;
+          })}
         </div>
       </section>}
       {data?.drafts?.map((item) => <section key={item.id} className={sectionClass}>
         <div className="flex flex-wrap items-center gap-2"><span className={pillClass}>知识草稿</span><strong className="text-sm">{item.title ?? '知识草稿'}</strong>
-          <Link className="button button-compact ml-auto text-xs" to={'/knowledge/reviews/' + encodeURIComponent(item.id)}>审阅草稿 ↗</Link>
+          {previewLink('/knowledge/reviews/' + encodeURIComponent(item.id), '审阅草稿 ↗', {
+            id: `changeset:${item.id}`, kind: 'changeset', label: item.title ?? '知识草稿',
+            endpoint: '/api/changesets/' + encodeURIComponent(item.id), fullUrl: '/knowledge/reviews/' + encodeURIComponent(item.id),
+          })}
         </div>
       </section>)}
       {data?.deliveries?.map((item) => <section key={item.id} className={sectionClass}>
         <div className="flex flex-wrap items-center gap-2"><span className={pillClass}>交付文件</span>
           <strong className="font-mono text-xs [overflow-wrap:anywhere]">{item.name}</strong>
           <span className="text-[11px] text-muted">{(item.bytes / 1024).toFixed(1)} KiB</span>
-          <Link to={item.view_url} className={textLink + ' ml-auto'}>在线预览</Link>
+          {previewLink(item.view_url, '在线预览', filePreview(item.view_url, item.name))}
           <a href={item.url} className={textLink} download>下载</a>
         </div>
       </section>)}
+      {data?.published_documents?.map((item) => {
+        const path = `/knowledge/${encodeURIComponent(item.id)}`;
+        const version = encodeURIComponent(item.version_id);
+        const fullUrl = `${path}?version=${version}`;
+        return <section key={item.version_id} className={sectionClass}>
+          <div className="flex flex-wrap items-center gap-2"><span className={pillClass}>已发布知识</span>
+            <strong className="text-sm [overflow-wrap:anywhere]">{item.title}</strong>
+            {previewLink(fullUrl, '查看知识', {
+              id: `knowledge:${item.version_id}`, kind: 'knowledge', label: item.title,
+              endpoint: `/api${path}?version_id=${version}`, fullUrl,
+            })}
+          </div>
+        </section>;
+      })}
     </div>
   </section>;
 }

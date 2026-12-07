@@ -144,7 +144,10 @@ class ApplicationActivity:
                     .group_by(Run.conversation_id)
                 ).mappings()
                 conversations = {
-                    row["conversation_id"]: {name: row[name] for name in ("attention", "active", "unread")}
+                    row["conversation_id"]: {
+                        **{name: row[name] for name in ("attention", "active", "unread")},
+                        "run_unread": row["unread"], "manual_unread": False,
+                    }
                     for row in rows
                 }
                 # 手动未读属于会话，即使还没有任何 Run，侧栏也应收到同一状态；已归档会话不再计入未读。
@@ -154,8 +157,8 @@ class ApplicationActivity:
                     Conversation.archived_at.is_(None),
                     Conversation.manual_unread.is_(True),
                 )):
-                    status = conversations.setdefault(identity, {"attention": False, "active": False, "unread": False})
-                    status["unread"] = True
+                    status = conversations.setdefault(identity, {"attention": False, "active": False, "run_unread": False})
+                    status.update(unread=True, manual_unread=True)
             clock = session.get(ApplicationActivityState, 1)
             return {"revision": clock.revision if clock else 0, "counts": counts,
                     "conversations": conversations, "management": self._management(session), "checked_at": utcnow()}
@@ -222,7 +225,7 @@ class ApplicationActivity:
                 and_(Run.status == "interrupted", kind.not_in(["waiting_approval", "execution_unknown", "waiting_input"]))),
         }
 
-    def mark_read(self, root_id, version):
+    def mark_read(self, root_id, version, *, preserve_manual_unread=False):
         if not isinstance(version, int) or not 0 <= version <= 2**63 - 1:
             raise ValueError("无效结果版本")
         with self.sessions.begin() as session:
@@ -236,7 +239,7 @@ class ApplicationActivity:
                 raise ValueError("结果版本不存在，请刷新后核对")
             changed = _advance_receipt(session, root_id, version)
             conversation = session.get(Conversation, root.conversation_id) if root.conversation_id else None
-            if conversation is not None and conversation.manual_unread:
+            if not preserve_manual_unread and conversation is not None and conversation.manual_unread:
                 conversation.manual_unread = False
                 changed = True
             if changed:

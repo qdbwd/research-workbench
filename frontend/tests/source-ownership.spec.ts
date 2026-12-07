@@ -12,17 +12,17 @@ test('无消息的会话就地导入保留未发送输入并直接进入材料�
   await page.getByRole('button', { name: '更多设置与材料', exact: true }).click();
   await page.getByRole('menuitem', { name: '文件和文件夹' }).click();
   await page.getByRole('button', { name: '导入材料', exact: true }).click();
-  const importer = page.getByRole('dialog', { name: '导入材料到本会话' });
+  const importer = page.getByRole('dialog', { name: '导入材料', exact: true });
   await importer.getByRole('button', { name: '粘贴文本', exact: true }).click();
   await importer.getByLabel('新材料标题').fill('导入前尚未发送');
-  await importer.getByLabel('新材料内容').fill('# 新会话附件\n\n直接归属材料库并关联本会话。');
+  await importer.getByLabel('新材料内容').fill('# 新会话附件\n\n直接归属材料库。');
   const saved = page.waitForResponse((response) =>
     response.url().endsWith('/api/sources/text') && response.request().method() === 'POST',
   );
-  await importer.getByRole('button', { name: '保存并关联', exact: true }).click();
+  await importer.getByRole('button', { name: '保存到材料库', exact: true }).click();
   const imported = await saved;
   expect(imported.ok()).toBe(true);
-  expect(imported.request().postDataJSON().conversation_id).toBe(id);
+  expect(imported.request().postDataJSON()).not.toHaveProperty('conversation_id');
   const material = await imported.json();
   expect((await (await request.get(`/api/sources?conversation_id=${id}`)).json())
     .some((item: { id: string }) => item.id === material.id)).toBe(true);
@@ -55,6 +55,8 @@ test('会话导入材料直接归属材料库并跨会话立即可用，无冗�
   await expect(libCard.getByRole('button', { name: '保存到材料库', exact: true })).toHaveCount(0);
   await page.goto(`/sources?conversation_id=${conversation.id}`);
   await expect(page.getByRole('heading', { name: '会话材料', exact: true })).toBeVisible();
+  await expect(page.getByRole('article', { name: '本次讨论附件', exact: true })).toHaveCount(0);
+  await page.goto('/sources');
   const sourceCard = page.getByRole('article', { name: '本次讨论附件', exact: true });
   await expect(sourceCard).toBeVisible();
   await expect(sourceCard.getByRole('button', { name: '保存到材料库', exact: true })).toHaveCount(0);

@@ -41,7 +41,7 @@ class AssetCleaner:
     def _owner(conversation_id):
         return ("conversation", conversation_id) if conversation_id else ("library", "default")
 
-    def _active_runs_for_asset(self, session, kind, row, uses, conversation_id):
+    def _active_runs_for_asset(self, kind, row, uses, conversation_id):
         runs = select(db.Run).where(db.Run.parent_id.is_(None), db.Run.lifecycle_state == "active")
         if kind == "delivery":
             return runs.where(db.Run.id == row.root_id)
@@ -49,13 +49,25 @@ class AssetCleaner:
             return runs.where(db.Run.conversation_id == conversation_id)
         conv_ids = [use.owner_id for use in uses if use.owner_kind == "conversation"]
         run_ids = [use.owner_id for use in uses if use.owner_kind == "run"]
-        predicates = []
+        # 材料归属与运行依赖是两件事。普通选材和只读证据沿其持久事实保护在途运行。
+        evidence_roots = select(db.Evidence.root_id).join(
+            db.SourceSegment, db.SourceSegment.id == db.Evidence.source_segment_id,
+        ).join(db.SourceVersion, db.SourceVersion.id == db.SourceSegment.source_version_id).where(
+            db.SourceVersion.source_id == row.id,
+        )
+        pinned_material = select(db.ResearchRevision.id).where(
+            db.ResearchRevision.id == db.Run.input_data["research"]["research_revision_id"].astext,
+            db.ResearchRevision.state["material_refs"].contains([{"source_id": row.id}]),
+        ).correlate(db.Run).exists()
+        predicates = [
+            db.Run.id.in_(evidence_roots),
+            db.Run.input_data["source_ids"].contains([row.id]),
+            pinned_material,
+        ]
         if conv_ids:
             predicates.append(db.Run.conversation_id.in_(conv_ids))
         if run_ids:
             predicates.append(db.Run.id.in_(run_ids))
-        if not predicates:
-            return None
         return runs.where(or_(*predicates))
 
     def _preview(self, session, kind, identity, conversation_id=None):
@@ -97,13 +109,12 @@ class AssetCleaner:
             title = row.name
 
         # 在途执行并发保护：活跃/等待 Run 未收束时拒绝删除。
-        runs = self._active_runs_for_asset(session, kind, row, uses, conversation_id)
-        if runs is not None:
-            for root in session.scalars(runs).yield_per(100):
-                pending = self.eligibility._dependencies(session, root)[0] if self.eligibility else root.status not in SETTLED
-                if pending:
-                    blockers.append("所属任务仍在执行、等待或需要核对，请先处理该任务。")
-                    break
+        runs = self._active_runs_for_asset(kind, row, uses, conversation_id)
+        for root in session.scalars(runs).yield_per(100):
+            pending = self.eligibility._dependencies(session, root)[0] if self.eligibility else root.status not in SETTLED
+            if pending:
+                blockers.append("所属任务仍在执行、等待或需要核对，请先处理该任务。")
+                break
 
         digest = hashlib.sha256(json.dumps([kind, identity, owner, state], sort_keys=True).encode())
         for version in versions:

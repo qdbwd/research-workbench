@@ -32,8 +32,9 @@ def resolve_owner(session, *, conversation_id: str | None = None, root_id: str |
 
 
 def claim_source(session, source_id: str, *, conversation_id: str | None = None,
-                 root_id: str | None = None, allow_removed: bool = False) -> None:
-    """与导入、选择或实际读取同事务提交；非试用材料直进 L1 材料库，同时保留会话关联视图。"""
+                 root_id: str | None = None, allow_removed: bool = False,
+                 record_run_capture: bool = False) -> None:
+    """保存非试用材料到 L1，试用保留私有归属，运行产出只登记显式抓拍。"""
     lock_control(session)
     kind, identity = resolve_owner(session, conversation_id=conversation_id, root_id=root_id)
     source = session.get(db.Source, source_id)
@@ -54,13 +55,14 @@ def claim_source(session, source_id: str, *, conversation_id: str | None = None,
         raise ValueError("材料已移除，不能重新保存旧身份；请重新导入")
     if source.deleted_at is not None and not allow_removed:
         raise KeyError("source not found")
-    session.execute(insert(db.SourceUse).values(
-        source_id=source_id, owner_kind=kind, owner_id=identity,
-    ).on_conflict_do_nothing())
-    # 非试用且未删除的材料一律写入 L1 材料库；试用会话（trial_conversation_id IS NOT NULL）严格物理隔离。
-    if owner is None and source.trial_conversation_id is None and source.deleted_at is None and kind != "library":
+    if source.deleted_at is not None:
+        return
+    uses = [(kind, identity)] if owner is not None else [("library", "default")]
+    if record_run_capture and root_id:
+        uses.append(("run", root_id))
+    for owner_kind, owner_id in uses:
         session.execute(insert(db.SourceUse).values(
-            source_id=source_id, owner_kind="library", owner_id="default",
+            source_id=source_id, owner_kind=owner_kind, owner_id=owner_id,
         ).on_conflict_do_nothing())
 
 

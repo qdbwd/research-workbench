@@ -193,6 +193,7 @@ class ResourceService:
                     policy = KnowledgePolicy(
                         version="core-v1", sha256=hashlib.sha256(SYSTEM_PROMPT.encode()).hexdigest(),
                         content=SYSTEM_PROMPT, resource="knowledgeops_agent/prompts/core",
+                        prompt_heading="研发助手（Research Workbench）应用规则",
                     )
                 sections = [SYSTEM_PROMPT]
                 for pack in packs[1:]:
@@ -291,7 +292,7 @@ class ResourceService:
             if root is None or str(root.resolve()) != manifest["workspace"]["root"]:
                 raise ResourceUnavailable("本运行绑定的文件工作区已变化，请以新任务继续")
         if "knowledge" in manifest.get("feature_packs", ("knowledge",)) and not knowledge_policy._POLICY_PATH.is_file():
-            raise ResourceUnavailable("KnowledgeOps 核心领域规则已不可用")
+            raise ResourceUnavailable("研发助手（Research Workbench） 核心领域规则已不可用")
         from knowledgeops_agent.harness.subagents.runtime import selected_definition
 
         selected_definition(context, manifest)

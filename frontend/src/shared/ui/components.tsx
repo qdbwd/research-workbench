@@ -12,7 +12,8 @@ import { ChatCitationLink, EvidenceLink } from './EvidenceLink';
 import { Dialog } from './Dialog';
 
 type OpenEvidence = (id: string, label: string, trigger: HTMLAnchorElement) => void;
-const MarkdownLinks = createContext<{ embeddedEvidence: boolean; onOpenEvidence?: OpenEvidence }>({
+export type OpenMarkdownFile = (href: string, label: string, trigger: HTMLAnchorElement) => void;
+const MarkdownLinks = createContext<{ embeddedEvidence: boolean; onOpenEvidence?: OpenEvidence; onOpenFile?: OpenMarkdownFile }>({
   embeddedEvidence: false,
 });
 
@@ -25,12 +26,18 @@ function EmbeddedCitation({ id, children }: { id: string; children: ReactNode })
 }
 
 const MarkdownAnchor: NonNullable<Components['a']> = ({ href, children }) => {
-  const { embeddedEvidence, onOpenEvidence } = useContext(MarkdownLinks);
-  const delivery = href?.match(/^\/api\/deliveries\/([a-f0-9-]+)\/download(#L\d+)?$/);
-  if (delivery) return <Link to={`/deliveries/${delivery[1]}${delivery[2] ?? ''}`}>{children}</Link>;
+  const { embeddedEvidence, onOpenEvidence, onOpenFile } = useContext(MarkdownLinks);
+  const delivery = href?.match(/^\/api\/deliveries\/([a-f0-9-]+)\/(?:download|preview)(#L\d+)?$/);
   // 交付文件先进入全文阅读器；下载按钮在阅读器中仍走原 HTTP 接口。
-  if (href?.startsWith('/api/workspace/download?')) {
-    return <Link to={href.replace('/api/workspace/download?', '/files?')}>{children}</Link>;
+  const file = delivery ? `/deliveries/${delivery[1]}${delivery[2] ?? ''}`
+    : href?.match(/^\/api\/workspace\/(?:download|preview)\?/) ? href.replace(/^\/api\/workspace\/[^?]+/, '/files') : null;
+  if (file && href) {
+    return <Link to={file} onClick={(event) => {
+      if (!onOpenFile || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
+      const label = event.currentTarget.textContent?.trim() || '文件预览';
+      event.preventDefault();
+      onOpenFile(href, label, event.currentTarget);
+    }}>{children}</Link>;
   }
   const citation = href?.match(/^\/api\/evidence\/([\w-]+)$/);
   if (citation) {
@@ -74,11 +81,13 @@ export function Markdown({
   text,
   embeddedEvidence = false,
   onOpenEvidence,
+  onOpenFile,
   streaming = false,
 }: {
   text: string;
   embeddedEvidence?: boolean;
   onOpenEvidence?: OpenEvidence;
+  onOpenFile?: OpenMarkdownFile;
   streaming?: boolean;
 }) {
   // 流式占位符完整闭合后才交给 Markdown，保留代码中的字面量。
@@ -88,12 +97,13 @@ export function Markdown({
     || (prefix.split('\n').at(-1)?.match(/`/g)?.length ?? 0) % 2 === 1;
   const visible = marker && !inCode ? prefix : text;
   return (
-    <MarkdownLinks.Provider value={{ embeddedEvidence, onOpenEvidence }}><div className="markdown">
+    <MarkdownLinks.Provider value={{ embeddedEvidence, onOpenEvidence, onOpenFile }}><div className="markdown">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         skipHtml
         components={{
           a: MarkdownAnchor,
+          table: ({ children }) => <div className="markdown-table-scroll"><table>{children}</table></div>,
           img: ({ src, alt }) => (
             <a href={src} target="_blank" rel="noreferrer noopener">
               [图片：{alt || '查看原图'}]

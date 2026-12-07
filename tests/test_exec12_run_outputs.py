@@ -10,7 +10,7 @@ from test_pgvector_retrieval import _publish_doc
 from test_research_execution import create_task, submit
 
 from knowledgeops_agent.harness.runtime.control import RuntimeControlMiddleware
-from knowledgeops_agent.persistence.models import ResearchDelivery, new_id
+from knowledgeops_agent.persistence.models import ResearchDelivery, RunArtifact, new_id
 from knowledgeops_agent.research.service import ResearchConflict
 from knowledgeops_agent.research.tools import update_research_map
 
@@ -27,6 +27,27 @@ def _research_context(client, services):
         worker_id="worker", gateway=services.gateway, resources=None, tool_catalog=None,
     )
     return cid, task, run, context
+
+
+def test_screenshot_only_and_published_document_only_are_outputs(client, services):
+    jobs = services.jobs
+    cid = jobs.create_conversation()["id"]
+    published = jobs.enqueue(cid, "发布文档", request_key="publish-only")
+    assert jobs.claim("publisher", run_id=published["id"], generation=1)
+    document = _publish_doc(services, root_id=published["id"], title="核对记录", body="已核对设置。")
+    jobs.finish(published["id"], "publisher", outcome={"answer": "已发布。"})
+    screenshot = jobs.enqueue(cid, "记录页面", request_key="screenshot-only")
+    with services.sessions.begin() as session:
+        session.add(RunArtifact(run_id=screenshot["id"], kind="browser_screenshot", content="",
+                                content_hash="a" * 64, content_storage_key="fixture.png"))
+    turns = client.get(f"/api/conversations/{cid}/snapshot").json()["turns"]
+    counts = {turn["id"]: turn["output_counts"] for turn in turns}
+    assert counts[published["id"]]["total"] == counts[published["id"]]["published_documents"] == 1
+    assert counts[screenshot["id"]]["total"] == counts[screenshot["id"]]["screenshots"] == 1
+    summary = client.get(f"/api/runs/{published['id']}/summary").json()
+    assert summary["published_documents"] == [{
+        "id": document["id"], "title": document["title"], "version_id": document["version_id"],
+    }]
 
 
 def test_existing_map_node_accepts_partial_patch_and_replays(client, services):

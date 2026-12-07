@@ -5,7 +5,7 @@ import { api, messageOf, usePagedResource } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
 import { ErrorBox, Loading } from '../../shared/ui/components';
 
-export type ActivityFlags = { attention: boolean; active: boolean; unread: boolean };
+export type ActivityFlags = { attention: boolean; active: boolean; unread: boolean; manual_unread?: boolean; run_unread?: boolean };
 export type ManagementNotice = { id: string; kind: string; status: string; label: string; href: string; attention: boolean; target_id?: string };
 export type ActivitySummary = {
   revision: number;

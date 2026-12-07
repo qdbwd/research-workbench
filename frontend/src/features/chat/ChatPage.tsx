@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { useResource } from '../../shared/api/api';
 import { useWorkspace } from '../../shared/state/workspace';
@@ -9,6 +9,8 @@ import { RunOutputSummaryCard } from './RunOutputSummaryCard';
 import { ChatShell, chatActivity } from './ChatShell';
 import { useThreadStore } from './thread/threadStore';
 import { useComposerDraft } from './useComposerDraft';
+import { conversationPreferences } from './drafts/preferences';
+import { renderDomainPreview } from './preview/DomainPreview';
 
 export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled?: boolean } = {}) {
   const { conversationId } = useParams();
@@ -25,7 +27,13 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
   const trial = useResource<{ title: string } | null>(conversationId
     ? '/api/conversations/' + encodeURIComponent(conversationId) + '/trial' : null);
   const trialTitle = trial.data?.title;
-  const isTrial = Boolean(conversationId ? trialTitle : composer.state.data.trialCase);
+  const isTrial = Boolean(conversationId ? thread.snapshot?.conversation.trial_case || trialTitle : composer.state.data.trialCase);
+  const { record, ready, saving } = composer.state;
+  useEffect(() => {
+    const current = thread.snapshot;
+    if (!current || !ready || saving || !record || record.revision || record.pending || record.deleted) return;
+    composer.session.hydratePreferences(conversationPreferences(current, isTrial));
+  }, [thread.snapshot, ready, saving, record, isTrial, composer.session]);
   const research = useResearchChat({
     conversationId, archived: Boolean(thread.snapshot?.conversation.archived_at),
     checkingArchive: Boolean(conversationId && !thread.snapshot?.conversation), domainRevision, active, isTrial,
@@ -45,12 +53,13 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
     topBannerSlot={topBanner}
     composerAddonSlot={{
       menu: [learning.menu, ...research.menu],
-      beforeInput: knowledge.beforeInput,
-      toolbar: <>{knowledge.toolbar}{research.toolbar}</>,
+      beforeInput: knowledge.beforeInput || research.researchChip ? <>{knowledge.beforeInput}{research.researchChip}</> : null,
+      toolbar: knowledge.toolbar,
     }}
     workspaceViewSlot={research.workspaceViewSlot}
-    turnFooterSlot={(turn) => <>
-      {turn.output_counts && <RunOutputSummaryCard runId={turn.id} counts={turn.output_counts} showDetails={false} />}
+    previewSlot={renderDomainPreview}
+    turnFooterSlot={(turn, openPreview) => <>
+      {turn.output_counts && <RunOutputSummaryCard runId={turn.id} counts={turn.output_counts} showDetails={false} onOpenPreview={openPreview} />}
       {knowledge.footer(turn.id)}
     </>}
     composerContextSlot={research.composerContextSlot}

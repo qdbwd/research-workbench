@@ -5,7 +5,7 @@ test('autonomous research starts only after confirming the brief and cumulative 
     data: { title: '自主研发授权验收' },
   })).json();
   const task = await (await page.request.post(`/api/conversations/${id}/research-task`, {
-    data: { operation_id: 'autonomy-ui', goal: '核对内部问答证据缺失位置' },
+    data: { auto_run: false, operation_id: 'autonomy-ui', goal: '核对内部问答证据缺失位置' },
   })).json();
   const route = `/api/research-tasks/${task.id}/autonomy`;
   expect(await (await page.request.get(route)).json()).toBeNull();
@@ -50,7 +50,7 @@ test('fixed research delivery stays visible after requesting a revision', async 
     data: { title: '研发验收' },
   })).json();
   const task = await (await page.request.post(`/api/conversations/${id}/research-task`, {
-    data: { operation_id: 'delivery-ui', goal: '诊断内部文档回答错误' },
+    data: { auto_run: false, operation_id: 'delivery-ui', goal: '诊断内部文档回答错误' },
   })).json();
   const run = await (await page.request.post(`/api/conversations/${id}/messages`, {
     data: { content: '请交付诊断报告', request_key: 'delivery-ui-run' },
@@ -77,7 +77,7 @@ test('research map compares fixed versions and adopts one conclusion into a new 
     data: { title: '地图和版本验收' },
   })).json();
   const task = await (await page.request.post(`/api/conversations/${id}/research-task`, {
-    data: { operation_id: 'map-ui', goal: '查清正确候选丢在哪一环' },
+    data: { auto_run: false, operation_id: 'map-ui', goal: '查清正确候选丢在哪一环' },
   })).json();
   const root = `/api/research-tasks/${task.id}/map`;
   await page.goto(`/research/${task.id}`);
@@ -206,7 +206,7 @@ test('deleting research with a lost response retries in place and leaves the con
     data: { title: '删除研发验收' },
   })).json();
   const task = await (await page.request.post(`/api/conversations/${id}/research-task`, {
-    data: { operation_id: 'delete-browser-task', goal: '保留启动目标的聊天原话' },
+    data: { auto_run: false, operation_id: 'delete-browser-task', goal: '保留启动目标的聊天原话' },
   })).json();
   await page.goto('/research');
   await page.getByRole('button', { name: '删除研发任务：保留启动目标的聊天原话' }).click();
@@ -244,7 +244,10 @@ test('existing chat refreshes the live research brief without leaving the pane a
   await page.getByRole('button', { name: '更多设置与材料' }).click();
   await page.getByRole('menuitem', { name: '研发模式', exact: true }).click();
   await page.getByRole('textbox', { name: '发送给研发助手的消息' }).fill('改善内部文档问答');
+  const started = page.waitForResponse((response) => response.request().method() === 'POST'
+    && response.url().endsWith('/research-task'));
   await page.getByRole('button', { name: '开始研发', exact: true }).click();
+  const { initial_run_id: initialRun } = await (await started).json();
   await expect(page.getByText('这条旧聊天应继续显示', { exact: true })).toBeVisible();
   const followUp = page.getByRole('textbox', { name: '发送给研发助手的消息' });
   await followUp.fill('下一步想核对失败案例。');
@@ -275,6 +278,8 @@ test('existing chat refreshes the live research brief without leaving the pane a
   expect((await retired.json()).code).toBe('brief_edit_in_chat');
   expect((await page.request.post(`/api/__offline/exec16/${oldRun.id}/start`)).ok()).toBeTruthy();
   expect((await page.request.post(`/api/__offline/exec16/${oldRun.id}/finish`)).ok()).toBeTruthy();
+  expect((await page.request.post(`/api/__offline/exec16/${initialRun}/start`)).ok()).toBeTruthy();
+  expect((await page.request.post(`/api/__offline/exec16/${initialRun}/finish`)).ok()).toBeTruthy();
   const updated = await page.request.post(`/api/conversations/${conversationId}/messages`, {
     data: { content: '请调整范围并记录结论', request_key: crypto.randomUUID() },
   });

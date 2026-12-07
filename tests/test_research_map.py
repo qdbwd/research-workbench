@@ -92,6 +92,7 @@ def test_adopt_new_node_from_fixed_commit_into_explicit_branch(client, services)
     conversation = client.post("/api/conversations", json={"trial_case": "operations-pilot-v1"}).json()
     chat = conversation["id"]
     task = client.post(f"/api/conversations/{chat}/research-task", json={
+        "auto_run": False,
         "operation_id": "pilot", "goal": "评估运维问答助手的内部试点",
     }).json()
     root = f"/api/research-tasks/{task['id']}"

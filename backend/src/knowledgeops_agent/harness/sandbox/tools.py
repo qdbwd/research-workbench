@@ -59,7 +59,9 @@ def import_file(file_path: str, runtime: ToolRuntime[Any]) -> dict:
         content = data.decode("utf-8-sig")
     except UnicodeDecodeError:
         raise ValueError("text file must use UTF-8 encoding") from None
-    return context.sources.import_text(target.name, content, kind="file", raw_bytes=data, root_id=context.root_id)
+    return context.sources.import_text(
+        target.name, content, kind="file", raw_bytes=data, root_id=context.root_id, record_run_capture=True,
+    )
 
 
 @tool

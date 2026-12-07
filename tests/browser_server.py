@@ -659,7 +659,7 @@ def main():
                 }
 
             @app.post("/api/__offline/chat-citation-seed")
-            def seed_chat_citations():
+            def seed_chat_citations(preview_files: bool = False):
                 chat = jobs.create_conversation("运维试点引用验收")
                 seeded = jobs.enqueue(chat["id"], "变更审批及检查要求是什么？", request_key=str(uuid4()))
                 jobs.claim("citation-seed", run_id=seeded["id"], generation=seeded["generation"])
@@ -678,7 +678,14 @@ def main():
                         start=start, end=start + len(quote), root_id=seeded["id"],
                     )
                     citations.append(evidence["citation"])
-                jobs.finish(seeded["id"], "citation-seed", outcome={"answer": "请核对" + "和".join(citations) + "。"})
+                answer = "请核对" + "和".join(citations) + "。"
+                if preview_files:
+                    files = DeliveryService(sessions, settings.workspace_root)
+                    path = f"outputs/exec21-{seeded['id']}.md"
+                    files.store.put(path, "# 核对记录\n\n| 指标 | 实际值 |\n| --- | --- |\n| 连接池 | 30 |\n")
+                    delivery, = files.present([path], run_id=seeded["id"], root_id=seeded["id"], call_id="preview")
+                    answer += f"\n\n[固定交付]({delivery['url']}) · [工作区原文](/api/workspace/download?path={path})"
+                jobs.finish(seeded["id"], "citation-seed", outcome={"answer": answer})
                 return {"conversation_id": chat["id"]}
 
             @app.post("/api/__offline/lifecycle-seed")

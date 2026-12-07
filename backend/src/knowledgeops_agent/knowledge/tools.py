@@ -252,6 +252,7 @@ def capture_conversation(runtime: ToolRuntime[RunContext]) -> dict:
         origin="conversation:" + run["conversation_id"],
         parser="conversation-v1",
         root_id=context.root_id,
+        record_run_capture=True,
     )
     return {
         "source_id": source["id"],

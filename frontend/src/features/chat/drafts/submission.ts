@@ -9,7 +9,8 @@ type Transport = {
 const transport: Transport = { get: api, post: send };
 type CreationReceipt = { state: 'accepted' | 'not_accepted' | 'deleted'; conversation_id?: string };
 type Receipt = { state: 'accepted' | 'not_accepted'; run_id?: string };
-type ResearchReceipt = { state: 'accepted' | 'not_accepted'; task?: { id: string } };
+type ResearchStart = { id: string; initial_run_id?: string };
+type ResearchReceipt = { state: 'accepted' | 'not_accepted'; task?: ResearchStart };
 type Settings = { permission_mode: string; reasoning_effort: string; revision: number };
 
 /** 刷新/重新打开时只读服务器事实；结果未知绝不能以重新 POST 作为查询方式。 */
@@ -53,7 +54,7 @@ export async function reconcileSubmission(store: SubmissionStore, scope: string,
       const receipt = await http.get<ResearchReceipt>(`${path}?operation_id=${encodeURIComponent(pending.body.request_key)}`);
       if (receipt.state === 'accepted') {
         if (!receipt.task?.id) throw new Error('研发启动回执缺少任务身份。');
-        return store.complete(scope, pending.id);
+        return store.complete(scope, pending.id, receipt.task.initial_run_id);
       }
       if (receipt.state !== 'not_accepted') throw new Error('暂时无法确认研发是否已开始。');
     }
@@ -117,10 +118,13 @@ export async function dispatchSubmission(store: SubmissionStore, scope: string, 
     row = await store.updatePending(scope, id, { stage: 'message', state: 'unknown', error: '' });
     if (row.pending?.id !== id) return row;
     if (pending.intent === 'research') {
-      const task = await http.post<{ id: string }>(`/api/conversations/${row.conversationId}/research-task`,
-        { operation_id: pending.body.request_key, goal: pending.body.content, source_ids: pending.body.source_ids });
+      const { request_key, content, ...preferences } = pending.body;
+      delete preferences.replace_paused_run_id;
+      delete preferences.replace_paused_generation;
+      const task = await http.post<ResearchStart>(`/api/conversations/${row.conversationId}/research-task`,
+        { operation_id: request_key, goal: content, ...preferences, expected_runtime_revision: pending.expectedRuntimeRevision });
       if (!task.id) throw new Error('研发启动响应缺少任务身份。');
-      return store.complete(scope, id);
+      return store.complete(scope, id, task.initial_run_id);
     }
     if (pending.intent === 'guidance') {
       if (!pending.guidance) throw new Error('引导请求缺少暂停任务。');
@@ -141,7 +145,8 @@ export async function dispatchSubmission(store: SubmissionStore, scope: string, 
     // 首次请求的明确参数/权限拒绝可回到编辑；曾有丢失响应时继续保护原身份。
     const rejected = !pending?.uncertain && failure instanceof ApiError
       && ([400, 403, 404, 422].includes(failure.status)
-        || (pending?.intent === 'research' && failure.code === 'conversation_bound')
+        || (pending?.intent === 'research' && ['conversation_bound', 'conversation_archived', 'conversation_unavailable',
+          'trial_knowledge_mount', 'runtime_revision_conflict', 'conflict'].includes(failure.code ?? ''))
         || (pending?.intent === 'guidance' && [409, 410].includes(failure.status)));
     return store.updatePending(scope, id, { state: rejected ? 'rejected' : 'unknown', uncertain: !rejected,
       error: rejected ? messageOf(failure) : `提交结果尚未确认，请核对原请求：${messageOf(failure)}` });

@@ -27,11 +27,11 @@ export function MountedKnowledgeChips({ scope, ids, groups, loading, error, tria
       stale: loaded && !matched,
     };
   });
-  return <div className="mb-2 flex min-w-0 flex-wrap gap-1.5" aria-label="已挂载知识库">
+  return <div className="flex min-w-0 flex-wrap gap-[5px]" aria-label="已挂载知识库">
     {entries.map(({ id, name, stale }) => <button key={id} type="button" disabled={disabled}
       title={stale ? '该知识集已被删除，点击移除后再发送' : undefined}
-      className={`inline-flex max-w-full items-center gap-1.5 rounded-full px-2 py-1 text-xs disabled:opacity-50 ${
-        stale ? 'bg-[#f8e9e4] text-[#a44b40]' : 'bg-[#e3f1e8] text-brand'
+      className={`capability-chip cursor-pointer disabled:opacity-50 ${
+        stale ? 'border-[#f3c8c4] bg-[#fdf2f2] text-danger' : 'border-[#cde0d8] bg-[#eef5f2] text-brand'
       }`}
       aria-label={`移除挂载 ${name}`} onClick={() => {
         const next = ids.filter((identity) => identity !== id);

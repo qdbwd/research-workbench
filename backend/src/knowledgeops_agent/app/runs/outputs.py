@@ -5,22 +5,22 @@ from sqlalchemy import case, func, literal, select, true, union_all
 from knowledgeops_agent.persistence.models import (
     ChangeSet,
     DeliveredFile,
-    Evidence,
+    KnowledgeVersion,
     ResearchBranch,
     ResearchDelivery,
     ResearchExperiment,
     ResearchRevision,
     Run,
     RunArtifact,
+    RunEvent,
     Source,
-    SourceSegment,
     SourceUse,
     SourceVersion,
 )
 
 _KEYS = (
     "drafts", "deliveries", "captured_sources", "research_map_updates",
-    "research_focus_updates", "research_deliveries", "research_experiments",
+    "research_focus_updates", "research_deliveries", "research_experiments", "screenshots", "published_documents",
 )
 
 
@@ -48,9 +48,8 @@ def output_counts(session, runs):
         .join(RunArtifact, RunArtifact.run_id == page.c.id)
         .join(SourceVersion, SourceVersion.id == RunArtifact.promoted_version_id),
         select(page.c.id, SourceVersion.source_id).select_from(page)
-        .join(Evidence, Evidence.root_id == page.c.root_id)
-        .join(SourceSegment, SourceSegment.id == Evidence.source_segment_id)
-        .join(SourceVersion, SourceVersion.id == SourceSegment.source_version_id),
+        .join(RunEvent, (RunEvent.run_id == page.c.root_id) & (RunEvent.kind == "browser_capture"))
+        .join(SourceVersion, SourceVersion.id == RunEvent.data["source_version_id"].astext),
         select(page.c.id, SourceUse.source_id).select_from(page)
         .join(SourceUse, (SourceUse.owner_kind == "run") & (SourceUse.owner_id == page.c.root_id)),
     ).subquery()
@@ -66,6 +65,11 @@ def output_counts(session, runs):
         ).where(DeliveredFile.deleted_at.is_(None)),
         select(sources.c.run_id, literal("captured_sources"), sources.c.source_id)
         .join(Source, Source.id == sources.c.source_id).where(Source.deleted_at.is_(None)),
+        select(page.c.id, literal("screenshots"), RunArtifact.id).select_from(page)
+        .join(RunArtifact, RunArtifact.run_id == page.c.id)
+        .where(RunArtifact.kind == "browser_screenshot", RunArtifact.expired_at.is_(None)),
+        select(page.c.id, literal("published_documents"), KnowledgeVersion.id).select_from(page)
+        .join(KnowledgeVersion, KnowledgeVersion.root_id == page.c.id),
         _revision_updates(select(page.c.id, literal("research_map_updates"), ResearchRevision.id)
             .select_from(page).join(ResearchRevision, change_owner)
             .where(ResearchRevision.origin == "map_edit")),

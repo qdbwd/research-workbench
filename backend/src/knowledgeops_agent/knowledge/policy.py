@@ -27,6 +27,7 @@ class KnowledgePolicy:
     sha256: str
     content: str
     resource: str = _RESOURCE_NAME
+    prompt_heading: str = "KnowledgeOps 应用领域规则"
 
     @property
     def metadata(self) -> dict[str, str]:
@@ -36,7 +37,7 @@ class KnowledgePolicy:
     @property
     def prompt_text(self) -> str:
         """系统提示片段保留完整正文，并明确标识本次实际装载的规则版本。"""
-        return f"[KnowledgeOps 应用领域规则；版本={self.version}；SHA-256={self.sha256}]\n{self.content}"
+        return f"[{self.prompt_heading}；版本={self.version}；SHA-256={self.sha256}]\n{self.content}"
 
 
 def load_knowledge_policy() -> KnowledgePolicy:
@@ -48,19 +49,23 @@ def load_knowledge_policy() -> KnowledgePolicy:
     try:
         raw = resource_path("KNOWLEDGE_POLICY_PATH", _POLICY_PATH).read_bytes()
     except OSError as exc:
-        raise KnowledgePolicyError(f"无法读取 KnowledgeOps 应用领域规则：{_RESOURCE_NAME}") from exc
+        raise KnowledgePolicyError(f"无法读取 研发助手（Research Workbench） 应用领域规则：{_RESOURCE_NAME}") from exc
     try:
         content = raw.decode("utf-8")
     except UnicodeDecodeError as exc:
-        raise KnowledgePolicyError("KnowledgeOps 应用领域规则必须使用 UTF-8 编码") from exc
+        raise KnowledgePolicyError("研发助手（Research Workbench） 应用领域规则必须使用 UTF-8 编码") from exc
     if not content.strip():
-        raise KnowledgePolicyError("KnowledgeOps 应用领域规则为空")
+        raise KnowledgePolicyError("研发助手（Research Workbench） 应用领域规则为空")
     version_lines = [line for line in content.splitlines() if line.startswith("版本：")]
     if len(version_lines) != 1:
-        raise KnowledgePolicyError("KnowledgeOps 应用领域规则必须声明唯一版本")
+        raise KnowledgePolicyError("研发助手（Research Workbench） 应用领域规则必须声明唯一版本")
     version = version_lines[0].removeprefix("版本：").strip()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", version):
-        raise KnowledgePolicyError("KnowledgeOps 应用领域规则版本格式无效")
+        raise KnowledgePolicyError("研发助手（Research Workbench） 应用领域规则版本格式无效")
     if not content.replace(version_lines[0], "", 1).strip():
-        raise KnowledgePolicyError("KnowledgeOps 应用领域规则正文为空")
-    return KnowledgePolicy(version=version, sha256=hashlib.sha256(raw).hexdigest(), content=content)
+        raise KnowledgePolicyError("研发助手（Research Workbench） 应用领域规则正文为空")
+    # 旧快照未持久化标题，按旧装配合同回放。新领域规则把实际标题连同正文一起冻结。
+    return KnowledgePolicy(
+        version=version, sha256=hashlib.sha256(raw).hexdigest(), content=content,
+        prompt_heading="研发助手（Research Workbench）应用领域规则",
+    )

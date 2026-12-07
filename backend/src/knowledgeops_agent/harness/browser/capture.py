@@ -11,7 +11,7 @@ from dataclasses import dataclass
 import trafilatura
 from sqlalchemy import select
 
-from knowledgeops_agent.app.lifecycle.access import require_readable_run
+from knowledgeops_agent.app.lifecycle.access import DetailsExpired, require_readable_run
 from knowledgeops_agent.harness.browser.errors import BrowserToolError
 from knowledgeops_agent.persistence.models import Run, RunArtifact
 from knowledgeops_agent.sources.web import normalize_trafilatura_markdown
@@ -112,6 +112,7 @@ def persist_capture(context, page: CapturedPage, mode: str, *, event: dict) -> d
         source = context.sources.import_text(
             page.title, page.text, kind="web", origin=page.url, mime_type="text/html",
             parser="playwright-mcp-rendered-v1", body_format="markdown", root_id=root.id, session=session,
+            record_run_capture=True,
         )
         evidence = context.sources.read_segment(source["segments"][0]["id"], root_id=root.id, session=session)
         output = {
@@ -173,10 +174,10 @@ def screenshot_metadata(row) -> dict:
 def read_screenshot(session, run_id: str, artifact_id: str) -> bytes:
     require_readable_run(session, session.get(Run, run_id))
     row = session.get(RunArtifact, artifact_id)
-    if (
-        row is None or row.run_id != run_id or row.kind != SCREENSHOT_KIND or row.expired_at
-    ):
+    if row is None or row.run_id != run_id or row.kind != SCREENSHOT_KIND:
         raise KeyError("screenshot not found")
+    if row.expired_at:
+        raise DetailsExpired("网页截图已过期。")
     return screenshot_bytes(session.info.get("file_store"), row)
 
 

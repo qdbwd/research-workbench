@@ -12,6 +12,7 @@ def test_cancel_fork_restart_and_archive_retains_history(client, services):
     chat = client.post('/api/conversations', json={'trial_case': 'operations-pilot-v1'}).json()
     conversation = f"/api/conversations/{chat['id']}"
     task = client.post(conversation + '/research-task', json={
+        "auto_run": False,
         'operation_id': 'begin', 'goal': '验证内部试点的恢复路径',
     }).json()
     base = f"/api/research-tasks/{task['id']}"
@@ -82,6 +83,7 @@ def test_write_branch_switch_preserves_admitted_run_and_routes_next_message(clie
     chat = client.post('/api/conversations', json={'trial_case': 'operations-pilot-v1'}).json()
     conversation = f"/api/conversations/{chat['id']}"
     task = client.post(conversation + '/research-task', json={
+        "auto_run": False,
         'operation_id': 'begin', 'goal': '验证内部试点的两条研究路线',
     }).json()
     base = f"/api/research-tasks/{task['id']}"
@@ -146,6 +148,7 @@ def test_write_branch_switch_preserves_admitted_run_and_routes_next_message(clie
 def test_commit_preview_blocks_stale_progress_and_can_fork_frozen_case(client, services):
     chat = client.post('/api/conversations', json={'trial_case': 'operations-pilot-v1'}).json()
     task = client.post(f"/api/conversations/{chat['id']}/research-task", json={
+        "auto_run": False,
         'operation_id': 'begin', 'goal': '研发运维问答助手能否进入内部试点',
     }).json()
     base = f"/api/research-tasks/{task['id']}"
@@ -191,6 +194,7 @@ def test_unarchive_branch_restores_active_without_reviving_permits_or_switching_
 
     chat = client.post('/api/conversations', json={'trial_case': 'operations-pilot-v1'}).json()
     task = client.post(f"/api/conversations/{chat['id']}/research-task", json={
+        "auto_run": False,
         'operation_id': 'begin-unarchive', 'goal': '验证分支归档恢复边界',
     }).json()
     base = f"/api/research-tasks/{task['id']}"
@@ -266,7 +270,7 @@ def test_unarchive_branch_restores_active_without_reviving_permits_or_switching_
 def _start_snapshot_task(client):
     chat = client.post('/api/conversations', json={'title': '快照验证'}).json()
     route = f"/api/conversations/{chat['id']}"
-    task = client.post(route + '/research-task', json={'operation_id': 'start', 'goal': '验证方案'}).json()
+    task = client.post(route + '/research-task', json={"auto_run": False, 'operation_id': 'start', 'goal': '验证方案'}).json()
     base = f"/api/research-tasks/{task['id']}"
     return route, task, base, f"{base}/branches/{task['main_branch_id']}"
 
@@ -507,6 +511,7 @@ def test_binding_reopens_closed_task_into_unused_fork(client):
 def test_detached_trial_task_cannot_bind_to_ordinary_conversation(client):
     chat = client.post('/api/conversations', json={'trial_case': 'operations-pilot-v1'}).json()['id']
     task = client.post(f'/api/conversations/{chat}/research-task', json={
+        "auto_run": False,
         'operation_id': 'start', 'goal': '隔离试用内容',
     }).json()
     base = f"/api/research-tasks/{task['id']}"

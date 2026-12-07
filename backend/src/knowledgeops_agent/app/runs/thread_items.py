@@ -54,7 +54,7 @@ def turn_fields(run):
         "conversation_id": run.conversation_id, "conversation_sequence": run.conversation_sequence,
         "execution_sequence": run.execution_sequence, "checkpoint_id": run.checkpoint_id,
         "request_key": run.request_key, "kind": run.kind, "origin": run.origin,
-        "task": run.task, "status": run.status, "generation": run.generation,
+        "task": run.task, "status": run.status, "generation": run.generation, "result_version": run.result_version,
         "stop_reason": run.stop_reason, "cancel_requested": run.cancel_requested,
         "details_available": run.lifecycle_state == "active", "lifecycle_state": run.lifecycle_state,
         "resumable": run.lifecycle_state == "active" and run.format_version == 2 and (

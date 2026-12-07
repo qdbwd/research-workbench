@@ -92,7 +92,7 @@ for (const width of [1440, 390]) {
     await page.getByRole('menuitem', { name: '知识与学习' }).click();
     await expect(textbox).toHaveValue('整理这些讨论');
     const policy = page.getByRole('button', { name: '知识变更确认策略' });
-    await expect(policy).toHaveText('先看草稿');
+    await expect(policy).toHaveText('需要时询问');
     await policy.click();
     await expect(page.getByRole('menuitemradio')).toHaveCount(3);
     if (width === 390) await expectPolicyMenuInViewport(page, width);
@@ -106,7 +106,7 @@ for (const width of [1440, 390]) {
     await page.goto('/chat/' + id);
 
     const research = await page.request.post(conversation + '/research-task', {
-      data: { operation_id: crypto.randomUUID(), goal: '初始方向：排查配置漂移' },
+      data: { auto_run: false, operation_id: crypto.randomUUID(), goal: '初始方向：排查配置漂移' },
     });
     expect(research.ok()).toBeTruthy();
     const task = await research.json();
@@ -127,11 +127,14 @@ for (const width of [1440, 390]) {
     await expect(board.getByText('初始方向：排查配置漂移')).toBeVisible();
     const focus = await page.request.post(`/api/__offline/exec18/research-focus/${researchRun}`, {
       data: { goal: '核对生效路径', key_decisions: '以实际配置为准', next_action: '对比灰度环境',
-        current_topic_node_id: topic.id, scope: '仅覆盖灰度环境' },
+        current_topic_node_id: topic.id, scope: '仅覆盖灰度环境', blockers: '尚缺近 7 日灰度数据' },
     });
     expect(focus.ok()).toBeTruthy();
     expect((await focus.json()).run.status).toBe('running');
     await expect(board.getByText('以实际配置为准')).toBeVisible();
+    await expect(board.getByText('待核实缺口 / 阻塞')).toBeVisible();
+    await expect(board.getByText('尚缺近 7 日灰度数据')).toHaveClass(/\btext-ink\b/);
+    await expect(board.getByText('尚缺近 7 日灰度数据')).not.toHaveClass(/\btext-danger\b/);
     await board.getByRole('button', { name: '查看 #1 初始引子' }).click();
     await board.getByRole('button', { name: /范围、约束与验收口径/ }).click();
     await expect(board.getByText('仅覆盖灰度环境')).toBeVisible();
@@ -218,7 +221,7 @@ test('a live research revision follows the matching permit and clears deferred a
   const conversation = await (await request.post('/api/conversations', { data: {} })).json();
   info.annotations.push({ type: 'exec18-conversation', description: conversation.id });
   const task = await (await request.post(`/api/conversations/${conversation.id}/research-task`, {
-    data: { operation_id: crypto.randomUUID(), goal: '初始范围' },
+    data: { auto_run: false, operation_id: crypto.randomUUID(), goal: '初始范围' },
   })).json();
   const research = '/api/research-tasks/' + task.id;
   const map = await request.post(research + '/map', { data: {

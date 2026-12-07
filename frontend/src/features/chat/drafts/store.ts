@@ -16,6 +16,7 @@ export type DraftData = {
   browserMode?: BrowserMode;
   ragScope?: RagScope;
   collectionIds?: string[];
+  staleCollectionIds?: string[];
 };
 
 export const emptyDraft = (): DraftData => ({ content: '', selected: [], mode: 'ask', knowledgeOnly: false,
@@ -40,6 +41,7 @@ export type PendingSubmission = {
   body: MessageBody;
   followup?: FollowupAnchor;
   guidance?: GuidanceTarget;
+  expectedRuntimeRevision?: number;
   needsSettings: boolean;
   stage: 'creation' | 'settings' | 'message';
   state: 'unknown' | 'not_accepted' | 'rejected';
@@ -72,11 +74,15 @@ export function normalizeDraft(raw: unknown): DraftData {
     if (typeof value[field] === 'boolean') result[field] = value[field];
   if (typeof value.reasoning === 'string' && value.reasoning.length <= 40) result.reasoning = value.reasoning;
   if (['ask', 'auto_review'].includes(String(value.permission))) result.permission = value.permission as string;
-  if (value.browserMode === 'attach' || value.browserMode === 'launch') result.browserMode = value.browserMode;
+  if (!result.knowledgeOnly && (value.browserMode === 'attach' || value.browserMode === 'launch')) result.browserMode = value.browserMode;
   if (value.researchMode === true) result.researchMode = true;
   if (value.knowledgeMode === true) result.knowledgeMode = true;
   if (typeof value.trialCase === 'string' && /^[a-z0-9-]{1,80}$/.test(value.trialCase)) result.trialCase = value.trialCase;
   if (!result.trialCase) {
+    if (Array.isArray(value.staleCollectionIds)) {
+      const stale = value.staleCollectionIds.filter((id): id is string => typeof id === 'string').slice(0, 10);
+      if (stale.length) result.staleCollectionIds = stale;
+    }
     const ids = Array.isArray(value.collectionIds) ? [...new Set(value.collectionIds.filter(
       (id): id is string => typeof id === 'string' && id.length > 0 && id.length <= 36,
     ))].slice(0, 10) : [];
@@ -238,11 +244,12 @@ export class DraftStore {
     });
   }
 
-  save(scope: string, data: DraftData) {
+  save(scope: string, data: DraftData, pristineOnly = false) {
     const snapshot = structuredClone(data);
     return transaction('readwrite', async (rows) => {
       const row = await this.load(rows, scope);
       this.writable(row);
+      if (pristineOnly && (row.revision || row.pending)) return row;
       if (sameDraft(row.data, snapshot)) return row;
       row.data = snapshot;
       row.revision += 1;
@@ -251,7 +258,7 @@ export class DraftStore {
   }
 
   prepare(scope: string, expected: number, intent: PendingSubmission['intent'], context = '', followup?: FollowupAnchor,
-    guidance?: GuidanceTarget) {
+    guidance?: GuidanceTarget, expectedRuntimeRevision?: number) {
     return transaction('readwrite', async (rows) => {
       const row = await this.load(rows, scope);
       this.writable(row);
@@ -282,6 +289,7 @@ export class DraftStore {
         },
         ...(intent === 'send' && followup ? { followup } : {}),
         ...(intent === 'guidance' && guidance ? { guidance } : {}),
+        ...(intent === 'research' && row.conversationId && expectedRuntimeRevision !== undefined ? { expectedRuntimeRevision } : {}),
         needsSettings: !row.conversationId, stage: row.conversationId ? 'message' : 'creation',
         state: 'unknown', uncertain: false, error: '' };
       return this.put(rows, row);
@@ -323,14 +331,14 @@ export class DraftStore {
         row.data = { ...row.data, content: '' };
         row.revision += 1;
       } else if (sent.intent !== 'materials' && row.revision === sent.revision && sameDraft(row.data, sent.data)) {
-        const keepMount = !sent.data.trialCase && !sent.data.researchMode;
+        const keepMount = !sent.data.trialCase;
         row.data = {
           ...row.data,
           content: '',
           selected: [],
           researchMode: undefined,
           trialCase: undefined,
-          browserMode: undefined,
+          browserMode: keepMount ? row.data.browserMode : undefined,
           ragScope: keepMount ? row.data.ragScope : undefined,
           collectionIds: keepMount ? row.data.collectionIds : undefined,
         };

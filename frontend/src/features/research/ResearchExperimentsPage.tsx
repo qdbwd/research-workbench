@@ -7,7 +7,7 @@ import { ErrorBox } from '../../shared/ui/components';
 import { BackLink, returnLinkState, WorkbenchHeading, WorkbenchPanel } from '../../shared/ui/Workbench';
 import { displayResearchTitle, researchApi, researchPath, revisionSuffix, type ResearchTask } from './api';
 
-type Attempt = {
+export type ResearchExperimentAttempt = {
   id: string;
   branch_id: string;
   status: string;
@@ -34,6 +34,7 @@ type Attempt = {
     }[];
   } | null;
 };
+type Attempt = ResearchExperimentAttempt;
 
 type Action = 'approve' | 'cancel' | 'reproduce' | 'acknowledge_stop';
 const labels: Record<string, string> = {
@@ -48,6 +49,41 @@ const actionLabels: Record<Action, string> = {
   approve: '审批实验', cancel: '撤回实验', reproduce: '准备复现', acknowledge_stop: '记录停止确认',
 };
 const inflight = ['approved', 'dispatched', 'running', 'cancel_requested'];
+
+export function ResearchExperimentResult({ result, status }: Pick<Attempt, 'result' | 'status'>) {
+  if (!result) return null;
+  return <div className="grid min-w-0 gap-3">
+    {status === 'stale' && <p className="m-0 text-xs font-medium text-control">历史回执，仅供核对</p>}
+    <div className="rounded-xl border border-[#cde0d8] bg-[#eef5f2] px-4 py-3 text-sm text-[#1e463a]">
+      <strong className="mb-1 block text-xs text-brand">实验结论与局限</strong>
+      <p className="m-0 font-medium">{result.conclusion}</p>
+      {result.limitation && <p className="mt-1.5 mb-0 text-xs text-control">{result.limitation}</p>}
+    </div>
+    {result.cases.length > 0 && <div className="overflow-x-auto rounded-xl border border-line">
+      <table className="w-full border-collapse text-left text-xs">
+        <thead><tr className="border-b border-line bg-canvas text-muted">
+          <th className="px-3 py-2 font-semibold">样本</th>
+          <th className="px-3 py-2 font-semibold">故障归因</th>
+          <th className="px-3 py-2 font-semibold">上下文命中</th>
+          <th className="px-3 py-2 font-semibold">原回答</th>
+        </tr></thead>
+        <tbody className="divide-y divide-line">
+          {result.cases.map((row) => <tr key={row.id}>
+            <td className="px-3 py-2 font-mono font-medium text-ink">{row.id}</td>
+            <td className="px-3 py-2 text-control">{faults[row.fault] ?? row.fault}</td>
+            <td className="px-3 py-2 text-control">
+              {row.observed_context_has_gold ? '是' : '否'} →{' '}
+              <strong className={row.reranked_context_has_gold ? 'text-brand' : 'text-control'}>
+                {row.reranked_context_has_gold ? '是' : '否'}
+              </strong>
+            </td>
+            <td className="px-3 py-2 text-control">{row.observed_answer_correct ? '正确' : '有误'}</td>
+          </tr>)}
+        </tbody>
+      </table>
+    </div>}
+  </div>;
+}
 
 function ExperimentsScreen({ taskId, embedded = false }: { taskId: string; embedded?: boolean }) {
   const location = useLocation();
@@ -146,43 +182,7 @@ function ExperimentsScreen({ taskId, embedded = false }: { taskId: string; embed
             {selected.hypothesis}
           </div>
           {selected.reason && <p className="m-0 text-sm text-control">{selected.reason}</p>}
-          {selected.result && <div className="grid gap-3">
-            {selected.status === 'stale' && <p className="m-0 text-xs font-medium text-control">历史回执，仅供核对</p>}
-            <div className="rounded-xl border border-[#cde0d8] bg-[#eef5f2] px-4 py-3 text-sm text-[#1e463a]">
-              <strong className="mb-1 block text-xs text-brand">实验结论与局限</strong>
-              <p className="m-0 font-medium">{selected.result.conclusion}</p>
-              {selected.result.limitation && <p className="mt-1.5 mb-0 text-xs text-control">{selected.result.limitation}</p>}
-            </div>
-            {selected.result.cases.length > 0 && (
-              <div className="overflow-x-auto rounded-xl border border-line">
-                <table className="w-full border-collapse text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-line bg-canvas text-muted">
-                      <th className="px-3 py-2 font-semibold">样本</th>
-                      <th className="px-3 py-2 font-semibold">故障归因</th>
-                      <th className="px-3 py-2 font-semibold">上下文命中</th>
-                      <th className="px-3 py-2 font-semibold">原回答</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-line">
-                    {selected.result.cases.map(row => (
-                      <tr key={row.id}>
-                        <td className="px-3 py-2 font-mono font-medium text-ink">{row.id}</td>
-                        <td className="px-3 py-2 text-control">{faults[row.fault] ?? row.fault}</td>
-                        <td className="px-3 py-2 text-control">
-                          {row.observed_context_has_gold ? '是' : '否'} →{' '}
-                          <strong className={row.reranked_context_has_gold ? 'text-brand' : 'text-control'}>
-                            {row.reranked_context_has_gold ? '是' : '否'}
-                          </strong>
-                        </td>
-                        <td className="px-3 py-2 text-control">{row.observed_answer_correct ? '正确' : '有误'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>}
+          <ResearchExperimentResult result={selected.result} status={selected.status} />
           <dl className="m-0 grid gap-2 sm:grid-cols-3 text-xs">
             <div className="rounded-lg border border-[#eef0f2] bg-canvas px-3 py-2 break-all">
               <dt className="text-muted">执行镜像</dt>

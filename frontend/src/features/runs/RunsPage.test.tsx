@@ -296,7 +296,7 @@ it('keeps empty deliveries compact and filters or reverses tool activity', async
   const panel = within(await screen.findByRole('region', { name: '任务产出与活动' }));
   expect(await panel.findByText('notes.md')).toBeVisible();
   expect(panel.queryByRole('heading', { name: '已交付文件' })).not.toBeInTheDocument();
-  expect(panel.getByRole('link', { name: /管理材料与交付文件/ })).toBeVisible();
+  expect(panel.getByRole('link', { name: '材料库 →' })).toHaveAttribute('href', '/sources');
   const steps = within(panel.getByRole('list', { name: '工具活动' }));
   expect(steps.getAllByRole('listitem')[0]).toHaveTextContent(/读取文件.*notes.md.*260ms/);
   await userEvent.click(panel.getByRole('button', { name: /时间正序/ }));

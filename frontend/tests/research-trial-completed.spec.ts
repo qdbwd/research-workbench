@@ -48,7 +48,7 @@ test('records the completed operations pilot from real fixed commits and a sandb
     title: '试点问答失败记录的实验输入', content: data, conversation_id: chat.id,
   }, 201);
   const task = await post(chatPath + '/research-task', {
-    operation_id: 'pilot-research', goal: catalog.title,
+    auto_run: false, operation_id: 'pilot-research', goal: catalog.title,
   }, 201);
   const base = '/api/research-tasks/' + task.id;
   const main = base + '/branches/' + task.main_branch_id;

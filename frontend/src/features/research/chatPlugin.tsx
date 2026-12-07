@@ -82,7 +82,14 @@ export function useResearchChat({
     if (missingTask || (followup.data && !followupNode)) clearFollowup();
   }, [followupId, loadingFollowup, composerState.record?.pending, researchTask, research.error, followup.data, followupNode, clearFollowup]);
   const { content, researchMode } = composerState.data;
-  const invalidGoal = Boolean(researchMode && Array.from(content.trim()).length > 2000);
+  const startingResearch = Boolean(researchMode && !researchTask);
+  const invalidGoal = Boolean(startingResearch && Array.from(content.trim()).length > 2000);
+  useEffect(() => {
+    if (!researchTask || !researchMode || !composerState.ready || composerState.saving
+      || composerState.record?.pending || composerState.record?.deleted) return;
+    composerSession.edit({ researchMode: undefined });
+  }, [researchTask, researchMode, composerState.ready, composerState.saving,
+    composerState.record?.pending, composerState.record?.deleted, composerSession]);
   const refreshResearch = useCallback(() => setResearchRevision((revision) => revision + 1), []);
   function researchChanged(next: ResearchTask) {
     setControlledResearch((previous) => previous?.id === next.id && isNewerResearchTask(previous, next) ? previous : next);
@@ -113,12 +120,12 @@ export function useResearchChat({
     activate: () => selectResearchTab(true) });
   else if (!researchMode) menu.push({ label: '研发模式', description: '以研究目标启动深度调研与地图验证', icon: FlaskConical,
     disabled: research.loading || !composerState.ready || Boolean(composerState.record?.pending),
-    activate: () => composerSession.edit({ researchMode: true, knowledgeMode: undefined }) });
-  const toolbar = researchMode && <Button type="button" variant="secondary" compact
-    className="shrink-0 rounded-full bg-[#eef5f2] text-brand max-[480px]:size-[30px] max-[480px]:!p-0"
+    activate: () => composerSession.edit({ researchMode: true }) });
+  const researchChip = researchMode && !researchTask ? <Button type="button" variant="secondary" compact
+    className="shrink-0 !rounded-full !bg-[#eef5f2] !text-brand"
     aria-label="关闭研发模式" onClick={() => composerSession.edit({ researchMode: undefined })}>
-    <span className="max-[480px]:hidden">研发模式</span> <X size={13} aria-hidden="true" />
-  </Button>;
+    <span>研发模式</span> <X size={13} aria-hidden="true" />
+  </Button> : null;
 
   const workspaceViewSlot: ChatSlots['workspaceViewSlot'] = ({ transcript, evidence, openEvidence, narrowEvidence }) => (
     <div className="flex min-h-0 w-full flex-1 flex-col overflow-hidden">
@@ -144,7 +151,7 @@ export function useResearchChat({
           onClick={closeResearchTab}><X size={13} aria-hidden="true" /></button>
       </div>
     </div>}
-      <div className="relative flex min-h-0 w-full flex-1 overflow-hidden">
+      <div className="workspace-split relative flex min-h-0 w-full flex-1 overflow-hidden">
         <div className={`min-h-0 min-w-0 flex-1 flex-col ${showResearch ? 'hidden' : 'flex'}`}
           role={hasResearchTab ? 'tabpanel' : undefined} id={`${tabId}-chat-panel`}
           aria-labelledby={hasResearchTab ? `${tabId}-chat` : undefined} inert={Boolean(showResearch)}>
@@ -174,14 +181,13 @@ export function useResearchChat({
   ].join('\n') : undefined;
 
   return {
-    topBannerSlot, composerContextSlot, workspaceViewSlot, menu, toolbar,
+    topBannerSlot, composerContextSlot, workspaceViewSlot, menu, researchChip,
     submission: {
-      intent: researchMode ? 'research' as const : undefined,
-      label: researchMode ? '开始研发' : undefined,
-      placeholder: researchMode ? '写下研发目标、范围或要验证的问题…' : undefined,
-      blocked: loadingFollowup || invalidGoal || Boolean(researchMode && researchBound),
-      notice: invalidGoal ? <p role="alert" className="my-1 text-xs text-danger">研发目标最多 2000 字，当前输入已保留。</p>
-        : researchMode && researchBound ? <p className="my-1 text-xs text-control">此会话已有研发任务，可以查看简报后继续对话。</p> : undefined,
+      intent: startingResearch ? 'research' as const : undefined,
+      label: startingResearch ? '开始研发' : undefined,
+      placeholder: startingResearch ? '写下研发目标、范围或要验证的问题…' : undefined,
+      blocked: loadingFollowup || invalidGoal || Boolean(startingResearch && researchBound),
+      notice: invalidGoal ? <p role="alert" className="my-1 text-xs text-danger">研发目标最多 2000 字，当前输入已保留。</p> : undefined,
       context,
       followup: followupNode ? { nodeId: followupNode.id, revisionId: followupRevision } : undefined,
       onFollowupAccepted: (anchor: FollowupAnchor) => {

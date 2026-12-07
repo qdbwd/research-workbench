@@ -4,6 +4,16 @@ import type { Conversation, Message, Run } from '../../../shared/types/types';
 import type { MCPInputRequest } from '../../runs/MCPInputForm';
 
 export type ThreadSettings = { permission_mode: string; reasoning_effort: string; revision: number };
+export type RunPreferences = {
+  rag_scope: 'auto' | 'all' | 'collections';
+  collection_ids: string[];
+  stale_collection_ids: string[];
+  knowledge_mode: boolean;
+  publication_mode: 'ask' | 'preview' | 'direct';
+  knowledge_only: boolean;
+  delegation: boolean;
+  browser_mode: 'launch' | 'attach' | null;
+};
 export type ThreadItem = {
   id: string;
   kind: 'reasoning' | 'tool_call' | 'subagent' | 'steer' | 'assistant_text' | 'turn_attachment' | 'user_message';
@@ -40,6 +50,7 @@ export type ThreadApproval = {
 };
 export type ThreadSnapshot = {
   conversation: Conversation & { runtime_settings?: ThreadSettings; runtime_revision?: number };
+  last_run_preferences?: RunPreferences | null;
   event_cursor: number;
   turns: ThreadTurn[];
   older_cursor: string | null;

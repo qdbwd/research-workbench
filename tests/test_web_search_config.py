@@ -20,6 +20,27 @@ def config_module():
     return importlib.import_module("knowledgeops_agent.sources.search_config")
 
 
+def test_search_retries_transient_failures_and_accepts_empty_results():
+    from ddgs.exceptions import DDGSException, RatelimitException
+
+    web = importlib.import_module("knowledgeops_agent.sources.web")
+    search = Mock(side_effect=[RatelimitException("private"), OSError("private"), []])
+    wait = Mock()
+    service = web.WebResearchService(Mock(), searcher=search, sleep=wait)
+    assert service.search("关键词") == []
+    assert search.call_count == 3
+    assert [call.args for call in wait.call_args_list] == [(0.25,), (0.5,)]
+    search.reset_mock(side_effect=True)
+    search.side_effect = DDGSException("No results found.")
+    assert service.search("无结果") == []
+    assert search.call_count == 1
+    search.reset_mock(side_effect=True)
+    search.side_effect = OSError("private proxy URL")
+    with pytest.raises(ValueError, match="read_web") as failure:
+        service.search("重试耗尽")
+    assert "private" not in str(failure.value) and search.call_count == 3
+
+
 def test_yaml_controls_ddgs_options_and_keeps_search_separate_from_evidence(tmp_path, monkeypatch):
     """配置走实际加载→服务→DDGS参数路径；不把搜索摘录变成已读证据。"""
     config = config_module()

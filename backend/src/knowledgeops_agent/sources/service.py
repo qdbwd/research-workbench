@@ -97,6 +97,7 @@ class SourceService:
         body_format: str | None = None,
         conversation_id: str | None = None,
         root_id: str | None = None,
+        record_run_capture: bool = False,
         session=None,
     ) -> dict:
         """导入文本并按 2400 字符建立可定位片段；相同来源/内容不重复版本。
@@ -138,7 +139,8 @@ class SourceService:
             source = session.scalar(
                 select(Source).where(Source.identity_key == identity).with_for_update()
             )
-            claim_source(session, source.id, conversation_id=conversation_id, root_id=root_id)
+            claim_source(session, source.id, conversation_id=conversation_id, root_id=root_id,
+                         record_run_capture=record_run_capture)
             if kind != "web":
                 # 保存意图通过后才安装原件；安装到版本提交期间与回收共用控制锁。
                 _, key = self._store_original(raw_bytes if raw_bytes is not None else content.encode("utf-8"), session=session)
@@ -359,10 +361,11 @@ class SourceService:
             return results
 
     def retain_source(self, source_id: str, *, conversation_id: str | None = None,
-                      root_id: str | None = None) -> dict:
+                      root_id: str | None = None, record_run_capture: bool = False) -> dict:
         """复用缓存也登记新使用者；不通过重新提取/复制来表示归属。"""
         with self.sessions.begin() as session:
-            claim_source(session, source_id, conversation_id=conversation_id, root_id=root_id)
+            claim_source(session, source_id, conversation_id=conversation_id, root_id=root_id,
+                         record_run_capture=record_run_capture)
         return self.get_source(source_id)
 
     def save_source(self, source_id: str) -> dict:

@@ -6,7 +6,8 @@ import { Button } from '../../shared/ui/Button';
 import { Dialog } from '../../shared/ui/Dialog';
 import { ErrorBox, Markdown } from '../../shared/ui/components';
 import { Select } from '../../shared/ui/Select';
-import { ChatEvidencePane, useNarrowChatPane } from '../chat/ChatEvidencePane';
+import { PreviewPane, useNarrowChatPane } from '../chat/preview/PreviewPane';
+import { evidencePreview } from '../chat/preview/spec';
 import { researchApi, researchPath, type ResearchTask } from './api';
 import { nodeStatuses, type MapEvidence, type ResearchMap } from './mapApi';
 
@@ -236,12 +237,13 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, restartAttempts }:
   const readingPath = researchPath(task.id) + '?tab=map&revision=' + encodeURIComponent(selected.source_revision_id);
   const draftLink = effectiveDraftId ? '/knowledge/reviews/' + encodeURIComponent(effectiveDraftId) : null;
 
+  const evidenceTab = evidence && !evidence.excerpt ? evidencePreview(evidence.id, evidence.label) : null;
   const evidenceContent = evidence && (evidence.excerpt ? <>
     <ErrorBox message={excerpt.error} />
     <h3>{excerpt.data?.title}</h3>
     {excerpt.data && <Markdown text={excerpt.data.text} />}
-  </> : <ChatEvidencePane tabs={[evidence]} active={evidence.id} onActivate={() => undefined}
-    onClose={() => setEvidence(null)} onReturn={() => setEvidence(null)} narrow={false} embedded />);
+  </> : evidenceTab && <PreviewPane tabs={[evidenceTab]} active={evidenceTab} activate={() => undefined}
+    close={() => setEvidence(null)} collapse={() => setEvidence(null)} narrow={false} embedded />);
   const git = task.workbench?.git;
   const milestone = git?.latest_commit_id === selected.acceptance_commit_id && git?.latest_commit_number
     ? 'C' + git.latest_commit_number : null;

@@ -1,7 +1,8 @@
 // 与 HTTP 合同对应的业务类型；运行状态与业务结果分别表示，避免“结束=成功”。
 export type Conversation = { id: string; title: string; selected_learning_task_id?: string | null;
   project_id?: string | null; project_revision?: number; pinned?: boolean; archived_at?: string | null;
-  manual_unread?: boolean; forked_from_conversation_id?: string | null; forked_from_message_id?: string | null };
+  manual_unread?: boolean; trial_case?: string | null;
+  forked_from_conversation_id?: string | null; forked_from_message_id?: string | null };
 export type ConversationProject = { id: string; name: string; pinned: boolean };
 export type Message = {
   id: string;
@@ -28,6 +29,8 @@ export type RunOutputCounts = {
   research_focus_updates: number;
   research_deliveries: number;
   research_experiments: number;
+  screenshots?: number;
+  published_documents?: number;
   total: number;
 };
 
@@ -41,6 +44,7 @@ export type Run = {
   task: string;
   status: string;
   generation: number;
+  result_version?: number;
   checkpoint_id: string;
   output_counts?: RunOutputCounts;
   details_available?: boolean;
@@ -49,6 +53,7 @@ export type Run = {
   user_deleted_at?: string | null;
   resumable?: boolean;
   input: {
+    trial_case?: string;
     publication_mode: 'ask' | 'preview' | 'direct';
     knowledge_only: boolean;
     delegation: boolean;

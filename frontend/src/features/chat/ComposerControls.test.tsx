@@ -198,17 +198,16 @@ it('imports text material in-place inside the material picker dialog without lea
   const dialog = within(screen.getByRole('dialog', { name: '文件和文件夹' }));
 
   await userEvent.click(dialog.getByRole('button', { name: '导入材料' }));
-  const importDialog = within(screen.getByRole('dialog', { name: '导入材料到本会话' }));
+  const importDialog = within(screen.getByRole('dialog', { name: '导入材料' }));
   await userEvent.click(importDialog.getByRole('button', { name: '粘贴文本' }));
   await userEvent.type(importDialog.getByLabelText('新材料标题'), '压测摘录');
   await userEvent.type(importDialog.getByLabelText('新材料内容'), '3500 QPS 压测结果');
-  await userEvent.click(importDialog.getByRole('button', { name: '保存并关联' }));
+  await userEvent.click(importDialog.getByRole('button', { name: '保存到材料库' }));
 
   expect(requests).toHaveLength(1);
-  expect(requests[0].body).toMatchObject({
+  expect(requests[0].body).toEqual({
     title: '压测摘录',
     content: '3500 QPS 压测结果',
-    conversation_id: 'conversation',
   });
 
   // 自动回到选择列表并勾选新材料

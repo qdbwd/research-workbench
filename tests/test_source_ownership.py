@@ -8,19 +8,19 @@ from knowledgeops_agent.persistence import models as db
 from knowledgeops_agent.sources.service import SourceService
 
 
-def test_conversation_material_enters_library_directly_and_keeps_conversation_view(business_sessions, tmp_path):
+def test_conversation_material_enters_library_without_conversation_use(business_sessions, tmp_path):
     jobs = RunService(business_sessions)
     conversation = jobs.create_conversation("临时学习")
     sources = SourceService(business_sessions, tmp_path)
     material = sources.import_text("临时资料", "仅用于本次聊天", conversation_id=conversation["id"])
     assert [item["id"] for item in sources.list_sources()] == [material["id"]]
-    assert [item["id"] for item in sources.list_sources(conversation_id=conversation["id"], include_library=False)] == [material["id"]]
+    assert sources.list_sources(conversation_id=conversation["id"], include_library=False) == []
     assert material["independently_saved"] is True
     assert sources.save_source(material["id"])["independently_saved"] is True
     assert sources.get_version(material["version_id"])["version_id"] == material["version_id"]
 
 
-def test_dedupe_adds_each_conversation_and_library_owner(business_sessions, tmp_path):
+def test_dedupe_across_ordinary_conversations_keeps_only_library_owner(business_sessions, tmp_path):
     jobs = RunService(business_sessions)
     left, right = jobs.create_conversation("左"), jobs.create_conversation("右")
     sources = SourceService(business_sessions, tmp_path)
@@ -30,8 +30,7 @@ def test_dedupe_adds_each_conversation_and_library_owner(business_sessions, tmp_
     sources.import_text("共用", "相同内容", conversation_id=left["id"])
     with business_sessions() as session:
         uses = list(session.scalars(select(db.SourceUse).where(db.SourceUse.source_id == a["id"])))
-        assert {(row.owner_kind, row.owner_id) for row in uses} == {
-            ("library", "default"), ("conversation", left["id"]), ("conversation", right["id"])}
+        assert {(row.owner_kind, row.owner_id) for row in uses} == {("library", "default")}
     assert [item["id"] for item in sources.list_sources()] == [a["id"]]
 
 
@@ -63,13 +62,14 @@ def test_legacy_ownership_is_not_inferred_from_origin_or_filename(business_sessi
     assert result[0]["id"] == identity and result[0]["ownership_known"] is False
 
 
-def test_selected_source_acquires_conversation_use_in_enqueue_transaction(business_sessions, tmp_path):
+def test_selected_source_stays_library_only_and_invalid_source_rolls_back_enqueue(business_sessions, tmp_path):
     jobs = RunService(business_sessions)
     conversation = jobs.create_conversation("选择材料")
     sources = SourceService(business_sessions, tmp_path)
     source = sources.import_text("独立资料", "已有正文")
-    jobs.enqueue(conversation["id"], "阅读", request_key="with-source", source_ids=[source["id"]])
-    assert sources.list_sources(conversation_id=conversation["id"], include_library=False)[0]["id"] == source["id"]
+    run = jobs.enqueue(conversation["id"], "阅读", request_key="with-source", source_ids=[source["id"]])
+    assert run["input"]["source_ids"] == [source["id"]]
+    assert sources.list_sources(conversation_id=conversation["id"], include_library=False) == []
     with pytest.raises(KeyError):
         jobs.enqueue(conversation["id"], "无效材料", request_key="missing-source", source_ids=["absent"])
     assert len(jobs.list_runs(conversation_id=conversation["id"])) == 1

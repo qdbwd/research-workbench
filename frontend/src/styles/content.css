@@ -73,7 +73,7 @@
     }
   }
   .chat-evidence-pane {
-    width: clamp(325px, 44%, 760px);
+    width: clamp(340px, 44%, 760px);
     flex-shrink: 0;
     border-inline-start-width: 1px;
     @media (width < 64rem) {
@@ -83,6 +83,14 @@
       width: auto;
       border-inline-start-width: 0;
     }
+  }
+  .preview-body .markdown-table-scroll {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+  .preview-body :is(.document-code, pre, .document-code code > span > span) {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
   .evidence-tab[data-active='true'],
   .research-pane-section[aria-pressed='true'] {

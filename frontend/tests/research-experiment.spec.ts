@@ -14,7 +14,7 @@ test('research diagnoses two failures with a real isolated experiment and submit
   expect(imported.status()).toBe(201);
   const source = await imported.json();
   const activated = await page.request.post(`/api/conversations/${id}/research-task`, {
-    data: { operation_id: 'experiment-start', goal: '内部文档问答经常答错，是否该加 reranker？', source_ids: [source.id] },
+    data: { auto_run: false, operation_id: 'experiment-start', goal: '内部文档问答经常答错，是否该加 reranker？', source_ids: [source.id] },
   });
   expect(activated.status()).toBe(201);
   const task = await activated.json();

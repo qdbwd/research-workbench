@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import Field
 
-from knowledgeops_agent.app.dependencies import svc
+from knowledgeops_agent.app.dependencies import reasoning_service, svc
 from knowledgeops_agent.research import autonomy, commits, deliveries, experiments, maps
 from knowledgeops_agent.research.contracts import (
     AdoptFromResearchCommit,
@@ -75,7 +75,7 @@ def current_for_conversation(conversation_id: str, request: Request):
 
 @router.post("/api/conversations/{conversation_id}/research-task", status_code=201)
 def start_from_chat(conversation_id: str, body: StartResearch, request: Request):
-    return service(request).start_from_chat(conversation_id, body)
+    return service(request).start_from_chat(conversation_id, body, freeze_reasoning=reasoning_service(request).freeze_local)
 
 
 @router.get("/api/conversations/{conversation_id}/research-task/start-receipt")
@@ -170,6 +170,11 @@ def adopt_from_commit(task_id: str, body: AdoptFromResearchCommit, request: Requ
 @router.get("/api/research-tasks/{task_id}/deliveries")
 def research_deliveries(task_id: str, request: Request):
     return deliveries.list_deliveries(svc(request).sessions, task_id)
+
+
+@router.get("/api/research-tasks/{task_id}/deliveries/{delivery_id}")
+def research_delivery(task_id: str, delivery_id: Identity, request: Request):
+    return deliveries.get_delivery(svc(request).sessions, task_id, delivery_id)
 
 
 @router.get("/api/research-tasks/{task_id}/experiments")

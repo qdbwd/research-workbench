@@ -25,6 +25,39 @@ conversation_case, detail_case, checkpoint_case = _conversation_case, _detail_ca
 ledger, redis_case = _ledger, _redis_case
 
 
+def test_snapshot_restores_last_human_preferences_and_discards_deleted_collections(client, services):
+    from knowledgeops_agent.persistence.models import RagCollection, Run
+
+    jobs = services.jobs
+    cid = jobs.create_conversation()["id"]
+    first = jobs.enqueue(cid, "用户配置", request_key="preferences", knowledge_mode=True, delegation=False)
+    second = jobs.enqueue(cid, "已撤回", request_key="withdrawn")
+    third = jobs.enqueue(cid, "自主推进", request_key="automatic")
+    with services.sessions.begin() as session:
+        original = session.get(Run, first["id"])
+        original.input_data = {**original.input_data, "rag_scope": "collections", "collection_ids": ["missing"],
+                               "browser_mode": "launch"}
+        session.get(Run, second["id"]).outcome = {"kind": "withdrawn"}
+        session.get(Run, third["id"]).origin = "automatic"
+    snapshot = client.get(f"/api/conversations/{cid}/snapshot").json()
+    assert snapshot["conversation"]["trial_case"] is None
+    assert snapshot["last_run_preferences"] == {
+        "rag_scope": "auto", "collection_ids": [], "stale_collection_ids": ["missing"],
+        "knowledge_mode": True, "publication_mode": "ask", "knowledge_only": False,
+        "delegation": False, "browser_mode": None,
+    }
+    with services.sessions.begin() as session:
+        session.add(RagCollection(id="restored", name="可用知识集"))
+        original = session.get(Run, first["id"])
+        original.input_data = {**original.input_data, "collection_ids": ["missing", "restored"],
+                               "browser_mode_requested": "launch"}
+    preferences = client.get(f"/api/conversations/{cid}/snapshot").json()["last_run_preferences"]
+    assert preferences["rag_scope"] == "collections"
+    assert preferences["collection_ids"] == ["restored"]
+    assert preferences["stale_collection_ids"] == ["missing"]
+    assert preferences["browser_mode"] == "launch"
+
+
 def test_snapshot_keeps_live_and_final_item_identity(client, services):
     jobs = services.jobs
     cid = jobs.create_conversation()["id"]

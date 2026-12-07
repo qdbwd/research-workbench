@@ -21,7 +21,7 @@ test('reviews a fixed trial commit and forks it without moving the conversation'
     data: { trial_case: 'operations-pilot-v1' },
   })).json();
   const started = await page.request.post(`/api/conversations/${chat.id}/research-task`, {
-    data: { operation_id: 'compare-trial', goal: '核对运维问答助手的内部试点材料' },
+    data: { auto_run: false, operation_id: 'compare-trial', goal: '核对运维问答助手的内部试点材料' },
   });
   expect(started.status()).toBe(201);
   const task = await started.json();
@@ -124,7 +124,7 @@ test('a cancelled trial can start a new round and archive the original branch', 
     data: { trial_case: 'operations-pilot-v1' },
   })).json();
   const task = await (await page.request.post(`/api/conversations/${chat.id}/research-task`, {
-    data: { operation_id: 'begin', goal: '评估运维问答助手能否进入试点' },
+    data: { auto_run: false, operation_id: 'begin', goal: '评估运维问答助手能否进入试点' },
   })).json();
   const base = `/api/research-tasks/${task.id}`;
   const main = `${base}/branches/${task.main_branch_id}`;
@@ -166,7 +166,7 @@ test('adopts one node from a fixed comparison into another branch', async ({ pag
     data: { trial_case: 'operations-pilot-v1' },
   })).json();
   const task = await (await page.request.post(`/api/conversations/${chat.id}/research-task`, {
-    data: { operation_id: 'begin', goal: '评估内部试点的检索失败' },
+    data: { auto_run: false, operation_id: 'begin', goal: '评估内部试点的检索失败' },
   })).json();
   const base = `/api/research-tasks/${task.id}`;
   const main = `${base}/branches/${task.main_branch_id}`;

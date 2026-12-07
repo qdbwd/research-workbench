@@ -11,11 +11,13 @@ import re
 import socket
 from dataclasses import dataclass
 from time import monotonic
+from time import sleep as wait
 from urllib.parse import urljoin
 
 import httpx
 import trafilatura
 from ddgs import DDGS
+from ddgs.exceptions import DDGSException, RatelimitException, TimeoutException
 
 from knowledgeops_agent.sources.search_config import (
     SearchTimeRange,
@@ -224,6 +226,7 @@ class WebResearchService:
         reader=None,
         searcher=None,
         search_config: WebSearchConfig | None = None,
+        sleep=wait,
     ):
         self.sources = sources
         self.reader = reader or PublicWebReader()
@@ -231,6 +234,7 @@ class WebResearchService:
             search_config if search_config is not None else load_web_search_config()
         )
         self.searcher = searcher or self._search
+        self.sleep = sleep
 
     def _search(
         self, query: str, count: int, *, time_range: SearchTimeRange | None = None
@@ -248,10 +252,18 @@ class WebResearchService:
         # 参数校验在网络异常包装之前，模型能收到可据以改正的具体反馈。
         kwargs = self.search_config.search_kwargs(query, count=count, time_range=time_range)
         count = kwargs["max_results"]
-        try:
-            results = self.searcher(query, count, time_range=time_range)
-        except Exception as exc:
-            raise ValueError(f"web search failed ({type(exc).__name__})") from None
+        for attempt in range(3):
+            try:
+                results = self.searcher(query, count, time_range=time_range)
+                break
+            except (RatelimitException, TimeoutException, DDGSException, httpx.HTTPError, OSError) as exc:
+                if isinstance(exc, DDGSException) and "no results found" in str(exc).casefold():
+                    return []
+                if attempt == 2:
+                    raise ValueError("网页搜索暂不可用。请缩短关键词，或用 read_web 直读官方链接。") from None
+                self.sleep(0.25 * 2**attempt)
+            except Exception:
+                raise ValueError("网页搜索失败。请调整关键词，或用 read_web 直读官方链接。") from None
         valid = []
         for row in results[:count]:
             try:
@@ -274,7 +286,8 @@ class WebResearchService:
         url = str(public_url(url))
         cached = None if refresh else self.sources.cached_web(url, conversation_id=conversation_id, root_id=root_id)
         if cached:
-            self.sources.retain_source(cached["id"], conversation_id=conversation_id, root_id=root_id)
+            self.sources.retain_source(cached["id"], conversation_id=conversation_id, root_id=root_id,
+                                       record_run_capture=True)
             return self.sources.get_version(cached["version_id"]), True
         snapshot = self.reader.fetch(url)
         if snapshot.mime_type in {"text/plain", "text/markdown"}:
@@ -312,6 +325,7 @@ class WebResearchService:
             body_format=body_format,
             conversation_id=conversation_id,
             root_id=root_id,
+            record_run_capture=True,
         )
         return source, False
 

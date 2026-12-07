@@ -329,6 +329,7 @@ def test_material_scope_cross_run_draft_map_links_and_bulk_outputs(client, servi
     unread = services.sources.import_text("未读资料", "没有任何分支读取过这一版本。", conversation_id=chat)
     deleted = services.sources.import_text("已移除资料", "这个版本已在前一轮后删除。", conversation_id=chat)
     task = client.post(f"/api/conversations/{chat}/research-task", json={
+        "auto_run": False,
         "operation_id": "start", "goal": "核对已读资料是否支持结论", "source_ids": [initial["id"]],
     }).json()
     base = f"/api/research-tasks/{task['id']}"
@@ -463,5 +464,11 @@ def test_material_scope_cross_run_draft_map_links_and_bulk_outputs(client, servi
     listed = next(row for row in many.json()["items"] if row["id"] == live["id"])
     outputs = listed["output_counts"]
     assert outputs["research_deliveries"] == outputs["research_map_updates"] == outputs["research_experiments"] == 1
-    assert outputs["drafts"] == 0 and outputs["captured_sources"] >= 1
+    assert outputs["drafts"] == 0 and outputs["captured_sources"] == 0
+    delivery_url = f"/api/research-tasks/{task['id']}/deliveries/{delivery['id']}"
+    listed = client.get(f"/api/research-tasks/{task['id']}/deliveries").json()["items"]
+    assert client.get(delivery_url).json() == next(row for row in listed if row["id"] == delivery["id"])
+    assert client.get(f"/api/research-tasks/{task['id']}/deliveries/missing").status_code == 404
+    _, other_task = create_task(client)
+    assert client.get(f"/api/research-tasks/{other_task['id']}/deliveries/{delivery['id']}").status_code == 404
     assert outputs["total"] == sum(value for key, value in outputs.items() if key != "total")

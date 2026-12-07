@@ -1,7 +1,7 @@
 import { Button } from '../../shared/ui/Button';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { Archive, ArchiveRestore, ArrowDown, Trash2 } from 'lucide-react';
+import { Archive, ArchiveRestore, ArrowDown, PanelRightOpen, Trash2, X } from 'lucide-react';
 import {
   ApiError,
   messageOf,
@@ -28,14 +28,16 @@ import { conversationProjectsPath, forkConversation, patchConversation } from '.
 import type { useComposerDraft } from './useComposerDraft';
 import { ComposerRecovery } from './ComposerRecovery';
 import type { DraftData, FollowupAnchor, PendingSubmission } from './drafts/store';
-import { ChatEvidencePane, useNarrowChatPane } from './ChatEvidencePane';
-import type { EvidenceTab } from './ChatEvidencePane';
+import { PreviewPane, useNarrowChatPane, type PreviewActions } from './preview/PreviewPane';
+import { evidencePreview, filePreview, type OpenPreview, type PreviewTabSpec } from './preview/spec';
 
 import { type useThreadStore, type QueueItem, type ThreadSettings, type ThreadSnapshot } from './thread/threadStore';
 import { TurnView, type TurnContent } from './thread/TurnView';
 import { DockApproval, DockQuestion } from './thread/DockPromptOverlay';
 import { QueuedMessagesTray } from './thread/QueuedMessagesTray';
 import { ComposerSession } from './drafts/session';
+import { branchPreferences } from './drafts/preferences';
+import { useReadVisibleTurns } from './useReadVisibleTurns';
 import './thread/composer.css';
 
 type WorkspaceView = {
@@ -49,7 +51,8 @@ export type ChatSlots = {
   topBannerSlot?: ReactNode;
   composerAddonSlot?: { menu?: ComposerAddon[]; toolbar?: ReactNode; beforeInput?: ReactNode };
   workspaceViewSlot?: (view: WorkspaceView) => ReactNode;
-  turnFooterSlot?: (turn: TurnContent) => ReactNode;
+  turnFooterSlot?: (turn: TurnContent, openPreview: OpenPreview) => ReactNode;
+  previewSlot?: (spec: PreviewTabSpec, actions?: PreviewActions) => ReactNode;
   composerContextSlot?: ReactNode;
 };
 
@@ -78,7 +81,7 @@ export function chatActivity(snapshot?: ThreadSnapshot | null) {
 
 export function ChatShell({
   conversationId, thread, composer, model, modelEnabled, submission, trialTitle, isTrial,
-  topBannerSlot, composerAddonSlot, workspaceViewSlot, turnFooterSlot, composerContextSlot,
+  topBannerSlot, composerAddonSlot, workspaceViewSlot, turnFooterSlot, composerContextSlot, previewSlot,
 }: ChatSlots & {
   conversationId?: string;
   thread: ReturnType<typeof useThreadStore>;
@@ -104,29 +107,41 @@ export function ChatShell({
   const location = useLocation();
   const returnToChat = returnLinkState(location, '返回对话');
   const [evidenceView, setEvidenceView] = useState<{
-    conversation: string | undefined; tabs: EvidenceTab[]; active: string | null; narrowVisible: boolean;
-  }>({ conversation: conversationId, tabs: [], active: null, narrowVisible: false });
-  const evidenceTriggers = useRef(new Map<string, HTMLAnchorElement>());
+    conversation: string | undefined; tabs: PreviewTabSpec[]; active: string | null; visible: boolean;
+  }>({ conversation: conversationId, tabs: [], active: null, visible: false });
+  const evidenceTriggers = useRef(new Map<string, HTMLElement>());
+  const lastPreviewTrigger = useRef<HTMLElement>(null);
+  const reopenTrigger = useRef<HTMLButtonElement>(null);
   const narrow = useNarrowChatPane();
   const currentEvidence = evidenceView.conversation === conversationId ? evidenceView : null;
-  const shownEvidence = currentEvidence && (!narrow || currentEvidence.narrowVisible) ? currentEvidence.active : null;
-  const openEvidence = (id: string, label: string, trigger: HTMLAnchorElement) => {
-    evidenceTriggers.current.set(id, trigger);
+  const shownEvidence = currentEvidence?.visible ? currentEvidence.tabs.find((tab) => tab.id === currentEvidence.active) : null;
+  const openPreview: OpenPreview = (spec, trigger) => {
+    evidenceTriggers.current.set(spec.id, trigger);
+    lastPreviewTrigger.current = trigger;
     setEvidenceView((previous) => {
       const tabs = previous.conversation === conversationId ? previous.tabs : [];
-      return { conversation: conversationId, tabs: tabs.some((tab) => tab.id === id) ? tabs : [...tabs, { id, label }],
-        active: id, narrowVisible: true };
+      return { conversation: conversationId, tabs: tabs.some((tab) => tab.id === spec.id) ? tabs : [...tabs, spec],
+        active: spec.id, visible: true };
     });
   };
+  const openEvidence = (id: string, label: string, trigger: HTMLAnchorElement) => openPreview(evidencePreview(id, label), trigger);
+  const openFile = (href: string, label: string, trigger: HTMLAnchorElement) => {
+    const spec = filePreview(href, label);
+    if (spec) openPreview(spec, trigger);
+  };
   const restoreCitationFocus = (id: string) => {
-    const trigger = evidenceTriggers.current.get(id);
-    requestAnimationFrame(() => trigger?.focus({ preventScroll: true }));
+    const trigger = evidenceTriggers.current.get(id) ?? lastPreviewTrigger.current;
+    requestAnimationFrame(() => {
+      const target = trigger?.isConnected && !trigger.closest('[inert], .hidden, [hidden]')
+        ? trigger : reopenTrigger.current ?? messageInput.current;
+      target?.focus({ preventScroll: true });
+    });
   };
   const closeEvidence = (id: string) => {
     if (!currentEvidence) return;
     const index = currentEvidence.tabs.findIndex((tab) => tab.id === id);
     const tabs = currentEvidence.tabs.filter((tab) => tab.id !== id);
-    const active = currentEvidence.active === id ? tabs[Math.min(index, tabs.length - 1)]?.id ?? null : currentEvidence.active;
+    const active = currentEvidence.active === id ? tabs[Math.max(0, index - 1)]?.id ?? null : currentEvidence.active;
     setEvidenceView({ ...currentEvidence, tabs, active });
     if (!active) restoreCitationFocus(id);
     evidenceTriggers.current.delete(id);
@@ -184,6 +199,7 @@ export function ChatShell({
         }
       });
   }, [conversationId, archived, checkingArchive, activityReady, hasUnread, refreshActivity]);
+  useReadVisibleTurns(snapshot, Boolean(currentActivity?.run_unread), activityData?.checked_at, refreshActivity);
   const [deletingConversation, setDeletingConversation] = useState<string>();
   // 仅新建会话需要在输入框上方选择项目；老会话改归属走侧栏菜单或拖拽，避免多余顶栏占位。
   const projectDirectory = useResource<{ items: ConversationProject[] }>(!conversationId ? conversationProjectsPath : null, version);
@@ -205,7 +221,7 @@ export function ChatShell({
       completed.current = result.id;
       if (conversationId !== result.conversationId || result.intent === 'research') refresh();
       if (result.followup) submission?.onFollowupAccepted?.(result.followup);
-      if (result.intent === 'materials') navigate(`/sources?conversation_id=${encodeURIComponent(result.conversationId)}`, { state: { openImport: true } });
+      if (result.intent === 'materials') navigate('/sources', { state: { openImport: true } });
       else if (conversationId !== result.conversationId) navigate(`/chat/${result.conversationId}`, { replace: true });
       return;
     }
@@ -345,13 +361,17 @@ export function ChatShell({
       const branch = await forkConversation(conversationId, {
         request_key: key, ...(text === undefined ? { up_to_message_id: id } : { before_message_id: id }),
       });
-      if (text !== undefined) {
+      {
         const branchDraft = new ComposerSession(branch.id);
         try {
           await branchDraft.start();
           if (!branchDraft.snapshot().ready) throw new Error('无法保存分支草稿，请重试。');
-          branchDraft.edit({ content: text, reasoning: chosenReasoning, permission: chosenPermission });
-          await branchDraft.submit();
+          if (!branchDraft.snapshot().record?.revision) {
+            branchDraft.edit({ ...branchPreferences(composerState.data, isTrial),
+              ...(text === undefined ? {} : { content: text, reasoning: chosenReasoning, permission: chosenPermission }) });
+            await branchDraft.flush();
+          }
+          if (text !== undefined) await branchDraft.submit();
         } finally { branchDraft.stop(); }
       }
       pendingFork.current.delete(operation);
@@ -378,7 +398,7 @@ export function ChatShell({
     try {
       if (conversationId) {
         await composerSession.flush();
-        navigate(`/sources?conversation_id=${encodeURIComponent(conversationId)}`, { state: { openImport: true } });
+        navigate(isTrial ? `/sources?conversation_id=${encodeURIComponent(conversationId)}` : '/sources', { state: { openImport: true } });
       } else await composerSession.submit('materials');
     } catch (failure) {
       setError(messageOf(failure));
@@ -515,7 +535,8 @@ export function ChatShell({
       }
       composerSession.edit({ reasoning: chosenReasoning, permission: chosenPermission });
       await composerSession.submit(submission?.intent ?? 'send', submission?.context, submission?.followup,
-        resumable?.status === 'paused' ? { runId: resumable.id, generation: resumable.generation } : undefined);
+        resumable?.status === 'paused' ? { runId: resumable.id, generation: resumable.generation } : undefined,
+        currentSettings?.revision);
     } catch (failure) {
       setError(messageOf(failure));
     } finally {
@@ -592,9 +613,9 @@ export function ChatShell({
               <Empty title="这段对话还没有消息">{archived ? '恢复会话后可以继续对话。' : '在下方写下问题，或关联材料开始整理。'}</Empty>
             )}
             {(optimistic ? [...displayedTurns, optimistic] : displayedTurns).map((turn) => <TurnView
-              key={turn.request_key || turn.id} turn={turn} anchor={anchor} onOpenEvidence={openEvidence}
+              key={turn.request_key || turn.id} turn={turn} anchor={anchor} onOpenEvidence={openEvidence} onOpenFile={openFile}
               onEdit={archived ? undefined : forkFromMessage} onFork={forkFromMessage}
-              forkBusy={forking} forkError={forkError} detailsState={returnToChat} footer={turnFooterSlot?.(turn)} />)}
+              forkBusy={forking} forkError={forkError} detailsState={returnToChat} footer={turnFooterSlot?.(turn, openPreview)} />)}
             {snapshot?.newer_cursor && <div className="text-center"><Button className="button-quiet text-xs" disabled={thread.loading}
               onClick={() => loadHistory('newer')}>加载更新的消息</Button></div>}
           </div>
@@ -695,7 +716,25 @@ export function ChatShell({
                   : running ? 'Enter 加入排队；点右侧「插话」立即引导…'
                   : resumable ? '输入新要求，或点击右下角继续任务…'
                   : submission?.placeholder ?? '提出问题，或描述你想研究的目标…'}
-                beforeInput={!checkingArchive && composerAddonSlot?.beforeInput}
+                beforeInput={!checkingArchive && (composerAddonSlot?.beforeInput || isTrial || knowledgeOnly || browserMode ||
+                  !delegation || composerState.data.staleCollectionIds?.length) ? <>
+                  {isTrial && <span className="capability-chip border-[#eed7ab] bg-[#fef8ec] text-[#8a5a18]">试用隔离会话</span>}
+                  {composerAddonSlot?.beforeInput}
+                  {!!composerState.data.staleCollectionIds?.length && !isTrial && <span className="capability-chip border-[#f3c8c4] bg-[#fdf2f2] text-danger">
+                    {composerState.data.ragScope === 'collections' ? '已移除失效知识集' : '知识集已失效，已降级为按需检索'}
+                    <button type="button" aria-label="清除失效提示" onClick={() => edit('staleCollectionIds', undefined)}><X size={13} /></button>
+                  </span>}
+                  {knowledgeOnly && <span className="capability-chip border-line bg-canvas text-control">仅使用知识库
+                    <button type="button" aria-label="关闭仅使用知识库" onClick={() => edit('knowledgeOnly', false)}><X size={13} /></button>
+                  </span>}
+                  {browserMode && !knowledgeOnly && !isTrial && <span className="capability-chip border-line bg-canvas text-control">
+                    网页取证：{browserMode === 'attach' ? '本机浏览器' : '无头浏览器'}
+                    <button type="button" aria-label="关闭网页取证" onClick={() => edit('browserMode', undefined)}><X size={13} /></button>
+                  </span>}
+                  {!delegation && <span className="capability-chip border-line bg-canvas text-control">已关子Agent分工
+                    <button type="button" aria-label="重新开启子Agent分工" onClick={() => edit('delegation', true)}><X size={13} /></button>
+                  </span>}
+                </> : undefined}
                 notice={submission?.notice}
                 onEdit={(draft) => {
                   if (editing) setQueueEdit({ ...editing, draft });
@@ -726,7 +765,9 @@ export function ChatShell({
                   knowledgeOnly,
                   browserMode,
                   setBrowserMode: (value) => edit('browserMode', value),
-                  setKnowledgeOnly: (value) => edit('knowledgeOnly', value),
+                  setKnowledgeOnly: (value) => composerSession.edit({
+                    knowledgeOnly: value, ...(value ? { browserMode: undefined } : {}),
+                  }),
                   delegation,
                   setDelegation: (value) => edit('delegation', value),
                   materials: materials.data ?? [],
@@ -757,14 +798,18 @@ export function ChatShell({
       </div>
     </div>
   );
-  const evidence = (
-    shownEvidence && currentEvidence && <ChatEvidencePane tabs={currentEvidence.tabs} active={shownEvidence} narrow={narrow}
-      onActivate={(active) => setEvidenceView({ ...currentEvidence, active })} onClose={closeEvidence}
-      onReturn={() => {
-        setEvidenceView({ ...currentEvidence, narrowVisible: false });
-        restoreCitationFocus(shownEvidence);
-      }} />
-  );
+  const evidence = shownEvidence && currentEvidence ? <PreviewPane tabs={currentEvidence.tabs} active={shownEvidence} narrow={narrow}
+    activate={(active) => setEvidenceView({ ...currentEvidence, active })} close={closeEvidence} renderDomain={previewSlot}
+    openEvidence={openEvidence} openFile={openFile}
+    collapse={() => {
+      setEvidenceView({ ...currentEvidence, visible: false });
+      restoreCitationFocus(shownEvidence.id);
+    }} />
+    : !!currentEvidence?.tabs.length && <button type="button" ref={reopenTrigger}
+      className="absolute top-16 right-0 z-[5] inline-flex items-center gap-1 rounded-l-lg border border-r-0 border-line bg-white px-2 py-1.5 text-xs text-brand shadow-sm"
+      onClick={() => setEvidenceView({ ...currentEvidence, visible: true })}>
+      <PanelRightOpen size={14} aria-hidden="true" /><span>展开预览 ({currentEvidence.tabs.length})</span>
+    </button>;
   return workspaceViewSlot?.({ transcript, evidence, openEvidence, narrowEvidence: narrow && Boolean(shownEvidence) })
-    ?? <div className="relative flex min-h-0 w-full flex-1 overflow-hidden">{transcript}{evidence}</div>;
+    ?? <div className="workspace-split relative flex min-h-0 w-full flex-1 overflow-hidden">{transcript}{evidence}</div>;
 }

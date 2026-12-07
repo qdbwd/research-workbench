@@ -153,6 +153,20 @@ export class ComposerSession {
     });
   };
 
+  hydratePreferences = (patch: Partial<DraftData>) => {
+    const { record, data } = this.state;
+    if (!this.store || !record || record.revision || record.pending || record.deleted || this.state.saving) return;
+    const epoch = this.editEpoch;
+    const next = { ...data, ...patch };
+    if (sameDraft(data, next)) return;
+    void this.serial(async () => {
+      if (this.editEpoch !== epoch || !this.store) return;
+      const hydrated = await this.store.save(record.scope, next, true);
+      this.apply(hydrated, this.editEpoch !== epoch);
+      this.notify();
+    }).catch(() => {});
+  };
+
   refresh = async (checkServer = false) => {
     try {
       await this.serial(async () => {
@@ -193,7 +207,7 @@ export class ComposerSession {
   }
 
   submit = async (intent: PendingSubmission['intent'] = 'send', context = '', followup?: FollowupAnchor,
-    guidance?: GuidanceTarget) => {
+    guidance?: GuidanceTarget, expectedRuntimeRevision?: number) => {
     if (this.state.busy) return;
     this.publish({ busy: true, error: '' });
     const epoch = this.editEpoch;
@@ -205,7 +219,9 @@ export class ComposerSession {
           this.apply(saved, true);
           this.publish({ persisted: true });
         }
-        const value = await this.store.prepare(this.state.record.scope, this.state.record.revision, intent, context, followup, guidance);
+        const value = await this.store.prepare(
+          this.state.record.scope, this.state.record.revision, intent, context, followup, guidance, expectedRuntimeRevision,
+        );
         this.apply(value, true);
         this.notify();
         return value;

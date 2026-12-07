@@ -96,6 +96,17 @@ def list_deliveries(sessions, task_id):
         return {"items": [view(session, row) for row in items]}
 
 
+def get_delivery(sessions, task_id, delivery_id):
+    with sessions() as session:
+        for_task(session, task_id)
+        row = session.scalar(select(ResearchDelivery).join(
+            ResearchBranch, ResearchBranch.id == ResearchDelivery.branch_id,
+        ).where(ResearchBranch.task_id == task_id, ResearchDelivery.id == delivery_id))
+        if row is None:
+            raise KeyError("没有找到该任务的研发成果。")
+        return view(session, row)
+
+
 def pending_for_run(session, root):
     binding = root.input_data.get("research")
     if not binding:
