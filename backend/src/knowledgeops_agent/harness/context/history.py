@@ -12,7 +12,6 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from knowledgeops_agent.app.lifecycle.access import require_writable_run
-from knowledgeops_agent.app.lifecycle.references import replace_references
 from knowledgeops_agent.app.runs.control import lock_control
 from knowledgeops_agent.persistence.models import (
     Run,
@@ -102,7 +101,6 @@ def _store_records(session, scope: str, rows: list[dict]) -> None:
         )
     )
     for row in rows:
-        replace_references(session, "history", f"{scope}:{row['id']}", row)
         if row["id"] in existing:
             continue
         inserted = session.scalar(

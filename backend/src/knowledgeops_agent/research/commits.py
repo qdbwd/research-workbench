@@ -6,7 +6,6 @@ from sqlalchemy import and_, literal, or_, select
 from sqlalchemy.orm import aliased, defer
 
 from knowledgeops_agent.app.conversations import fingerprint
-from knowledgeops_agent.app.lifecycle.asset_references import replace_asset_references
 from knowledgeops_agent.app.runs.children import HUMAN_WAIT, OPEN
 from knowledgeops_agent.app.runs.control import lock_control
 from knowledgeops_agent.persistence.models import (
@@ -342,9 +341,6 @@ def _save_snapshot(session, branch, last, parent, revision, assets, digest, mess
                          parent_commit_id=parent, snapshot=assets, snapshot_hash=digest)
     session.add(row)
     session.flush()
-    replace_asset_references(session, "research_commit", row.id, {
-        **assets, "research_revision_id": revision.id,
-    })
     return row
 
 

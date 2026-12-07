@@ -62,7 +62,7 @@ it.each([
     else await user.click(screen.getByRole('button', { name: `会话“${chat.title}”的选项` }));
     expect(screen.getByRole('menuitem', { name: '重命名' })).toBeInTheDocument();
     await user.click(screen.getByRole('menuitem', { name: '永久删除' }));
-    await screen.findByText(/以下内容会保留/);
+    await screen.findByText(/知识库文档与草稿、材料库、交付文件、研发任务与长期记忆均不受影响/);
     expect(requests).not.toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ method: 'DELETE' }),
@@ -89,7 +89,7 @@ it('opens deletion with the keyboard and cancels without deleting or leaving the
   await user.keyboard('{Shift>}{F10}{/Shift}');
   expect(screen.getByRole('menuitem', { name: '重命名' })).toHaveFocus();
   await user.keyboard('{End}{Enter}');
-  await screen.findByText(/以下内容会保留/);
+  await screen.findByText(/知识库文档与草稿、材料库、交付文件、研发任务与长期记忆均不受影响/);
   await user.click(screen.getByRole('button', { name: '取消' }));
   await waitFor(() => expect(link).toHaveFocus());
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();

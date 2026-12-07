@@ -4,12 +4,6 @@ from sqlalchemy import func, or_, select, tuple_, update
 from sqlalchemy.orm import object_session
 
 from knowledgeops_agent.app.conversations import fingerprint, touch_messages
-from knowledgeops_agent.app.lifecycle.asset_references import (
-    reachable_assets,
-    replace_asset_references,
-)
-from knowledgeops_agent.app.lifecycle.catalog import ReferenceCatalog, research_reference_value
-from knowledgeops_agent.app.lifecycle.references import replace_references
 from knowledgeops_agent.app.runs.control import lock_control
 from knowledgeops_agent.app.runs.service import Budgets, RunService
 from knowledgeops_agent.persistence.models import (
@@ -186,8 +180,6 @@ def _append(session, branch, state, *, parent, reason, origin, actor="user", run
     session.add(revision)
     branch.head_revision_id = revision.id
     session.flush()
-    # 研究简报在会话删除后仍存在。只把固定材料版本作为该修订的保留依赖。
-    replace_asset_references(session, "research_revision", revision.id, research_reference_value(state))
     return revision
 
 
@@ -296,7 +288,6 @@ def _record_goal_message(session, conversation, task, goal):
     )
     session.add(message)
     session.flush()
-    replace_references(session, "message", message.id, goal)
     touch_messages(session, conversation.id, activity_at=now)
 
 
@@ -678,16 +669,8 @@ class ResearchService:
             if row is None:
                 raise KeyError("没有找到该研究分支的固定修订。")
             task = session.get(ResearchTask, task_id)
-            if task.deleted_at is not None:
-                # 旧聊天和正文可能在新增识别规则之前已引用该版本，回填完成前保守保留。
-                if ReferenceCatalog.ready(session):
-                    reachable = reachable_assets(session)
-                    linked = session.scalar(select(reachable.c.node).where(
-                        reachable.c.node == f"research_revision:{revision_id}",
-                    ))
-                    if not linked:
-                        raise KeyError("该固定修订已随研发任务移除。")
-                return {**revision_view(row), "task_removed": True}
+            if task is None or task.deleted_at is not None:
+                raise KeyError("该固定修订已随研发任务移除。")
             return revision_view(row)
 
     def revisions(self, task_id, branch_id, limit, before):

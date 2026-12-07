@@ -548,10 +548,7 @@ def main():
 
             @app.post("/api/__offline/assets-ready")
             def assets_ready_offline():
-                for _ in range(100):
-                    if services.lifecycle.retained.catalog.step(limit=100)["complete"]:
-                        return {"ready": True}
-                raise ValueError("offline reference catalog did not finish")
+                return {"ready": True}
 
             @app.post("/api/__offline/asset-cleanup/{identity}")
             def advance_asset_offline(identity: str):
@@ -563,20 +560,6 @@ def main():
                         return row
                     services.lifecycle.advance(identity)
                 raise ValueError("asset cleanup did not converge")
-
-            @app.post("/api/__offline/lifecycle-assets/{source_id}/{draft_id}")
-            def reconcile_conversation_assets_offline(source_id: str, draft_id: str):
-                from sqlalchemy import or_
-
-                from knowledgeops_agent.persistence.models import CleanupJob
-
-                services.lifecycle.assets.reconcile(limit=100)
-                with sessions() as session:
-                    rows = session.execute(select(CleanupJob.id, CleanupJob.target_kind).where(or_(
-                        (CleanupJob.target_kind == "source") & (CleanupJob.target_id == source_id),
-                        (CleanupJob.target_kind == "draft") & (CleanupJob.target_id == draft_id),
-                    ))).all()
-                return {kind: advance_asset_offline(job_id)["status"] for job_id, kind in rows}
 
             @app.post("/api/__offline/knowledge-deletion-seed")
             def seed_knowledge_deletion_offline():
@@ -611,16 +594,69 @@ def main():
 
             @app.post("/api/__offline/material-alias-seed")
             def seed_material_alias_offline():
-                chat = jobs.create_conversation("引用正文转换")
+                import base64
+                import hashlib
+                import json
+
+                from knowledgeops_agent.harness.browser.capture import SCREENSHOT_KIND, artifact_key
+                from knowledgeops_agent.persistence.models import RunArtifact, utcnow
+
+                chat = jobs.create_conversation("显式提升产物验收")
                 run = jobs.enqueue(chat["id"], "研究输出全文", request_key=str(uuid4()))
                 jobs.claim("material-seed", run_id=run["id"], generation=run["generation"])
                 body = "完整引用正文\n" + "中间内容保持原样。\n" * 800 + "全文最后一行也能核对。"
                 identity = jobs.save_artifact(run["id"], "tool_result", body)
                 url = f"/runs/{run['id']}/artifacts/{identity}"
-                sources.import_text("引用输出的独立资料", f"[完整正文]({url})")
+                # 按生产格式准备一张最小有效 PNG 截图产物用于验证 PNG 仅保存到工作区
+                png_bytes = base64.b64decode(
+                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+                )
+                png_sha = hashlib.sha256(png_bytes).hexdigest()
+                png_key = artifact_key(run["id"], png_sha)
+                png_meta = json.dumps(
+                    {
+                        "storage_key": png_key,
+                        "sha256": png_sha,
+                        "bytes": len(png_bytes),
+                        "mime_type": "image/png",
+                        "url": "https://example.org/screenshot",
+                        "title": "离线浏览器截图",
+                        "location": "离线浏览器截图",
+                    },
+                    ensure_ascii=False,
+                    sort_keys=True,
+                )
+                png_meta_hash = hashlib.sha256(png_meta.encode()).hexdigest()
+                with sessions.begin() as session:
+                    store = session.info["file_store"]
+                    store.put_bytes(png_key, png_bytes, session=session, purpose=SCREENSHOT_KIND)
+                    png_row = RunArtifact(
+                        run_id=run["id"],
+                        kind=SCREENSHOT_KIND,
+                        content_hash=png_meta_hash,
+                        content_storage_key=png_key,
+                        _content=png_meta,
+                    )
+                    session.add(png_row)
+                    session.flush()
+                    png_id = png_row.id
+                # 再准备一个已过期的未提升产物用于验证 410 温和空态卡片
+                expired_id = jobs.save_artifact(run["id"], "tool_result", "已过期过程缓存")
+                with sessions.begin() as session:
+                    row = session.get(RunArtifact, expired_id)
+                    row._content = ""
+                    row.content_storage_key = None
+                    row.expired_at = utcnow()
                 jobs.finish(run["id"], "material-seed", outcome={"kind": "prepared"})
-                assets_ready_offline()
-                return {"conversation_id": chat["id"], "url": url, "length": len(body)}
+                return {
+                    "conversation_id": chat["id"],
+                    "run_id": run["id"],
+                    "artifact_id": identity,
+                    "url": url,
+                    "png_url": f"/runs/{run['id']}/artifacts/{png_id}",
+                    "expired_url": f"/runs/{run['id']}/artifacts/{expired_id}",
+                    "length": len(body),
+                }
 
             @app.post("/api/__offline/chat-citation-seed")
             def seed_chat_citations():
@@ -661,14 +697,9 @@ def main():
                     "answer": "草稿已经保存。", "answer_origin": "application_receipt", "draft_ids": [saved["id"]],
                 })
                 if temporary:
-                    attachment = sources.import_text("会话临时附件", "无其他依赖的临时正文", conversation_id=chat["id"])
-                    draft = knowledge.create_draft(seeded["id"], [{"action": "create", "title": "本次临时草稿", "body": "尚未独立保存"}])
+                    attachment = sources.import_text("会话导入材料", "三层模型下直接归属材料库", conversation_id=chat["id"])
+                    draft = knowledge.create_draft(seeded["id"], [{"action": "create", "title": "本次对话草稿", "body": "默认归属草稿库"}])
                     chat = {**chat, "temporary_source_id": attachment["id"], "temporary_draft_id": draft["id"]}
-                for _ in range(100):
-                    if services.lifecycle.retained.catalog.step(limit=100)["complete"]:
-                        break
-                else:
-                    raise ValueError("offline reference catalog did not finish")
                 return chat
 
             @app.post("/api/__offline/batch-a-ui")
@@ -824,9 +855,6 @@ def main():
                     if row is None or row.status != "completed":
                         raise ValueError("fixture must be a completed task")
                     row.details_expires_at = utcnow() - timedelta(days=1)
-                for _ in range(100):
-                    if services.lifecycle.retained.catalog.step(limit=100)["complete"]:
-                        break
                 job = services.lifecycle.details.admit(run_id)
                 for _ in range(300):
                     result = services.lifecycle.jobs.get(job["id"])

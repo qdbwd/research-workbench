@@ -45,9 +45,6 @@ def test_expired_classification_details_are_reclaimed_without_removing_user_memo
     details.eligibility.refresh_retention()
     clock[0] += timedelta(days=31)
     maintenance = LifecycleMaintenance(details, enabled=False, run_service=jobs)
-    for _ in range(30):
-        if maintenance.retained.catalog.step(limit=100)["complete"]:
-            break
     job = details.admit(identity)
     for _ in range(150):
         state = maintenance.jobs.get(job["id"])

@@ -36,7 +36,6 @@ from knowledgeops_agent.app.lifecycle.access import (
     require_writable_run,
     visible_runs,
 )
-from knowledgeops_agent.app.lifecycle.references import replace_references
 from knowledgeops_agent.app.runs.control import lock_control
 from knowledgeops_agent.app.runs.queue_order import (
     GUIDED_RESUME_GENERATION,
@@ -606,11 +605,6 @@ class RunService:
             session.add(run)
             session.flush()
             if "research" in inputs:
-                from knowledgeops_agent.app.lifecycle.asset_references import (
-                    replace_asset_references,
-                )
-                from knowledgeops_agent.app.lifecycle.catalog import reference_value
-                replace_asset_references(session, "run_input", run.id, reference_value(session, run))
                 self.adapters.research.record_root(session, run)
             from knowledgeops_agent.sources.ownership import claim_source
 
@@ -630,9 +624,6 @@ class RunService:
             session.add(message)
             session.flush()
             touch_messages(session, conversation_id, activity_at=message.created_at)
-            from knowledgeops_agent.app.lifecycle.references import replace_references
-
-            replace_references(session, "message", message.id, task)
             if publication_mode == "direct" and "research" not in inputs and not conversation.trial_case:
                 session.add(TaskGrant(root_id=run_id, mode="direct", actor="user"))
             self._event(
@@ -1657,7 +1648,6 @@ class RunService:
                         created_at=answer_at,
                     )
                 )
-                replace_references(session, "message", message_id, answer)
                 touch_messages(session, run.conversation_id, activity_at=answer_at)
             self.adapters.research.on_turn_finished(session, self, run, delivery)
             if not delivery and "research" not in run.input_data:
@@ -1666,15 +1656,13 @@ class RunService:
 
     @staticmethod
     def _remove_stopped_assistant_messages(session, run: Run) -> None:
-        """在控制事务中撤下旧代次的停止正文及引用。"""
+        """在控制事务中撤下旧代次的停止正文。"""
         if not run.conversation_id:
             return
         removed_ids = list(session.scalars(delete(ChatMessage).where(
             ChatMessage.run_id == run.id, ChatMessage.role == "assistant",
             ChatMessage.protocol_payload.contains({"stopped_by_user": True}),
         ).returning(ChatMessage.id)))
-        for message_id in removed_ids:
-            replace_references(session, "message", message_id, "")
         if removed_ids:
             touch_messages(session, run.conversation_id)
 
@@ -1921,7 +1909,6 @@ class RunService:
                     RunArtifact.content_hash == digest,
                 )
             )
-            replace_references(session, "material", identity, content)
             return identity
 
     def save_artifact_file(self, run_id: str, kind: str, temporary) -> str:
@@ -1945,26 +1932,43 @@ class RunService:
                 RunArtifact.run_id == run_id, RunArtifact.kind == kind,
                 RunArtifact.content_hash == digest,
             ))
-            replace_references(session, "material", identity, store.read(key, digest))
             return identity
+
+    @staticmethod
+    def _active_promoted_version(session, artifact: RunArtifact):
+        """核验已提升来源版本仍存在且所属 Source 未被软删，避免软删窗口期误判可用。"""
+        if not artifact.promoted_version_id:
+            return None
+        from knowledgeops_agent.persistence.models import Source, SourceVersion
+
+        version = session.get(SourceVersion, artifact.promoted_version_id)
+        if version is None:
+            return None
+        source = session.get(Source, version.source_id)
+        if source is None or source.deleted_at is not None:
+            return None
+        return version
 
     def artifacts(self, run_id: str) -> list[dict]:
         with self.sessions() as session:
             require_readable_run(session, session.get(Run, run_id))
-            return [
-                {
-                    "id": row.id,
-                    "kind": row.kind,
-                    "length": len(row.content) if row.expired_at is None or row.promoted_version_id else None,
-                    "available": row.expired_at is None or row.promoted_version_id is not None,
-                    "url": f"/api/runs/{run_id}/artifacts/{row.id}",
-                }
-                for row in session.scalars(
-                    select(RunArtifact)
-                    .where(RunArtifact.run_id == run_id)
-                    .order_by(RunArtifact.created_at)
+            rows = []
+            for row in session.scalars(
+                select(RunArtifact)
+                .where(RunArtifact.run_id == run_id)
+                .order_by(RunArtifact.created_at)
+            ):
+                available = row.expired_at is None or self._active_promoted_version(session, row) is not None
+                rows.append(
+                    {
+                        "id": row.id,
+                        "kind": row.kind,
+                        "length": len(row.content) if available else None,
+                        "available": available,
+                        "url": f"/api/runs/{run_id}/artifacts/{row.id}",
+                    }
                 )
-            ]
+            return rows
 
     def read_artifact(
         self, artifact_id: str, *, root_id: str, start: int = 0, length: int = 6000
@@ -1972,20 +1976,19 @@ class RunService:
         """按根任务校验访问；分段返回，防止补读工具再次把全部长结果塞进上下文。"""
         with self.sessions.begin() as session:
             lock_control(session)
-            consumer = require_readable_run(session, session.get(Run, root_id))
+            require_readable_run(session, session.get(Run, root_id))
             artifact = session.get(RunArtifact, artifact_id)
             if artifact is None:
                 raise KeyError("run artifact not found")
             run = session.get(Run, artifact.run_id)
             if not self._artifact_allowed(session, run, root_id, artifact_id):
                 raise PermissionError("artifact belongs to another root task")
-            if artifact.expired_at is not None and artifact.promoted_version_id is None:
-                raise DetailsExpired("内部材料已过期清理，无法补读原文。")
+            if artifact.expired_at is not None and self._active_promoted_version(session, artifact) is None:
+                raise DetailsExpired("该运行过程缓存已超过 30 天自动清理，如需长期保留请下次提前保存到材料库或工作区。")
             content = artifact.content
             if not (0 <= start < len(content) or start == 0 and not content) or not 1 <= length <= 12000:
                 raise ValueError("invalid artifact range")
             end = min(len(content), start + length)
-            self._retain_read(session, consumer, artifact.id)
             return {
                 "artifact_id": artifact.id,
                 "kind": artifact.kind,
@@ -2000,51 +2003,26 @@ class RunService:
         """内部原文装配入口，沿用同root权限；完整请求容量由统一网关最终检查。"""
         with self.sessions.begin() as session:
             lock_control(session)
-            consumer = require_readable_run(session, session.get(Run, root_id))
+            require_readable_run(session, session.get(Run, root_id))
             artifact = session.get(RunArtifact, artifact_id)
             if artifact is None:
                 raise KeyError("run artifact not found")
             run = session.get(Run, artifact.run_id)
             if not self._artifact_allowed(session, run, root_id, artifact_id):
                 raise PermissionError("artifact belongs to another root task")
-            if artifact.expired_at is not None and artifact.promoted_version_id is None:
-                raise DetailsExpired("内部材料已过期清理，无法补读原文。")
-            content = artifact.content
-            self._retain_read(session, consumer, artifact.id)
-            return content
-
-    @staticmethod
-    def _retain_read(session, consumer: Run, artifact_id: str) -> None:
-        """读取先与清理串行，活运行获得使用期保留；累计访问目录不批量转成引用。
-
-        下载旧结果不延长整个任务寿命。仅仍可恢复的消费运行持有短期pin，封闭时
-        再释放；若随后写入消息/笔记，长期引用由对应拥有者接替。
-        """
-        if consumer.lifecycle_state == "active":
-            from knowledgeops_agent.persistence.models import (
-                ArtifactRetentionReference,
-                AssetReference,
-            )
-
-            session.execute(insert(ArtifactRetentionReference).values(
-                artifact_id=artifact_id, owner_kind="run", owner_id=consumer.id, reason="material_read",
-            ).on_conflict_do_nothing())
-            session.execute(insert(AssetReference).values(
-                owner_kind="run", owner_id=consumer.id, origin_node="run:" + consumer.id,
-                target_node="material:" + artifact_id,
-            ).on_conflict_do_nothing())
+            if artifact.expired_at is not None and self._active_promoted_version(session, artifact) is None:
+                raise DetailsExpired("该运行过程缓存已超过 30 天自动清理，如需长期保留请下次提前保存到材料库或工作区。")
+            return artifact.content
 
     def artifact_source_url(self, run_id: str, artifact_id: str) -> str | None:
         """旧人类阅读链接转到独立正文；不作为工具补读的权限旁路。"""
-        from knowledgeops_agent.persistence.models import SourceVersion
-
         with self.sessions() as session:
             artifact = session.get(RunArtifact, artifact_id)
             requested = session.get(Run, run_id)
             owner = session.get(Run, artifact.run_id) if artifact else None
             if not artifact or not requested or not owner or owner.root_id != requested.root_id:
                 return None
-            version = session.get(SourceVersion, artifact.promoted_version_id) if artifact.promoted_version_id else None
+            version = self._active_promoted_version(session, artifact)
             return f"/sources/{version.source_id}?version={version.id}" if version else None
 
     def _artifact_allowed(self, session, owner: Run, root_id: str, artifact_id: str) -> bool:

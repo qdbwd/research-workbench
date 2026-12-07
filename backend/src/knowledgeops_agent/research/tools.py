@@ -133,8 +133,6 @@ def update_research_map(
     已解决节点（status="resolved"）必须有 conclusion 与已读 evidence_ids；无 node_reason 时沿用本次 reason。
     与父主题无关的可选探索将 required 设为 false。保存后返回新版本，其他动作按新版重新判断。
     """
-    from knowledgeops_agent.app.lifecycle.asset_references import replace_asset_references
-    from knowledgeops_agent.app.lifecycle.catalog import reference_value
     from knowledgeops_agent.persistence.models import ResearchTask
     from knowledgeops_agent.research.maps import apply, load
 
@@ -196,7 +194,6 @@ def update_research_map(
         result = apply(session, task, branch, operation, reason, actor="assistant", run_id=root.id)
         head_id = result["map"]["revision_id"]
         root.input_data = {**root.input_data, "research": {**binding, "research_revision_id": head_id}}
-        replace_asset_references(session, "run_input", root.id, reference_value(session, root))
         return _save_receipt(session, key, request_hash, {"revision_id": head_id, "updated": True})
 
 
@@ -373,12 +370,6 @@ def set_research_focus(
             root.input_data = {
                 **root.input_data, "research": {**binding, "research_revision_id": head.id},
             }
-            from knowledgeops_agent.app.lifecycle.asset_references import (
-                replace_asset_references,
-            )
-            from knowledgeops_agent.app.lifecycle.catalog import reference_value
-
-            replace_asset_references(session, "run_input", root.id, reference_value(session, root))
             notify_revision(session, session.get(ResearchTask, branch.task_id), branch, head,
                             run_id=root.id, bridge=context.jobs.event_bridge)
         return _save_receipt(session, key, request_hash, {

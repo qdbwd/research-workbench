@@ -67,6 +67,11 @@ class QueuedMessageInput(InputModel):
     content: str = Field(min_length=1, max_length=100000)
 
 
+class PromoteArtifactInput(InputModel):
+    target: Literal["library", "workspace"] = "library"
+    title: str | None = Field(default=None, max_length=200)
+
+
 class PreferenceInput(InputModel):
     content: str = Field(min_length=1, max_length=2000)
     scope: Literal["global", "topic"] = "global"

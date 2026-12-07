@@ -8,7 +8,6 @@ from sqlalchemy import select
 from test_api_worker import client as _client
 from test_api_worker import services as _services
 
-from knowledgeops_agent.app.lifecycle.catalog import CATALOG_STATE
 from knowledgeops_agent.persistence import models as db
 from knowledgeops_agent.persistence.files import FileStore
 
@@ -39,8 +38,7 @@ def test_http_delete_requires_current_preview_and_remains_queryable(client, serv
         assert state["status"] != "failed", state
         with services.sessions() as session:
             job = session.get(db.CleanupJob, accepted.json()["id"])
-            catalog = session.get(db.MaintenanceState, CATALOG_STATE)
-            progress = json.dumps([job.phase, job.cursor, catalog.cursor if catalog else None], sort_keys=True)
+            progress = json.dumps([job.phase, job.cursor], sort_keys=True)
         assert progress not in seen, ("cleanup made no durable progress", state, progress)
         seen.add(progress)
         services.lifecycle.advance(accepted.json()["id"])
@@ -104,15 +102,13 @@ def test_delete_preview_counts_only_exclusive_temporary_assets(client, services,
     for title in ("仅当前会话", "材料库也保留"):
         response = client.post("/api/sources/text", json={"title": title, "content": title, "conversation_id": chat["id"]})
         assert response.is_success, response.text
-    shared = response.json()
-    with services.sessions.begin() as session:
-        session.add(db.SourceUse(source_id=shared["id"], owner_kind="library", owner_id="default"))
     draft = services.knowledge.create_draft(run["id"], [{"action": "create", "title": "临时草稿", "body": "待确认的内容"}])
     with services.sessions.begin() as session:
         session.get(db.ChangeSet, draft["id"]).retention_intent = "temporary"
     preview = client.get(path + "/deletion-preview").json()
-    assert preview["counts"]["unpublished_drafts"] == 1
-    assert preview["counts"]["exclusive_temp_sources"] == 1
+    # 三层隔离下普通会话删除不删任何非试用材料或草稿，两项兼容计数恒为 0。
+    assert preview["counts"]["unpublished_drafts"] == 0
+    assert preview["counts"]["exclusive_temp_sources"] == 0
 
 
 @pytest.mark.parametrize("child_status", ["paused", "interrupted"])

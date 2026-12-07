@@ -3,7 +3,7 @@ import { ArrowLeft, FileText, X } from 'lucide-react';
 import { useResource } from '../../shared/api/api';
 import type { Evidence } from '../../shared/types/types';
 import { Button } from '../../shared/ui/Button';
-import { ErrorBox, Loading } from '../../shared/ui/components';
+import { Loading, ResourceUnavailable } from '../../shared/ui/components';
 
 export type EvidenceTab = { id: string; label: string };
 
@@ -114,7 +114,7 @@ export function ChatEvidencePane({ tabs, active, onActivate, onClose, onReturn, 
     <div key={active} role="tabpanel" id={`${uid}-panel`} aria-labelledby={`${uid}-${active}`} tabIndex={0}
       className="scrollbar-subtle min-h-0 flex-1 overflow-auto overscroll-contain p-5 max-md:p-4">
       {result.loading && <Loading />}
-      <ErrorBox message={result.error} />
+      {result.error && <ResourceUnavailable status={result.errorStatus} message={result.error} />}
       {result.data && <>
         <h2 className="mt-0 mb-2 text-lg font-semibold [overflow-wrap:anywhere]">{result.data.title}</h2>
         <FixedPassage evidence={result.data} />

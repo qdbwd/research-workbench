@@ -14,7 +14,6 @@ from knowledgeops_agent.app.runs.events import RedisEventBridge
 from knowledgeops_agent.app.runs.questions import QuestionAnswer, RunQuestions
 from knowledgeops_agent.app.runs.watchdog import STALL_REASON, ProgressWatchdog
 from knowledgeops_agent.persistence.models import (
-    AssetReference,
     ChatMessage,
     ConversationEvent,
     RunDispatch,
@@ -110,7 +109,7 @@ def test_interrupted_snapshot_does_not_offer_resume_for_reconciliation_states(cl
     assert response.json()["turns"][0]["resumable"] is False
 
 
-def test_finish_removes_legacy_stopped_answer_and_its_asset_references(services):
+def test_finish_removes_legacy_stopped_answer(services):
     jobs = services.jobs
     run = claim_run(jobs)
     source = services.sources.import_text("固定来源", "可核对的来源原文。")
@@ -124,12 +123,8 @@ def test_finish_removes_legacy_stopped_answer_and_its_asset_references(services)
         session.add(prior)
         session.flush()
         prior_id = prior.id
-        reference = select(AssetReference).where(
-            AssetReference.owner_kind == "message", AssetReference.owner_id == prior_id,
-        )
-        assert session.scalar(reference)
     jobs.finish(run["id"], "worker", outcome={"answer": "最终答复"})
     messages = jobs.messages(run["conversation_id"])
     assert [row["content"] for row in messages if row["role"] == "assistant"] == ["最终答复"]
     with jobs.sessions() as session:
-        assert session.scalar(reference) is None
+        assert session.get(ChatMessage, prior_id) is None

@@ -1,4 +1,4 @@
-"""真实存储串联详情和材料阶段，保护可达内容并保持重试/继续聊天。"""
+"""真实存储串联详情和 L3 过程缓存阶段：到期统一清理产物、保护用户文件、保留历史与重试身份。"""
 
 import hashlib
 
@@ -41,7 +41,7 @@ def artifact(session, store, run_id, content, kind="tool_result"):
     return row
 
 
-def test_full_root_cleanup_keeps_assets_history_protocol_and_retry_identity(detail_case, tmp_path):
+def test_full_root_cleanup_expires_l3_artifacts_without_auto_promotion_and_preserves_history(detail_case, tmp_path):
     details, runs, run, chat, _, _, _, _, _ = detail_case
     store = FileStore(tmp_path)
     details.sessions.configure(info={"file_store": store})
@@ -50,30 +50,28 @@ def test_full_root_cleanup_keeps_assets_history_protocol_and_retry_identity(deta
         row = session.get(db.Run, run["id"])
         key = row.request_key
         stale = artifact(session, store, run["id"], "应回收正文")
-        used = artifact(session, store, run["id"], "当前笔记还要使用")
-        workspace = artifact(session, store, run["id"], "用户工作文件引用")
-        shared = artifact(session, store, run["id"], "当前笔记还要使用", "other_kind")
-        dependent = artifact(session, store, run["id"], f"进一步见 /runs/{run['id']}/artifacts/{used.id}")
+        other = artifact(session, store, run["id"], "另一条冷过程产物")
         snapshot = session.get(db.ContinuationSnapshot, session.get(db.Conversation, chat["id"]).latest_snapshot_id)
         scope = "fixture-scope"
         sources = visible_records([HumanMessage("旧索引原话"), HumanMessage("当前索引原话")])
         _store_records(session, scope, sources)
         for batch, source in zip(["old", "kept"], sources, strict=True):
             session.add(db.TaskHistoryBatch(scope=scope, id=batch, run_id=run["id"], source_ids=[source["id"]]))
-        snapshot.content = {**snapshot.content, "artifact_ids": [stale.id, used.id, workspace.id, shared.id, dependent.id],
-                            "task_notes": {"artifact_id": dependent.id}, "task_history": {"scope": scope, "batches": ["kept"]}}
+        snapshot.content = {**snapshot.content, "artifact_ids": [stale.id, other.id],
+                            "task_history": {"scope": scope, "batches": ["kept"]}}
         snapshot.content_hash = content_hash(snapshot.content)
-        store.replace("outputs/kept.md", f"输出原文参照 /runs/{run['id']}/artifacts/{workspace.id}".encode())
-        identities = [stale.id, used.id, workspace.id, shared.id, dependent.id]
-        stale_path, shared_path = store.path(stale.content_storage_key), store.path(used.content_storage_key)
+        store.replace("outputs/kept.md", b"independent user workspace file")
+        identities = [stale.id, other.id]
+        stale_path, other_path = store.path(stale.content_storage_key), store.path(other.content_storage_key)
     job = details.admit(run["id"])
     assert drain(details, job["id"])["phase"] == "retained_data"
     result = finish(retained, job["id"])
     assert result["status"] == "completed", result
-    assert not stale_path.exists() and shared_path.read_text() == "当前笔记还要使用"
+    assert not stale_path.exists() and not other_path.exists()
     with details.sessions() as session:
-        assert [session.get(db.RunArtifact, identity).expired_at is not None for identity in identities] == [True, False, True, True, False]
-        assert session.get(db.RunArtifact, identities[2]).promoted_version_id is not None
+        assert all(session.get(db.RunArtifact, identity).expired_at is not None for identity in identities)
+        # 严禁后台自动升格
+        assert all(session.get(db.RunArtifact, identity).promoted_version_id is None for identity in identities)
         assert session.get(db.TaskHistoryRecord, (scope, sources[0]["id"])) is None
         assert session.get(db.TaskHistoryRecord, (scope, sources[1]["id"])) is not None
         assert session.get(db.Run, run["id"]).input_data == {}
@@ -83,40 +81,11 @@ def test_full_root_cleanup_keeps_assets_history_protocol_and_retry_identity(deta
         runs.enqueue(chat["id"], "不同任务", request_key=key)
     with pytest.raises(DetailsExpired):
         runs.read_artifact(identities[0], root_id=run["id"])
-    assert runs.read_artifact(identities[1], root_id=run["id"])["text"] == "当前笔记还要使用"
-    next_run = runs.enqueue(chat["id"], "继续聊天", request_key=db.new_id())
-    assert runs.claim("next", run_id=next_run["id"], generation=next_run["generation"])
-    assert runs.read_artifact(identities[2], root_id=next_run["id"])["text"] == "用户工作文件引用"
     assert runs.messages(chat["id"])[1]["content"] == "用户看到的最终回答"
-    assert store.path("outputs/kept.md").read_text() == f"输出原文参照 /runs/{run['id']}/artifacts/{identities[2]}"
+    assert store.path("outputs/kept.md").read_bytes() == b"independent user workspace file"
 
 
-def test_active_checkpoint_and_actual_read_pin_old_material_without_widening_access(detail_case, tmp_path):
-    details, runs, run, chat, _, saver, _, _, _ = detail_case
-    store = FileStore(tmp_path)
-    details.sessions.configure(info={"file_store": store})
-    retained = RunRetentionCleaner(details)
-    with details.sessions.begin() as session:
-        first = artifact(session, store, run["id"], "状态材料")
-        second = artifact(session, store, run["id"], "读过后暂留")
-        snap = session.get(db.ContinuationSnapshot, session.get(db.Conversation, chat["id"]).latest_snapshot_id)
-        snap.content = {**snap.content, "artifact_ids": [first.id, second.id]}
-        snap.content_hash = content_hash(snap.content)
-        first_id, second_id = first.id, second.id
-    job = details.admit(run["id"])
-    drain(details, job["id"])
-    next_run = runs.enqueue(chat["id"], "续接", request_key=db.new_id())
-    runs.claim("next", run_id=next_run["id"], generation=next_run["generation"])
-    save_messages(saver, {"configurable": {"thread_id": next_run["id"], "checkpoint_ns": ""}}, f"/runs/{run['id']}/artifacts/{first_id}", 1)
-    assert runs.read_artifact(second_id, root_id=next_run["id"])["text"] == "读过后暂留"
-    assert finish(retained, job["id"])["status"] == "completed"
-    assert runs.read_artifact(first_id, root_id=next_run["id"])["text"] == "状态材料"
-    with details.sessions() as session:
-        assert session.get(db.ArtifactRetentionReference, (first_id, "checkpoint", next_run["id"]))
-        assert session.get(db.ArtifactRetentionReference, (second_id, "run", next_run["id"]))
-
-
-def test_nested_checkpoint_and_pending_write_protect_materials_and_unbatched_history(detail_case, tmp_path):
+def test_nested_checkpoint_and_pending_write_protect_unbatched_history(detail_case, tmp_path):
     from knowledgeops_agent.harness.context.history import _digest
 
     details, runs, run, chat, _, saver, _, _, _ = detail_case
@@ -125,9 +94,6 @@ def test_nested_checkpoint_and_pending_write_protect_materials_and_unbatched_his
     retained = RunRetentionCleaner(details)
     scope = _digest(["conversation", chat["id"]])
     with details.sessions.begin() as session:
-        first = artifact(session, store, run["id"], "子图仍使用的正文")
-        second = artifact(session, store, run["id"], "尚未合并的并行结果")
-        ids = first.id, second.id
         records = visible_records([HumanMessage("未归档且已无引用"), HumanMessage("子图待写消息", id="pending")])
         _store_records(session, scope, records)
     job = details.admit(run["id"])
@@ -135,17 +101,14 @@ def test_nested_checkpoint_and_pending_write_protect_materials_and_unbatched_his
     live = runs.enqueue(chat["id"], "继续", request_key=db.new_id())
     runs.claim("next", run_id=live["id"], generation=live["generation"])
     config = {"configurable": {"thread_id": live["id"], "checkpoint_ns": "tools:reader"}}
-    checkpoint = save_messages(saver, config, f"/runs/{run['id']}/artifacts/{ids[0]}", 1)
-    saver.put_writes(checkpoint, [("messages", [HumanMessage("子图待写消息", id="pending")]),
-                                 ("task_notes", {"pending": {"artifact_id": ids[1]}})], "reader")
-    # 多个主图检查点让子图落在后续分页，不能只检查第一页或空namespace。
+    checkpoint = save_messages(saver, config, "子图检查点消息", 1)
+    saver.put_writes(checkpoint, [("messages", [HumanMessage("子图待写消息", id="pending")])], "reader")
     config = {"configurable": {"thread_id": live["id"], "checkpoint_ns": ""}}
     for version in range(1, 5):
-        config = save_messages(saver, config, "主图没有材料链接", version)
+        config = save_messages(saver, config, "主图检查点消息", version)
     result = finish(retained, job["id"])
     assert result["status"] == "completed", result
     with details.sessions() as session:
-        assert all(session.get(db.RunArtifact, identity).expired_at is None for identity in ids)
         assert session.get(db.TaskHistoryRecord, (scope, records[0]["id"])) is None
         assert session.get(db.TaskHistoryRecord, (scope, records[1]["id"])) is not None
 

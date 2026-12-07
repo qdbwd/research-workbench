@@ -13,7 +13,6 @@ from knowledgeops_agent.app.conversations import (
     touch_directory,
 )
 from knowledgeops_agent.app.lifecycle.access import require_conversation
-from knowledgeops_agent.app.lifecycle.references import replace_references
 from knowledgeops_agent.app.runs.control import lock_control
 from knowledgeops_agent.app.runs.conversation_events import append_conversation_event
 from knowledgeops_agent.harness.runtime.resources import content_hash
@@ -173,8 +172,6 @@ class ConversationManagement:
             ]
             session.add_all(clones)
             session.flush()
-            for clone in clones:
-                replace_references(session, "message", clone.id, clone.content)
             from knowledgeops_agent.harness.context.continuation import USER_STOP_MARKER
 
             history = [

@@ -11,7 +11,9 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from knowledgeops_agent.app.artifacts import promote_artifact, read_artifact_view
 from knowledgeops_agent.app.dependencies import svc
+from knowledgeops_agent.app.lifecycle.access import DetailsExpired
 from knowledgeops_agent.app.runs.children import ChildRuns
 from knowledgeops_agent.app.runs.details import run_process, task_details, tool_call_details
 from knowledgeops_agent.app.runs.events import iter_run_events
@@ -27,6 +29,7 @@ from knowledgeops_agent.app.runs.service import Budgets
 from knowledgeops_agent.app.schemas import (
     GuidanceInput,
     GuideAndResumeInput,
+    PromoteArtifactInput,
     QueuedMessageInput,
     ResumeInput,
     SteerInput,
@@ -175,11 +178,31 @@ def run_tool_detail(run_id: str, tool_call_id: str, request: Request):
 
 @router.get("/api/runs/{run_id}/artifacts/{artifact_id}")
 def run_artifact(run_id: str, artifact_id: str, request: Request, start: int = 0):
-    jobs = svc(request).jobs
-    source_url = jobs.artifact_source_url(run_id, artifact_id)
-    if source_url:
-        return {"source_url": source_url}
-    return jobs.read_artifact(artifact_id, root_id=jobs.get_run(run_id)["root_id"], start=start)
+    return read_artifact_view(svc(request).jobs, run_id, artifact_id, start=start)
+
+
+@router.post("/api/runs/{run_id}/artifacts/{artifact_id}/promote")
+def promote_run_artifact(
+    run_id: str,
+    artifact_id: str,
+    request: Request,
+    body: PromoteArtifactInput | None = None,
+):
+    dependencies = svc(request)
+    payload = body or PromoteArtifactInput()
+    try:
+        return promote_artifact(
+            dependencies.jobs,
+            dependencies.sources,
+            run_id,
+            artifact_id,
+            target=payload.target,
+            title=payload.title,
+        )
+    except DetailsExpired:
+        raise
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
 
 
 @router.get("/api/runs/{run_id}/events")

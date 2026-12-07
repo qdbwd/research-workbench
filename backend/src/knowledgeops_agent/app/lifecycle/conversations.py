@@ -6,8 +6,9 @@ import json
 from sqlalchemy import case, delete, func, select, update
 
 from knowledgeops_agent.app.lifecycle.assets import (
-    asset_plan,
+    collect_knowledge_version_files,
     collect_source_files,
+    collect_trial_assets,
     detach_conversation_assets,
 )
 from knowledgeops_agent.app.lifecycle.jobs import job_view
@@ -19,7 +20,7 @@ from knowledgeops_agent.knowledge.files import workspace_lock
 from knowledgeops_agent.learning.tasks import LearningTaskService
 from knowledgeops_agent.persistence import models as db
 
-PRESERVED = ["独立保存或仍被使用的材料", "知识文档及版本", "独立保存或仍被引用的草稿", "已交付文件", "长期记忆正文", "学习目标与配置"]
+PRESERVED = ["材料库中的全部材料", "知识文档、版本与草稿", "已交付文件", "长期记忆正文", "学习目标与配置"]
 SUSPENDED = {"paused", "waiting_input", "queued", "interrupted"}
 EXECUTING = {"running", "waiting_children"}
 CANCELLABLE_ROOTS = SUSPENDED | EXECUTING
@@ -131,10 +132,9 @@ class ConversationCleaner:
                 db.ResearchExperiment.status.in_({"unknown", "running", "dispatched", "cancel_requested"}),
             )
         ))
-        assets = asset_plan(session, conversation_id)
         counts = {
-            "unpublished_drafts": assets["drafts_delete"],
-            "exclusive_temp_sources": assets["versions_delete"],
+            "unpublished_drafts": 0,
+            "exclusive_temp_sources": 0,
             "messages": session.scalar(select(func.count()).select_from(db.ChatMessage).where(db.ChatMessage.conversation_id == conversation_id)),
             "runs": session.scalar(select(func.count()).select_from(db.Run).where(db.Run.id.in_(self._runs(conversation_id)))),
             "snapshots": session.scalar(select(func.count()).select_from(db.ContinuationSnapshot).where(db.ContinuationSnapshot.conversation_id == conversation_id)),
@@ -146,7 +146,7 @@ class ConversationCleaner:
         }
         tasks = list(session.execute(select(db.LearningTask.id, db.LearningTask.revision).where(db.LearningTask.conversation_id == conversation_id).order_by(db.LearningTask.id)))
         version = hashlib.sha256(json.dumps([row.id, row.deletion_state, row.user_sequence, row.runtime_revision,
-            row.latest_snapshot_id, counts, assets["fingerprint"], [tuple(task) for task in tasks],
+            row.latest_snapshot_id, counts, "three_tier_l1", [tuple(task) for task in tasks],
             [(r.id, r.status, r.generation, r.event_sequence, r.lifecycle_state) for r in roots],
             sorted(set(blockers + live_blockers))], sort_keys=True).encode()).hexdigest()
         return {"conversation_id": row.id, "title": row.title if row.deletion_state == "active" else "已删除会话",
@@ -233,9 +233,12 @@ class ConversationCleaner:
                     elif job.phase == "conversation_assets":
                         self._assets(session, conversation, job)
                     elif job.phase == "conversation_asset_files":
-                        # 兼容升级前已在途的旧清理作业：收尾已登记文件后直接进入最终阶段。
                         collect_source_files(session, job.cursor.get("originals", []))
-                        self.jobs.advance_in(job, phase="conversation_finalize")
+                        collect_knowledge_version_files(session, job.cursor.get("knowledge_files", []))
+                        self.jobs.advance_in(
+                            job,
+                            phase="conversation_assets" if job.cursor.get("more") else "conversation_finalize",
+                        )
                     elif job.phase == "conversation_finalize":
                         self._finalize(session, conversation, job)
         except Exception as error:
@@ -322,7 +325,26 @@ class ConversationCleaner:
                           cursor={"after": cursor["root"]} if child["status"] == "completed" else cursor)
 
     def _assets(self, session, conversation, job):
-        """会话删除仅解绑材料归属；无主且无引用的临时材料与草稿由后台 AssetCleaner 巡检回收。"""
+        """普通会话仅解绑材料关联视图，绝不删非试用材料与草稿；试用会话清理专属试用材料与知识。"""
+        if conversation.trial_case:
+            result = collect_trial_assets(session, conversation.id, limit=self.batch_size)
+            has_files = bool(result["originals"] or result["knowledge_files"])
+            if has_files:
+                self.jobs.advance_in(
+                    job,
+                    phase="conversation_asset_files",
+                    cursor={
+                        "originals": result["originals"],
+                        "knowledge_files": result["knowledge_files"],
+                        "more": result["more"],
+                    },
+                )
+            else:
+                self.jobs.advance_in(
+                    job,
+                    phase="conversation_assets" if result["more"] else "conversation_finalize",
+                )
+            return
         detach_conversation_assets(session, conversation.id)
         self.jobs.advance_in(job, phase="conversation_finalize")
 

@@ -10,7 +10,7 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from datetime import timedelta
 
-from sqlalchemy import delete, func, literal, or_, select, tuple_
+from sqlalchemy import delete, func, or_, select, tuple_
 
 from knowledgeops_agent.app.lifecycle.continuity import plan_protocol_backfill
 from knowledgeops_agent.app.lifecycle.idempotency import freeze_request
@@ -118,6 +118,14 @@ class RunDetailCleaner:
             link = task.id == task_id if task_id else task.home_conversation_id == root.conversation_id
             if session.scalar(select(task.id).where(link, *active_task)):
                 return True
+        if binding.get("branch_id"):
+            if session.scalar(
+                select(task.id)
+                .join(db.ResearchBranch, db.ResearchBranch.task_id == task.id)
+                .where(db.ResearchBranch.id == binding["branch_id"], *active_task)
+                .limit(1)
+            ):
+                return True
         if self._research_references_run(session, run_ids, active_task):
             return True
         delivery, experiment = db.ResearchDelivery, db.ResearchExperiment
@@ -143,18 +151,43 @@ class RunDetailCleaner:
 
     @staticmethod
     def _research_references_run(session, run_ids, active_task):
-        # 研发分支可继承其他 Run 的固定摘录。用已有引用目录同时保护直接绑定和跨分支引用。
-        ref, rev, commit, branch = db.AssetReference, db.ResearchRevision, db.ResearchCommit, db.ResearchBranch
-        artifact = db.RunArtifact
-        targets = select(literal("material:") + artifact.id).where(artifact.run_id.in_(run_ids)).union_all(
-            select(literal("material_file:") + artifact.id).where(artifact.run_id.in_(run_ids)),
+        # 基于确定性归属关系保护活跃未删研发任务关联的交付、实验、许可与修订运行。
+        branch, task = db.ResearchBranch, db.ResearchTask
+        delivery, experiment = db.ResearchDelivery, db.ResearchExperiment
+        permit, rev = db.ResearchPermit, db.ResearchRevision
+        return bool(
+            session.scalar(
+                select(delivery.id)
+                .join(branch, branch.id == delivery.branch_id)
+                .join(task, task.id == branch.task_id)
+                .where(*active_task, branch.archived_at.is_(None), delivery.submit_run_id.in_(run_ids))
+                .limit(1)
+            )
+            or session.scalar(
+                select(experiment.id)
+                .join(branch, branch.id == experiment.branch_id)
+                .join(task, task.id == branch.task_id)
+                .where(*active_task, branch.archived_at.is_(None), experiment.propose_run_id.in_(run_ids))
+                .limit(1)
+            )
+            or session.scalar(
+                select(permit.id)
+                .join(task, task.id == permit.task_id)
+                .where(*active_task, permit.latest_run_id.in_(run_ids))
+                .limit(1)
+            )
+            or session.scalar(
+                select(rev.id)
+                .join(branch, branch.id == rev.branch_id)
+                .join(task, task.id == branch.task_id)
+                .where(
+                    *active_task,
+                    branch.archived_at.is_(None),
+                    rev.state["run_change"]["run_id"].as_string().in_(run_ids),
+                )
+                .limit(1)
+            )
         )
-        return session.scalar(select(ref.owner_id)
-            .outerjoin(rev, (ref.owner_kind == "research_revision") & (ref.owner_id == rev.id))
-            .outerjoin(commit, (ref.owner_kind == "research_commit") & (ref.owner_id == commit.id))
-            .join(branch, branch.id == func.coalesce(rev.branch_id, commit.branch_id))
-            .join(db.ResearchTask, db.ResearchTask.id == branch.task_id)
-            .where(*active_task, branch.archived_at.is_(None), ref.target_node.in_(targets)).limit(1)) is not None
 
     def _cleanup_candidates(self, candidates, timestamp, limit, preview_session):
         run_id = db.Run.id

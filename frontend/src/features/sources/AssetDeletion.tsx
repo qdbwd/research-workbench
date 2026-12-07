@@ -98,19 +98,13 @@ export function AssetDeletionDialog({
         ) : (
           preview.data && (
             <>
-              <dl className="my-4 grid grid-cols-2 gap-3 rounded-lg bg-[#f5f7f1] p-4 text-sm">
+              <dl className="my-4 grid grid-cols-1 gap-3 rounded-lg bg-[#f5f7f1] p-4 text-sm">
                 <div>
                   <dt className="text-muted">
-                    {kind === 'run' ? '包含主任务与子任务' : '可回收的固定版本'}
+                    {kind === 'run' ? '包含主任务与子任务' : '将被删除的版本数'}
                   </dt>
                   <dd className="m-0 mt-1 text-xl">{preview.data.counts.delete}</dd>
                 </div>
-                {kind !== 'run' && (
-                  <div>
-                    <dt className="text-muted">仍需保留的版本</dt>
-                    <dd className="m-0 mt-1 text-xl">{preview.data.counts.keep}</dd>
-                  </div>
-                )}
               </dl>
               {preview.data.reasons.map((reason) => (
                 <p key={reason} className="text-sm text-muted">
@@ -219,11 +213,9 @@ export function AssetDeletionHistory({ kind }: { kind?: 'knowledge' | 'run' } = 
                 {job.status === 'completed'
                   ? job.target_kind === 'run'
                     ? '已完成 · 聊天、独立成果和必要的接续信息已保留'
-                    : job.target_kind === 'draft'
-                      ? `已完成 · 回收 ${job.summary.deleted} 份临时草稿 · 保留 ${job.summary.kept} 份仍被使用的草稿`
-                      : `已完成 · 回收 ${job.summary.deleted} 个版本 · 保留 ${job.summary.kept} 个仍被使用的版本`
+                    : `已完成 · 已删除 ${job.summary.deleted} 个版本`
                   : job.status === 'failed'
-                    ? '清理未完成，可重试；已保留的引用不会被强制删除。'
+                    ? '清理未完成，可重试。'
                     : '正在清理，关闭页面后仍会继续。'}
               </p>
             </div>

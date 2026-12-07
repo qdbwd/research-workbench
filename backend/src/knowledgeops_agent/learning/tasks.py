@@ -11,9 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, func, or_, select, update
-from sqlalchemy.orm import load_only
 
-from knowledgeops_agent.app.lifecycle.catalog import reference_identity
 from knowledgeops_agent.app.runs.control import lock_control
 from knowledgeops_agent.persistence import models as db
 from knowledgeops_agent.persistence.models import (
@@ -190,14 +188,6 @@ class LearningTaskService:
                 (LearningUnit, LearningUnit.task_id == task.id),
                 (LearningTaskRevision, LearningTaskRevision.task_id == task.id),
             )
-            owner_ids = set()
-            for model, predicate in private_assets:
-                keys = [getattr(model, col.key) for col in model.__mapper__.primary_key]
-                for row in session.scalars(select(model).options(load_only(*keys)).where(predicate)):
-                    _, owner_id = reference_identity(row)
-                    owner_ids.add(owner_id)
-            for model in (db.AssetReference, db.ArtifactRetentionReference):
-                session.execute(delete(model).where(model.owner_kind == "asset", model.owner_id.in_(owner_ids)))
 
             # 推进记录和协作先于单元删除，配置明细先于配置指针删除。
             session.execute(delete(db.LearningAdvance).where(db.LearningAdvance.task_id == task.id))

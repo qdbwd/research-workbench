@@ -182,6 +182,7 @@ export default function App() {
           <Route path="/knowledge/:documentId" element={<ArticlePage />} />
           <Route path="/sources" element={<SourcesPage />} />
           <Route path="/files" element={<WorkspaceFilePage />} />
+          <Route path="/workspace" element={<WorkspaceFilePage />} />
           <Route path="/deliveries/:deliveryId" element={<WorkspaceFilePage />} />
           <Route path="/sources/:sourceId" element={<SourcePage />} />
           <Route path="/evidence/:evidenceId" element={<EvidencePage />} />

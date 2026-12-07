@@ -9,7 +9,6 @@ from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import NullPool
 
-from knowledgeops_agent.app.lifecycle.catalog import install_reference_tracking
 from knowledgeops_agent.app.runs.adapters import AdapterRegistry
 from knowledgeops_agent.app.runs.events import RedisEventBridge
 from knowledgeops_agent.app.runs.service import RunService
@@ -53,13 +52,12 @@ class Services:
     def __post_init__(self):
         self.jobs.browser_config = self.settings
         self.jobs.adapters = feature_adapters()
-        # 显式注入的应用实例同样使用事务内引用合同，不能只在默认构造函数生效。
+        # 显式注入的应用实例同样绑定材料存储与研发实验交换目录。
         self.sessions.configure(info={
             **self.sessions.kw.get("info", {}),
             "source_store": FileStore(self.sources.storage_root),
             "research_experiment_exchange": self.settings.research_experiment_exchange,
         })
-        install_reference_tracking(self.sessions)
 
     @cached_property
     def lifecycle(self):
@@ -160,7 +158,6 @@ def _create_services(settings: Settings, engine: Engine, maintenance: Maintenanc
         expire_on_commit=False,
         info={"file_store": store, "freeze_reasoning": reasoning.freeze_local},
     )
-    install_reference_tracking(sessions)
     client, bridge, cache = None, None, None
     if settings.runtime_redis_url:
         prefix = database_namespace(engine)

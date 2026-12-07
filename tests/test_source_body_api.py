@@ -43,8 +43,9 @@ def test_conversation_upload_and_save_share_one_fixed_version(client, services):
     conversation = services.jobs.create_conversation("本次资料")
     upload = client.post(f"/api/sources/upload?conversation_id={conversation['id']}",
                          files={"file": ("附件.md", "# 会话附件".encode(), "text/markdown")}).json()
-    assert upload["independently_saved"] is False
-    assert client.get("/api/sources").json() == []
+    # 非试用聊天上传直接进入 L1 材料库，同时关联本会话视图；/save 保持幂等 200。
+    assert upload["independently_saved"] is True
+    assert client.get("/api/sources").json()[0]["id"] == upload["id"]
     scoped = client.get(f"/api/sources?conversation_id={conversation['id']}&include_library=false").json()
     assert scoped[0]["id"] == upload["id"]
     saved = client.post(f"/api/sources/{upload['id']}/save").json()
@@ -54,9 +55,6 @@ def test_conversation_upload_and_save_share_one_fixed_version(client, services):
 
 def test_asset_removal_requires_current_preview_and_exposes_retryable_progress(client, services):
     source = services.sources.import_text("删除接口", "无依赖正文")
-    for _ in range(100):
-        if services.lifecycle.retained.catalog.step(limit=100)["complete"]:
-            break
     path = f"/api/assets/source/{source['id']}"
     preview = client.get(path + "/deletion-preview").json()
     assert preview["eligible"] and preview["counts"]["delete"] == 1

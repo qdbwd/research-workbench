@@ -8,20 +8,19 @@ from knowledgeops_agent.persistence import models as db
 from knowledgeops_agent.sources.service import SourceService
 
 
-def test_conversation_material_is_not_library_until_explicitly_saved(business_sessions, tmp_path):
+def test_conversation_material_enters_library_directly_and_keeps_conversation_view(business_sessions, tmp_path):
     jobs = RunService(business_sessions)
     conversation = jobs.create_conversation("临时学习")
     sources = SourceService(business_sessions, tmp_path)
     material = sources.import_text("临时资料", "仅用于本次聊天", conversation_id=conversation["id"])
-    assert sources.list_sources() == []
+    assert [item["id"] for item in sources.list_sources()] == [material["id"]]
     assert [item["id"] for item in sources.list_sources(conversation_id=conversation["id"], include_library=False)] == [material["id"]]
-    assert material["independently_saved"] is False
-    sources.save_source(material["id"])
-    assert sources.list_sources()[0]["independently_saved"] is True
+    assert material["independently_saved"] is True
+    assert sources.save_source(material["id"])["independently_saved"] is True
     assert sources.get_version(material["version_id"])["version_id"] == material["version_id"]
 
 
-def test_dedupe_adds_each_owner_without_promoting_to_library(business_sessions, tmp_path):
+def test_dedupe_adds_each_conversation_and_library_owner(business_sessions, tmp_path):
     jobs = RunService(business_sessions)
     left, right = jobs.create_conversation("左"), jobs.create_conversation("右")
     sources = SourceService(business_sessions, tmp_path)
@@ -32,8 +31,8 @@ def test_dedupe_adds_each_owner_without_promoting_to_library(business_sessions, 
     with business_sessions() as session:
         uses = list(session.scalars(select(db.SourceUse).where(db.SourceUse.source_id == a["id"])))
         assert {(row.owner_kind, row.owner_id) for row in uses} == {
-            ("conversation", left["id"]), ("conversation", right["id"])}
-    assert sources.list_sources() == []
+            ("library", "default"), ("conversation", left["id"]), ("conversation", right["id"])}
+    assert [item["id"] for item in sources.list_sources()] == [a["id"]]
 
 
 def test_sealed_conversation_cannot_receive_material_or_late_reads(business_sessions, tmp_path):

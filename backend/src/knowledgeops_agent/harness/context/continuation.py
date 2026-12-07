@@ -247,9 +247,6 @@ def save_snapshot(session, run: Run, data: dict | None) -> str | None:
     )
     session.add(snapshot)
     session.flush()
-    from knowledgeops_agent.app.lifecycle.references import replace_references
-
-    replace_references(session, "snapshot", snapshot.id, content, snapshot=True)
     order = run.execution_sequence or run.conversation_sequence or 0
     if order >= conversation.latest_execution_sequence:
         conversation.latest_snapshot_id = snapshot.id

@@ -205,8 +205,6 @@ def _blocked(session, conversation_id, skip_id=None):
 
 def _schedule(session, jobs, task, permit, action, request_key):
     """Run、固定研究绑定和 outbox 在同一事务创建，不添加真人聊天消息。"""
-    from knowledgeops_agent.app.lifecycle.asset_references import replace_asset_references
-    from knowledgeops_agent.app.lifecycle.catalog import reference_value
     from knowledgeops_agent.harness.permissions.settings import runtime_inputs
     from knowledgeops_agent.research.execution import admit
 
@@ -234,7 +232,6 @@ def _schedule(session, jobs, task, permit, action, request_key):
     session.add(run)
     session.flush()
     session.add(RunDispatch(run_id=identifier, generation=run.generation, next_attempt_at=jobs.now()))
-    replace_asset_references(session, "run_input", identifier, reference_value(session, run))
     permit.latest_run_id = identifier
     jobs._event(session, run, "queued", {"status": "queued"})
     return identifier

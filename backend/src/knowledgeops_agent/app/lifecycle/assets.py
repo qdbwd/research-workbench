@@ -1,80 +1,37 @@
-"""会话所有权解除后的精确资产回收；不按目录猜测归属，不把已读目录当永久引用。"""
+"""L1 资产非级联外键清理与 L2 会话资产解绑；三层隔离下普通会话删除绝不删非试用材料与草稿。"""
 
-import hashlib
-import json
+from sqlalchemy import delete, or_, select, update
 
-from sqlalchemy import String, cast, delete, func, literal, or_, select
-
-from knowledgeops_agent.app.lifecycle.asset_references import reachable_assets
-from knowledgeops_agent.app.lifecycle.catalog import ReferenceCatalog
-from knowledgeops_agent.app.lifecycle.files import _digest, _unlink
-from knowledgeops_agent.app.lifecycle.workspace import scan_workspace_references
+from knowledgeops_agent.app.lifecycle.files import _digest, _identity, _unlink
 from knowledgeops_agent.persistence import models as db
 
 
-def conversation_sources(conversation_id):
-    roots = select(db.Run.id).where(db.Run.conversation_id == conversation_id)
-    return select(db.SourceUse.source_id).where(or_(
-        (db.SourceUse.owner_kind == "conversation") & (db.SourceUse.owner_id == conversation_id),
-        (db.SourceUse.owner_kind == "run") & db.SourceUse.owner_id.in_(roots),
-    ))
-
-
-def conversation_drafts(conversation_id):
-    roots = select(db.Run.id).where(db.Run.conversation_id == conversation_id)
-    return select(db.ChangeSet).where(db.ChangeSet.root_id.in_(roots))
-
-
-def _node(prefix, column):
-    return cast(literal(prefix) + column, String(200))
-
-
-def asset_plan(session, conversation_id):
-    """只读预览，并将目标身份/修订及当前工作文件引用纳入预览版本。"""
-    sources = select(db.SourceVersion).where(db.SourceVersion.source_id.in_(conversation_sources(conversation_id)))
-    drafts = conversation_drafts(conversation_id)
-    source_total = session.scalar(select(func.count()).select_from(sources.subquery()))
-    draft_total = session.scalar(select(func.count()).select_from(drafts.subquery()))
-    if not source_total and not draft_total:
-        return {"versions_delete": 0, "versions_keep": 0, "drafts_delete": 0, "drafts_keep": 0,
-                "ready": True, "fingerprint": "empty"}
-    values = scan_workspace_references(session.info.get("file_store"))
-    graph = reachable_assets(session, excluding_conversation=conversation_id, workspace_values=values)
-    nodes = select(graph.c.node)
-    # 仅传递身份和修订，不把材料/草稿正文装入删除预览或作业。
-    digest = hashlib.sha256(json.dumps(values, sort_keys=True).encode())
-    result: dict = {"versions_delete": 0, "versions_keep": 0, "drafts_delete": 0, "drafts_keep": 0, "ready": True}
-    for query, model, prefix, category in (
-        (sources, db.SourceVersion, "source_version:", "versions"),
-        (drafts, db.ChangeSet, "draft:", "drafts"),
-    ):
-        kept = _node(prefix, model.id).in_(nodes)
-        if model is db.ChangeSet:
-            kept = kept | (db.ChangeSet.status == "published") | (db.ChangeSet.retention_intent != "temporary")
-        columns = [model.id, kept.label("kept")]
-        columns += [db.SourceVersion.content_hash] if model is db.SourceVersion else [db.ChangeSet.revision, db.ChangeSet.retention_intent]
-        for row in session.execute(query.with_only_columns(*columns).order_by(model.id)).yield_per(100):
-            result[category + ("_keep" if row.kept else "_delete")] += 1
-            digest.update(json.dumps(list(row), sort_keys=True).encode())
-    result["fingerprint"] = digest.hexdigest()
-    return result
-
-
 def remove_draft(session, draft):
-    """实际拥有者图已经证明无依赖后，删除临时草稿及其派生边和修订。"""
+    """删除未发布草稿及其修订；已发布草稿必须保留幂等回执壳。"""
     if draft.status == "published":
         raise ValueError("published identity must retain its idempotency receipt")
+    if session.scalar(
+        select(db.LearningCollaboration.id)
+        .where(
+            db.LearningCollaboration.draft_id == draft.id,
+            db.LearningCollaboration.status == "pending",
+        )
+        .limit(1)
+    ):
+        raise ValueError("存在进行中的学习协作任务依赖此草稿，暂不能删除。")
+    session.execute(
+        update(db.LearningUnit).where(db.LearningUnit.draft_id == draft.id).values(draft_id=None)
+    )
+    # LearningCollaboration.draft_id 为非空外键，先清理已收束的协作记录再删草稿。
+    session.execute(
+        delete(db.LearningCollaboration).where(db.LearningCollaboration.draft_id == draft.id)
+    )
     session.execute(delete(db.ChangeSetRevision).where(db.ChangeSetRevision.changeset_id == draft.id))
-    session.execute(delete(db.AssetReference).where(or_(db.AssetReference.origin_node == "draft:" + draft.id,
-        db.AssetReference.target_node == "draft:" + draft.id)))
-    session.execute(delete(db.ArtifactRetentionReference).where(db.ArtifactRetentionReference.owner_kind == "draft",
-        or_(db.ArtifactRetentionReference.owner_id == "current:" + draft.id,
-            db.ArtifactRetentionReference.owner_id.startswith(draft.id + ":"))))
     session.delete(draft)
 
 
 def _remove_version(session, version):
-    """先解除DB身份并返回精确文件清单；作业提交后下一阶段才碰物理原件。"""
+    """按非级联外键顺序清理单个来源版本，返回需核对共享计数后再删除的物理原件清单。"""
     original = None
     if version.storage_key:
         if session.info.get("source_store") is None:
@@ -84,31 +41,31 @@ def _remove_version(session, version):
             raise ValueError("source original is outside its content-addressed storage")
         original = [version.storage_key, digest]
     segments = select(db.SourceSegment.id).where(db.SourceSegment.source_version_id == version.id)
+    evidences = select(db.Evidence.id).where(db.Evidence.source_segment_id.in_(segments))
+    # 严格按非级联外键序：citations -> evidence -> source_search_chunks -> source_segments -> run_artifacts -> source_versions
+    session.execute(delete(db.Citation).where(db.Citation.evidence_id.in_(evidences)))
     session.execute(delete(db.Evidence).where(db.Evidence.source_segment_id.in_(segments)))
-    session.execute(delete(db.AssetReference).where(or_(db.AssetReference.origin_node == "source_version:" + version.id,
-        db.AssetReference.target_node == "source_version:" + version.id)))
-    session.execute(delete(db.ArtifactRetentionReference).where(db.ArtifactRetentionReference.owner_kind == "asset",
-        or_(db.ArtifactRetentionReference.owner_id == "source-body:" + version.id,
-            db.ArtifactRetentionReference.owner_id.in_(select(literal("source-segment:") + db.SourceSegment.id).where(
-                db.SourceSegment.source_version_id == version.id)))))
+    session.execute(delete(db.SourceSearchChunk).where(db.SourceSearchChunk.segment_id.in_(segments)))
     session.execute(delete(db.SourceSegment).where(db.SourceSegment.source_version_id == version.id))
+    session.execute(
+        update(db.RunArtifact)
+        .where(db.RunArtifact.promoted_version_id == version.id)
+        .values(promoted_version_id=None)
+    )
     source_id = version.source_id
     session.delete(version)
     session.flush()
     if not session.scalar(select(db.SourceVersion.id).where(db.SourceVersion.source_id == source_id).limit(1)):
-        session.execute(delete(db.AssetReference).where(db.AssetReference.target_node == "source:" + source_id))
         from knowledgeops_agent.retrieval.indexing import remove_rag_asset
 
         remove_rag_asset(session, "source", source_id)
+        session.execute(delete(db.SourceUse).where(db.SourceUse.source_id == source_id))
         session.execute(delete(db.Source).where(db.Source.id == source_id))
     return original
 
 
 def collect_source_files(session, originals):
-    """元数据已提交移除；控制锁下重查共享者，后续新导入也会阻止删除其原件。
-
-    文件删除后进程崩溃只会重放此清单，不会把已经失去原件的旧版本重新开放。
-    """
+    """元数据已提交移除；控制锁下按同表 storage_key 计数为 0 后安全 _unlink 原件。"""
     store = session.info.get("source_store")
     if originals and store is None:
         raise ValueError("source cleanup requires the configured source store")
@@ -119,8 +76,54 @@ def collect_source_files(session, originals):
             _unlink(store, key, digest)
 
 
+def remove_knowledge_version(session, doc, row) -> dict | None:
+    """按非级联外键顺序清理单个知识版本，返回需后续安全 _unlink 的不可变版本文件清单。"""
+    file_entry = None
+    if row.body_storage_key:
+        expected = f"knowledge/versions/{_identity(row.id)}.md"
+        if row.body_storage_key != expected or session.info.get("file_store") is None:
+            raise ValueError("invalid fixed knowledge storage")
+        file_entry = {"key": expected, "sha256": _digest(row.body_sha256), "working": False}
+    evidence = select(db.Evidence.id).where(db.Evidence.knowledge_version_id == row.id)
+    # 非级联外键序：citations -> evidence -> knowledge_relations -> search_entries -> knowledge_search_chunks -> learning_units
+    session.execute(delete(db.Citation).where(db.Citation.evidence_id.in_(evidence)))
+    session.execute(delete(db.Citation).where(db.Citation.version_id == row.id))
+    session.execute(delete(db.Evidence).where(db.Evidence.knowledge_version_id == row.id))
+    session.execute(delete(db.KnowledgeRelation).where(db.KnowledgeRelation.version_id == row.id))
+    session.execute(delete(db.SearchEntry).where(db.SearchEntry.version_id == row.id))
+    session.execute(delete(db.KnowledgeSearchChunk).where(db.KnowledgeSearchChunk.version_id == row.id))
+    session.execute(
+        update(db.LearningUnit)
+        .where(db.LearningUnit.result_version_id == row.id)
+        .values(result_version_id=None)
+    )
+    if doc.current_version_id == row.id:
+        doc.current_version_id = None
+        session.flush()
+    session.delete(row)
+    return file_entry
+
+
+def collect_knowledge_version_files(session, files) -> None:
+    """元数据提交后，按同表 knowledge_versions.body_storage_key 计数为 0 再安全 _unlink。"""
+    if not files:
+        return
+    store = session.info.get("file_store")
+    if store is None:
+        raise ValueError("knowledge cleanup requires its workspace")
+    for item in files:
+        key, digest = item["key"], _digest(item["sha256"])
+        version_id = key.removeprefix("knowledge/versions/").removesuffix(".md")
+        if key != f"knowledge/versions/{_identity(version_id)}.md":
+            raise ValueError("fixed version path mismatch")
+        if session.scalar(select(db.KnowledgeVersion.id).where(db.KnowledgeVersion.body_storage_key == key).limit(1)):
+            continue
+        store.path(key)
+        _unlink(store, key, digest)
+
+
 def detach_conversation_assets(session, conversation_id) -> None:
-    """解除会话及其运行对材料的归属关系；无主无引用的临时副本交由后台 AssetCleaner 回收。"""
+    """仅解除会话及其运行对材料的关联视图行；绝不删除任何非试用 L1 材料或草稿。"""
     session.execute(delete(db.SourceUse).where(or_(
         (db.SourceUse.owner_kind == "conversation") & (db.SourceUse.owner_id == conversation_id),
         (db.SourceUse.owner_kind == "run") & db.SourceUse.owner_id.in_(select(db.Run.id).where(
@@ -128,33 +131,72 @@ def detach_conversation_assets(session, conversation_id) -> None:
     )))
 
 
-def collect_conversation_assets(session, conversation_id, *, limit):
-    """每次先删一批无依赖草稿，再重算材料可达性，最后解除该会话的使用关系。
-
-    调用者必须持工作区锁及控制锁，会话已封闭且运行详情已清理。正式知识、其他
-    存活会话、独立资产都仍是根；临时材料互引不阻止没有存活根的循环被回收。
-    """
-    if not ReferenceCatalog.ready(session):
-        raise ValueError("reference catalog is incomplete")
-    graph = reachable_assets(session, excluding_conversation=conversation_id,
-                             workspace_values=scan_workspace_references(session.info.get("file_store")))
-    nodes = select(graph.c.node)
-    drafts = list(session.scalars(conversation_drafts(conversation_id).where(
-        db.ChangeSet.retention_intent == "temporary", db.ChangeSet.status != "published", ~_node("draft:", db.ChangeSet.id).in_(nodes),
-    ).order_by(db.ChangeSet.id).limit(limit)))
-    for draft in drafts:
-        remove_draft(session, draft)
-    if drafts:
-        return {"more": True, "drafts_deleted": len(drafts), "versions_deleted": 0}
-    versions = list(session.scalars(select(db.SourceVersion).join(db.Source).where(
-        db.SourceVersion.source_id.in_(conversation_sources(conversation_id)), db.Source.ownership_known,
-        ~_node("source_version:", db.SourceVersion.id).in_(nodes),
-    ).order_by(db.SourceVersion.id).limit(limit)))
-    originals = []
-    for version in versions:
+def collect_trial_assets(session, conversation_id: str, *, limit: int) -> dict:
+    """仅用于试用会话（trial_case IS NOT NULL）删除时清理其专属试用材料与试用知识。"""
+    originals: list[list[str]] = []
+    trial_versions = list(
+        session.scalars(
+            select(db.SourceVersion)
+            .join(db.Source, db.Source.id == db.SourceVersion.source_id)
+            .where(db.Source.trial_conversation_id == conversation_id)
+            .order_by(db.SourceVersion.id)
+            .limit(limit + 1)
+        )
+    )
+    for version in trial_versions[:limit]:
         if original := _remove_version(session, version):
             originals.append(original)
-    if versions:
-        return {"more": True, "drafts_deleted": 0, "versions_deleted": len(versions), "originals": originals}
+    if trial_versions:
+        return {"more": True, "originals": originals, "knowledge_files": []}
+
+    # 兜底清理无版本的空试用来源
+    empty_sources = list(
+        session.scalars(
+            select(db.Source)
+            .where(db.Source.trial_conversation_id == conversation_id)
+            .order_by(db.Source.id)
+            .limit(limit + 1)
+        )
+    )
+    for source in empty_sources[:limit]:
+        session.execute(delete(db.SourceUse).where(db.SourceUse.source_id == source.id))
+        session.delete(source)
+    if empty_sources:
+        return {"more": True, "originals": [], "knowledge_files": []}
+
+    knowledge_files: list[dict] = []
+    trial_k_versions = list(
+        session.scalars(
+            select(db.KnowledgeVersion)
+            .join(db.KnowledgeDocument, db.KnowledgeDocument.id == db.KnowledgeVersion.document_id)
+            .where(db.KnowledgeDocument.trial_conversation_id == conversation_id)
+            .order_by(db.KnowledgeVersion.id)
+            .limit(limit + 1)
+        )
+    )
+    for row in trial_k_versions[:limit]:
+        doc = session.get(db.KnowledgeDocument, row.document_id)
+        if entry := remove_knowledge_version(session, doc, row):
+            knowledge_files.append(entry)
+    if trial_k_versions:
+        return {"more": True, "originals": [], "knowledge_files": knowledge_files}
+
+    trial_docs = list(
+        session.scalars(
+            select(db.KnowledgeDocument)
+            .where(db.KnowledgeDocument.trial_conversation_id == conversation_id)
+            .order_by(db.KnowledgeDocument.id)
+            .limit(limit + 1)
+        )
+    )
+    for doc in trial_docs[:limit]:
+        doc.current_version_id = None
+        session.flush()
+        session.execute(delete(db.KnowledgeRelation).where(db.KnowledgeRelation.target_id == doc.id))
+        session.execute(delete(db.SearchEntry).where(db.SearchEntry.document_id == doc.id))
+        session.delete(doc)
+    if trial_docs:
+        return {"more": len(trial_docs) > limit, "originals": [], "knowledge_files": []}
+
     detach_conversation_assets(session, conversation_id)
-    return {"more": False, "drafts_deleted": 0, "versions_deleted": 0}
+    return {"more": False, "originals": [], "knowledge_files": []}

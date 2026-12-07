@@ -8,8 +8,6 @@ from sqlalchemy import func, select
 from test_api_worker import client as _client
 from test_api_worker import services as _services
 
-from knowledgeops_agent.app.lifecycle.asset_references import reachable_assets
-from knowledgeops_agent.app.lifecycle.catalog import ReferenceCatalog
 from knowledgeops_agent.persistence.models import ChatMessage, OperationReceipt, Run, RunDispatch
 
 client = _client
@@ -82,9 +80,7 @@ def test_start_in_an_empty_chat_records_goal_once_and_controls_lifecycle(client,
     assert current.pop("workbench")["git"]["branch_name"] == "main"
     assert current == closed
     assert client.get(f"/api/conversations/{conversation_id}/messages").json() == messages
-    with services.sessions() as session:
-        kept = reachable_assets(session, excluding_conversation=conversation_id, durable_only=True)
-        assert session.scalar(select(kept.c.node).where(kept.c.node == f"source_version:{source['version_id']}"))
+    assert client.get(f"/api/sources/{source['id']}").status_code == 200
     next_task = client.post(start, json={"operation_id": "start-again", "goal": "另一次研究"}).json()
     assert next_task["id"] != task["id"]
     old = client.get(f"/api/research-tasks/{task['id']}").json()
@@ -124,7 +120,7 @@ def test_delete_research_replays_and_preserves_chat_and_other_binding(client):
     assert client.get(endpoint).json()["id"] == next_task["id"]
 
 
-def test_deleted_research_keeps_only_reachable_fixed_assets(client, services):
+def test_deleted_research_returns_404_for_revision_and_preserves_l1_source(client, services):
     chat = create_conversation(client)
     endpoint = f"/api/conversations/{chat}/research-task"
     source = client.post("/api/sources/text", json={
@@ -134,24 +130,12 @@ def test_deleted_research_keeps_only_reachable_fixed_assets(client, services):
         "operation_id": "start", "goal": "有独立版本引用的研究", "source_ids": [source["id"]],
     }).json()
     historical = path(task) + "/" + task["head"]["id"]
-    other = activate(client, create_conversation(client), goal=f"引用 {historical}").json()
-    catalog = ReferenceCatalog(services.sessions)
-    for _ in range(100):
-        if catalog.step()["complete"]:
-            break
-    else:
-        raise AssertionError("引用目录未完成")
-    for current in (task, other):
-        assert client.post(f"/api/research-tasks/{current['id']}/delete", json={
-            "operation_id": "remove", "expected_control_version": 1,
-        }).status_code == 200
-        available = current == task
-        assert client.get(historical).status_code == (200 if available else 404)
-        with services.sessions() as session:
-            nodes = reachable_assets(session, durable_only=True)
-            assert bool(session.scalar(select(nodes.c.node).where(
-                nodes.c.node == f"source_version:{source['version_id']}",
-            ))) is available
+    assert client.get(historical).status_code == 200
+    assert client.post(f"/api/research-tasks/{task['id']}/delete", json={
+        "operation_id": "remove", "expected_control_version": 1,
+    }).status_code == 200
+    assert client.get(historical).status_code == 404
+    assert client.get(f"/api/sources/{source['id']}").status_code == 200
 
 
 def draft(task, operation_id, **brief):

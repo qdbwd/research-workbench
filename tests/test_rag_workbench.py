@@ -14,7 +14,7 @@ def test_workbench_permissions_chunk_toggle_and_hit_test(client, services, busin
     from sqlalchemy import func, select
     from test_pgvector_retrieval import FakeRerankerProvider
 
-    from knowledgeops_agent.persistence.models import Evidence, Run
+    from knowledgeops_agent.persistence.models import Conversation, Evidence, Run
 
     with business_sessions() as session:
         counts = (session.scalar(select(func.count(Evidence.id))), session.scalar(select(func.count(Run.id))))
@@ -23,6 +23,8 @@ def test_workbench_permissions_chunk_toggle_and_hit_test(client, services, busin
     vector.update_settings(expected_revision=0, hybrid_enabled=True)
     article = _publish_doc(services, title="回滚审核", body="回滚审核需要值班负责人批准。")
     chat = services.jobs.create_conversation()
+    with business_sessions.begin() as session:
+        session.get(Conversation, chat["id"]).trial_case = "operations-pilot-v1"
     private = services.sources.import_text("回滚私密材料", "回滚私密资料。", conversation_id=chat["id"])
     assert provider.document_calls == []
 

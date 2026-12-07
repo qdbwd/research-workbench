@@ -439,10 +439,10 @@ it('expands tool error details in place, saves captured sources, previews screen
     'href',
     '/sources/src-web-1?conversation_id=conversation',
   );
+  // 三层存储模型：抓取来源已直接归属材料库，不再展示冗余的「保存到材料库」按钮。
+  expect(screen.queryByRole('button', { name: '保存到材料库' })).not.toBeInTheDocument();
+  expect(savedCalls).toEqual([]);
   expect(screen.getByRole('button', { name: '查看取证截图 (PNG)' })).toBeVisible();
-  await user.click(screen.getByRole('button', { name: '保存到材料库' }));
-  await waitFor(() => expect(savedCalls).toEqual(['/api/sources/src-web-1/save']));
-  expect(await screen.findByText('已在材料库')).toBeVisible();
 
   // 点击出错工具行原地展开完整入参与返回输出
   await user.click(screen.getByRole('button', { name: /#1.*读取材料正文/ }));

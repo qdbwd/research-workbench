@@ -2,7 +2,6 @@
 
 from sqlalchemy import delete, select, update
 
-from knowledgeops_agent.app.lifecycle.references import replace_references
 from knowledgeops_agent.app.runs.control import lock_control
 from knowledgeops_agent.harness.context.history import _digest, visible_records
 from knowledgeops_agent.persistence import models as db
@@ -52,13 +51,6 @@ def prune_snapshots(session, conversation_id: str, *, limit: int = 100) -> dict:
         session.execute(update(db.ContinuationSnapshot).where(
             db.ContinuationSnapshot.parent_snapshot_id.in_(batch),
         ).values(parent_snapshot_id=None))
-        session.execute(delete(db.ArtifactRetentionReference).where(
-            db.ArtifactRetentionReference.owner_kind == "snapshot",
-            db.ArtifactRetentionReference.owner_id.in_(batch),
-        ))
-        session.execute(delete(db.AssetReference).where(
-            db.AssetReference.owner_kind == "snapshot", db.AssetReference.owner_id.in_(batch),
-        ))
         session.execute(delete(db.ContinuationSnapshot).where(db.ContinuationSnapshot.id.in_(batch)))
     return {"deleted": len(batch), "remaining": len(identities) > limit}
 
@@ -115,20 +107,7 @@ def prune_history(session, scope: str, *, protected_batches: set[str],
     ).order_by(db.TaskHistoryRecord.source_id).limit(limit + 1)))
     batch_ids = source_ids[:limit]
     if batch_ids:
-        session.execute(delete(db.ArtifactRetentionReference).where(
-            db.ArtifactRetentionReference.owner_kind == "history",
-            db.ArtifactRetentionReference.owner_id.in_([f"{scope}:{identity}" for identity in batch_ids]),
-        ))
-        session.execute(delete(db.AssetReference).where(
-            db.AssetReference.owner_kind == "history",
-            db.AssetReference.owner_id.in_([f"{scope}:{identity}" for identity in batch_ids]),
-        ))
         session.execute(delete(db.TaskHistoryRecord).where(
             db.TaskHistoryRecord.scope == scope, db.TaskHistoryRecord.source_id.in_(batch_ids),
         ))
     return {"batches": 0, "records": len(batch_ids), "remaining": len(source_ids) > limit}
-
-
-def pin_checkpoint_artifacts(session, run_id: str, state: dict | None) -> None:
-    """仍可恢复的图状态按实际内容保留材料；运行封闭后该拥有者可释放。"""
-    replace_references(session, "checkpoint", run_id, state or {})

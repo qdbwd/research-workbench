@@ -1,26 +1,46 @@
 import { useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { useResource } from '../../shared/api/api';
 import { DocumentReader } from '../../shared/ui/DocumentReader';
-import { ErrorBox, Loading, PageTitle } from '../../shared/ui/components';
+import { Empty, Loading, PageTitle, ResourceUnavailable } from '../../shared/ui/components';
+import { BackLink } from '../../shared/ui/Workbench';
 
 export function WorkspaceFilePage() {
   const { deliveryId } = useParams();
   const [params] = useSearchParams();
   const { hash } = useLocation();
   const path = params.get('path') ?? '';
+  const trimmedPath = path.trim();
   const line = Number(hash.match(/^#L(\d+)/)?.[1] ?? params.get('line')) || undefined;
+  const endpoint = deliveryId
+    ? `/api/deliveries/${deliveryId}/preview`
+    : trimmedPath
+      ? `/api/workspace/preview?path=${encodeURIComponent(trimmedPath)}`
+      : null;
   const result = useResource<{
     name: string;
     text: string | null;
     markdown?: boolean;
     reason?: string;
-  }>(
-    deliveryId
-      ? `/api/deliveries/${deliveryId}/preview`
-      : `/api/workspace/preview?path=${encodeURIComponent(path)}`,
-  );
+  }>(endpoint);
+  if (!endpoint) {
+    return (
+      <>
+        <BackLink to="/sources">返回材料与交付</BackLink>
+        <Empty title="未指定工作区文件">
+          请从材料与交付页或运行产物详情中选择要查看的工作区文件。
+        </Empty>
+      </>
+    );
+  }
   if (result.loading) return <Loading />;
-  if (!result.data) return <ErrorBox message={result.error} />;
+  if (!result.data) {
+    return (
+      <>
+        <BackLink to="/sources">返回材料与交付</BackLink>
+        <ResourceUnavailable status={result.errorStatus} message={result.error} />
+      </>
+    );
+  }
   return (
     <>
       <PageTitle

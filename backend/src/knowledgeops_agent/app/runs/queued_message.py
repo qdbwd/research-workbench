@@ -5,7 +5,6 @@ from sqlalchemy import delete, select
 from knowledgeops_agent.app.conversations import touch_directory, touch_messages
 from knowledgeops_agent.app.lifecycle.access import require_conversation
 from knowledgeops_agent.app.lifecycle.idempotency import freeze_request
-from knowledgeops_agent.app.lifecycle.references import replace_references
 from knowledgeops_agent.persistence.models import ChatMessage, RunDispatch, RunEvent, TaskGrant
 
 
@@ -44,7 +43,6 @@ def edit_queued_message(jobs, run_id: str, content: str) -> dict:
             **queued.data,
             "publication_context": jobs._freeze_publication_context(session, message, run.learning_task_id),
         }
-        replace_references(session, "message", message.id, content)
         touch_messages(session, run.conversation_id)
         touch_directory(session)
         jobs._event(session, run, "queue_updated", {"message_id": message.id})
@@ -59,7 +57,6 @@ def withdraw_queued_message(jobs, run_id: str) -> dict:
         message = require_queued_message(session, run)
         message_id = message.id
         session.delete(message)
-        replace_references(session, "message", message_id, "")
         session.execute(delete(TaskGrant).where(TaskGrant.root_id == run.id))
         session.execute(delete(RunDispatch).where(RunDispatch.run_id == run.id))
         run.status, run.cancel_requested = "cancelled", True

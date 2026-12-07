@@ -298,9 +298,6 @@ def test_fork_preserves_order_references_and_context_without_source_authority(cl
         assert new.runtime_settings == session.get(db.Conversation, source_id).runtime_settings
         assert new.messages_revision == 2 and not new.manual_unread
         assert session.get(db.ChatMessage, cloned[1]["id"]).protocol_payload == session.get(db.ChatMessage, original[1]["id"]).protocol_payload
-        assert session.scalar(select(db.AssetReference).where(
-            db.AssetReference.owner_kind == "message", db.AssetReference.owner_id == cloned[1]["id"],
-        )) is not None
 
     _delete(client, services, "/api/conversations/" + trailing_id)
     assert client.get(source + "/messages").json() == original

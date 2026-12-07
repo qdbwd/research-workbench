@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import { api, messageOf, send, useResource } from '../../shared/api/api';
+import { api, messageOf, useResource } from '../../shared/api/api';
 import type { Run } from '../../shared/types/types';
 import { Button } from '../../shared/ui/Button';
 import { ErrorBox, Loading } from '../../shared/ui/components';
@@ -95,7 +95,7 @@ function formatDetailBlock(value: unknown): string {
   return JSON.stringify(value, null, 2);
 }
 
-/** 日常任务详情读取有界摘要，支持单步工具原地按需展开及来源材料一键入库。 */
+/** 日常任务详情读取有界摘要，支持单步工具原地按需展开及来源材料与截图查看。 */
 export function TaskActivity({ run, refreshKey }: { run: Run; refreshKey: string }) {
   const [expanded, setExpanded] = useState(false);
   const [errorsOnly, setErrorsOnly] = useState(false);
@@ -105,9 +105,6 @@ export function TaskActivity({ run, refreshKey }: { run: Run; refreshKey: string
   const [toolDetails, setToolDetails] = useState<Record<string, ToolDetail>>({});
   const [toolLoading, setToolLoading] = useState<string | null>(null);
   const [toolError, setToolError] = useState<Record<string, string>>({});
-  const [savingSourceId, setSavingSourceId] = useState<string | null>(null);
-  const [savedSourceIds, setSavedSourceIds] = useState<Record<string, boolean>>({});
-  const [saveError, setSaveError] = useState('');
 
   const result = useResource<Summary>(`/api/runs/${run.id}/summary`, `${refreshKey}:${retry}`);
   const data = result.data;
@@ -150,19 +147,6 @@ export function TaskActivity({ run, refreshKey }: { run: Run; refreshKey: string
     }
   }
 
-  async function saveSourceToLibrary(sourceId: string) {
-    setSavingSourceId(sourceId);
-    setSaveError('');
-    try {
-      await send(`/api/sources/${encodeURIComponent(sourceId)}/save`);
-      setSavedSourceIds((prev) => ({ ...prev, [sourceId]: true }));
-    } catch (failure) {
-      setSaveError(messageOf(failure));
-    } finally {
-      setSavingSourceId((current) => (current === sourceId ? null : current));
-    }
-  }
-
   const location = useLocation();
   const returnToRun = returnLinkState(location, '返回任务详情');
 
@@ -182,7 +166,7 @@ export function TaskActivity({ run, refreshKey }: { run: Run; refreshKey: string
             <Link className="button button-secondary button-compact" to="/sources">管理材料与交付文件 →</Link>
         </div>
       </div>
-      <ErrorBox message={result.error || saveError} />
+      <ErrorBox message={result.error} />
       {result.error && (
         <Button className="secondary button-secondary" onClick={() => setRetry((n) => n + 1)}>
           重试加载任务摘要
@@ -249,9 +233,7 @@ export function TaskActivity({ run, refreshKey }: { run: Run; refreshKey: string
             <div className="scrollbar-subtle grid max-h-[260px] gap-3 overflow-y-auto overscroll-contain pr-1 text-sm">
               {capturedSources.length > 0 && <div>
                 <h4 className="my-1 text-xs font-semibold text-control">抓取与读取的来源材料</h4>
-                {capturedSources.map((source) => {
-                  const isSaved = source.independently_saved || Boolean(savedSourceIds[source.id]);
-                  return (
+                {capturedSources.map((source) => (
                     <div key={source.id}
                       className="flex flex-wrap items-center justify-between gap-2 border-b border-line py-2 last:border-0">
                       <div className="min-w-0 flex-1">
@@ -264,22 +246,9 @@ export function TaskActivity({ run, refreshKey }: { run: Run; refreshKey: string
                       </div>
                       <div className="flex shrink-0 items-center gap-2 text-xs">
                         <Link className="button button-secondary button-compact" to={source.view_url} state={returnToRun}>阅读正文</Link>
-                        {isSaved ? (
-                          <span className="text-muted">已在材料库</span>
-                        ) : (
-                          <Button
-                            type="button"
-                            className="secondary button-secondary small text-xs"
-                            disabled={savingSourceId === source.id}
-                            onClick={() => void saveSourceToLibrary(source.id)}
-                          >
-                            {savingSourceId === source.id ? '保存中…' : '保存到材料库'}
-                          </Button>
-                        )}
                       </div>
                     </div>
-                  );
-                })}
+                  ))}
               </div>}
               {screenshots.length > 0 && <div>
                 <h4 className="my-1 text-xs font-semibold text-control">浏览器归档截图</h4>

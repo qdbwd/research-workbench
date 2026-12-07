@@ -832,7 +832,8 @@ def test_run_summary_captured_sources_screenshots_and_tool_call_details(client, 
     assert len(body["captured_sources"]) == 1
     cap = body["captured_sources"][0]
     assert cap["id"] == src["id"]
-    assert cap["independently_saved"] is False
+    # 三层存储模型：非试用会话导入材料直接进入材料库。
+    assert cap["independently_saved"] is True
     assert f"conversation_id={conv['id']}" in cap["view_url"]
     assert [s["id"] for s in body["screenshots"]] == [shot_id]
     assert body["tools"][0]["status"] == "error"
@@ -859,11 +860,13 @@ def test_run_summary_captured_sources_screenshots_and_tool_call_details(client, 
 
 
 def test_rag_status_index_queue_aligns_with_library_assets_and_separates_ephemeral(client, services):
-    """检索页顶栏队列 KPI 仅统计已入库资产，与下方资产列表一致；未入库会话临时材料失败单列 ephemeral_failed。"""
-    from knowledgeops_agent.persistence.models import RagIndexJob
+    """检索页顶栏队列 KPI 仅统计已入库资产，与下方资产列表一致；试用会话隔离材料失败单列 ephemeral_failed。"""
+    from knowledgeops_agent.persistence.models import Conversation, RagIndexJob
 
     conv = services.jobs.create_conversation("队列口径回归")
-    ephemeral = services.sources.import_text("未入库临时网页", "仅挂在会话里的临时正文。", conversation_id=conv["id"])
+    with services.sessions.begin() as session:
+        session.get(Conversation, conv["id"]).trial_case = "operations-pilot-v1"
+    ephemeral = services.sources.import_text("试用隔离材料", "仅挂在试用会话里的隔离正文。", conversation_id=conv["id"])
     saved = services.sources.import_text("已入库正式材料", "已保存到材料库的正文。")
     assert client.post(f"/api/sources/{saved['id']}/save").status_code == 200
 

@@ -48,33 +48,24 @@ def test_daily_scanner_resumes_all_stages_and_reclaims_material_after_last_refer
     details.sessions.configure(info={"file_store": store})
     maintenance = LifecycleMaintenance(details)
     with details.sessions.begin() as session:
-        item = artifact(session, store, run["id"], "被文件引用")
-        path, storage_key = store.path(item.content_storage_key), item.content_storage_key
-    store.replace("work/reference.md", f"/{storage_key}".encode())
+        item = artifact(session, store, run["id"], "过程产物到期即回收")
+        path = store.path(item.content_storage_key)
+        # 验证旧版本遗留的已裁撤 phase（如 workspace）会被自动重置回 adopt 并顺利收束。
+        session.add(db.MaintenanceState(name=SCAN_STATE, cursor={"phase": "workspace"}, next_scan_at=clock[0], updated_at=clock[0]))
     for _ in range(150):
         result = maintenance.tick()
         assert not (result.get("scan") or {}).get("error"), result
-        if runs.get_run(run["id"])["lifecycle_state"] == "expired":
+        if runs.get_run(run["id"])["lifecycle_state"] == "expired" and not path.exists():
             break
     else:
-        pytest.fail("maintenance did not finish the due root")
-    assert path.exists()
+        pytest.fail("maintenance did not finish the due root and reclaim unpromoted artifact")
+    assert not path.exists()
     with details.sessions() as session:
         state = session.get(db.MaintenanceState, SCAN_STATE)
         assert state.next_scan_at > clock[0]
         job = session.scalar(select(db.CleanupJob).where(db.CleanupJob.target_id == run["id"]))
         job_id = job.id
-    store.path("work/reference.md").unlink()
     assert maintenance.tick()["scan"] is None
-    clock[0] += timedelta(days=1, seconds=1)
-    for _ in range(100):
-        # 模拟API重启：接续信息在PG，不依赖上一个协调器的内存。
-        result = LifecycleMaintenance(details).tick()
-        assert not (result.get("scan") or {}).get("error"), result
-        if runs.get_run(run["id"])["lifecycle_state"] == "expired" and not path.exists():
-            break
-    else:
-        pytest.fail("reference release did not trigger reconciliation")
     assert maintenance.jobs.get(job_id)["status"] == "completed"
 
 
@@ -91,18 +82,18 @@ def test_reconcile_refreshes_checkpoint_pins_and_finds_unbatched_history(detail_
     details.sessions.configure(info={"file_store": store})
     maintenance = LifecycleMaintenance(details)
     with details.sessions.begin() as session:
-        item = artifact(session, store, run["id"], "仅当前检查点使用")
+        item = artifact(session, store, run["id"], "无全局引用图时的过程产物")
         identity = item.id
     live = runs.enqueue(chat["id"], "继续", request_key=db.new_id())
     runs.claim("next", run_id=live["id"], generation=live["generation"])
-    config = save_messages(saver, {"configurable": {"thread_id": live["id"], "checkpoint_ns": ""}},
-                           f"/runs/{run['id']}/artifacts/{identity}", 1)
+    save_messages(saver, {"configurable": {"thread_id": live["id"], "checkpoint_ns": ""}},
+                  f"/runs/{run['id']}/artifacts/{identity}", 1)
     job = details.admit(run["id"])
     drain(details, job["id"])
     assert finish(maintenance.retained, job["id"])["status"] == "completed"
+    # 三层模型裁撤引用图：到期过程产物直接回收，不再因检查点文本提及而钉留。
     with details.sessions() as session:
-        assert session.get(db.RunArtifact, identity).expired_at is None
-    save_messages(saver, config, "已无需旧材料", 2)
+        assert session.get(db.RunArtifact, identity).expired_at is not None
     scope = _digest(["conversation", chat["id"]])
     record = visible_records([HumanMessage("已查询但未归档的旧原话")])[0]
     with details.sessions.begin() as session:
@@ -110,7 +101,6 @@ def test_reconcile_refreshes_checkpoint_pins_and_finds_unbatched_history(detail_
     maintenance._reconcile(run["id"])
     assert finish(maintenance.retained, job["id"])["status"] == "completed"
     with details.sessions() as session:
-        assert session.get(db.RunArtifact, identity).expired_at is not None
         assert session.get(db.TaskHistoryRecord, (scope, record["id"])) is None
 
 
@@ -118,8 +108,7 @@ def test_disabling_scan_preserves_new_data_but_continues_already_accepted_cleanu
     details, runs, run, _, _, _, _, _, _ = detail_case
     maintenance = LifecycleMaintenance(details, enabled=False)
     tick = maintenance.tick()
-    assert tick["job"] is None and "scan" not in tick
-    assert "references" in tick  # 只回填派生引用，使人工删除预览可用，不启动自动清理。
+    assert tick["job"] is None and "scan" not in tick and "references" not in tick
     with details.sessions() as session:
         assert session.get(db.MaintenanceState, SCAN_STATE) is None
     job = details.admit(run["id"])

@@ -277,7 +277,7 @@ class KnowledgeService:
             run = session.get(Run, root_id)
             draft = ChangeSet(
                 root_id=root_id,
-                retention_intent="saved" if independently_saved else "temporary" if run is not None else "legacy",
+                retention_intent="saved",
                 learning_unit_id=run.learning_unit_id if run else None,
                 publication_root_id=root_id,
                 operations=[item.model_dump() for item in changes],
@@ -302,9 +302,6 @@ class KnowledgeService:
             return self._draft_view(session, draft)
 
     def _save_revision(self, session, draft: ChangeSet, actor_run_id: str | None) -> None:
-        from knowledgeops_agent.app.lifecycle.references import replace_references
-
-        replace_references(session, "draft", f"{draft.id}:{draft.revision}", draft.operations)
         content = json.dumps(draft.operations, ensure_ascii=False, sort_keys=True)
         session.execute(
             insert(ChangeSetRevision)
@@ -871,9 +868,6 @@ class KnowledgeService:
                 )
                 session.add(version)
                 session.flush()
-                from knowledgeops_agent.app.lifecycle.references import replace_references
-
-                replace_references(session, "asset", f"knowledge:{version.id}", body)
                 # 文件先持久化，数据库再提交引用；正文不再同时维护两份。
                 # 索引是派生数据，仍与当前版本指针在同一个 PG 事务中更新。
                 store = session.info.get("file_store")

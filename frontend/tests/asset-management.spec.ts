@@ -1,40 +1,42 @@
 import { expect, test } from '@playwright/test';
 
-test('source deletion previews dependencies and persists progress across refresh', async ({ page }) => {
+const SHOT_DIR = process.env.KNOWLEDGEOPS_SCREENSHOT_DIR ?? '../artifacts/verification/exec20/round2';
+
+test('source deletion removes directly and shows gentle 404 card for deleted sources', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   const seeded = await (await page.request.post('/api/__offline/asset-seed')).json();
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/sources');
   await page.getByRole('button', { name: `删除材料 ${seeded.source.title}` }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('button', { name: '确认删除材料' })).toBeEnabled();
-  await expect(dialog.locator('dd').first()).toHaveText('1');
-  await expect(dialog.locator('dd').last()).toHaveText('0');
-  await page.screenshot({ path: '../artifacts/verification/increment-asset-delete-desktop.png' });
+  await expect(dialog.locator('dd')).toHaveText(['1']);
+  await page.screenshot({ path: `${SHOT_DIR}/asset-delete-1440.png` });
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-  await page.screenshot({ path: '../artifacts/verification/increment-asset-delete-mobile.png' });
+  await page.screenshot({ path: `${SHOT_DIR}/asset-delete-390.png` });
   const response = page.waitForResponse((res) => res.request().method() === 'POST' && res.url().endsWith(`/source/${seeded.source.id}/deletion`));
   await dialog.getByRole('button', { name: '确认删除材料' }).click();
   const job = await (await response).json();
-  await page.reload();
-  await page.getByRole('button', { name: '最近的删除', exact: true }).click();
-  const history = page.getByRole('dialog', { name: '最近的删除' });
-  await expect(history.getByText(seeded.source.title, { exact: true })).toBeVisible();
   expect((await (await page.request.post(`/api/__offline/asset-cleanup/${job.id}`)).json()).status).toBe('completed');
-  await expect(history.getByText('已完成 · 回收 1 个版本 · 保留 0 个仍被使用的版本').first()).toBeVisible();
-  await history.getByRole('button', { name: '关闭最近的删除' }).click();
   expect((await page.request.get(`/api/source-versions/${seeded.source.version_id}/content`)).status()).toBe(404);
 
+  // 即使有其他材料文字引用，手动删除也直接硬删，回访原链接展示温和 404 空态卡片
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/sources');
   await page.getByRole('button', { name: `删除材料 ${seeded.protected.title}` }).click();
-  await expect(dialog.locator('dd').last()).toHaveText('1');
-  await expect(dialog.getByText(/对应内容保持可读/)).toBeVisible();
+  await expect(dialog.locator('dd')).toHaveText(['1']);
   const protectedResponse = page.waitForResponse((res) => res.request().method() === 'POST' && res.url().endsWith(`/source/${seeded.protected.id}/deletion`));
   await dialog.getByRole('button', { name: '确认删除材料' }).click();
-  const retained = await (await protectedResponse).json();
-  expect((await (await page.request.post(`/api/__offline/asset-cleanup/${retained.id}`)).json()).status).toBe('completed');
+  const deletedJob = await (await protectedResponse).json();
+  expect((await (await page.request.post(`/api/__offline/asset-cleanup/${deletedJob.id}`)).json()).status).toBe('completed');
   await page.goto(`/sources/${seeded.protected.id}?version=${seeded.protected.version_id}`);
-  await expect(page.getByText(/被引用正文/)).toBeVisible();
+  await expect(page.getByText('该文件或文档已被移动或删除')).toBeVisible();
+  await page.screenshot({ path: `${SHOT_DIR}/deleted-source-404-1440.png` });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.screenshot({ path: `${SHOT_DIR}/deleted-source-404-390.png` });
   expect(errors).toEqual([]);
 });
 

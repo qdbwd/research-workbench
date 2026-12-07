@@ -204,6 +204,10 @@ def test_pgvector_contextual_indexing_hybrid_rrf_rerank_and_isolation(services):
 
     conv_a = services.jobs.create_conversation(title="会话 A")
     conv_b = services.jobs.create_conversation(title="会话 B")
+    from knowledgeops_agent.persistence.models import Conversation
+
+    with services.sessions.begin() as session:
+        session.get(Conversation, conv_b["id"]).trial_case = "operations-pilot-v1"
     run_a = services.jobs.enqueue(
         conversation_id=conv_a["id"],
         task="查询",
@@ -352,7 +356,11 @@ def test_status_coverage_excludes_unindexed_conversation_material(services, clie
     services.sources.import_text("覆盖率正式材料", "作为全局材料入库。")
     vector.rebuild_embeddings(activate=True)
     chat = services.jobs.create_conversation("覆盖率会话")
-    services.sources.import_text("会话临时材料", "仅供该会话调查。", conversation_id=chat["id"])
+    from knowledgeops_agent.persistence.models import Conversation
+
+    with services.sessions.begin() as session:
+        session.get(Conversation, chat["id"]).trial_case = "operations-pilot-v1"
+    services.sources.import_text("试用隔离材料", "仅供该试用会话调查。", conversation_id=chat["id"])
     response = client.get("/api/retrieval/status")
     assert response.status_code == 200, response.text
     coverage = response.json()["coverage"]

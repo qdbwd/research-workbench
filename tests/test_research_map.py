@@ -87,7 +87,7 @@ def test_map_removal_clears_focus_and_publishes_revision_event(client, services)
 
 
 def test_adopt_new_node_from_fixed_commit_into_explicit_branch(client, services):
-    from knowledgeops_agent.persistence.models import AssetReference, utcnow
+    from knowledgeops_agent.persistence.models import utcnow
 
     conversation = client.post("/api/conversations", json={"trial_case": "operations-pilot-v1"}).json()
     chat = conversation["id"]
@@ -180,8 +180,6 @@ def test_adopt_new_node_from_fixed_commit_into_explicit_branch(client, services)
     assert fixed["state"]["adopted_from"] == {
         "research_revision_id": source["revision_id"], "research_commit_id": source["id"], "node_id": node["id"],
     }
-    with services.sessions() as session:
-        assert session.get(AssetReference, ("research_revision", revision, f"research_commit:{source['id']}"))
     assert client.get(main + "/commits/" + source["id"]).json() == source
     assert client.get(root).json()["write_branch_id"] == task["main_branch_id"]
 

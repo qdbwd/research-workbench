@@ -100,18 +100,6 @@ class Source(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
-class AssetReference(Base):
-    """正文实际使用的资产边；记录存在本身不使目标获得永久保留。"""
-
-    __tablename__ = "asset_references"
-    __table_args__ = (Index("ix_asset_references_origin", "origin_node"),
-                      Index("ix_asset_references_target", "target_node"))
-    owner_kind: Mapped[str] = mapped_column(String(30), primary_key=True)
-    owner_id: Mapped[str] = mapped_column(String(200), primary_key=True)
-    target_node: Mapped[str] = mapped_column(String(200), primary_key=True)
-    origin_node: Mapped[str] = mapped_column(String(200))
-
-
 class SourceUse(Base):
     """一份去重材料可以独立保存，也可以同时属于多个会话。"""
 
@@ -347,7 +335,8 @@ class ChangeSet(Base):
     operation_key: Mapped[str | None] = mapped_column(String(200))
     request_fingerprint: Mapped[str | None] = mapped_column(String(64))
     status: Mapped[str] = mapped_column(String(30), default="draft")
-    retention_intent: Mapped[str] = mapped_column(String(20), default="legacy", server_default="legacy")
+    # 三层存储下草稿统一归 L1 持久化资产，默认 saved，历史 legacy/temporary 同样按 L1 保护。
+    retention_intent: Mapped[str] = mapped_column(String(20), default="saved", server_default="legacy")
     proactive: Mapped[bool] = mapped_column(Boolean, default=False)
     requires_impact_confirmation: Mapped[bool] = mapped_column(Boolean, default=False)
     impact_confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -1073,9 +1062,11 @@ class RunArtifact(Base):
 
             session = object_session(self)
             version = session.get(SourceVersion, self.promoted_version_id) if session is not None else None
-            if version is None:
+            source = session.get(Source, version.source_id) if (session is not None and version is not None) else None
+            if version is not None and source is not None and source.deleted_at is None:
+                return SourceService._verified_body(session, version)[1]
+            if self.expired_at is not None:
                 raise ValueError("promoted material source is unavailable")
-            return SourceService._verified_body(session, version)[1]
         from knowledgeops_agent.persistence.files import stored_text
 
         if self.kind == "browser_screenshot":
@@ -1693,18 +1684,6 @@ class LearningProfileImport(Base):
     sha256: Mapped[str] = mapped_column(String(64))
     applied_revision: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-
-
-class ArtifactRetentionReference(Base):
-    """真实使用正文的引用；访问目录不登记为引用，不能永久钉住历史材料。"""
-
-    __tablename__ = "artifact_retention_references"
-    artifact_id: Mapped[str] = mapped_column(ForeignKey("run_artifacts.id"), primary_key=True)
-    owner_kind: Mapped[str] = mapped_column(String(40), primary_key=True)
-    owner_id: Mapped[str] = mapped_column(String(120), primary_key=True)
-    reason: Mapped[str] = mapped_column(String(80))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    __table_args__ = (Index("ix_artifact_retention_owner", "owner_kind", "owner_id"),)
 
 
 class CleanupJob(Base):

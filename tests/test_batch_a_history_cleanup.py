@@ -7,10 +7,8 @@ import pytest
 from sqlalchemy import select
 from test_api_worker import client as _client
 from test_api_worker import services as _services
-from test_lifecycle_materials import artifact
 from test_research_execution import create_task
 
-from knowledgeops_agent.app.lifecycle.asset_references import replace_asset_references
 from knowledgeops_agent.app.lifecycle.maintenance import LifecycleMaintenance
 from knowledgeops_agent.evolution.settings import daily_used
 from knowledgeops_agent.memory.service import MemoryService
@@ -165,15 +163,14 @@ def test_run_bulk_keeps_open_research_and_unsettled_deliveries(services, client,
         session.add(db.ResearchDelivery(id=db.new_id(), branch_id=task["main_branch_id"],
                                         submit_run_id=delivery, source_revision_id=task["head"]["id"],
                                         status="submitted", drain_state="settled", content={}))
-        artifact_id = db.new_id()
-        session.add(db.RunArtifact(id=artifact_id, run_id=evidence, kind="research_excerpt",
-                                   content_hash="a" * 64, _content="仍在研究中引用的固定摘录"))
-        file_artifact = artifact(session, store, file_run, "研究仍在引用的固定工具产物")
-        replace_asset_references(session, "research_revision", task["head"]["id"],
-                                 {"artifact_id": artifact_id, "path": file_artifact.content_storage_key})
-        assert session.scalar(select(db.AssetReference.owner_id).where(
-            db.AssetReference.target_node == f"material_file:{file_artifact.id}",
-        )) == task["head"]["id"]
+        session.add(db.ResearchPermit(
+            id=db.new_id(), task_id=task["id"], branch_id=task["main_branch_id"],
+            scope_revision_id=task["head"]["id"], status="paused",
+            budgets={"model_requests": 5, "tool_calls": 10, "searches": 2, "active_seconds": 60},
+            usage={}, latest_run_id=evidence, reason="活跃许可关联 Run",
+        ))
+        head_row = session.get(db.ResearchRevision, task["head"]["id"])
+        head_row.state = {**head_row.state, "run_change": {"run_id": file_run}}
     response = client.post("/api/runs/cleanup", json={"mode": "older_than_days"})
     assert response.json() == {"matched": 1, "enqueued": 1, "skipped_protected": 5}
     with services.sessions() as session:

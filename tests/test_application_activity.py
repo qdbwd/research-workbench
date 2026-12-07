@@ -1,6 +1,5 @@
 """APP-02 活动聚合与独立已读回执；运行结果仍由既有业务服务产生。"""
 
-from sqlalchemy import select
 from test_api_worker import client as _client
 from test_api_worker import services as _services
 
@@ -83,8 +82,6 @@ def test_deleted_conversations_and_removed_runs_disappear_without_reads_retainin
     assert client.get("/api/activity").json()["counts"]["all"] == 0
     assert client.get("/api/activity/runs?view=all").json()["items"] == []
     assert client.post(f"/api/activity/runs/{removed['id']}/read", json={"version": 1}).status_code == 404
-    with services.sessions() as session:
-        assert not list(session.scalars(select(db.ArtifactRetentionReference).where(db.ArtifactRetentionReference.owner_kind == "activity")))
 
 
 def test_management_operations_link_original_pages_and_do_not_copy_sensitive_details(client, services):

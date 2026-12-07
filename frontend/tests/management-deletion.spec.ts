@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test('article deletion removes unused content and keeps referenced fixed versions readable', async ({
+test('article deletion removes document directly and shows gentle 404 card', async ({
   page,
   request,
 }, info) => {
@@ -12,7 +12,7 @@ test('article deletion removes unused content and keeps referenced fixed version
   await page.getByRole('button', { name: `删除文章：${seeded.free.title}` }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('button', { name: '确认删除知识文章' })).toBeEnabled();
-  await expect(dialog.locator('dd')).toHaveText(['1', '0']);
+  await expect(dialog.locator('dd')).toHaveText(['1']);
   await page.screenshot({ path: info.outputPath('article-deletion-desktop.png') });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: info.outputPath('article-deletion-mobile.png') });
@@ -35,7 +35,7 @@ test('article deletion removes unused content and keeps referenced fixed version
   await page.goto('/knowledge');
 
   await page.getByRole('button', { name: `删除文章：${seeded.kept.title}` }).click();
-  await expect(dialog.locator('dd')).toHaveText(['0', '1']);
+  await expect(dialog.locator('dd')).toHaveText(['1']);
   const keptResponse = page.waitForResponse(
     (r) =>
       r.request().method() === 'POST' && r.url().endsWith(`/knowledge/${seeded.kept.id}/deletion`),
@@ -46,10 +46,7 @@ test('article deletion removes unused content and keeps referenced fixed version
     (await (await request.post(`/api/__offline/asset-cleanup/${keptJob.id}`)).json()).status,
   ).toBe('completed');
   await page.goto(`/knowledge/${seeded.kept.id}?version=${seeded.kept.version_id}`);
-  await expect(page.getByText(/此版本因仍被引用而保留/)).toBeVisible();
-  await expect(page.getByRole('heading', { name: '被引用的完整正文' })).toBeVisible();
-  await expect(page.getByRole('button', { name: '编辑', exact: true })).toBeDisabled();
-  await expect(page.getByRole('button', { name: '恢复为此版本' })).toHaveCount(0);
+  await expect(page.getByText('该文件或文档已被移动或删除')).toBeVisible();
   expect(errors).toEqual([]);
 });
 

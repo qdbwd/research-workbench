@@ -1,7 +1,6 @@
 """学习配置HTTP与资源装配使用真实服务；无供应商调用。"""
 
 import pytest
-from sqlalchemy import select
 from test_api_worker import client as _client
 from test_api_worker import services as _services
 
@@ -69,18 +68,6 @@ def test_delete_learning_task_checks_revision_and_preserves_chat(client, service
     })
     assert imported.is_success, imported.text
     artifact = services.jobs.save_artifact(run["id"], "tool_result", "任务引用的独立产物")
-    removed_owners = {
-        f"learning:{task['id']}:{task['revision']}", f"learning-unit:{unit_id}",
-        f"profile:{task_profile['id']}:1", f"profile-import:{imported.json()['id']}",
-        f"collaboration:{collaboration_id}",
-    }
-    retained_owner = f"profile:{global_profile['id']}:1"
-    with services.sessions.begin() as session:
-        for owner in removed_owners | {retained_owner}:
-            session.add(db.AssetReference(owner_kind="asset", owner_id=owner,
-                origin_node=f"asset:{owner}", target_node=f"material:{artifact}"))
-            session.add(db.ArtifactRetentionReference(artifact_id=artifact, owner_kind="asset",
-                owner_id=owner, reason="content_reference"))
     assert client.request("DELETE", path, json={"expected_revision": task["revision"] + 1}).status_code == 409
     assert client.request("DELETE", path, json=body).json() == {"deleted": True, "task_id": task["id"]}
     assert client.request("DELETE", path, json=body).status_code == 404
@@ -91,10 +78,6 @@ def test_delete_learning_task_checks_revision_and_preserves_chat(client, service
         preserved = session.get(db.ChangeSet, draft["id"])
         assert preserved.learning_unit_id is None and preserved.retention_intent == "saved"
         assert session.get(db.LearningCollaboration, collaboration_id) is None
-        for model in (db.AssetReference, db.ArtifactRetentionReference):
-            assert set(session.scalars(select(model.owner_id).where(
-                model.owner_kind == "asset", model.owner_id.in_(removed_owners | {retained_owner}),
-            ))) == {retained_owner}
         assert session.get(db.RunArtifact, artifact) is not None
     assert services.knowledge.get_draft(draft["id"])["operations"] == draft["operations"]
     assert services.knowledge.get_document(receipt["document_ids"][0]) == document

@@ -1,4 +1,4 @@
-"""单份资产的明确移除与可续跑回收；共享正文按依赖保留，工作文件不随交付删除。"""
+"""单份 L1 资产（材料与独立交付）的显式直删与可续跑文件回收。"""
 
 import fcntl
 import hashlib
@@ -6,19 +6,12 @@ import json
 import os
 import stat
 
-from sqlalchemy import delete, func, literal, or_, select, union
+from sqlalchemy import delete, or_, select
 
-from knowledgeops_agent.app.lifecycle.asset_references import reachable_assets
-from knowledgeops_agent.app.lifecycle.assets import (
-    _remove_version,
-    collect_source_files,
-    remove_draft,
-)
-from knowledgeops_agent.app.lifecycle.catalog import ReferenceCatalog
+from knowledgeops_agent.app.lifecycle.assets import _remove_version, collect_source_files
 from knowledgeops_agent.app.lifecycle.files import _digest, _identity, _unlink
 from knowledgeops_agent.app.lifecycle.jobs import job_view
 from knowledgeops_agent.app.lifecycle.service import SETTLED
-from knowledgeops_agent.app.lifecycle.workspace import scan_workspace_references
 from knowledgeops_agent.app.runs.control import lock_control
 from knowledgeops_agent.knowledge.files import workspace_lock
 from knowledgeops_agent.persistence import models as db
@@ -48,6 +41,23 @@ class AssetCleaner:
     def _owner(conversation_id):
         return ("conversation", conversation_id) if conversation_id else ("library", "default")
 
+    def _active_runs_for_asset(self, session, kind, row, uses, conversation_id):
+        runs = select(db.Run).where(db.Run.parent_id.is_(None), db.Run.lifecycle_state == "active")
+        if kind == "delivery":
+            return runs.where(db.Run.id == row.root_id)
+        if conversation_id:
+            return runs.where(db.Run.conversation_id == conversation_id)
+        conv_ids = [use.owner_id for use in uses if use.owner_kind == "conversation"]
+        run_ids = [use.owner_id for use in uses if use.owner_kind == "run"]
+        predicates = []
+        if conv_ids:
+            predicates.append(db.Run.conversation_id.in_(conv_ids))
+        if run_ids:
+            predicates.append(db.Run.id.in_(run_ids))
+        if not predicates:
+            return None
+        return runs.where(or_(*predicates))
+
     def _preview(self, session, kind, identity, conversation_id=None):
         self.target(kind, identity, conversation_id)
         row = session.get(db.Source if kind == "source" else db.DeliveredFile, identity)
@@ -56,15 +66,11 @@ class AssetCleaner:
         blockers: list[str] = []
         reasons: list[str] = []
         state: list[object] = []
-        if not ReferenceCatalog.ready(session):
-            blockers.append("正在核对已有内容的引用关系，请稍后重新预览。")
-        values = scan_workspace_references(session.info.get("file_store"))
         owner = self._owner(conversation_id)
-        graph = reachable_assets(session, excluding_source=identity if kind == "source" else None,
-            excluding_source_owner=owner, excluding_delivery=identity if kind == "delivery" else None,
-            workspace_values=values)
-        nodes = select(graph.c.node)
+        uses: list[db.SourceUse] = []
         if kind == "source":
+            if row.deleted_at is not None:
+                blockers.append("材料已从列表中移除，请刷新页面。")
             uses = list(session.scalars(select(db.SourceUse).where(db.SourceUse.source_id == identity)
                                        .order_by(db.SourceUse.owner_kind, db.SourceUse.owner_id)))
             owns = any((use.owner_kind, use.owner_id) == owner for use in uses)
@@ -76,44 +82,56 @@ class AssetCleaner:
                     blockers.append("会话已关闭，不能单独修改它的材料。")
             state = [(use.owner_kind, use.owner_id, use.created_at.isoformat()) for use in uses]
             state += [row.ownership_known, row.deleted_at.isoformat() if row.deleted_at else None]
-            query = select(db.SourceVersion.id, db.SourceVersion.content_hash, db.SourceVersion.status,
-                (literal("source_version:") + db.SourceVersion.id).in_(nodes).label("kept"))\
-                .where(db.SourceVersion.source_id == identity).order_by(db.SourceVersion.id)
+            versions = list(session.execute(
+                select(db.SourceVersion.id, db.SourceVersion.content_hash, db.SourceVersion.status)
+                .where(db.SourceVersion.source_id == identity)
+                .order_by(db.SourceVersion.id)
+            ))
+            full_delete = conversation_id is None or row.trial_conversation_id == conversation_id
             title = row.title
         else:
             if row.deleted_at is not None:
                 blockers.append("文件已从交付列表移除，请刷新页面。")
-            query = select(db.DeliveredFile.id, db.DeliveredFile.sha256, literal("ready"),
-                (literal("delivery:") + db.DeliveredFile.id).in_(nodes).label("kept"))\
-                .where(db.DeliveredFile.id == identity)
+            versions = [(row.id, row.sha256, "ready")]
+            full_delete = True
             title = row.name
-        # 会话附件在未决任务中可能尚未被模型实际读取；不能趁工具目录未形成引用时删除。
-        runs = select(db.Run).where(db.Run.parent_id.is_(None), db.Run.lifecycle_state == "active")
-        if conversation_id:
-            runs = runs.where(db.Run.conversation_id == conversation_id)
-        elif kind == "delivery":
-            runs = runs.where(db.Run.id == row.root_id)
-        else:
-            runs = runs.where(literal(False))
-        for root in session.scalars(runs).yield_per(100):
-            pending = self.eligibility._dependencies(session, root)[0] if self.eligibility else root.status not in SETTLED
-            if pending:
-                blockers.append("所属任务仍在执行、等待或需要核对，请先处理该任务。")
-                break
-        counts = {"delete": 0, "keep": 0}
+
+        # 在途执行并发保护：活跃/等待 Run 未收束时拒绝删除。
+        runs = self._active_runs_for_asset(session, kind, row, uses, conversation_id)
+        if runs is not None:
+            for root in session.scalars(runs).yield_per(100):
+                pending = self.eligibility._dependencies(session, root)[0] if self.eligibility else root.status not in SETTLED
+                if pending:
+                    blockers.append("所属任务仍在执行、等待或需要核对，请先处理该任务。")
+                    break
+
         digest = hashlib.sha256(json.dumps([kind, identity, owner, state], sort_keys=True).encode())
-        for version in session.execute(query).yield_per(100):
-            keep = version.kept or bool(blockers)
-            counts["keep" if keep else "delete"] += 1
+        for version in versions:
             digest.update(json.dumps(list(version)).encode())
             if version[2] not in {"ready", "failed", "partial"}:
                 blockers.append("材料仍在解析，请等待处理完成后再删除。")
-        if counts["keep"] and not reasons:
-            reasons.append("已有会话、独立资产、固定引用或工作文件仍在使用；对应内容保持可读。")
+
+        counts = {"delete": len(versions) if full_delete else 0, "keep": 0}
+        if kind == "source":
+            reasons.append(
+                "将删除该材料及其全部版本、检索索引与独占原件；历史对话中的旧链接将显示温和的已删除提示。"
+                if full_delete
+                else "仅从当前会话材料视图移出，材料库中的原件保留。"
+            )
+        else:
+            reasons.append("将删除该交付文件及其固定副本；工作区中的原工作文件不受影响。")
         digest.update(json.dumps(sorted(set(blockers))).encode())
-        return {"kind": kind, "identity": identity, "title": title, "version": digest.hexdigest(),
-                "eligible": not blockers, "blockers": sorted(set(blockers)), "counts": counts,
-                "reasons": reasons, "scope": "conversation" if conversation_id else "library"}
+        return {
+            "kind": kind,
+            "identity": identity,
+            "title": title,
+            "version": digest.hexdigest(),
+            "eligible": not blockers,
+            "blockers": sorted(set(blockers)),
+            "counts": counts,
+            "reasons": reasons,
+            "scope": "conversation" if conversation_id else "library",
+        }
 
     def preview(self, kind, identity, *, conversation_id=None):
         with workspace_lock(self.sessions), self.sessions.begin() as session:
@@ -121,12 +139,13 @@ class AssetCleaner:
             return self._preview(session, kind, identity, conversation_id)
 
     def admit(self, kind, identity, *, expected_version, conversation_id=None):
-        """只解除当前入口的保存关系；与清理意图同事务，不直接删文件。"""
+        """在控制锁下核对预览版本并登记删除作业；物理文件留待作业下一阶段回收。"""
         target = self.target(kind, identity, conversation_id)
         with workspace_lock(self.sessions), self.sessions.begin() as session:
             lock_control(session)
-            existing = session.scalar(select(db.CleanupJob).where(db.CleanupJob.target_kind == kind,
-                                                                db.CleanupJob.target_id == target))
+            existing = session.scalar(select(db.CleanupJob).where(
+                db.CleanupJob.target_kind == kind, db.CleanupJob.target_id == target,
+            ))
             if existing and existing.status != "completed":
                 return job_view(existing)
             row = session.get(db.Source if kind == "source" else db.DeliveredFile, identity)
@@ -134,43 +153,53 @@ class AssetCleaner:
                 return job_view(existing)
             preview = self._preview(session, kind, identity, conversation_id)
             if preview["version"] != expected_version:
-                raise ValueError("材料或引用状态已变化，请重新预览后删除。")
+                raise ValueError("材料状态已变化，请重新预览后删除。")
             if not preview["eligible"]:
                 raise ValueError("；".join(preview["blockers"]))
             if kind == "source":
-                owner = self._owner(conversation_id)
-                session.execute(delete(db.SourceUse).where(db.SourceUse.source_id == identity,
-                    db.SourceUse.owner_kind == owner[0], db.SourceUse.owner_id == owner[1]))
                 from knowledgeops_agent.retrieval.indexing import remove_rag_asset
 
-                if owner[0] == "library":
+                full_delete = conversation_id is None or row.trial_conversation_id == conversation_id
+                if full_delete:
+                    session.execute(delete(db.SourceUse).where(db.SourceUse.source_id == identity))
                     row.ownership_known = True
-                    remove_rag_asset(session, "source", identity, remove_job=False)
-                if not session.scalar(select(db.SourceUse.source_id).where(db.SourceUse.source_id == identity).limit(1)):
                     row.deleted_at = self.jobs.now()
-                    remove_rag_asset(session, "source", identity)
                     row.identity_key = f"deleted:{row.id}:{row.identity_key}"
+                    remove_rag_asset(session, "source", identity)
+                else:
+                    session.execute(delete(db.SourceUse).where(
+                        db.SourceUse.source_id == identity,
+                        db.SourceUse.owner_kind == "conversation",
+                        db.SourceUse.owner_id == conversation_id,
+                    ))
             else:
                 row.deleted_at = self.jobs.now()
             job = existing or self.jobs.create(session, kind, target)
-            self.jobs.advance_in(job, phase="asset_collect", summary={"title": preview["title"],
-                "scope": preview["scope"], "planned": preview["counts"], "reasons": preview["reasons"],
-                "deleted": 0, "kept": 0})
+            self.jobs.advance_in(job, phase="asset_collect", summary={
+                "title": preview["title"],
+                "scope": preview["scope"],
+                "planned": preview["counts"],
+                "reasons": preview["reasons"],
+                "deleted": 0,
+                "kept": 0,
+            })
             return job_view(job)
 
     def list_jobs(self, *, limit=20, kind=None):
         with self.sessions() as session:
-            from sqlalchemy import and_, or_
+            from sqlalchemy import and_
 
             query = select(db.CleanupJob).where(or_(
                 db.CleanupJob.target_kind.in_(["source", "delivery", "draft", "knowledge"]),
-                and_(db.CleanupJob.target_kind == "run", db.CleanupJob.summary["user_requested"].as_boolean().is_(True))))
+                and_(db.CleanupJob.target_kind == "run", db.CleanupJob.summary["user_requested"].as_boolean().is_(True)),
+            ))
             if kind:
                 query = query.where(db.CleanupJob.target_kind == kind)
             else:
                 query = query.where(db.CleanupJob.target_kind.in_(["source", "delivery", "draft"]))
             return [public_job(job_view(row)) for row in session.scalars(query.order_by(
-                (db.CleanupJob.status == "completed").asc(), db.CleanupJob.updated_at.desc()).limit(limit))]
+                (db.CleanupJob.status == "completed").asc(), db.CleanupJob.updated_at.desc(),
+            ).limit(limit))]
 
     def get_job(self, identity):
         job = self.jobs.get(identity)
@@ -205,84 +234,47 @@ class AssetCleaner:
         return self.get_job(claim["id"])
 
     def _collect(self, session, job):
-        if not ReferenceCatalog.ready(session):
-            self.jobs.advance_in(job, phase="asset_collect")
-            return
         identity = job.target_id.split(":", 1)[0]
-        graph = reachable_assets(session, workspace_values=scan_workspace_references(session.info.get("file_store")))
-        nodes = select(graph.c.node)
         files, removed = [], 0
         if job.target_kind == "source":
-            query = select(db.SourceVersion).where(db.SourceVersion.source_id == identity)
-            versions = list(session.scalars(query.where(~(literal("source_version:") + db.SourceVersion.id).in_(nodes))
-                .order_by(db.SourceVersion.id).limit(self.batch_size)))
-            for version in versions:
-                if original := _remove_version(session, version):
-                    files.append(original)
-            removed = len(versions)
-            kept = session.scalar(select(func.count()).select_from(query.subquery())) if not removed else 0
+            row = session.get(db.Source, identity)
+            if row is not None and row.deleted_at is not None:
+                versions = list(session.scalars(
+                    select(db.SourceVersion)
+                    .where(db.SourceVersion.source_id == identity)
+                    .order_by(db.SourceVersion.id)
+                    .limit(self.batch_size)
+                ))
+                for version in versions:
+                    if original := _remove_version(session, version):
+                        files.append(original)
+                removed = len(versions)
+                # 兜底清理无任何版本的空来源记录
+                if not versions and session.get(db.Source, identity) is not None:
+                    from knowledgeops_agent.retrieval.indexing import remove_rag_asset
+
+                    remove_rag_asset(session, "source", identity)
+                    session.execute(delete(db.SourceUse).where(db.SourceUse.source_id == identity))
+                    session.execute(delete(db.Source).where(db.Source.id == identity))
         elif job.target_kind == "draft":
-            row = session.get(db.ChangeSet, identity)
-            owner = session.get(db.Run, row.root_id) if row else None
-            kept = int(bool(row and (not owner or owner.lifecycle_state not in {"cleaning", "expired", "deleted"}
-                or row.retention_intent != "temporary" or row.status == "published" or session.scalar(
-                select(graph.c.node).where(graph.c.node == "draft:" + identity)))))
-            if row and not kept:
-                remove_draft(session, row)
-                removed = 1
+            # L1 保护下草稿不走后台自动删除；兼容历史残留 draft 清理作业直接安全收敛。
+            removed = 0
         else:
             row = session.get(db.DeliveredFile, identity)
-            kept = int(bool(row and session.scalar(select(graph.c.node).where(graph.c.node == "delivery:" + identity))))
-            if row and not kept:
+            if row is not None and row.deleted_at is not None:
                 if row.storage_key != f"deliveries/blobs/{_digest(row.sha256)[:2]}/{row.sha256}":
                     raise ValueError("delivery storage key is outside its content-addressed storage")
                 files = [[row.storage_key, row.sha256]]
-                session.execute(delete(db.AssetReference).where(or_(db.AssetReference.origin_node == "delivery:" + identity,
-                    db.AssetReference.target_node == "delivery:" + identity)))
                 session.delete(row)
                 removed = 1
-        summary = {**job.summary, "deleted": job.summary.get("deleted", 0) + removed, "kept": kept}
-        self.jobs.advance_in(job, phase="asset_files" if files else "asset_collect" if removed else "completed",
-            cursor={"files": files} if files else {}, summary=summary, completed=not files and not removed)
-
-    def reconcile(self, *, after=None, limit=100):
-        """日常有界巡检：最后一个真实引用消失后重新安排回收，不把首次保留当永久钉住。
-
-        旧意图未知的来源仍是根，不会进入候选。这里只登记作业，不在扫描事务删文件。
-        """
-        with workspace_lock(self.sessions), self.sessions.begin() as session:
-            lock_control(session)
-            if not ReferenceCatalog.ready(session):
-                return {"scheduled": 0, "next_cursor": after, "waiting_for_references": True}
-            graph = reachable_assets(session, workspace_values=scan_workspace_references(session.info.get("file_store")))
-            nodes = select(graph.c.node)
-            candidates = union(select((literal("source:") + db.Source.id).label("node")).join(db.SourceVersion).where(
-                db.Source.ownership_known, ~(literal("source_version:") + db.SourceVersion.id).in_(nodes)),
-                select((literal("delivery:") + db.DeliveredFile.id).label("node")).where(
-                    db.DeliveredFile.deleted_at.is_not(None), ~(literal("delivery:") + db.DeliveredFile.id).in_(nodes)),
-                select((literal("draft:") + db.ChangeSet.id).label("node")).where(
-                    db.ChangeSet.retention_intent == "temporary", db.ChangeSet.status != "published", ~(literal("draft:") + db.ChangeSet.id).in_(nodes),
-                    db.ChangeSet.root_id.in_(select(db.Run.id).where(db.Run.lifecycle_state.in_(["cleaning", "expired", "deleted"]))),
-                )).subquery()
-            query = select(candidates.c.node).order_by(candidates.c.node).limit(limit + 1)
-            if after:
-                query = query.where(candidates.c.node > after)
-            found = list(session.scalars(query))
-            scheduled = 0
-            for node in found[:limit]:
-                kind, identity = node.split(":", 1)
-                # 人工移除和另一轮扫描已安排的作业优先；同来源不同会话也不重复领取。
-                if session.scalar(select(db.CleanupJob.id).where(db.CleanupJob.target_kind == kind,
-                    or_(db.CleanupJob.target_id == identity, db.CleanupJob.target_id.startswith(identity + ":")),
-                    db.CleanupJob.status != "completed").limit(1)):
-                    continue
-                row = session.get({"source": db.Source, "delivery": db.DeliveredFile, "draft": db.ChangeSet}[kind], identity)
-                job = self.jobs.create(session, kind, identity)
-                title = row.title if kind == "source" else row.name if kind == "delivery" else "临时知识草稿"
-                self.jobs.advance_in(job, phase="asset_collect", summary={"title": title,
-                    "scope": "unreferenced", "reasons": ["最后一个有效使用者已解除。"], "deleted": 0, "kept": 0})
-                scheduled += 1
-            return {"scheduled": scheduled, "next_cursor": found[limit - 1] if len(found) > limit else None}
+        summary = {**job.summary, "deleted": job.summary.get("deleted", 0) + removed, "kept": 0}
+        self.jobs.advance_in(
+            job,
+            phase="asset_files" if files else "asset_collect" if removed else "completed",
+            cursor={"files": files} if files else {},
+            summary=summary,
+            completed=not files and not removed,
+        )
 
     @staticmethod
     def _delivery_files(session, files):

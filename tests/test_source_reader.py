@@ -1,9 +1,12 @@
-"""全文阅读与材料移除共享不可变版本，不能破坏已经给出的引用。"""
+"""全文阅读与 L1 材料显式直删：在途运行期阻断，结束后直接删除且不残留旧引用。"""
+
+import pytest
 
 from knowledgeops_agent.app.lifecycle.asset_cleanup import AssetCleaner
-from knowledgeops_agent.app.lifecycle.catalog import ReferenceCatalog
 from knowledgeops_agent.app.lifecycle.jobs import CleanupJobs
 from knowledgeops_agent.app.runs.service import RunService
+from knowledgeops_agent.persistence import models as db
+from knowledgeops_agent.persistence.files import FileStore
 from knowledgeops_agent.sources.service import SourceService
 
 
@@ -18,29 +21,35 @@ def test_full_reader_joins_all_segments_without_creating_evidence(business_sessi
     assert content['segments'][-1]['end'] == len(text)
 
 
-def test_remove_source_hides_selection_but_preserves_pinned_references(business_sessions, tmp_path):
+def test_remove_source_blocks_active_run_then_deletes_directly_after_settled(business_sessions, tmp_path):
+    business_sessions.configure(info={"file_store": FileStore(tmp_path / "ws"), "source_store": FileStore(tmp_path)})
     sources = SourceService(business_sessions, tmp_path)
     source = sources.import_text('被引用材料', '这是历史引用的完整原文')
     jobs = RunService(business_sessions)
     chat = jobs.create_conversation()
     run = jobs.enqueue(chat['id'], '读取材料', request_key='source-reader')
-    evidence = sources.read_segment(source['segments'][0]['id'], root_id=run['id'])
-    catalog = ReferenceCatalog(business_sessions)
-    for _ in range(100):
-        if catalog.step(limit=100)['complete']:
-            break
+    sources.read_segment(source['segments'][0]['id'], root_id=run['id'])
     cleaner = AssetCleaner(business_sessions, CleanupJobs(business_sessions))
+    # 存在未结束运行使用该材料时，禁止删除
+    blocked = cleaner.preview('source', source['id'])
+    assert not blocked['eligible']
+    # 运行结束后允许直删，全量清理版本与证据，重导生成新身份
+    with business_sessions.begin() as session:
+        row = session.get(db.Run, run['id'])
+        row.status, row.finished_at = 'completed', jobs.now()
     preview = cleaner.preview('source', source['id'])
+    assert preview['eligible'] and preview['counts'] == {'delete': 1, 'keep': 0}
     result = sources.remove_source(source['id'], expected_version=preview['version'])
     assert result['status'] == 'pending'
     assert sources.list_sources() == []
-    # 另一会话已读取该材料；移出材料库不应移除它的使用关系。
-    assert sources.get_source(source['id'])['id'] == source['id']
-    assert sources.get_evidence(evidence['id'])['text'] == '这是历史引用的完整原文'
-    assert sources.full_content(source['version_id'])['text'] == '这是历史引用的完整原文'
     assert sources.remove_source(source['id'], expected_version=preview['version'])['id'] == result['id']
-    assert cleaner.step(identity=result['id'])['status'] == 'completed'
-    # 共享身份尚有会话使用时重新保存复用它，旧引用保持原固定版本。
+    for _ in range(10):
+        st = cleaner.jobs.get(result['id'])
+        if st['status'] == 'completed':
+            break
+        cleaner.step(identity=result['id'])
+    assert cleaner.jobs.get(result['id'])['status'] == 'completed'
+    with pytest.raises(KeyError):
+        sources.get_source(source['id'])
     fresh = sources.import_text('再次导入', '这是历史引用的完整原文')
-    assert fresh['id'] == source['id']
-    assert len(sources.list_sources()) == 1
+    assert fresh['id'] != source['id']

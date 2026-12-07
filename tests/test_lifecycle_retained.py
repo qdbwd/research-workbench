@@ -1,14 +1,12 @@
-"""材料目录不等于正文引用；快照祖先和历史副本可以在证明不可达后释放。"""
+"""快照祖先和历史副本在证明不可达后释放；活运行绑定的快照与未归档工作消息受保护。"""
 
 import hashlib
 
 from langchain_core.messages import HumanMessage
 from sqlalchemy import select
 
-from knowledgeops_agent.app.lifecycle.references import replace_references
 from knowledgeops_agent.app.lifecycle.retained import (
     history_reachability,
-    pin_checkpoint_artifacts,
     prune_history,
     prune_snapshots,
 )
@@ -34,7 +32,6 @@ def snapshot_row(session, chat, run, *, content, parent=None):
     )
     session.add(snapshot)
     session.flush()
-    replace_references(session, "snapshot", snapshot.id, content, snapshot=True)
     return snapshot
 
 
@@ -64,7 +61,6 @@ def test_old_snapshot_is_pinned_by_live_run_then_released_without_changing_lates
         assert latest.parent_snapshot_id is None
         assert latest.content == latest_content and latest.content_hash == content_hash(latest_content)
         assert session.get(db.Run, recent.id).continuation_snapshot_id is None
-        assert list(session.scalars(select(db.ArtifactRetentionReference))) == []
 
 
 def test_history_keeps_snapshot_batches_and_working_messages_but_removes_unreachable_rows(business_sessions):
@@ -107,17 +103,3 @@ def test_live_owner_batch_is_protected_even_before_snapshot_is_committed(busines
             "batches": 0, "records": 0, "remaining": False,
         }
         assert session.get(db.TaskHistoryRecord, ("scope", record["id"])) is not None
-
-
-def test_checkpoint_reference_is_replaceable_and_does_not_grant_access(business_sessions):
-    with business_sessions.begin() as session:
-        owner = run_row(session, None)
-        consumer = run_row(session, None)
-        artifact = db.RunArtifact(run_id=owner.id, kind="tool_result", content="text", content_hash="a" * 64)
-        session.add(artifact)
-        session.flush()
-        pin_checkpoint_artifacts(session, consumer.id, {"task_notes": {"artifact_id": artifact.id}})
-        assert len(list(session.scalars(select(db.ArtifactRetentionReference)))) == 1
-        pin_checkpoint_artifacts(session, consumer.id, {})
-        assert list(session.scalars(select(db.ArtifactRetentionReference))) == []
-        assert consumer.continuation_snapshot_id is None  # 保留引用没有给其他根新增读取许可。

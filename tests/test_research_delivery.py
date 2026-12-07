@@ -279,7 +279,6 @@ def test_acceptance_creates_clean_milestone_after_precommit_during_drain(
 def test_delivery_publishes_bounded_chat_summary_with_fixed_citations(client, services):
     from test_research_execution import submit
 
-    from knowledgeops_agent.persistence.models import AssetReference
     from knowledgeops_agent.research.deliveries import submit as submit_delivery
 
     chat, task = create_task(client)
@@ -306,8 +305,6 @@ def test_delivery_publishes_bounded_chat_summary_with_fixed_citations(client, se
     assert citation in body
     assert f"[查看研发成果](/research/{task['id']}?delivery={entry['id']})" in body
     assert "[固定研究版本](" in body
-    with services.sessions() as session:
-        assert session.get(AssetReference, ("message", entry["id"], f"source_version:{source['version_id']}"))
 
 
 def test_material_scope_cross_run_draft_map_links_and_bulk_outputs(client, services):

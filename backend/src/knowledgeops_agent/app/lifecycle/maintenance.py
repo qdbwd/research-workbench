@@ -2,7 +2,7 @@
 
 from datetime import timedelta
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert
 
 from knowledgeops_agent.app.lifecycle.configuration_history import (
@@ -13,14 +13,13 @@ from knowledgeops_agent.app.lifecycle.details import RunDetailCleaner
 from knowledgeops_agent.app.lifecycle.installed_content import collect_installations
 from knowledgeops_agent.app.lifecycle.materials import RunRetentionCleaner
 from knowledgeops_agent.app.lifecycle.retained import root_history_scopes
-from knowledgeops_agent.app.lifecycle.workspace import refresh_workspace_references
 from knowledgeops_agent.app.runs.control import lock_control
 from knowledgeops_agent.evolution.history import cleanup_jobs
-from knowledgeops_agent.knowledge.files import workspace_lock
 from knowledgeops_agent.persistence import models as db
 from knowledgeops_agent.persistence.temporary import collect_temporaries
 
 SCAN_STATE = "lifecycle-scan-v1"
+SCAN_PHASES = ("adopt", "expire", "reconcile", "content", "configuration", "temporary")
 
 
 class LifecycleMaintenance:
@@ -77,9 +76,8 @@ class LifecycleMaintenance:
                    mcp_manager=MCPManagement(services.sessions))
 
     def tick(self) -> dict:
-        """每次最多推进一个删除步骤和一个扫描批次；关闭自动扫描不遗弃已接受的作业。"""
-        # 引用目录是删除预览的前提，关闭自动回收不应使人工删除永久等待回填。
-        result = {"references": self.retained.catalog.step(limit=self.details.batch_size), "job": self.advance()}
+        """每次最多推进一个删除步骤和一个 6 阶段 L3 定时扫描批次；关闭自动扫描不遗弃已接受的作业。"""
+        result = {"job": self.advance()}
         if self.enabled:
             result["scan"] = self.scan_step()
             result["jobs_expired"] = self.jobs.prune_completed(retention_days=self.job_retention, limit=self.details.batch_size)
@@ -162,6 +160,10 @@ class LifecycleMaintenance:
         next_time = self.now()
         try:
             phase = cursor.get("phase", "adopt")
+            if phase not in SCAN_PHASES:
+                # 兼容升级前旧维护游标（如 workspace / assets / knowledge），自动回退 adopt。
+                phase = "adopt"
+                cursor = {"phase": "adopt"}
             if phase == "adopt":
                 result = self.details.eligibility.refresh_retention(limit=self.details.batch_size, after_id=cursor.get("after"))
                 cursor = {"phase": "adopt", "after": result["next_cursor"]} if result["next_cursor"] else {"phase": "expire"}
@@ -176,35 +178,12 @@ class LifecycleMaintenance:
                             # 预览之后有新依赖不算失败，下一次扫描按真实状态重新判断。
                             if self.details.preview(identity)["eligible"]:
                                 raise
-                cursor = {"phase": "expire", "after": ids[-1]} if more else {"phase": "workspace"}
-            elif phase == "workspace":
-                with workspace_lock(self.sessions), self.sessions.begin() as session:
-                    lock_control(session)
-                    refresh_workspace_references(session, session.info.get("file_store"))
-                    closed = select(db.Run.id).where(db.Run.lifecycle_state != "active")
-                    session.execute(delete(db.ArtifactRetentionReference).where(
-                        db.ArtifactRetentionReference.owner_kind.in_(["run", "run_input", "checkpoint"]),
-                        db.ArtifactRetentionReference.owner_id.in_(closed),
-                    ))
-                    session.execute(delete(db.AssetReference).where(
-                        db.AssetReference.owner_kind.in_(["run", "run_input", "checkpoint"]), db.AssetReference.owner_id.in_(closed),
-                    ))
-                cursor = {"phase": "reconcile"}
+                cursor = {"phase": "expire", "after": ids[-1]} if more else {"phase": "reconcile"}
             elif phase == "reconcile":
                 ids, more = self._roots("expired", cursor.get("after"))
                 for identity in ids:
                     self._reconcile(identity)
-                cursor = {"phase": "reconcile", "after": ids[-1]} if more else {"phase": "assets"}
-            elif phase == "assets":
-                extra = self.assets.reconcile(after=cursor.get("after"), limit=self.details.batch_size)
-                cursor = {"phase": "assets", "after": extra["next_cursor"]} if (
-                    extra.get("waiting_for_references") or extra["next_cursor"]
-                ) else {"phase": "knowledge"}
-            elif phase == "knowledge":
-                extra = self.knowledge.reconcile(after=cursor.get("after"), limit=self.details.batch_size)
-                cursor = {"phase": "knowledge", "after": extra["next_cursor"]} if (
-                    extra.get("waiting_for_references") or extra["next_cursor"]
-                ) else {"phase": "content"}
+                cursor = {"phase": "reconcile", "after": ids[-1]} if more else {"phase": "content"}
             elif phase == "content":
                 index = int(cursor.get("root", 0))
                 if index < len(self.temporary_roots):

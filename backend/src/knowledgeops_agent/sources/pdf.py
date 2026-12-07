@@ -15,6 +15,7 @@ import pypdfium2
 from pypdf import PdfReader
 from sqlalchemy import delete, func, select
 
+from knowledgeops_agent.app.runs.control import lock_control
 from knowledgeops_agent.persistence.models import Source, SourceSegment, SourceVersion
 from knowledgeops_agent.retrieval.index import add_source_chunks
 from knowledgeops_agent.retrieval.indexing import maybe_enqueue_asset_index
@@ -54,6 +55,8 @@ def _ocr_page(data: bytes, page_index: int) -> str:
 
 def _set_status(sources: SourceService, version_id: str, status: str, error: str | None = None):
     with sources.sessions.begin() as session:
+        # 显式先取全局控制锁，再锁来源与版本行，避免与手动删除/向量索引产生锁序反转或竞态。
+        lock_control(session)
         source = session.scalar(select(Source).join(SourceVersion).where(
             SourceVersion.id == version_id,
         ).with_for_update(of=Source))
@@ -83,6 +86,8 @@ def _save_page(
 ):
     """页级原子保存：恢复跳过成功页，重试失败页不改动已被引用的片段。"""
     with sources.sessions.begin() as session:
+        # 与 AssetCleaner 共用先控制锁后行锁顺序，消除原 before_flush 隐式锁移除后的并发窗口。
+        lock_control(session)
         session.scalar(
             select(SourceVersion).where(SourceVersion.id == version_id).with_for_update()
         )

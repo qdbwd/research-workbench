@@ -17,7 +17,6 @@ from test_runtime import setup_run
 
 from knowledgeops_agent.app.runs.guidance import steer
 from knowledgeops_agent.persistence.models import (
-    AssetReference,
     ChatMessage,
     ConversationEvent,
     ConversationIndexState,
@@ -47,19 +46,12 @@ def test_leaving_queue_restores_latest_research_run(client, services, operation)
     queued = services.jobs.enqueue(cid, f"补充核对[资料](/sources/{source['id']})", request_key="queued-review")
     with services.sessions() as session:
         assert session.get(ResearchPermit, permit["id"]).latest_run_id == queued["id"]
-        assert session.scalar(select(AssetReference).where(
-            AssetReference.owner_kind == "run_input", AssetReference.owner_id == queued["id"],
-        )) is not None
 
     url = f"/api/runs/{queued['id']}"
     response = (client.delete(url + "/queued-message") if operation == "withdraw" else
                 client.post(url + "/guide", json={"target_root_id": active_id, "target_generation": 1}))
     assert response.status_code == 200, response.text
     with services.sessions() as session:
-        if operation == "withdraw":
-            assert session.scalar(select(AssetReference).where(
-                AssetReference.owner_kind == "run_input", AssetReference.owner_id == queued["id"],
-            )) is None
         assert session.get(ResearchPermit, permit["id"]).latest_run_id == active_id
 
 

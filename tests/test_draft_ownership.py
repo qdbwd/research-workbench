@@ -9,7 +9,7 @@ from knowledgeops_agent.persistence import models as db
 
 def test_save_draft_preserves_body_revision_and_publication_boundary(runtime_services):
     _, knowledge, _, _, new, draft = drafts(runtime_services)
-    assert draft["retention_intent"] == "temporary"
+    assert draft["retention_intent"] == "saved"
     revised = knowledge.edit_draft(draft["id"], draft["operations"], expected_revision=1, actor_run_id=new["id"])
     with pytest.raises(ValueError, match="已变化"):
         knowledge.save_draft(draft["id"], expected_revision=1)
@@ -27,7 +27,7 @@ def test_late_save_cannot_change_an_accepted_conversation_deletion(runtime_servi
         session.get(db.Conversation, old["conversation_id"]).deletion_state = "deleting"
     with pytest.raises(ValueError, match="会话"):
         knowledge.save_draft(draft["id"], expected_revision=1)
-    assert knowledge.get_draft(draft["id"])["retention_intent"] == "temporary"
+    assert knowledge.get_draft(draft["id"])["retention_intent"] == "saved"
 
 
 def test_direct_human_draft_save_is_explicit_and_part_of_idempotent_input(runtime_services):

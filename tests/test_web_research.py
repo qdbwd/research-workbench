@@ -123,7 +123,8 @@ def test_search_discovery_is_not_evidence_and_page_cache_preserves_snapshot(
     again = service.read("https://example.org/guide", root_id="research-two")
     assert len(fetches) == 1 and again["cached"] is True
     assert first["source"]["version_id"] == again["source"]["version_id"]
-    assert sources.list_sources() == []
+    # 非试用网页抓取默认同步进入 L1 材料库，同时保留各运行视图关联。
+    assert [item["id"] for item in sources.list_sources()] == [first["source"]["id"]]
     assert sources.list_sources(root_id="research-one")[0]["id"] == first["source"]["id"]
     assert sources.list_sources(root_id="research-two")[0]["id"] == first["source"]["id"]
     assert first["evidence"]["root_id"] != again["evidence"]["root_id"]

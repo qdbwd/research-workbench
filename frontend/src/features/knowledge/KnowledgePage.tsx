@@ -13,6 +13,7 @@ import {
   Loading,
   Markdown,
   PageTitle,
+  ResourceUnavailable,
 } from '../../shared/ui/components';
 import type { ChangeSet, Knowledge } from '../../shared/types/types';
 import { useWorkspace } from '../../shared/state/workspace';
@@ -143,7 +144,14 @@ export function ArticlePage() {
   const [deleting, setDeleting] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   if (article.loading) return <Loading />;
-  if (article.error || !article.data) return <ErrorBox message={article.error || '文章不存在'} />;
+  if (article.error || !article.data) {
+    return (
+      <>
+        <BackLink to="/knowledge">返回知识库</BackLink>
+        <ResourceUnavailable status={article.errorStatus} message={article.error || '文章不存在'} />
+      </>
+    );
+  }
   const item = article.data;
   const latest = history.data?.[0];
   async function prepareAction(action: 'archive' | 'restore') {
@@ -235,7 +243,7 @@ export function ArticlePage() {
       <ErrorBox message={actionError} />
       {item.deleted_at && (
         <p className="rounded-lg border border-line p-4 text-sm text-muted">
-          这篇文章已从知识库移除。此版本因仍被引用而保留，仅供查看。
+          这篇文章已从知识库移除，后台正在完成清理。
         </p>
       )}
       {deleting && (

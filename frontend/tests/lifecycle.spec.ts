@@ -1,23 +1,25 @@
 import { expect, test } from '@playwright/test';
 import { openConversationActions } from './conversation-actions';
 
-test('删除预览说明临时资产与保留资产，完成后实际释放无依赖材料', async ({
+const SHOT_DIR = process.env.KNOWLEDGEOPS_SCREENSHOT_DIR ?? '../artifacts/verification/exec20/round2';
+
+test('删除预览明确说明只清会话记录并完整保留材料库与草稿', async ({
   page,
   request,
-}, info) => {
+}) => {
   test.setTimeout(120000);
   const seeded = await (await request.post('/api/__offline/lifecycle-seed?temporary=true')).json();
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`/chat/${seeded.id}`);
   await openConversationActions(page, seeded.id);
   await page.getByRole('menuitem', { name: '永久删除', exact: true }).click();
-  await expect(
-    page.getByText('同时清理1 份未发布草稿和1 份独占临时材料。', { exact: true }),
-  ).toBeVisible();
-  await expect(page.getByText(/已发布知识、材料库、研发任务和长期记忆/)).toBeVisible();
-  await page.screenshot({ path: info.outputPath('deletion-preview.png'), fullPage: true });
+  await expect(page.getByText(/删除后，本会话的聊天记录和执行过程无法恢复/)).toBeVisible();
+  await expect(page.getByText(/知识库文档与草稿、材料库、交付文件、研发任务与长期记忆均不受影响/)).toBeVisible();
+  await expect(page.getByText(/独占临时材料/)).toHaveCount(0);
+  await page.screenshot({ path: `${SHOT_DIR}/conversation-delete-1440.png`, fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByRole('dialog', { name: '删除会话' })).toBeVisible();
-  await page.screenshot({ path: info.outputPath('deletion-mobile.png'), fullPage: true });
+  await page.screenshot({ path: `${SHOT_DIR}/conversation-delete-390.png`, fullPage: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
@@ -27,10 +29,9 @@ test('删除预览说明临时资产与保留资产，完成后实际释放无�
     status: 'completed',
   });
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  const assets = await request.post(`/api/__offline/lifecycle-assets/${seeded.temporary_source_id}/${seeded.temporary_draft_id}`);
-  expect(await assets.json()).toEqual({ source: 'completed', draft: 'completed' });
-  expect((await request.get(`/api/sources/${seeded.temporary_source_id}`)).status()).toBe(404);
-  expect((await request.get(`/api/changesets/${seeded.temporary_draft_id}`)).status()).toBe(404);
+  // 三层存储隔离：普通会话删除绝不删除聊天导入的 L1 材料与未发布草稿
+  expect((await request.get(`/api/sources/${seeded.temporary_source_id}`)).status()).toBe(200);
+  expect((await request.get(`/api/changesets/${seeded.temporary_draft_id}`)).status()).toBe(200);
 });
 
 test('chat deletion survives navigation and preserves independent source and draft', async ({
@@ -47,7 +48,7 @@ test('chat deletion survives navigation and preserves independent source and dra
   await page.goto(`/chat/${chat.id}`);
   await openConversationActions(page, chat.id);
   await page.getByRole('menuitem', { name: '永久删除', exact: true }).click();
-  await expect(page.getByText(/以下内容会保留/)).toBeVisible();
+  await expect(page.getByText(/不受影响/)).toBeVisible();
   await page.screenshot({ path: info.outputPath('deletion-preview.png'), fullPage: true });
   await page.getByRole('button', { name: '确认删除会话' }).click();
   await expect(page).toHaveURL('/');

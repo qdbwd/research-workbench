@@ -89,7 +89,7 @@ it.each(['evidence', 'source-version'])(
     );
     expect(await screen.findByText('只能属于旧地址的内容')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('link', { name: '打开另一记录' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('目标记录不存在');
+    expect(await screen.findByText('该文件或文档已被移动或删除')).toBeInTheDocument();
     expect(screen.queryByText('只能属于旧地址的内容')).not.toBeInTheDocument();
   },
 );

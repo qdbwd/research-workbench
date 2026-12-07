@@ -5,7 +5,6 @@ import re
 from sqlalchemy import or_, select
 
 from knowledgeops_agent.app.conversations import fingerprint, touch_messages
-from knowledgeops_agent.app.lifecycle.references import replace_references
 from knowledgeops_agent.app.runs.children import unsettled_children
 from knowledgeops_agent.app.runs.control import lock_control
 from knowledgeops_agent.knowledge.citations import EVIDENCE_LINK, EVIDENCE_URL, MARKER
@@ -328,12 +327,11 @@ def advance(session, jobs, row):
     root.finished_at = jobs.now()
     jobs._event(session, root, "finished", {"status": root.status, "outcome": root.outcome})
     if task.home_conversation_id:
-        text, excerpt_refs = _chat_delivery(session, task, row, answer)
+        text, _ = _chat_delivery(session, task, row, answer)
         session.add(ChatMessage(
             id=row.id, conversation_id=task.home_conversation_id, run_id=root.id, role="assistant",
             content=text, user_sequence=root.conversation_sequence or 0, created_at=jobs.now(),
         ))
-        replace_references(session, "message", row.id, [text, *excerpt_refs])
         touch_messages(session, task.home_conversation_id, activity_at=jobs.now())
 
 

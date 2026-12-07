@@ -29,18 +29,13 @@ def test_source_full_content_and_idempotent_delete_http(client, services):
     source = result.json()
     content_path = f"/api/source-versions/{source['version_id']}/content"
     assert client.get(content_path).json()['text'] == body
-    # 移除材料后保留的是实际被独立资产引用的版本，不再无条件保留所有旧正文。
+    # 三层存储模型下手动删除材料直接彻底清除版本，即使其他材料文本提及该链接也返回 404。
     reference = client.post('/api/sources/text', json={
         'title': '引用固定正文', 'content': f"[全文](/source-versions/{source['version_id']})",
     })
     assert reference.status_code == 201
-    for _ in range(100):
-        if services.lifecycle.retained.catalog.step(limit=100)['complete']:
-            break
-    else:
-        raise AssertionError('reference catalog did not finish')
     preview = client.get(f"/api/assets/source/{source['id']}/deletion-preview").json()
-    assert preview['eligible'] and preview['counts'] == {'delete': 0, 'keep': 1}
+    assert preview['eligible'] and preview['counts'] == {'delete': 1, 'keep': 0}
     path = f"/api/sources/{source['id']}"
     assert client.delete(path).status_code == 422
     accepted = client.request('DELETE', path, json={'expected_version': preview['version']})
@@ -53,6 +48,6 @@ def test_source_full_content_and_idempotent_delete_http(client, services):
         if state['status'] == 'completed':
             break
         assert state['status'] != 'failed', state
-    assert state['status'] == 'completed' and state['summary']['kept'] == 1
+    assert state['status'] == 'completed' and state['summary']['deleted'] == 1
     assert source['id'] not in [item['id'] for item in client.get('/api/sources').json()]
-    assert client.get(content_path).json()['text'] == body
+    assert client.get(content_path).status_code == 404

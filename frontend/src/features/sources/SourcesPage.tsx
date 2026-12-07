@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { FileUp, FileText, ExternalLink, Search } from 'lucide-react';
 import { api, messageOf, send, useResource } from '../../shared/api/api';
-import { Badge, Empty, ErrorBox, Loading, PageTitle } from '../../shared/ui/components';
+import { Badge, Empty, ErrorBox, Loading, PageTitle, ResourceUnavailable } from '../../shared/ui/components';
 import { Dialog } from '../../shared/ui/Dialog';
 import { BackLink } from '../../shared/ui/Workbench';
 import type { Evidence, Run, Source, SourceDetail } from '../../shared/types/types';
@@ -72,7 +72,7 @@ export function SourcesPage() {
         </Select>
       </label>
       <ErrorBox message={error} />
-      {conversationId && <p className="text-sm text-control">材料导入本次会话。需要跨会话使用时，可在详情保存到材料库。</p>}
+      {conversationId && <p className="text-sm text-control">材料将直接保存到材料库并关联到本会话，可跨会话复用；删除本会话不会删除该材料。</p>}
       {importKind === 'file' &&
         <label className="upload-zone relative mb-5.5 min-h-[285px] cursor-pointer items-center justify-center gap-[15px] rounded-[10px] border border-dashed border-line bg-canvas text-control max-md:min-h-[200px] [&>span]:text-[11px] [&>span]:text-muted [&>input]:max-w-[90%] [&>input]:border-0 [&>input]:bg-transparent [&>input]:p-[5px] [&>input]:text-[11px]">
           <FileUp size={27} />
@@ -197,17 +197,6 @@ export function SourcesPage() {
                   <a className="button button-secondary button-compact" href={source.origin} target="_blank" rel="noreferrer noopener">
                     打开原网页 ↗
                   </a>}
-                {conversationId && (source.independently_saved || source.ownership_known === false ? (
-                  <StatusPill tone="success">已独立保留</StatusPill>
-                ) : (
-                  <Button type="button" compact variant="secondary" disabled={busy}
-                    onClick={async () => {
-                      setBusy(true); setError('');
-                      try { await send(`/api/sources/${source.id}/save`); refresh(); }
-                      catch (failure) { setError(messageOf(failure)); }
-                      finally { setBusy(false); }
-                    }}>保存到材料库</Button>
-                ))}
                 <Button type="button" compact variant="danger" aria-label={`删除材料 ${source.title}`}
                   onClick={() => setRemoving(source)}>删除</Button>
               </div>
@@ -282,10 +271,7 @@ function SourceContent({ source, page }: { source: SourceDetail; page: string | 
 
 export function SourcePage() {
   const { sourceId } = useParams();
-  const { version: workspaceVersion, refresh } = useWorkspace();
-  const [saving, setSaving] = useState(false);
-  const [savedId, setSavedId] = useState<string | null>(null);
-  const [saveError, setSaveError] = useState('');
+  const { version: workspaceVersion } = useWorkspace();
   const [params] = useSearchParams();
   const { state } = useLocation();
   const citationFrom = typeof state?.citationFrom === 'string' && state.citationFrom.startsWith('/knowledge/') ? state.citationFrom : null;
@@ -296,7 +282,16 @@ export function SourcePage() {
     workspaceVersion,
   );
   if (result.loading) return <Loading />;
-  if (!result.data) return <ErrorBox message={result.error} />;
+  if (!result.data) {
+    return (
+      <>
+        <BackLink to={citationFrom ?? (conversationId ? `/sources?conversation_id=${encodeURIComponent(conversationId)}` : '/sources')}>
+          {citationFrom ? '返回知识正文' : conversationId ? '返回会话材料' : '返回材料与来源'}
+        </BackLink>
+        <ResourceUnavailable status={result.errorStatus} message={result.error} />
+      </>
+    );
+  }
   const source = result.data;
   return (
     <>
@@ -305,29 +300,13 @@ export function SourcePage() {
       </BackLink>
       <PageTitle eyebrow={`版本 V${source.version}`} title={source.title}>
         <Badge status={source.status} />
-        {!source.deleted && source.status === 'ready' && (source.independently_saved || savedId === source.id || source.ownership_known === false) &&
+        {!source.deleted && source.status === 'ready' &&
           <Link className="button button-secondary button-compact"
             to={`/retrieval?tab=docs&asset=source:${encodeURIComponent(source.id)}`}>查看分块与向量 ↗</Link>}
       </PageTitle>
-      <ErrorBox message={saveError} />
-      {source.independently_saved || savedId === source.id ? (
-        <p className="text-xs text-muted">已独立保存在材料库。</p>
-      ) : source.ownership_known && !source.deleted ? (
-        <div className="mb-4 flex flex-wrap items-center gap-3">
-          <span className="text-xs text-muted">需要以后独立使用这份正文，可以保存到材料库。</span>
-          <Button className="button-secondary" disabled={saving} onClick={async () => {
-            setSaving(true); setSaveError('');
-            try {
-              await send(`/api/sources/${source.id}/save`);
-              setSavedId(source.id); refresh();
-            } catch (failure) { setSaveError(messageOf(failure)); }
-            finally { setSaving(false); }
-          }}>保存到材料库</Button>
-        </div>
-      ) : null}
       {source.deleted && (
         <p className="notice border-l-[3px] border-[#c0a76b] bg-[#f5f0e0] px-4 py-3 text-[13px] [overflow-wrap:anywhere]">
-          此材料已从材料库移除；这里保留引用时的完整版本。
+          此材料已从材料库移除，后台正在完成清理。
         </p>
       )}
       <div className="card mb-5.5 rounded-[11px] border border-line bg-white p-6.5 max-md:p-4.5 source-reader min-w-0">
@@ -378,7 +357,14 @@ export function EvidencePage() {
   const { state } = useLocation();
   const result = useResource<Evidence>(`/api/evidence/${evidenceId}`);
   if (result.loading) return <Loading />;
-  if (!result.data) return <ErrorBox message={result.error} />;
+  if (!result.data) {
+    return (
+      <>
+        <BackLink to="/sources">返回材料与来源</BackLink>
+        <ResourceUnavailable status={result.errorStatus} message={result.error} />
+      </>
+    );
+  }
   const evidence = result.data;
   const target = evidenceTarget(evidence);
   if (target && !/^https?:\/\//i.test(target)) return <Navigate to={target} state={state} replace />;

@@ -48,7 +48,7 @@ def test_material_search_finds_unseen_passage_with_fixed_version_and_offsets(ser
 def test_material_search_uses_current_readable_versions_and_explicit_scope(services):
     db, sources, _, sessions = services
     with sessions.begin() as session:
-        session.add(db.Conversation(id="private-materials", title="试验会话"))
+        session.add(db.Conversation(id="private-materials", title="试验会话", trial_case="operations-pilot-v1"))
     options = {"origin": "demo:incident-handbook", "kind": "file"}
     old = sources.import_text("故障手册.md", "紧急变更允许事后报备。", **options)
     current = sources.import_text("故障手册.md", "紧急变更需要事前审批。", **options)

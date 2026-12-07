@@ -183,8 +183,6 @@ def _resume_with_steer(jobs, ledger, session, run):
 def steer(jobs, ledger, run_id: str, *, request_key: str, expected_generation: int,
           content: str, resume: bool = False) -> dict:
     """真人原话、回执、授权失效及可选的新代次恢复事务一次提交。"""
-    from knowledgeops_agent.app.lifecycle.references import replace_references
-
     if not content.strip() or len(content) > 20_000 or not 1 <= len(request_key) <= 200:
         raise ValueError("引导须为不超过 20000 字符的非空内容，并提供有效的操作编号")
     request_hash = fingerprint([expected_generation, content, resume])
@@ -217,7 +215,6 @@ def steer(jobs, ledger, run_id: str, *, request_key: str, expected_generation: i
         )
         session.add(user)
         session.flush()
-        replace_references(session, "message", user.id, content)
         delivery = _route(jobs, session, run, user, request_key=request_key)
         _wake_waiting(jobs, session, run, status)
         delivery = view(session.get(MessageDelivery, delivery["id"]))

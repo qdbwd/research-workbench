@@ -1,7 +1,7 @@
 import { useId, useState } from 'react';
 import { ArrowUpRight, ChevronDown, Sparkles } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { messageOf, send, useResource } from '../../shared/api/api';
+import { useResource } from '../../shared/api/api';
 import type { RunOutputCounts } from '../../shared/types/types';
 import { Button } from '../../shared/ui/Button';
 import { ErrorBox, Markdown } from '../../shared/ui/components';
@@ -45,25 +45,12 @@ export function RunOutputSummaryCard({ runId, counts, showDetails = true }: { ru
   const [showDiagnosis, setShowDiagnosis] = useState(false);
   const [requested, setRequested] = useState(false);
   const [retry, setRetry] = useState(0);
-  const [saving, setSaving] = useState<string | null>(null);
-  const [saved, setSaved] = useState<string[]>([]);
-  const [error, setError] = useState('');
   const endpoint = '/api/runs/' + encodeURIComponent(runId) + '/summary';
   const { data, loading, error: readError } = useResource<RunOutputs>(requested ? endpoint : null, counts.total + ':' + retry);
   if (!counts.total) return null;
   const task = data?.research_changes;
   const workbench = task ? researchPath(task.task_id) : null;
   const labels = outputLabels.filter(([key]) => counts[key] > 0).map(([key, label]) => counts[key] + ' ' + label);
-
-  async function saveSource(sourceId: string) {
-    setSaving(sourceId);
-    setError('');
-    try {
-      await send('/api/sources/' + encodeURIComponent(sourceId) + '/save');
-      setSaved((prior) => [...prior, sourceId]);
-    } catch (failure) { setError(messageOf(failure)); }
-    finally { setSaving(null); }
-  }
 
   function toggle() {
     setRequested(true);
@@ -88,7 +75,7 @@ export function RunOutputSummaryCard({ runId, counts, showDetails = true }: { ru
     </div>
     <div id={panel} hidden={!open} className={open ? 'grid gap-2 border-t border-[#cde0d8] px-3 py-3' : undefined}>
       {loading && !data && <p role="status" className="m-0 text-xs text-control">正在读取本次产出…</p>}
-      <ErrorBox message={readError || error} />
+      <ErrorBox message={readError} />
       {readError && <Button className={textLink + ' justify-self-start'} onClick={() => setRetry(retry + 1)}>重试读取</Button>}
       {workbench && task?.delivery && <section data-pending={task.delivery.status === 'submitted'} className={sectionClass + ' data-[pending=true]:border-[#fde68a]'}>
         <div className="flex flex-wrap items-center gap-2">
@@ -146,8 +133,6 @@ export function RunOutputSummaryCard({ runId, counts, showDetails = true }: { ru
       {data?.captured_sources?.map((item) => <section key={item.id} className={sectionClass}>
         <div className="flex flex-wrap items-center gap-2"><span className={pillClass}>采集资料</span><strong className="text-xs">{item.title}</strong>
           <Link to={item.view_url} className={textLink + ' ml-auto'}>查看正文</Link>
-          {item.independently_saved || saved.includes(item.id) ? <span className="text-xs text-brand">已保存</span>
-            : <Button className={textLink} disabled={saving !== null} onClick={() => void saveSource(item.id)}>保存到材料库</Button>}
         </div>
       </section>)}
       {!!data?.screenshots?.length && <section className={sectionClass}>

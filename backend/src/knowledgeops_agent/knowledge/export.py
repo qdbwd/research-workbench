@@ -61,25 +61,32 @@ def export_markdown(sessions, *, include_archived: bool = False) -> bytes:
             if version.document_id not in deleted and (include_archived or not version.archived):
                 documents[version.id] = (version, f"documents/{version.document_id}.md", False)
 
-        def document_path(document_id: str, version_id: str | None = None) -> str:
+        def document_path(document_id: str, version_id: str | None = None) -> str | None:
             version = (
                 session.get(KnowledgeVersion, version_id)
                 if version_id
                 else current.get(document_id)
             )
-            if version is None or version.document_id != document_id:
-                raise ValueError("export contains an unresolved knowledge link")
+            if version is None or version.document_id != document_id or version.document_id in deleted:
+                return None
             if version.id not in documents:
                 documents[version.id] = (version, f"related/{document_id}-{version.id}.md", True)
             return documents[version.id][1]
 
         def rewrite(body: str) -> str:
             def evidence_link(match):
+                # 松耦合三层模型允许用户显式删除上游材料或证据；已删除证据保留原链接文本而不中断导出。
+                if session.get(Evidence, match[1]) is None:
+                    return match.group(0)
                 evidence_ids.add(match[1])
                 return f"../sources/{match[1]}.md"
 
+            def knowledge_link(match):
+                target = document_path(match[1], match[2])
+                return "../" + target if target else match.group(0)
+
             body = EVIDENCE_LINK.sub(evidence_link, body)
-            return KNOWLEDGE_LINK.sub(lambda match: "../" + document_path(match[1], match[2]), body)
+            return KNOWLEDGE_LINK.sub(knowledge_link, body)
 
         while set(documents) - written_documents or evidence_ids - written_evidence:
             for version_id in sorted(set(documents) - written_documents):
@@ -90,6 +97,8 @@ def export_markdown(sessions, *, include_archived: bool = False) -> bytes:
                     select(KnowledgeRelation).where(KnowledgeRelation.version_id == version.id)
                 ):
                     target = document_path(relation.target_id)
+                    if target is None:
+                        continue
                     label = relation.label.replace("[", "（").replace("]", "）")
                     relations.append(
                         {"target_id": relation.target_id, "label": relation.label, "path": target}
@@ -116,7 +125,8 @@ def export_markdown(sessions, *, include_archived: bool = False) -> bytes:
             for evidence_id in sorted(evidence_ids - written_evidence):
                 evidence = session.get(Evidence, evidence_id)
                 if evidence is None:
-                    raise ValueError("export contains an unresolved evidence link")
+                    written_evidence.add(evidence_id)
+                    continue
                 metadata = {
                     "id": evidence.id,
                     "start": evidence.start_offset,

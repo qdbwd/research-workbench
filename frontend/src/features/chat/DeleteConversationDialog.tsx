@@ -88,8 +88,6 @@ export function DeleteConversationDialog({
   const active = preview?.active_run_ids ?? [];
   const blocked = preview ? hardBlocked(preview) : false;
   const stopping = active.length > 0 && !blocked;
-  const drafts = preview?.counts.unpublished_drafts ?? 0;
-  const sources = preview?.counts.exclusive_temp_sources ?? 0;
   return (
     <Dialog
       title="删除会话"
@@ -153,11 +151,8 @@ export function DeleteConversationDialog({
       {preview && (
         <>
           <p className="font-semibold [overflow-wrap:anywhere]">{preview.title}</p>
-          <p>删除后，聊天记录和执行过程无法恢复。</p>
-          <p>以下内容会保留：已发布知识、材料库、研发任务和长期记忆。</p>
-          {(drafts > 0 || sources > 0) && <p role="status" className="rounded-[10px] border border-[#eed7ab] bg-[#fef8ec] px-[11px] py-[9px] text-[12.5px] text-[#8a5a18]">
-            同时清理{[drafts > 0 && `${drafts} 份未发布草稿`, sources > 0 && `${sources} 份独占临时材料`].filter(Boolean).join('和')}。
-          </p>}
+          <p>删除后，本会话的聊天记录和执行过程无法恢复。</p>
+          <p>知识库文档与草稿、材料库、交付文件、研发任务与长期记忆均不受影响。</p>
           {stopping && <p role="status" className="rounded-[10px] border border-[#eed7ab] bg-[#fef8ec] px-[11px] py-[9px] text-[12.5px] text-[#8a5a18]">
             该会话仍有正在执行的任务，确认后将先中止当前执行再删除。
           </p>}

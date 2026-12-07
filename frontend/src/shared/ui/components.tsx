@@ -140,6 +140,31 @@ export function Empty({ title, children }: { title: string; children?: ReactNode
     </div>
   );
 }
+export function ResourceUnavailable({
+  status,
+  message,
+  expired,
+}: {
+  status?: number;
+  message?: string;
+  expired?: boolean;
+}) {
+  if (status === 410 || expired) {
+    return (
+      <Empty title="过程缓存已过期">
+        该运行过程缓存已超过 30 天自动清理，如需长期保留请下次提前保存到材料库或工作区。
+      </Empty>
+    );
+  }
+  if (status === 404) {
+    return (
+      <Empty title="该文件或文档已被移动或删除">
+        对应内容已不在当前位置，可返回列表查看其他有效资料。
+      </Empty>
+    );
+  }
+  return <ErrorBox message={message || '内容暂时无法读取'} />;
+}
 export function Badge({ status }: { status: string }) {
   // 完整的静态类名供 Tailwind 构建扫描；不根据服务端状态拼接颜色类。
   const tone = ['running', 'published', 'answered'].includes(status)

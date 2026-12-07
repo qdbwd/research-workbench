@@ -4,7 +4,7 @@ import { Link, Navigate, useParams } from 'react-router-dom';
 import { ArrowUpRight, RotateCcw, Square } from 'lucide-react';
 import { messageOf, send, statusText, terminal, useResource } from '../../shared/api/api';
 import { RunPauseControl } from './RunPauseControl';
-import { Badge, ErrorBox, Loading, Markdown, PageTitle } from '../../shared/ui/components';
+import { Badge, ErrorBox, Loading, Markdown, PageTitle, ResourceUnavailable } from '../../shared/ui/components';
 import { BackLink } from '../../shared/ui/Workbench';
 import { StatusPill } from '../../shared/ui/StatusPill';
 import type { Budgets, Run } from '../../shared/types/types';
@@ -125,7 +125,14 @@ export function RunPage() {
     setViewTab('overview');
   }, [runId]);
   if (result.loading && result.data?.id !== runId) return <Loading />;
-  if (!result.data) return <ErrorBox message={result.error} />;
+  if (!result.data) {
+    return (
+      <>
+        <BackLink to="/runs">返回运行记录</BackLink>
+        <ResourceUnavailable status={result.errorStatus} message={result.error} />
+      </>
+    );
+  }
   const run = result.data;
   if (run.user_deleted_at) return <RemovedRun run={run} />;
   if (run.kind === 'research_start')
@@ -296,7 +303,17 @@ export function RunPage() {
 
 export function RunArtifactPage() {
   const { runId, artifactId } = useParams();
+  return <RunArtifactView key={`${runId ?? ''}:${artifactId ?? ''}`} runId={runId} artifactId={artifactId} />;
+}
+
+function RunArtifactView({ runId, artifactId }: { runId?: string; artifactId?: string }) {
   const [start, setStart] = useState(0);
+  const [promoting, setPromoting] = useState<'library' | 'workspace' | null>(null);
+  const [promoteError, setPromoteError] = useState('');
+  const [savedSourceUrl, setSavedSourceUrl] = useState<string | null>(null);
+  const [savedWorkspace, setSavedWorkspace] = useState<{ workspace_path: string; viewer_url: string } | null>(null);
+  const promoteAbort = useRef<AbortController | null>(null);
+  useEffect(() => () => promoteAbort.current?.abort(), []);
   const result = useResource<{
     source_url?: string;
     text: string;
@@ -305,40 +322,135 @@ export function RunArtifactPage() {
     end: number;
     total_length: number;
     next_start: number | null;
+    image_url?: string;
+    can_promote_library?: boolean;
+    can_save_workspace?: boolean;
+    promoted_source_url?: string | null;
   }>(`/api/runs/${runId}/artifacts/${artifactId}?start=${start}`);
   if (result.data?.source_url) return <Navigate to={result.data.source_url} replace />;
+  const libraryUrl = savedSourceUrl ?? result.data?.promoted_source_url ?? null;
+
+  async function promote(target: 'library' | 'workspace') {
+    if (!runId || !artifactId || promoting !== null) return;
+    promoteAbort.current?.abort();
+    const controller = new AbortController();
+    promoteAbort.current = controller;
+    setPromoting(target);
+    setPromoteError('');
+    try {
+      const response = await send<{
+        target: 'library' | 'workspace';
+        source_url?: string;
+        workspace_path?: string;
+        viewer_url?: string;
+      }>(
+        `/api/runs/${encodeURIComponent(runId)}/artifacts/${encodeURIComponent(artifactId)}/promote`,
+        { target },
+        'POST',
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      if (target === 'library' && response.source_url) {
+        setSavedSourceUrl(response.source_url);
+      } else if (target === 'workspace' && response.viewer_url && response.workspace_path) {
+        setSavedWorkspace({ workspace_path: response.workspace_path, viewer_url: response.viewer_url });
+      }
+    } catch (failure) {
+      if (!controller.signal.aborted) setPromoteError(messageOf(failure));
+    } finally {
+      if (!controller.signal.aborted) setPromoting(null);
+    }
+  }
+
   return (
     <>
       <BackLink to={`/runs/${runId}`}>返回运行详情</BackLink>
-      <PageTitle title="运行材料原文" />
-      <ErrorBox message={result.error} />
+      <PageTitle title="运行材料原文">
+        {result.data && (
+          <div className="flex flex-wrap items-center gap-2">
+            {result.data.can_promote_library && !libraryUrl && (
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={promoting !== null}
+                onClick={() => void promote('library')}
+              >
+                {promoting === 'library' ? '正在保存…' : '保存到材料库'}
+              </Button>
+            )}
+            {result.data.can_save_workspace && (
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={promoting !== null}
+                onClick={() => void promote('workspace')}
+              >
+                {promoting === 'workspace' ? '正在保存…' : '保存到工作区'}
+              </Button>
+            )}
+          </div>
+        )}
+      </PageTitle>
+      <ErrorBox message={promoteError} />
+      {(libraryUrl || savedWorkspace) && (
+        <div className="mb-4 flex min-w-0 flex-wrap items-center gap-3 rounded-lg border border-[#cde0d8] bg-[#f6faf8] px-4 py-3 text-sm">
+          {libraryUrl && (
+            <Link className="button button-secondary button-compact shrink-0 text-xs" to={libraryUrl}>
+              已保存到材料库 · 查看材料 →
+            </Link>
+          )}
+          {savedWorkspace && (
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <span className="min-w-0 text-xs text-control [overflow-wrap:anywhere]">
+                已保存到工作区：<code className="break-all">{savedWorkspace.workspace_path}</code>
+              </span>
+              <Link
+                className="button button-secondary button-compact shrink-0 text-xs"
+                to={savedWorkspace.viewer_url}
+              >
+                查看文件 →
+              </Link>
+            </div>
+          )}
+        </div>
+      )}
       {result.loading ? (
         <Loading />
+      ) : result.error || !result.data ? (
+        <ResourceUnavailable status={result.errorStatus} message={result.error} />
       ) : (
-        result.data && (
-          <section className="card mb-5.5 rounded-[11px] border border-line bg-white p-6.5 max-md:p-4.5">
-            <p>
-              {result.data.kind} · 字符 {result.data.start}–{result.data.end} /{' '}
-              {result.data.total_length}
-            </p>
-            <pre className="source-text">{result.data.text}</pre>
-            <div className="row flex items-center gap-3">
-              <Button
-                className="secondary button-secondary"
-                disabled={start === 0}
-                onClick={() => setStart(Math.max(0, start - 6000))}
-              >
-                上一段
-              </Button>
-              <Button
-                disabled={result.data.next_start === null}
-                onClick={() => setStart(result.data?.next_start ?? start)}
-              >
-                下一段
-              </Button>
-            </div>
-          </section>
-        )
+        <section className="card mb-5.5 rounded-[11px] border border-line bg-white p-6.5 max-md:p-4.5">
+          {result.data.kind === 'browser_screenshot' && result.data.image_url ? (
+            <img
+              className="mx-auto block h-auto max-h-[70dvh] max-w-full rounded-lg border border-line object-contain"
+              alt="浏览器取证截图"
+              src={result.data.image_url}
+            />
+          ) : (
+            <>
+              <p>
+                {result.data.kind} · 字符 {result.data.start}–{result.data.end} /{' '}
+                {result.data.total_length}
+              </p>
+              <pre className="source-text">{result.data.text}</pre>
+              <div className="row flex items-center gap-3">
+                <Button
+                  className="secondary button-secondary"
+                  disabled={start === 0}
+                  onClick={() => setStart(Math.max(0, start - 6000))}
+                >
+                  上一段
+                </Button>
+                <Button
+                  disabled={result.data.next_start === null}
+                  onClick={() => setStart(result.data?.next_start ?? start)}
+                >
+                  下一段
+                </Button>
+              </div>
+            </>
+          )}
+        </section>
       )}
     </>
   );

@@ -54,8 +54,8 @@ def _stage(session, pending_event):
         def flush_before_leaf_lock(current):
             if current.in_nested_transaction() or not pending.get(current.get_transaction()):
                 return
-            # before_flush 的引用钩子可以合法地申请控制锁。所有 ORM 写入、引用处理、
-            # 投影所需业务读取必须结束，再通过同一连接直接写入叶子序号及事件。
+            # 所有 ORM 写入与投影所需业务读取必须先 flush 完成，
+            # 再通过同一连接直接申请会话事件叶子序号锁并写入事件。
             current.flush()
             grouped = defaultdict(list)
             for item in pending.pop(current.get_transaction()):

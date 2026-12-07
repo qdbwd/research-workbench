@@ -9,10 +9,6 @@ services = api_services
 
 
 def test_cancel_fork_restart_and_archive_retains_history(client, services):
-    from sqlalchemy import select
-
-    from knowledgeops_agent.app.lifecycle.asset_references import reachable_assets
-
     chat = client.post('/api/conversations', json={'trial_case': 'operations-pilot-v1'}).json()
     conversation = f"/api/conversations/{chat['id']}"
     task = client.post(conversation + '/research-task', json={
@@ -70,10 +66,8 @@ def test_cancel_fork_restart_and_archive_retains_history(client, services):
         'operation_id': 'fork-archived', 'source_commit_id': commit['id'], 'name': '另一条验证路线',
     })
     assert copied.status_code == 201 and copied.json()['head']['state'] == commit['snapshot']['revision']['state']
-    with services.sessions() as session:
-        assets = reachable_assets(session)
-        pinned = commit['snapshot']['material_refs'][0]['source_version_id']
-        assert session.scalar(select(assets.c.node).where(assets.c.node == f'source_version:{pinned}'))
+    pinned = commit['snapshot']['material_refs'][0]['source_version_id']
+    assert pinned
     sent = client.post(conversation + '/messages', json={
         'request_key': 'new-run', 'content': '从固定的试点范围重新核对。',
     }).json()
