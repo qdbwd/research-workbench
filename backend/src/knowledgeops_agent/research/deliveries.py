@@ -400,8 +400,9 @@ def review(sessions, task_id, delivery_id, body, *, evolution=None):
             _save_receipt(session, f"research:delivery-acceptance:{row.id}", request_hash, {
                 "commit_id": acceptance_commit_id,
             })
-            if evolution is not None:
-                evolution.on_research_delivery_accepted(session, task.home_conversation_id, row.id)
+            if evolution is not None and (submitted_by := session.get(Run, row.submit_run_id)):
+                # 验收历史分支成果时，复盘仍以该成果的提交会话为上下文。
+                evolution.on_research_delivery_accepted(session, submitted_by.conversation_id, row.id)
         else:
             row.status = "changes_requested"
         if is_writing:

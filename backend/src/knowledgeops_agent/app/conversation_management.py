@@ -116,79 +116,86 @@ class ConversationManagement:
                     raise ValueError("分支请求键已用于不同的参数，请重新发起。")
                 return receipt.result
             source = require_conversation(session, conversation_id)
-            query, order = ordered_messages(source.id, transcript=True)
-            query = query.where(or_(
-                Run.execution_sequence.is_not(None), MessageDelivery.status == "applied",
-                ChatMessage.id == before_message_id,
-            ))
-            messages = []
-            reached_before = False
-            for message in session.scalars(query.order_by(*order)):
-                if message.id == before_message_id and message.role == "user":
-                    reached_before = True
-                    break
-                messages.append(message)
-                if message.id == up_to_message_id:
-                    break
-            if up_to_message_id is not None and (not messages or messages[-1].id != up_to_message_id):
-                raise KeyError("未在源会话找到分支起点消息。")
-            if before_message_id and not reached_before:
-                raise KeyError("未在源会话找到可编辑的真人消息。")
-            if not messages and not reached_before:
-                raise EmptyConversation("该会话没有可分支的消息。")
-
-            now = utcnow()
-            sequence = max((message.user_sequence for message in messages), default=0)
-            branch = Conversation(
-                title=title or (source.title[:296] + "（分支）"), project_id=source.project_id,
-                runtime_settings=dict(source.runtime_settings), created_at=now, activity_at=now,
-                forked_from_conversation_id=source.id, forked_from_message_id=messages[-1].id if messages else None,
-                messages_revision=len(messages), user_sequence=sequence,
-            )
-            session.add(branch)
-            session.flush()
-            result = {**conversation_summary(branch), "message_count": len(messages),
-                      "forked_from_conversation_id": branch.forked_from_conversation_id,
-                      "forked_from_message_id": branch.forked_from_message_id}
-            touch_directory(session)
+            result = fork_transcript(session, source, title=title, up_to_message_id=up_to_message_id,
+                                     before_message_id=before_message_id)
             session.add(OperationReceipt(operation_key=key, request_hash=digest, result=result))
-            if not messages:
-                return result
-
-            seed_id = new_id()
-            seed = Run(id=seed_id, root_id=seed_id, checkpoint_id=seed_id, conversation_id=branch.id,
-                       kind="conversation_fork", lifecycle_state="active", status="completed", task="",
-                       budgets={}, execution_sequence=0, created_at=now, finished_at=now)
-            session.add(seed)
-            session.flush()
-
-            # 展示层保留原协议字段；供新模型请求的快照只注入干净的可见对话。
-            clones = [
-                ChatMessage(id=new_id(), conversation_id=branch.id, run_id=seed.id, role=message.role,
-                            content=message.content, protocol_payload=message.protocol_payload,
-                            user_sequence=message.user_sequence,
-                            created_at=now - timedelta(microseconds=len(messages) - position))
-                for position, message in enumerate(messages)
-            ]
-            session.add_all(clones)
-            session.flush()
-            from knowledgeops_agent.harness.context.continuation import USER_STOP_MARKER
-
-            history = [
-                message_to_dict(HumanMessage(clone.content, id=clone.id))
-                if clone.role == "user" else message_to_dict(AIMessage(
-                    clone.content + (USER_STOP_MARKER if (clone.protocol_payload or {}).get("stopped_by_user") else ""),
-                    id=clone.id,
-                ))
-                for clone in clones
-            ]
-            content = {"messages": history, "summary": "", "artifact_ids": [], "task_notes": []}
-            snapshot = ContinuationSnapshot(
-                conversation_id=branch.id, run_id=seed.id, generation=seed.generation, parent_snapshot_id=None,
-                covered_sequence=sequence, format_version=2, content=content, content_hash=content_hash(content),
-            )
-            session.add(snapshot)
-            session.flush()
-            branch.latest_snapshot_id = snapshot.id
             return result
 
+
+def fork_transcript(session, source, *, title=None, up_to_message_id=None, before_message_id=None,
+                    allow_empty=False, trial_case=None):
+    """复用 0066 可见聊天与干净续接快照，调用方持控制锁并写自己的回执。"""
+    query, order = ordered_messages(source.id, transcript=True)
+    query = query.where(or_(
+        Run.execution_sequence.is_not(None), MessageDelivery.status == "applied",
+        ChatMessage.id == before_message_id,
+    ))
+    messages = []
+    reached_before = False
+    for message in session.scalars(query.order_by(*order)):
+        if message.id == before_message_id and message.role == "user":
+            reached_before = True
+            break
+        messages.append(message)
+        if message.id == up_to_message_id:
+            break
+    if up_to_message_id is not None and (not messages or messages[-1].id != up_to_message_id):
+        raise KeyError("未在源会话找到分支起点消息。")
+    if before_message_id and not reached_before:
+        raise KeyError("未在源会话找到可编辑的真人消息。")
+    if not messages and not reached_before and not allow_empty:
+        raise EmptyConversation("该会话没有可分支的消息。")
+
+    now = utcnow()
+    sequence = max((message.user_sequence for message in messages), default=0)
+    branch = Conversation(
+        title=title or (source.title[:296] + "（分支）"), project_id=source.project_id, trial_case=trial_case,
+        runtime_settings=dict(source.runtime_settings), created_at=now, activity_at=now,
+        forked_from_conversation_id=source.id, forked_from_message_id=messages[-1].id if messages else None,
+        messages_revision=len(messages), user_sequence=sequence,
+    )
+    session.add(branch)
+    session.flush()
+    result = {**conversation_summary(branch), "message_count": len(messages),
+              "forked_from_conversation_id": branch.forked_from_conversation_id,
+              "forked_from_message_id": branch.forked_from_message_id}
+    touch_directory(session)
+    if not messages:
+        return result
+
+    seed_id = new_id()
+    seed = Run(id=seed_id, root_id=seed_id, checkpoint_id=seed_id, conversation_id=branch.id,
+               kind="conversation_fork", lifecycle_state="active", status="completed", task="",
+               budgets={}, execution_sequence=0, created_at=now, finished_at=now)
+    session.add(seed)
+    session.flush()
+
+    # 展示层保留原协议字段；供新模型请求的快照只注入干净的可见对话。
+    clones = [
+        ChatMessage(id=new_id(), conversation_id=branch.id, run_id=seed.id, role=message.role,
+                    content=message.content, protocol_payload=message.protocol_payload,
+                    user_sequence=message.user_sequence,
+                    created_at=now - timedelta(microseconds=len(messages) - position))
+        for position, message in enumerate(messages)
+    ]
+    session.add_all(clones)
+    session.flush()
+    from knowledgeops_agent.harness.context.continuation import USER_STOP_MARKER
+
+    history = [
+        message_to_dict(HumanMessage(clone.content, id=clone.id))
+        if clone.role == "user" else message_to_dict(AIMessage(
+            clone.content + (USER_STOP_MARKER if (clone.protocol_payload or {}).get("stopped_by_user") else ""),
+            id=clone.id,
+        ))
+        for clone in clones
+    ]
+    content = {"messages": history, "summary": "", "artifact_ids": [], "task_notes": []}
+    snapshot = ContinuationSnapshot(
+        conversation_id=branch.id, run_id=seed.id, generation=seed.generation, parent_snapshot_id=None,
+        covered_sequence=sequence, format_version=2, content=content, content_hash=content_hash(content),
+    )
+    session.add(snapshot)
+    session.flush()
+    branch.latest_snapshot_id = snapshot.id
+    return result

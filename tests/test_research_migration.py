@@ -170,6 +170,10 @@ def test_migration_preserves_history_and_guards_version_ownership():
             current = service.for_conversation("legacy-chat")
             assert current["workbench"]["counts"]["branches_total"] == 1
             assert current["workbench"]["git"]["branch_name"] == "main"
+            assert current.pop("conversation_role") == "active"
+            assert current.pop("conversation_branch_id") == first["main_branch_id"]
+            assert current.pop("conversation_branch_name") == "main"
+            assert current.pop("active_conversation") == {"id": "legacy-chat", "title": "legacy-chat"}
             assert {key: value for key, value in current.items() if key != "workbench"} == first
             for statement, params in [
                 (

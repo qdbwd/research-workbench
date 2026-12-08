@@ -8,6 +8,8 @@ Identity = Annotated[str, Field(min_length=1, max_length=36)]
 OperationId = Annotated[str, Field(min_length=1, max_length=200)]
 GoalText = Annotated[str, Field(min_length=1, max_length=2000)]
 BriefText = Annotated[str, Field(max_length=4000)]
+ResearchMarkdown = Annotated[str, Field(max_length=8000)]
+MaterialCategory = Literal["raw", "note", "experiment", "reference"]
 ResearchPhase = Literal["exploration", "investigation", "validation", "synthesis"]
 ResearchCapability = Literal["product_design", "technical_research", "experiment_analysis"]
 
@@ -24,6 +26,7 @@ class BriefPatch(Input):
     key_decisions: BriefText = ""
     blockers: BriefText = ""
     next_action: BriefText = ""
+    dead_ends: BriefText = ""
 
 
 class BriefChange(Input):
@@ -98,12 +101,49 @@ class ForkResearchCommit(Input):
     operation_id: OperationId
     source_commit_id: Identity
     name: Annotated[str, Field(min_length=1, max_length=100)]
+    conversation_mode: Literal["none", "clean", "fork_current"] = "none"
 
 
 class SwitchResearchWriteBranch(Input):
     operation_id: OperationId
     branch_id: Identity
     expected_write_version: Annotated[int, Field(strict=True, ge=1)]
+    conversation_mode: Literal["use_existing", "new_clean"] = "use_existing"
+    conversation_id: Identity | None = None
+    title: Annotated[str, Field(max_length=300)] | None = None
+
+    @model_validator(mode="after")
+    def matching_mode(self):
+        if self.conversation_mode == "new_clean" and self.conversation_id is not None:
+            raise ValueError("新开会话不能指定已有会话编号。")
+        if self.conversation_mode == "use_existing" and self.title is not None:
+            raise ValueError("使用已有会话不能指定新标题。")
+        return self
+
+
+class ActivateBranchConversation(ResearchCommand):
+    branch_id: Identity
+    conversation_id: Identity
+
+
+class UpdateResearchDocs(ResearchCommand):
+    expected_revision_id: Identity
+    research_rules_md: ResearchMarkdown | None = None
+    handoff_md: ResearchMarkdown | None = None
+    reason: Annotated[str, Field(max_length=500)] | None = None
+
+    @model_validator(mode="after")
+    def requires_document(self):
+        if self.research_rules_md is None and self.handoff_md is None:
+            raise ValueError("至少提供一份固定文档。")
+        return self
+
+
+class UpdateResearchMaterial(ResearchCommand):
+    expected_revision_id: Identity
+    source_version_id: Identity
+    category: MaterialCategory = "raw"
+    note: Annotated[str, Field(max_length=500)] = ""
 
 
 class ArchiveResearchBranch(Input):
@@ -223,7 +263,8 @@ class ResearchNode(Input):
     required: bool = True
     question: Annotated[str, Field(min_length=3, max_length=300)]
     status: NodeStatus = "open"
-    criteria: Annotated[str, Field(min_length=1, max_length=1200)]
+    criteria: Annotated[str, Field(max_length=1200)] = ""
+    ruled_out: Annotated[str, Field(max_length=2000)] = ""
     reason: Annotated[str, Field(max_length=1200)] = ""
     conclusion: Annotated[str, Field(max_length=4000)] = ""
     details: BriefText = ""
@@ -269,7 +310,9 @@ class AdoptResearchConclusion(MapAdoptionPreview):
 class CommitAdoptionPreview(NodeAdoptionTarget):
     source_commit_id: Identity
     target_branch_id: Identity
-    target_parent_id: Identity | None
+    target_parent_id: Identity | None = None
+    mode: Literal["replace", "clone_as_new"] = "replace"
+    parent_strategy: Literal["common_ancestor", "explicit"] = "common_ancestor"
 
 
 class AdoptFromResearchCommit(CommitAdoptionPreview):

@@ -80,10 +80,18 @@ def test_start_in_an_empty_chat_records_goal_once_and_controls_lifecycle(client,
     assert closed["head"] == task["head"]
     current = client.get(start).json()
     assert current.pop("workbench")["git"]["branch_name"] == "main"
+    assert current.pop("conversation_branch_id") == task["main_branch_id"]
+    assert current.pop("conversation_branch_name") == "main"
+    assert current.pop("conversation_role") == "active"
+    assert current.pop("active_conversation")["id"] == conversation_id
     assert current == closed
     assert client.get(f"/api/conversations/{conversation_id}/messages").json() == messages
     assert client.get(f"/api/sources/{source['id']}").status_code == 200
-    next_task = client.post(start, json={"operation_id": "start-again", "goal": "另一次研究"}).json()
+    request = {"operation_id": "start-again", "goal": "另一次研究"}
+    reused = client.post(start, json=request)
+    assert reused.status_code == 409 and reused.json()["code"] == "conversation_bound"
+    other = create_conversation(client)
+    next_task = client.post(f"/api/conversations/{other}/research-task", json=request).json()
     assert next_task["id"] != task["id"]
     old = client.get(f"/api/research-tasks/{task['id']}").json()
     assert old["status"] == "closed"
@@ -166,10 +174,13 @@ def test_delete_research_replays_and_preserves_chat_and_other_binding(client):
     assert client.get(path(task)).status_code == 404
     assert not client.get("/api/research-tasks").json()["items"]
     assert client.get(f"/api/conversations/{chat}/messages").json() == before
-    next_task = client.post(endpoint, json={"operation_id": "new", "goal": "新任务"}).json()
+    rejected = client.post(endpoint, json={"operation_id": "new", "goal": "新任务"})
+    assert rejected.status_code == 409 and rejected.json()["code"] == "conversation_bound"
+    new_endpoint = f"/api/conversations/{create_conversation(client)}/research-task"
+    next_task = client.post(new_endpoint, json={"operation_id": "new", "goal": "新任务"}).json()
     assert next_task["id"] != task["id"]
     assert remove("retry-after-rebind").status_code == 200
-    assert client.get(endpoint).json()["id"] == next_task["id"]
+    assert client.get(new_endpoint).json()["id"] == next_task["id"]
 
 
 def test_deleted_research_returns_404_for_revision_and_preserves_l1_source(client, services):

@@ -116,18 +116,21 @@ test('records the completed operations pilot from real fixed commits and a sandb
   await page.getByRole('button', { name: '查看研发简报' }).click();
   await page.getByRole('link', { name: '进入完整工作台' }).click();
   await page.getByRole('tab', { name: '分支与提交' }).click();
-  await page.getByRole('button', { name: '复核开放条件', exact: true }).click();
+  const branchSelector = page.getByRole('combobox', { name: '选择查看分支' });
+  await branchSelector.click();
+  await page.getByRole('option', { name: '复核开放条件', exact: true }).click();
   await page.getByRole('button', { name: '在此分支开始新一轮' }).click();
   const restart = page.getByRole('dialog', { name: '从固定提交开始新一轮' });
   await restart.getByRole('button', { name: '确认开始新一轮' }).click();
   await expect(restart).toHaveCount(0);
-  await expect(page.getByRole('button', { name: /复核开放条件.*写入中/ })).toBeVisible();
+  await expect(branchSelector).toHaveText(/复核开放条件.*当前写入/);
   expect(await get(base)).toMatchObject({ id: task.id, status: 'open', write_branch_id: followup.id });
 
   const displayEvidence = evidence.map(({ id, text, title, version, start, end, knowledge_version_id }) => ({
     id, text, title, version, start, end, kind: knowledge_version_id ? 'knowledge' : 'material',
   }));
-  const verification = process.env.KNOWLEDGEOPS_VERIFICATION_DIR ?? '../artifacts/verification';
+  const verification = process.env.KNOWLEDGEOPS_VERIFICATION_DIR
+    ?? (process.env.KNOWLEDGEOPS_BROWSER_SCREENSHOTS ? process.env.KNOWLEDGEOPS_BROWSER_SCREENSHOTS + '/..' : '../artifacts/verification');
   writeFileSync(verification + '/operations-pilot-completed.json', JSON.stringify({
     schema_version: 1,
     key: catalog.key,

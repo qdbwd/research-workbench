@@ -61,6 +61,8 @@ type Submission = {
   context?: string;
   followup?: FollowupAnchor;
   blocked?: boolean;
+  readOnly?: boolean;
+  emptyState?: string;
   notice?: ReactNode;
   placeholder?: string;
   label?: string;
@@ -519,7 +521,7 @@ export function ChatShell({
     !currentDraft.trim() || !composerState.ready || !composerState.record ||
     (!composerState.persisted && !composerState.saving) ||
     Boolean(composerState.record?.pending || composerState.record?.deleted) ||
-    Boolean(!editing && submission?.blocked);
+    Boolean(submission?.readOnly || (!editing && submission?.blocked));
 
   async function submit(steer = false) {
     if (submitDisabled || (steer && (!running || Array.from(content.trim()).length > 20000))) return;
@@ -610,11 +612,15 @@ export function ChatShell({
             {snapshot?.older_cursor && <div className="text-center"><Button className="button-quiet text-xs" disabled={thread.loading}
               onClick={() => loadHistory('older')}>加载更早的消息</Button></div>}
             {snapshot && !displayedTurns.length && !optimistic && (
-              <Empty title="这段对话还没有消息">{archived ? '恢复会话后可以继续对话。' : '在下方写下问题，或关联材料开始整理。'}</Empty>
+              submission?.emptyState && !archived
+                ? <p className="m-0 px-3 py-5 text-center text-xs text-muted [overflow-wrap:anywhere]">{submission.emptyState}</p>
+                : submission?.readOnly
+                  ? <p className="m-0 px-3 py-5 text-center text-xs text-muted">这段对话还没有消息。</p>
+                  : <Empty title="这段对话还没有消息">{archived ? '恢复会话后可以继续对话。' : '在下方写下问题，或关联材料开始整理。'}</Empty>
             )}
             {(optimistic ? [...displayedTurns, optimistic] : displayedTurns).map((turn) => <TurnView
               key={turn.request_key || turn.id} turn={turn} anchor={anchor} onOpenEvidence={openEvidence} onOpenFile={openFile}
-              onEdit={archived ? undefined : forkFromMessage} onFork={forkFromMessage}
+              onEdit={archived || submission?.readOnly ? undefined : forkFromMessage} onFork={forkFromMessage}
               forkBusy={forking} forkError={forkError} detailsState={returnToChat} footer={turnFooterSlot?.(turn, openPreview)} />)}
             {snapshot?.newer_cursor && <div className="text-center"><Button className="button-quiet text-xs" disabled={thread.loading}
               onClick={() => loadHistory('newer')}>加载更新的消息</Button></div>}
@@ -708,7 +714,7 @@ export function ChatShell({
                 withBanner={hasComposerTray}
                 input={messageInput}
                 value={currentDraft}
-                readOnly={checkingArchive || !composerState.ready || Boolean(composerState.record?.deleted)}
+                readOnly={Boolean(submission?.readOnly || checkingArchive || !composerState.ready || composerState.record?.deleted)}
                 submitDisabled={submitDisabled}
                 queueEditPosition={queueEditPosition}
                 editing={Boolean(editing)}
@@ -742,7 +748,7 @@ export function ChatShell({
                 }}
                 onCancelEdit={endQueueEdit}
                 onSubmit={(steer) => void submit(steer)}
-                controls={checkingArchive ? undefined : {
+                controls={checkingArchive || submission?.readOnly ? undefined : {
                   conversationId,
                   snapshotEligible: Boolean(displayedTurns.length),
                   trial: isTrial,

@@ -1,102 +1,200 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { ArrowUpRight, ChevronDown, Link2, Link2Off, MessageSquarePlus } from 'lucide-react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { ApiError, messageOf, useResource } from '../../shared/api/api';
-import type { Conversation } from '../../shared/types/types';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { ArrowUpRight, ChevronDown, GitBranch, LockKeyhole, MessageSquare, MessageSquarePlus } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import { ApiError, messageOf, send, useResource } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
 import { Dialog } from '../../shared/ui/Dialog';
 import { ErrorBox } from '../../shared/ui/components';
 import { Select } from '../../shared/ui/Select';
-import { returnLinkState } from '../../shared/ui/Workbench';
-import { bindResearchConversation, displayResearchTitle, unbindResearchConversation, type ResearchTask } from './api';
+import {
+  activateResearchConversation, bindResearchConversation, researchApi, researchPath,
+  type ResearchConversationResult, type ResearchTask,
+} from './api';
+import type { ResearchBranch } from './ResearchSnapshot';
 
-type Intent = 'new' | 'existing' | 'unbind';
-const menuRowBase = 'flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs hover:no-underline';
-const menuRowDefault = menuRowBase + ' text-ink hover:bg-[#f3f4f6] focus-visible:bg-[#f3f4f6]';
-const menuRowDanger = menuRowBase + ' text-danger hover:bg-[#fef2f2] focus-visible:bg-[#fef2f2]';
-const labels: Record<Intent, string> = { new: '新开研究会话', existing: '关联空闲会话', unbind: '解除会话关联' };
+export const researchContextHint = '已自动加载本分支的 RESEARCH_RULES.md、HANDOFF.md 与研究地图目录，直接输入即可继续。';
+const chatPath = (id: string) => '/chat/' + encodeURIComponent(id);
+const menuRow = 'flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-ink hover:bg-[#f3f4f6] hover:no-underline focus-visible:bg-[#f3f4f6]';
 
-export function ResearchConversationDialog({ task, intent, branchId, branchName, onChanged, onClose, onConflict }: {
-  task: ResearchTask; intent: Intent; branchId?: string; branchName?: string;
+export function ConversationChoice({ name, value, checked, disabled, onChange, title, badge, children }: {
+  name: string; value: string; checked: boolean; disabled?: boolean; title: string; badge?: string;
+  children: ReactNode; onChange: () => void;
+}) {
+  return <label className={`m-0 flex min-w-0 flex-row items-start gap-2.5 rounded-xl border p-3 text-xs ${checked
+    ? 'border-[#a5c4b7] bg-[#eef5f2]' : 'border-line bg-white'} ${disabled ? 'opacity-55' : 'cursor-pointer'}`}>
+    <input type="radio" name={name} value={value} checked={checked} onChange={onChange}
+      aria-label={title} disabled={disabled} className="mt-0.5 shrink-0 accent-brand" />
+    <span className="grid min-w-0 gap-1">
+      <strong className="flex flex-wrap items-baseline gap-1.5 text-[13px] text-ink">{title}
+        {badge && <span className="rounded-full border border-[#cde0d8] bg-[#eef5f2] px-1.5 text-[11px] text-brand">{badge}</span>}
+      </strong>
+      <span className="text-control">{children}</span>
+    </span>
+  </label>;
+}
+
+export function BranchConversationLinks({ branch, onNavigate, className = menuRow }: {
+  branch?: ResearchBranch; onNavigate: () => void; className?: string;
+}) {
+  return <>
+    {branch?.active_conversation && <Link role="menuitem" to={chatPath(branch.active_conversation.id)} onClick={onNavigate} className={className}>
+      <MessageSquare size={14} className="shrink-0" aria-hidden="true" />
+      <span className="min-w-0 break-words">{branch.active_conversation.title}<span className="block text-[11px] text-brand">当前活跃</span></span>
+    </Link>}
+    {branch?.history_conversations?.map((conversation) => <Link key={conversation.id} role="menuitem"
+      to={chatPath(conversation.id)} onClick={onNavigate} className={className}>
+      <MessageSquare size={14} className="shrink-0" aria-hidden="true" />
+      <span className="min-w-0 break-words">{conversation.title}<span className="block text-[11px] text-muted">历史 · 只读</span></span>
+    </Link>)}
+  </>;
+}
+
+export function ResearchConversationDialog({ task, branchId, branchName, onChanged, onClose, onConflict }: {
+  task: ResearchTask; branchId?: string; branchName?: string;
   onChanged: (task: ResearchTask) => void; onClose: () => void; onConflict?: () => void;
 }) {
   const navigate = useNavigate();
-  const [conversationId, setConversationId] = useState('');
-  const [search, setSearch] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [controlConflict, setControlConflict] = useState<{ version: number; message: string } | null>(null);
-  const conflict = controlConflict?.version === task.control_version;
-  const key = useRef<{ signature: string; id: string } | null>(null);
-  const directory = useResource<Conversation[]>(intent === 'existing' ? '/api/conversations?include_trials=false&include_archived=true' : null);
-  const candidates = Array.isArray(directory.data) ? directory.data.filter((row) =>
-    !row.archived_at && row.id !== task.home_conversation_id && row.title.toLowerCase().includes(search.trim().toLowerCase())) : [];
-  const chosen = candidates.find((row) => row.id === conversationId);
+  const [conflict, setConflict] = useState<{ version: number; message: string } | null>(null);
+  const request = useRef<{ version: number; id: string } | null>(null);
+  const conflictMessage = conflict?.version === task.control_version ? conflict.message : '';
 
   async function confirm() {
-    if (busy || conflict || (intent === 'existing' && !chosen)) return;
-    const signature = JSON.stringify([task.control_version, intent, branchId, chosen?.id]);
-    if (key.current?.signature !== signature) key.current = { signature, id: crypto.randomUUID() };
+    if (busy || conflictMessage) return;
+    if (request.current?.version !== task.control_version) request.current = { version: task.control_version, id: crypto.randomUUID() };
     setBusy(true);
     setError('');
     try {
-      if (intent === 'unbind') onChanged(await unbindResearchConversation(task, key.current.id));
-      else {
-        const result = await bindResearchConversation(task, key.current.id, {
-          mode: intent, ...(branchId ? { branch_id: branchId } : {}), ...(chosen ? { conversation_id: chosen.id } : {}),
-        });
-        onChanged(result.task);
-        if (intent === 'new') navigate('/chat/' + encodeURIComponent(result.conversation.id));
-      }
+      const result = await bindResearchConversation(task, request.current.id, { mode: 'new', branch_id: branchId });
+      onChanged(result.task);
       onClose();
+      navigate(chatPath(result.conversation.id));
     } catch (failure) {
       if (failure instanceof ApiError && failure.code === 'control_conflict') {
-        setControlConflict({ version: task.control_version, message: messageOf(failure) });
+        setConflict({ version: task.control_version, message: messageOf(failure) });
         onConflict?.();
-      } else {
-        setError(messageOf(failure));
-      }
+      } else setError(messageOf(failure));
     } finally { setBusy(false); }
   }
 
-  const branch = branchName ?? task.write_branch_name ?? 'main';
-  return <Dialog title={labels[intent]} size="narrow" neutralBackdrop busy={busy} onClose={onClose} footer={<>
-    <Button type="button" variant="secondary" disabled={busy} onClick={onClose}>返回</Button>
-    <Button type="button" disabled={busy || conflict || (intent === 'existing' && !chosen)}
-      onClick={() => void confirm()}>{busy ? '处理中…' : intent === 'new' ? '新开会话' : intent === 'existing' ? '确认关联' : '解除关联'}</Button>
+  return <Dialog title="放弃并新开干净会话" size="narrow" neutralBackdrop busy={busy} onClose={onClose} footer={<>
+    <Button type="button" variant="secondary" disabled={busy} onClick={onClose}>取消</Button>
+    <Button type="button" disabled={busy || Boolean(conflictMessage)} onClick={() => void confirm()}>{busy ? '处理中…' : '新开会话'}</Button>
   </>}>
-    {intent === 'new' && <p className="m-0 text-sm text-control">为分支「{branch}」创建一段新的研究会话。旧会话保留全部历史。</p>}
-    {intent === 'unbind' && <p className="m-0 text-sm text-control">任务留在工作台。当前会话恢复普通对话，聊天历史和研发进展都会保留。</p>}
-    {intent === 'existing' && <div className="grid gap-2.5">
-      <p className="m-0 text-xs text-control">关联时会核对目标会话的运行和研发状态。</p>
-      <input type="search" aria-label="搜索会话" placeholder="搜索会话标题…" value={search}
-        onChange={(event) => { setSearch(event.target.value); setConversationId(''); }}
-        className="w-full rounded-lg border border-line px-3 py-2 text-sm" />
-      <Select aria-label="选择空闲会话" value={conversationId} onValueChange={setConversationId} disabled={busy || directory.loading}
-        className="w-full [&>button]:w-full">
-        <Select.Option value="" disabled>选择会话</Select.Option>
-        {candidates.map((row) => <Select.Option key={row.id} value={row.id}>{row.title}</Select.Option>)}
-      </Select>
-      {directory.loading && <p role="status" className="m-0 text-xs text-muted">正在读取会话…</p>}
-      {!directory.loading && !directory.error && !candidates.length && <p className="m-0 text-xs text-muted">没有匹配的会话。</p>}
-    </div>}
-    <ErrorBox message={(conflict ? controlConflict?.message : error) || directory.error} />
+    <p className="m-0 text-sm text-control">为分支「{branchName ?? task.write_branch_name ?? 'main'}」新开会话。旧会话转为历史，聊天记录与本分支固定文档继续保留。</p>
+    <ErrorBox message={conflictMessage || error} />
   </Dialog>;
+}
+
+export function WriteBranchDialog({ task, branch, onClose, onChanged, onRefresh }: {
+  task: ResearchTask; branch: ResearchBranch; onClose: () => void;
+  onChanged: (task: ResearchTask) => void; onRefresh?: () => void;
+}) {
+  const navigate = useNavigate();
+  const conversations = [...(branch.active_conversation ? [branch.active_conversation] : []), ...(branch.history_conversations ?? [])];
+  const [choice, selectMode] = useState<'use_existing' | 'new_clean'>(conversations.length ? 'use_existing' : 'new_clean');
+  const [selected, selectConversation] = useState(conversations[0]?.id ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [stale, setStale] = useState(false);
+  const request = useRef<{ signature: string; id: string } | null>(null);
+
+  async function confirm() {
+    if (busy || stale || (choice === 'use_existing' && !selected)) return;
+    const signature = JSON.stringify([task.write_version, task.control_version, choice, selected]);
+    if (request.current?.signature !== signature) request.current = { signature, id: crypto.randomUUID() };
+    setBusy(true);
+    setError('');
+    try {
+      const operationId = request.current.id;
+      const ended = task.status === 'completed' || task.status === 'closed';
+      const result = ended ? await bindResearchConversation(task, operationId, {
+        mode: choice === 'use_existing' ? 'existing' : 'new', branch_id: branch.id,
+        conversation_id: choice === 'use_existing' ? selected : undefined,
+      }) : await send<ResearchConversationResult>(researchApi(task.id) + '/write-branch', {
+        operation_id: operationId, expected_write_version: task.write_version ?? 1, branch_id: branch.id,
+        conversation_mode: choice, ...(choice === 'use_existing' ? { conversation_id: selected } : {}),
+      });
+      onChanged(result.task);
+      onClose();
+      navigate(chatPath(result.conversation.id));
+    } catch (failure) {
+      setError(messageOf(failure));
+      if (failure instanceof ApiError && ['control_conflict', 'write_branch_conflict'].includes(failure.code ?? '')) setStale(true);
+    } finally { setBusy(false); }
+  }
+
+  return <Dialog title="切换工作分支" busy={busy} onClose={onClose} footer={<>
+    <Button type="button" variant="secondary" disabled={busy} onClick={onClose}>取消</Button>
+    {stale ? <Button type="button" onClick={() => { onRefresh?.(); onClose(); }}>刷新分支</Button>
+      : <Button type="button" disabled={busy || (choice === 'use_existing' && !selected)} onClick={() => void confirm()}>确认切换</Button>}
+  </>}>
+    <div className="grid gap-3" role="radiogroup" aria-label="切换工作分支时的会话选择">
+      <p className="m-0 flex items-center gap-2 text-sm text-control"><GitBranch size={16} aria-hidden="true" />目标分支 <strong className="break-all text-brand">{branch.name}</strong></p>
+      <ConversationChoice name="switch-conversation" value="use_existing" checked={choice === 'use_existing'}
+        disabled={busy || !conversations.length} title="使用该分支已有会话" badge={conversations.length ? '推荐' : undefined}
+        onChange={() => selectMode('use_existing')}>
+        {conversations.length ? '继续分支的活跃会话，或选中一段历史会话重新激活。' : '目标分支暂无存活会话。'}
+      </ConversationChoice>
+      {choice === 'use_existing' && <Select aria-label="选择目标分支会话" value={selected} disabled={busy} onValueChange={selectConversation}
+        className="w-full [&>button]:w-full">
+        {conversations.map((row) => <Select.Option key={row.id} value={row.id}>
+          {row.title} · {row.id === branch.active_conversation?.id ? '当前活跃' : '历史 · 选中即激活'}
+        </Select.Option>)}
+      </Select>}
+      <ConversationChoice name="switch-conversation" value="new_clean" checked={choice === 'new_clean'} disabled={busy}
+        title="新开干净会话" badge={!conversations.length ? '推荐' : undefined} onChange={() => selectMode('new_clean')}>
+        自动加载目标分支的固定文档与研究地图目录，从空白对话开始。
+      </ConversationChoice>
+      <ErrorBox message={error} />
+    </div>
+  </Dialog>;
+}
+
+export function ResearchReadOnlyBanner({ task, conversationId, onChanged }: {
+  task: ResearchTask; conversationId: string; onChanged: (task: ResearchTask) => void;
+}) {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const operation = useRef<{ version: number; id: string } | null>(null);
+  const historical = task.conversation_role === 'history';
+  async function activate() {
+    if (saving || !task.conversation_branch_id) return;
+    if (operation.current?.version !== task.control_version) operation.current = { version: task.control_version, id: crypto.randomUUID() };
+    setSaving(true);
+    setError('');
+    try {
+      const result = await activateResearchConversation(task, operation.current.id, task.conversation_branch_id, conversationId);
+      onChanged({ ...result.task, conversation_role: 'active', conversation_branch_id: task.conversation_branch_id,
+        conversation_branch_name: task.conversation_branch_name, active_conversation: result.conversation });
+    } catch (failure) { setError(messageOf(failure)); }
+    finally { setSaving(false); }
+  }
+  return <aside aria-label="研发会话归属" className="mx-auto mt-3 grid w-[min(780px,calc(100%-24px))] min-w-0 gap-2 rounded-xl border border-[#eed7ab] bg-[#fef8ec] px-3 py-2.5 text-xs text-[#80551d]">
+    <div className="flex min-w-0 items-start gap-2"><LockKeyhole size={16} className="shrink-0" aria-hidden="true" />
+      <p className="m-0 min-w-0 break-words"><strong>{historical ? '分支历史研发会话' : '当前分支会话只读'}</strong> · {task.conversation_branch_name} · 只读</p>
+    </div>
+    <div className="flex flex-wrap gap-2">
+      {historical && task.active_conversation && <Link className="button button-secondary button-compact text-xs" to={chatPath(task.active_conversation.id)}>前往当前活跃会话</Link>}
+      {historical ? <Button type="button" compact variant="secondary" disabled={saving} onClick={() => void activate()}>
+        重新设为本分支活跃会话
+      </Button> : <Link className="button button-secondary button-compact text-xs"
+        to={researchPath(task.id) + '?' + new URLSearchParams({ tab: 'commits', branch: task.conversation_branch_id ?? '' })}>选择工作分支</Link>}
+    </div>
+    <ErrorBox message={error} />
+  </aside>;
 }
 
 export function ResearchConversationControl({ task, onChanged, onRefresh }: {
   task: ResearchTask; onChanged: (task: ResearchTask) => void; onRefresh: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [intent, setIntent] = useState<Intent | null>(null);
+  const [adding, setAdding] = useState(false);
   const wrapper = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  const location = useLocation();
-  const home = task.home_conversation_id;
-  const projectedTitle = task.workbench?.home_conversation_title;
-  const directory = useResource<Conversation[]>(home && !projectedTitle ? '/api/conversations?include_archived=true' : null, task.control_version);
-  const title = projectedTitle ?? (Array.isArray(directory.data) ? directory.data.find((row) => row.id === home)?.title : undefined);
-  const shortTitle = title ? displayResearchTitle(title, 32) : null;
+  const branches = useResource<{ items: ResearchBranch[] }>(open ? researchApi(task.id) + '/branches' : null, task.control_version);
+  const branch = branches.data?.items?.find((item) => item.id === (task.write_branch_id ?? task.main_branch_id));
 
   useEffect(() => {
     if (!open) return;
@@ -108,51 +206,36 @@ export function ResearchConversationControl({ task, onChanged, onRefresh }: {
   function menuKeys(event: KeyboardEvent<HTMLDivElement>) {
     if (!open) return;
     if (event.key === 'Escape') {
-      event.stopPropagation();
-      setOpen(false);
-      trigger.current?.focus();
+      event.stopPropagation(); setOpen(false); trigger.current?.focus();
     }
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-    const items = Array.from(wrapper.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
+    const items = Array.from(wrapper.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])') ?? []);
     if (!items.length) return;
     event.preventDefault();
     const index = items.indexOf(document.activeElement as HTMLElement);
-    if (index < 0) (event.key === 'ArrowDown' ? items[0] : items.at(-1))?.focus();
-    else items[(index + items.length + (event.key === 'ArrowDown' ? 1 : -1)) % items.length]?.focus();
+    const step = event.key === 'ArrowDown' ? 1 : -1;
+    items[(index < 0 ? (step > 0 ? 0 : items.length - 1) : (index + step + items.length) % items.length)]?.focus();
   }
 
-  function action(value: Intent) { setOpen(false); setIntent(value); }
-  function closeDialog() { setIntent(null); requestAnimationFrame(() => trigger.current?.focus()); }
   return <div ref={wrapper} className="min-w-0 md:relative" onKeyDown={menuKeys}>
     <button ref={trigger} type="button" aria-haspopup="menu" aria-expanded={open}
       className="button button-secondary button-compact inline-flex max-w-full items-center gap-1.5 rounded-lg border-[#cde0d8] bg-[#eef5f2] text-xs text-brand"
       onClick={() => setOpen(!open)}>
-      <Link2 size={14} className="shrink-0" aria-hidden="true" />
-      <span className="min-w-0 truncate" title={title}>{home ? '已关联会话' + (shortTitle ? '：' + shortTitle : '') : '未关联会话'}</span>
+      <MessageSquare size={14} className="shrink-0" aria-hidden="true" /> 分支会话
       <ChevronDown size={13} className="shrink-0" aria-hidden="true" />
     </button>
-    {open && <div role="menu" aria-label="会话与任务关联"
-      className="absolute right-0 top-[calc(100%+6px)] z-20 grid w-[min(260px,calc(100vw-36px))] gap-0.5 rounded-xl border border-line bg-white p-1.5 shadow-[0_10px_30px_rgba(15,23,42,0.1)]">
-      <p className="m-0 px-2.5 py-1.5 text-[11px] font-semibold text-muted">会话与任务关联</p>
-      {home && <Link role="menuitem" to={'/chat/' + encodeURIComponent(home)} state={returnLinkState(location, '返回研发工作台')}
-        className={menuRowDefault} onClick={() => setOpen(false)}><ArrowUpRight size={14} aria-hidden="true" /> 打开当前对话</Link>}
-      <button type="button" role="menuitem" className={menuRowDefault} onClick={() => action('new')}>
-        <MessageSquarePlus size={14} className="shrink-0" aria-hidden="true" />
-        <span>{home ? '为当前分支新开干净会话' : '新开研究会话'}
-          {home && <span className="block text-[11px] text-muted">旧会话保留全部历史</span>}</span>
+    {open && <div role="menu" aria-label="分支会话" className="absolute left-0 top-[calc(100%+6px)] z-30 grid max-h-[45dvh] w-[min(250px,calc(100vw-52px))] gap-0.5 overflow-auto rounded-xl border border-line bg-white p-1.5 shadow-[0_10px_30px_rgba(15,23,42,0.1)] md:left-auto md:right-0">
+      {branches.loading && <p role="status" className="m-0 px-2 py-1 text-xs text-muted">正在读取分支会话…</p>}
+      <ErrorBox message={branches.error} />
+      <BranchConversationLinks branch={branch} onNavigate={() => setOpen(false)} />
+      {!branch && task.home_conversation_id && !branches.loading && <Link role="menuitem" className={menuRow} to={chatPath(task.home_conversation_id)}>
+        <ArrowUpRight size={14} aria-hidden="true" /> 前往当前活跃会话
+      </Link>}
+      <button type="button" role="menuitem" className={menuRow} onClick={() => { setOpen(false); setAdding(true); }}>
+        <MessageSquarePlus size={14} className="shrink-0" aria-hidden="true" /> 放弃并新开干净会话
       </button>
-      <button type="button" role="menuitem" className={menuRowDefault} onClick={() => action('existing')}>
-        <Link2 size={14} aria-hidden="true" /> {home ? '关联到其他空闲会话…' : '关联空闲会话…'}
-      </button>
-      {home && <>
-        <div role="separator" className="my-1 border-t border-line" />
-        <button type="button" role="menuitem" className={menuRowDanger} onClick={() => action('unbind')}>
-          <Link2Off size={14} className="shrink-0" aria-hidden="true" />
-          <span>解除会话关联<span className="block text-[11px] text-muted">任务留在工作台，原会话恢复普通对话</span></span>
-        </button>
-      </>}
     </div>}
-    {intent && <ResearchConversationDialog task={task} intent={intent} onChanged={onChanged} onClose={closeDialog} onConflict={onRefresh}
-      branchId={task.status === 'open' && intent !== 'unbind' ? task.write_branch_id ?? task.main_branch_id : undefined} />}
+    {adding && <ResearchConversationDialog task={task} onChanged={onChanged} onConflict={onRefresh}
+      onClose={() => { setAdding(false); requestAnimationFrame(() => trigger.current?.focus()); }} />}
   </div>;
 }

@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test';
 
+const screenshots = process.env.KNOWLEDGEOPS_BROWSER_SCREENSHOTS ?? '../artifacts/verification';
+
 test('component preview makes the brief, feedback and modal behavior inspectable', async ({
   page,
 }) => {
@@ -31,13 +33,13 @@ test('component preview makes the brief, feedback and modal behavior inspectable
     await expect(footer).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(close).toBeFocused();
-    await page.screenshot({ path: `../artifacts/verification/research-drawer-${width}.png` });
+    await page.screenshot({ path: `${screenshots}/research-drawer-${width}.png` });
     await page.keyboard.press('Escape');
     await expect(drawer).toHaveCount(0);
     await expect(trigger).toBeFocused();
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({
-      path: `../artifacts/verification/research-ui-${width}.png`,
+      path: `${screenshots}/research-ui-${width}.png`,
       fullPage: true,
     });
   }

@@ -59,11 +59,15 @@ def unavailable_tools(context, *, visible_packs_only: bool = False) -> dict[str,
     """返回本地策略和MCP原授权服务的拒绝理由，供模型请求与执行检查共同使用。"""
     allowed = allowed_local_ids(context)
     frozen_tools = (context.resources or {}).get("feature_tool_ids")
+    # 缺少功能包清单的历史请求不能看到此后只随新研发功能包装配的工具。
+    legacy_only_hidden = {"builtin:update_research_docs"} if frozen_tools is None else set()
     denied = {
         item["name"]: "工具已关闭、未被角色选择或本运行的许可已撤回"
         for item in tool_options()
         if item["id"] not in allowed and (
-            not visible_packs_only or frozen_tools is None or item["id"] in frozen_tools
+            not visible_packs_only
+            or (frozen_tools is None and item["id"] not in legacy_only_hidden)
+            or (frozen_tools is not None and item["id"] in frozen_tools)
         )
     }
     if not (context.resources or {}).get("browser", {}).get("enabled") or not context.jobs.browser_config.browser_enabled:

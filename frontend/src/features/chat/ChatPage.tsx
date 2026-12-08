@@ -36,7 +36,7 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
   }, [thread.snapshot, ready, saving, record, isTrial, composer.session]);
   const research = useResearchChat({
     conversationId, archived: Boolean(thread.snapshot?.conversation.archived_at),
-    checkingArchive: Boolean(conversationId && !thread.snapshot?.conversation), domainRevision, active, isTrial,
+    checkingArchive: Boolean(conversationId && !thread.snapshot?.conversation), domainRevision, active,
     eventRevision: researchEvent?.conversationId === conversationId ? researchEvent?.revision : undefined,
     composerState: composer.state, composerSession: composer.session,
   });

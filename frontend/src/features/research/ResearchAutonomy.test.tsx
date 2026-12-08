@@ -137,8 +137,8 @@ it('renders five workbench tabs and the active stage with a return-aware back li
   expect(screen.getByRole('button', { name: /调研拆解/ })).toHaveAttribute('aria-current', 'step');
   const backLink = screen.getByRole('link', { name: '返回研发工作台' });
   expect(backLink).toHaveAttribute('href', '/research');
-  await user.click(screen.getByRole('button', { name: /^已关联会话/ }));
-  expect(screen.getByRole('menuitem', { name: '打开当前对话' })).toHaveAttribute('href', '/chat/conv-1');
+  await user.click(screen.getByRole('button', { name: '分支会话' }));
+  expect(await screen.findByRole('menuitem', { name: '前往当前活跃会话' })).toHaveAttribute('href', '/chat/conv-1');
   await user.keyboard('{Escape}');
 
   // 同页 5-Tab 瞬时切换（无需页面跳转）

@@ -102,6 +102,7 @@ from knowledgeops_agent.research.tools import (
     read_research_map,
     set_research_focus,
     submit_research_delivery,
+    update_research_docs,
     update_research_map,
 )
 from knowledgeops_agent.retrieval.tools import search_references
@@ -169,6 +170,7 @@ LOCAL_TOOLS = {
         read_research_experiment,
         read_research_map,
         update_research_map,
+        update_research_docs,
         ask_clarification,
         prepare_changes,
         publish_changes,

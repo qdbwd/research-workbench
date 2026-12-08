@@ -11,12 +11,13 @@ async function openVersionsFromChat(page: Page) {
 }
 
 async function viewBranch(page: Page, name: RegExp) {
-  const branch = page.getByRole('group', { name: '查看分支' }).getByRole('button', { name });
+  const branch = page.getByRole('combobox', { name: '选择查看分支' });
   await branch.click();
-  await expect(branch).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('option', { name }).click();
+  await expect(branch).toHaveText(name);
 }
 
-test('reviews a fixed trial commit and forks it without moving the conversation', async ({ page }) => {
+test('reviews a fixed trial commit and forks it into a separate conversation', async ({ page }) => {
   const chat = await (await page.request.post('/api/conversations', {
     data: { trial_case: 'operations-pilot-v1' },
   })).json();
@@ -82,10 +83,13 @@ test('reviews a fixed trial commit and forks it without moving the conversation'
   const fork = page.getByRole('dialog', { name: '从提交创建分支' });
   await fork.getByRole('textbox', { name: '研发分支名称' }).fill('分支：复核检索排序');
   await fork.getByRole('button', { name: '创建分支', exact: true }).click();
-  await expect(page.getByRole('group', { name: '查看分支' }).getByRole('button', { name: /^分支：复核检索排序/ })).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByText(/会话当前写入：main/)).toBeVisible();
+  await expect(page).not.toHaveURL(new RegExp(`/chat/${chat.id}$`));
+  await expect(page.getByText(/已自动加载本分支的 RESEARCH_RULES.md/)).toBeVisible();
   const branches = await (await page.request.get(`/api/research-tasks/${task.id}/branches`)).json();
   expect(branches.items).toHaveLength(2);
+  expect(branches.items[0].active_conversation.id).toBe(chat.id);
+  await openVersionsFromChat(page);
+  await expect(page.getByRole('combobox', { name: '选择查看分支' })).toHaveText(/分支：复核检索排序.*当前写入/);
   await page.getByRole('button', { name: '封存快照', exact: true }).click();
   await preview.getByRole('textbox', { name: '快照说明' }).fill('继承试点基线');
   await preview.getByRole('button', { name: '确认封存快照' }).click();
@@ -104,16 +108,11 @@ test('reviews a fixed trial commit and forks it without moving the conversation'
     }));
   })).toEqual([]);
   await page.screenshot({ path: `${screenshots}/split-clean-390.png`, fullPage: true });
-  await page.getByRole('button', { name: /^已关联会话/ }).click();
-  await page.getByRole('menuitem', { name: '打开当前对话' }).click();
+  await page.goto(`/chat/${chat.id}`);
   await expect(composer).toHaveValue('稍后核对故障复盘');
-  await page.getByRole('button', { name: /切换写入分支.*main/ }).click();
-  await page.getByRole('menuitemradio', { name: /分支：复核检索排序/ }).click();
-  await expect(page.getByRole('button', { name: /切换写入分支.*分支：复核检索排序/ })).toBeVisible();
-  await expect(page).toHaveURL(new RegExp(`/chat/${chat.id}$`));
+  await expect(composer).toBeDisabled();
   await page.goto(`/research/${task.id}`);
   await page.getByRole('tab', { name: /^分支与提交/ }).click();
-  await expect(page.getByRole('group', { name: '查看分支' }).getByRole('button', { name: /^分支：复核检索排序/ })).toHaveAttribute('aria-pressed', 'true');
   await viewBranch(page, /^main/);
   await page.getByRole('button', { name: /固定试点基线/ }).click();
   await expect(page.getByRole('heading', { name: '固定试点基线', exact: true })).toBeVisible();
@@ -146,19 +145,19 @@ test('a cancelled trial can start a new round and archive the original branch', 
   const fork = page.getByRole('dialog', { name: '从提交创建分支' });
   await fork.getByRole('textbox', { name: '研发分支名称' }).fill('复核适用范围');
   await fork.getByRole('button', { name: '创建分支', exact: true }).click();
-  await page.getByRole('button', { name: '在此分支开始新一轮' }).click();
-  await page.getByRole('dialog', { name: '从固定提交开始新一轮' }).getByRole('button', { name: '确认开始新一轮' }).click();
-  await expect(page.getByRole('group', { name: '查看分支' }).getByRole('button', { name: /复核适用范围.*写入中/ })).toBeVisible();
+  await expect(page.getByText(/已自动加载本分支的 RESEARCH_RULES.md/)).toBeVisible();
+  await openVersionsFromChat(page);
+  await expect(page.getByRole('combobox', { name: '选择查看分支' })).toHaveText(/复核适用范围.*当前写入/);
   await viewBranch(page, /^main/);
   await page.getByRole('button', { name: '归档此分支' }).click();
   await page.getByRole('dialog', { name: '归档研发分支' }).getByRole('button', { name: '确认归档' }).click();
-  await expect(page.getByRole('group', { name: '查看分支' }).getByRole('button', { name: /^main.*已归档/ })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('combobox', { name: '选择查看分支' })).toHaveText(/^main.*只读/);
   await expect(page.getByRole('button', { name: '封存快照', exact: true })).toBeDisabled();
   await page.getByRole('button', { name: /冻结试点资料/ }).click();
   await expect(page.getByRole('link', { name: '值班操作手册', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: /^已关联会话/ }).click();
-  await page.getByRole('menuitem', { name: '打开当前对话' }).click();
+  await page.goto(`/chat/${chat.id}`);
   await expect(composer).toHaveValue('重新核对交接范围。');
+  await expect(composer).toBeDisabled();
 });
 
 test('adopts one node from a fixed comparison into another branch', async ({ page }) => {

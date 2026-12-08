@@ -1,14 +1,16 @@
 import { useRef, useState } from 'react';
-import { ArrowLeftRight, ArrowUpRight, GitBranch, GitCommitHorizontal, RotateCcw } from 'lucide-react';
+import { ArrowLeftRight, ArrowUpRight, GitBranch, GitCommitHorizontal, LockKeyhole, RotateCcw } from 'lucide-react';
 import { ApiError, api, messageOf, send, useResource } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
 import { Dialog } from '../../shared/ui/Dialog';
 import { Select } from '../../shared/ui/Select';
 import { StatusPill } from '../../shared/ui/StatusPill';
 import { ErrorBox, Loading } from '../../shared/ui/components';
+import { useNavigate } from 'react-router-dom';
 import { researchApi, type ResearchTask } from './api';
 import { ResearchCommitAdoption } from './ResearchCommitAdoption';
-import { ResearchConversationDialog } from './ResearchConversation';
+import { ConversationChoice, ResearchConversationDialog, WriteBranchDialog } from './ResearchConversation';
+import { ResearchZipLink } from './ResearchDocuments';
 import { SnapshotContent, Dimensions, SplitDiff, buildDiffGroups, differenceCounts, dimensions, snapshotHash,
   type ResearchBranch, type ResearchCommit, type ResearchCommitEntry, type Snapshot, type Difference, type ComparisonRef } from './ResearchSnapshot';
 import type { CommitAdoptionSource } from './mapApi';
@@ -23,18 +25,19 @@ const headRef = (branchId: string) => `head:${branchId}`;
 const compact = 'button-compact text-xs';
 const hashStyle = 'rounded-md border border-[#cde0d8] bg-[#eef5f2] px-1.5 py-px font-mono text-[11.5px] font-semibold text-brand';
 
-export function VersionDialog({ base, taskTitle, fromCommit, onClose, onSaved, onForked }: {
-  base: string; taskTitle: string; fromCommit?: Pick<ResearchCommit, 'id' | 'message'>; onClose: () => void;
+export function VersionDialog({ base, taskTitle, fromCommit, canForkHistory = true, onClose, onSaved, onForked }: {
+  base: string; taskTitle: string; canForkHistory?: boolean; fromCommit?: Pick<ResearchCommit, 'id' | 'message'>; onClose: () => void;
   onSaved?: (commit: ResearchCommit) => void; onForked?: (branch: ResearchBranch) => void;
 }) {
   const [value, setValue] = useState('');
+  const [conversationMode, setConversationMode] = useState<'clean' | 'fork_current'>('clean');
   const [retry, setRetry] = useState(0);
   const [saving, setSaving] = useState(false);
   const [stale, setStale] = useState(false);
   const [error, setError] = useState('');
   const request = useRef<{ identity: string; operationId: string } | null>(null);
   const preview = useResource<Preview>(fromCommit ? null : `${base}/commit-preview`, retry);
-  const payload = fromCommit ? { source_commit_id: fromCommit.id, name: value.trim() }
+  const payload = fromCommit ? { source_commit_id: fromCommit.id, name: value.trim(), conversation_mode: conversationMode }
     : { preview_hash: preview.data?.preview_hash, message: value.trim() };
   const disabled = saving || (fromCommit ? !value.trim() : stale || preview.loading || Boolean(preview.error) || !preview.data?.has_changes);
 
@@ -86,7 +89,15 @@ export function VersionDialog({ base, taskTitle, fromCommit, onClose, onSaved, o
       </div>
       <SnapshotContent snapshot={preview.data.snapshot} preview taskTitle={taskTitle} />
     </div> : <p className="mb-0 text-sm text-brand">工作区干净，当前进展已封存。</p>)}
-    {fromCommit && <p className="mb-0 text-sm text-control">以「{fromCommit.message}」的固定进展建立独立分支。</p>}
+    {fromCommit && <div className="mt-3 grid gap-2.5" role="radiogroup" aria-label="新分支会话初始化方式">
+      <p className="m-0 text-sm text-control">从「{fromCommit.message}」继承简报、研究地图和两份固定文档。</p>
+        <ConversationChoice name="fork-conversation" title="新开干净会话" value="clean" checked={conversationMode === 'clean'}
+          badge="默认" disabled={saving} onChange={() => setConversationMode('clean')}>自动加载固定文档和研究地图目录。</ConversationChoice>
+        <ConversationChoice name="fork-conversation" title="分叉并继承当前会话历史" value="fork_current" checked={conversationMode === 'fork_current'}
+          disabled={saving || !canForkHistory} onChange={() => setConversationMode('fork_current')}>
+          {canForkHistory ? '复制源分支当前会话的可见消息，保留原分支的会话入口。' : '源分支暂无活跃会话。'}
+        </ConversationChoice>
+    </div>}
   </Dialog>;
 }
 
@@ -141,10 +152,11 @@ function CompareCommits({ base, branches, branch, initial, refresh, onAdopt }: {
   onAdopt?: (source: CommitAdoptionSource) => void;
 }) {
   const alternative = branches.find((item) => item.id !== branch.id) ?? branch;
-  const [left, setLeft] = useState(initial || branch.latest_commit_id || headRef(branch.id));
-  const [right, setRight] = useState(alternative.id === branch.id ? headRef(branch.id) : alternative.latest_commit_id || headRef(alternative.id));
+  const [left, setLeft] = useState({ branchId: branch.id, version: initial || branch.latest_commit_id || headRef(branch.id) });
+  const [right, setRight] = useState({ branchId: alternative.id,
+    version: alternative.id === branch.id ? headRef(branch.id) : alternative.latest_commit_id || headRef(alternative.id) });
   const [onlyChanged, setOnlyChanged] = useState(true);
-  const difference = useResource<Comparison>(`${base}/commit-comparison?${new URLSearchParams({ before: left, after: right })}`, refresh);
+  const difference = useResource<Comparison>(`${base}/commit-comparison?${new URLSearchParams({ before: left.version, after: right.version })}`, refresh);
   const commits = branches.flatMap((item) => item.commits ?? []);
   const choices = branches.map((item) => {
     const fork = item.fork_source && commits.find((commit) => commit.id === item.fork_source?.commit_id);
@@ -161,30 +173,35 @@ function CompareCommits({ base, branches, branch, initial, refresh, onAdopt }: {
   const changed = groups.flatMap(({ rows }) => rows).filter((row) => row.changed).length;
   const total = groups.reduce((sum, group) => sum + group.rows.length, 0);
 
-  function currentVersion(value: string) {
-    for (const { branch: item, entries } of choices) {
-      const version = entries.find((entry) => entry.value === value && !entry.ancestor);
-      if (version) return { name: item.name, ...version };
-    }
+  function versionLabel(selection: typeof left) {
+    const choice = choices.find((entry) => entry.branch.id === selection.branchId);
+    const version = choice?.entries.find((entry) => entry.value === selection.version);
+    return choice && version ? choice.branch.name + ' · ' + version.hash : undefined;
   }
 
-  function versionLabel(value: string) {
-    const chosen = currentVersion(value);
-    return chosen ? chosen.name + ' · ' + chosen.hash : undefined;
-  }
-
-  function selector(label: string, value: string, onChange: (value: string) => void) {
-    const chosen = currentVersion(value);
-    return <Select className="min-w-0 w-full [&>button]:min-w-0 [&>button]:w-full [&>button]:rounded-[10px] [&>button]:text-[12.5px]" aria-label={label} value={value} onValueChange={onChange}
-      valueLabel={chosen && <><span className="mr-1 rounded-md border border-line bg-canvas px-1.5 font-mono text-control">{chosen.name}</span>
-        <strong>{chosen.hash}</strong> · {chosen.title}</>}>
-      {choices.flatMap(({ branch: item, entries }) => entries.map((entry) =>
-        <Select.Option key={entry.key} value={entry.value} group={`分支 · ${item.name}（${entries.length} 个版本）`}>
-          <strong>{entry.hash}</strong> · {entry.title}{entry.hash === 'HEAD' && <span className="sr-only"> · {item.name}</span>}
-          {entry.accepted && <span className="ml-2 text-brand">✓ 已验收</span>}
-          {entry.ancestor && <span className="ml-2 text-muted">共同祖先</span>}
-        </Select.Option>))}
-    </Select>;
+  function selector(label: string, selection: typeof left, onChange: (value: typeof left) => void) {
+    const choice = choices.find((entry) => entry.branch.id === selection.branchId);
+    const classes = 'min-w-0 w-full [&>button]:min-w-0 [&>button]:w-full [&>button]:rounded-[10px] [&>button]:text-[12.5px]';
+    return <div className="grid min-w-0 gap-1.5">
+      <span className="text-xs font-semibold text-muted">{label}（分支 / 快照）</span>
+      <div className="grid min-w-0 grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-2">
+        <Select className={classes} aria-label={label.slice(0, 2) + '分支'} value={selection.branchId}
+          onValueChange={(branchId) => {
+            const item = branches.find((entry) => entry.id === branchId);
+            onChange({ branchId, version: item?.latest_commit_id || headRef(branchId) });
+          }}>
+          {[false, true].flatMap((archived) => branches.filter((item) => Boolean(item.archived_at) === archived).map((item) =>
+            <Select.Option key={item.id} value={item.id} group={archived ? '已归档分支 · 只读' : '活跃分支'}>{item.name}</Select.Option>))}
+        </Select>
+        <Select className={classes} aria-label={label.slice(0, 2) + '版本'} value={selection.version}
+          onValueChange={(version) => onChange({ ...selection, version })}>
+          {choice?.entries.map((entry) => <Select.Option key={entry.key} value={entry.value}>
+            <strong>{entry.hash}</strong> · {entry.title}{entry.hash === 'HEAD' && <span className="sr-only"> · {choice.branch.name}</span>}
+            {entry.accepted && <span className="ml-2 text-brand">✓ 已验收</span>}
+          </Select.Option>)}
+        </Select>
+      </div>
+    </div>;
   }
 
   return <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
@@ -195,11 +212,11 @@ function CompareCommits({ base, branches, branch, initial, refresh, onAdopt }: {
         <Segment active={!onlyChanged} onClick={() => setOnlyChanged(false)}>查看全部（{total}）</Segment></Segments>
     </header>
     <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] items-center gap-2.5 rounded-xl border border-line bg-canvas px-3.5 py-3 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
-      {selector('左侧版本', left, setLeft)}
+      {selector('左侧基准', left, setLeft)}
       <Button type="button" variant="secondary" compact className="justify-self-center" onClick={() => { setLeft(right); setRight(left); }}>
         <ArrowLeftRight size={14} aria-hidden="true" /> 互换
       </Button>
-      {selector('右侧版本', right, setRight)}
+      {selector('右侧对照', right, setRight)}
     </div>
     <ErrorBox message={difference.error} />
     {difference.loading && <Loading />}
@@ -212,55 +229,6 @@ function CompareCommits({ base, branches, branch, initial, refresh, onAdopt }: {
     </>}
   </div>;
 }
-function WriteBranchDialog({ task, branch, onClose, onChanged }: {
-  task: ResearchTask; branch: ResearchBranch; onClose: () => void; onChanged: (task: ResearchTask) => void;
-}) {
-  const operation = useRef<string | null>(null);
-  const [expectedWrite] = useState(task.write_version ?? 1);
-  const [busy, setBusy] = useState(false);
-  const [stale, setStale] = useState(false);
-  const [error, setError] = useState('');
-  const base = researchApi(task.id);
-
-  async function confirm() {
-    operation.current ??= crypto.randomUUID();
-    setBusy(true);
-    setError('');
-    try {
-      const next = await send<ResearchTask>(base + '/write-branch', {
-        operation_id: operation.current, branch_id: branch.id, expected_write_version: expectedWrite,
-      });
-      onChanged(next);
-      onClose();
-    } catch (failure) {
-      setError(messageOf(failure));
-      setStale(failure instanceof ApiError && failure.code === 'write_branch_conflict');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function reload() {
-    setBusy(true);
-    try {
-      onChanged(await api<ResearchTask>(base));
-      onClose();
-    } catch (failure) {
-      setError(messageOf(failure));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return <Dialog title="切换后续消息的写入分支" onClose={onClose} busy={busy}
-    footer={stale
-      ? <Button type="button" className="button-secondary" disabled={busy} onClick={() => void reload()}>刷新分支</Button>
-      : <Button type="button" disabled={busy} onClick={() => void confirm()}>确认切换</Button>}>
-    <p className="m-0 text-sm">后续消息将写入 <strong>{branch.name}</strong>。已提交的运行继续使用各自绑定的分支。</p>
-    <ErrorBox message={error} />
-  </Dialog>;
-}
-
 function BranchLifecycleDialog({ action, task, branch, onClose, onChanged, onRefresh }: {
   action: 'archive' | 'unarchive' | 'restart'; task: ResearchTask; branch: ResearchBranch;
   onClose: () => void; onChanged: (task: ResearchTask) => void; onRefresh: () => void;
@@ -313,19 +281,20 @@ function BranchLifecycleDialog({ action, task, branch, onClose, onChanged, onRef
         ? ' 将变为只读。历史提交和资料仍可查看。'
         : unarchive
           ? ' 将恢复为活跃分支，可重新切换为写入分支；不会自动改变当前会话写入分支，也不会复活已结束的旧授权或实验。'
-          : ' 将承接固定提交并成为后续消息的写入分支。继续在原会话发送新消息即可开始工作。'}
+          : ' 将承接固定提交并成为后续消息的写入分支。重开后将为该分支新开干净会话继续推进（原会话保留只读历史）。'}
     </p>
     <ErrorBox message={error} />
   </Dialog>;
 }
 
 
-export function ResearchCommits({ task, onChanged, onRefresh, startSave = false }: {
-  task: ResearchTask; onChanged: (task: ResearchTask) => void; onRefresh?: () => void; startSave?: boolean;
+export function ResearchCommits({ task, onChanged, onRefresh, startSave = false, initialBranch }: {
+  task: ResearchTask; onChanged: (task: ResearchTask) => void; onRefresh?: () => void; startSave?: boolean; initialBranch?: string;
 }) {
+  const navigate = useNavigate();
   const base = researchApi(task.id);
   const [refresh, setRefresh] = useState(0);
-  const [viewBranch, setViewBranch] = useState(task.write_branch_id ?? task.main_branch_id);
+  const [viewBranch, setViewBranch] = useState(initialBranch || task.write_branch_id || task.main_branch_id);
   const [selected, setSelected] = useState('');
   const [mode, setMode] = useState<'work' | 'snapshot' | 'compare'>('work');
   const [action, setAction] = useState<'save' | 'fork' | null>(startSave ? 'save' : null);
@@ -383,15 +352,15 @@ export function ResearchCommits({ task, onChanged, onRefresh, startSave = false 
   return <div className="grid gap-3.5">
     <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-line bg-white px-4 py-3">
       <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs" role="group" aria-label="查看分支">
-        <span className="text-muted">工作线</span>
-        {items.map((item) => <Button key={item.id} type="button" variant="secondary" compact aria-pressed={item.id === viewBranch}
-          onClick={() => switchBranch(item.id)} className={`max-w-full text-xs ${item.id === viewBranch ? 'border-[#cde0d8] bg-[#eef5f2] text-brand' : ''}`}>
-          <GitBranch size={13} aria-hidden="true" /><span className="min-w-0 [overflow-wrap:anywhere]">{item.name}</span>
-          {item.id === writingId && <StatusPill tone="success">{ended ? '原写入' : '写入中'}</StatusPill>}
-          {item.fork_source && <span className="text-[11px] text-muted">分叉自 #{item.fork_source.short_hash}</span>}
-          {item.archived_at && <span className="text-[11px] text-muted">已归档</span>}
-        </Button>)}
-        {!items.length && <StatusPill tone="success">{task.write_branch_name ?? 'main'}</StatusPill>}
+        <span className="text-muted">查看分支</span>
+        <Select aria-label="选择查看分支" value={viewBranch} onValueChange={switchBranch} disabled={!items.length}
+          className="min-w-0 w-[min(260px,100%)] [&>button]:w-full">
+          {[false, true].flatMap((archived) => items.filter((item) => Boolean(item.archived_at) === archived).map((item) =>
+            <Select.Option key={item.id} value={item.id} group={archived ? '已归档分支 · 只读' : '活跃分支'}>
+              {item.name}{item.id === writingId ? '（当前写入）' : ''}{archived ? ' · 只读' : ''}
+            </Select.Option>))}
+        </Select>
+        {viewed && <ResearchZipLink task={task.id} branch={viewed.id}>{`导出 ${viewed.name} 工作区 (.zip)`}</ResearchZipLink>}
         {working.data && !working.error && !working.loading && <StatusPill tone={dirty ? 'warning' : 'success'}>
           {dirty ? (total ? `● 工作区有 ${total} 处未提交变更` : '● 工作区待首次封存') : '工作区干净'}
         </StatusPill>}
@@ -410,12 +379,16 @@ export function ResearchCommits({ task, onChanged, onRefresh, startSave = false 
       </div>
     </div>
 
+    {viewed?.archived_at && <p className="m-0 flex items-start gap-2 rounded-xl border border-[#eed7ab] bg-[#fef8ec] px-4 py-2.5 text-xs text-[#80551d]">
+      <LockKeyhole size={15} className="shrink-0" aria-hidden="true" />
+      <span><strong>已归档分支（严格只读）</strong> · 可浏览历史快照、对比、分叉和导出 Markdown (.zip)。</span>
+    </p>}
     {viewed && (viewed.id !== writingId || viewed.archived_at) && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-white px-4 py-2.5 text-xs">
       <span className="text-muted">当前正在浏览分支 <strong className="text-ink">{viewed.name}</strong>
         {task.home_conversation_id && `（会话当前写入：${task.write_branch_name ?? 'main'}）`}</span>
       <div className="flex flex-wrap gap-2">
-        {!viewed.archived_at && task.home_conversation_id && task.status === 'open' && <Button type="button" variant="secondary" className={compact}
-          onClick={() => setWriteTarget(viewed)}>将后续消息写入此分支</Button>}
+        {!viewed.archived_at && task.status === 'open' && <Button type="button" variant="secondary" className={compact}
+          onClick={() => setWriteTarget(viewed)}>切换为此工作分支</Button>}
         {!viewed.archived_at && task.home_conversation_id && canReopen &&
           <Button type="button" variant="secondary" className={compact} onClick={() => setLifecycle({ action: 'restart', branch: viewed })}>在此分支开始新一轮</Button>}
         {!viewed.archived_at && viewed.id !== writingId &&
@@ -478,6 +451,7 @@ export function ResearchCommits({ task, onChanged, onRefresh, startSave = false 
                   {commitName(fixed.data.parent_commit_id) && ` · 父快照 ${commitName(fixed.data.parent_commit_id)}`} · 快照详情 · 只读</span>
               </div>
               <div className="flex flex-wrap gap-1.5">
+                <ResearchZipLink task={task.id} branch={viewBranch} commit={fixed.data.id}>导出此快照 (.zip)</ResearchZipLink>
                 {viewed && canRestore && <Button type="button" variant="secondary" className={compact}
                   onClick={() => setRestore({ branch: viewed, commit: fixed.data })}><RotateCcw size={13} aria-hidden="true" /> 恢复工作区到此快照</Button>}
                 <Button type="button" variant="secondary" className={`${compact} border-[#cde0d8] bg-[#eef5f2] text-brand`} onClick={() => setAction('fork')}>
@@ -522,12 +496,17 @@ export function ResearchCommits({ task, onChanged, onRefresh, startSave = false 
     {action && <VersionDialog taskTitle={task.title} base={action === 'fork' ? `${base}/branches` : branch}
       fromCommit={action === 'fork' ? fixed.data ?? undefined : undefined} onClose={() => setAction(null)}
       onSaved={(commit) => { setAction(null); setSelected(commit.id); setMode('snapshot'); refreshView(); onRefresh?.(); }}
-      onForked={(created) => { setAction(null); switchBranch(created.id); refreshView(); onRefresh?.(); }} />}
-    {writeTarget && <WriteBranchDialog task={task} branch={writeTarget} onClose={() => setWriteTarget(null)} onChanged={onChanged} />}
+      canForkHistory={Boolean(viewed?.active_conversation)}
+      onForked={(created) => {
+        setAction(null);
+        if (created.conversation) navigate('/chat/' + encodeURIComponent(created.conversation.id));
+        else { switchBranch(created.id); refreshView(); onRefresh?.(); }
+      }} />}
+    {writeTarget && <WriteBranchDialog task={task} branch={writeTarget} onClose={() => setWriteTarget(null)} onChanged={onChanged} onRefresh={onRefresh} />}
     {lifecycle && <BranchLifecycleDialog task={task} {...lifecycle} onChanged={onChanged}
       onRefresh={() => { refreshView(); onRefresh?.(); }} onClose={() => setLifecycle(null)} />}
     {restore && <RestoreDialog task={task} {...restore} onClose={() => setRestore(undefined)} onSaved={restored} />}
-    {creatingConversation && canBindConversation && <ResearchConversationDialog task={task} intent="new"
+    {creatingConversation && canBindConversation && <ResearchConversationDialog task={task}
       branchId={task.status === 'open' || canReopen ? viewed.id : undefined} branchName={viewed.name}
       onClose={() => setCreatingConversation(false)} onChanged={onChanged} onConflict={onRefresh} />}
     {adoption && <ResearchCommitAdoption task={task} source={adoption} onClose={() => setAdoption(null)} onSaved={(next, target) => {

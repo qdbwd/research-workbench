@@ -52,7 +52,8 @@ def load(session, revision):
 
 
 def _node_view(node, known):
-    return {**node, "evidence": [known[identifier] for identifier in node["evidence_ids"]]}
+    return {"criteria": "", "ruled_out": "", **node,
+            "evidence": [known[identifier] for identifier in node["evidence_ids"]]}
 
 
 def _map_view(session, revision, nodes=None):
@@ -241,7 +242,7 @@ def _write(session, task, branch, head, nodes, reason, *, actor, origin, adoptio
     if adoption:
         state["adopted_from"] = adoption
         if adoption.get("node_id"):
-            records[adoption["node_id"]] = adoption
+            records[adoption.get("target_node_id", adoption["node_id"])] = adoption
     if records or "node_adoptions" in state:
         state["node_adoptions"] = records
     new = _append(
@@ -269,6 +270,8 @@ def apply(session, task, branch, operation, reason, *, actor, run_id=None):
         if node["id"] and identifier not in nodes:
             raise KeyError("没有找到该研究主题。")
         prior = nodes.get(identifier)
+        if prior is not None and "ruled_out" not in operation.node.model_fields_set:
+            node["ruled_out"] = prior.get("ruled_out", "")
         node["id"] = identifier
         node["evidence_ids"] = list(dict.fromkeys(node["evidence_ids"]))
         for evidence_id in node["evidence_ids"]:
@@ -284,7 +287,10 @@ def apply(session, task, branch, operation, reason, *, actor, run_id=None):
 
 def edit(sessions, task_id, body):
     key = "research:map:" + fingerprint([task_id, body.operation_id])
-    request_hash = fingerprint(body.model_dump(exclude={"operation_id"}))
+    payload = body.model_dump(exclude={"operation_id"})
+    if body.operation.action == "save" and "ruled_out" not in body.operation.node.model_fields_set:
+        payload["operation"]["node"].pop("ruled_out")
+    request_hash = fingerprint(payload)
     with sessions.begin() as session:
         lock_control(session)
         prior = _read_receipt(session, key, request_hash)
@@ -304,9 +310,13 @@ def _differences(before, after):
     categories = (
         ("moved", ("parent_id",)), ("conclusion", ("conclusion", "reason")),
         ("status", ("status",)), ("evidence", ("evidence_ids",)),
+        ("ruled_out", ("ruled_out",)),
         ("description", ("question", "criteria", "details", "required", "related")),
     )
-    return [label for label, fields in categories if any(before[field] != after[field] for field in fields)]
+    defaults = {"question": "", "criteria": "", "details": "", "reason": "", "conclusion": "",
+                "required": True, "related": [], "ruled_out": "", "evidence_ids": [], "status": "open"}
+    return [label for label, fields in categories
+            if any(before.get(field, defaults.get(field)) != after.get(field, defaults.get(field)) for field in fields)]
 
 
 def compare(sessions, task_id, before, after):
@@ -328,7 +338,18 @@ def diff_maps(older, newer):
     return {"before": older, "after": newer, "changes": changes}
 
 
-def _adoption(session, task, branch, body, *, from_commit):
+def _common_parent(old, source_nodes, target_nodes):
+    parent = old.get("parent_id")
+    visited = {old["id"]}
+    while parent and parent not in visited:
+        if parent in target_nodes:
+            return parent
+        visited.add(parent)
+        parent = source_nodes.get(parent, {}).get("parent_id")
+    return None
+
+
+def _adoption(session, task, branch, body, *, from_commit, persist=False):
     _check_head(task, branch, body)
     commit = None
     if from_commit:
@@ -348,18 +369,30 @@ def _adoption(session, task, branch, body, *, from_commit):
     current = nodes.get(body.node_id)
     if not old or (current is None and commit is None):
         raise ValueError("所选版本未包含可采纳的主题。")
-    if current is not None and not old["conclusion"]:
+    cloning = from_commit and body.mode == "clone_as_new"
+    if not cloning and current is not None and not old["conclusion"]:
         raise ValueError("历史节点没有可以采纳的结论。")
-    if current is None:
-        if body.target_parent_id is not None and body.target_parent_id not in nodes:
+    if cloning and len(nodes) >= MAX_NODES:
+        raise ResearchConflict("map_capacity", f"当前地图最多保存 {MAX_NODES} 个节点。")
+    written_node_id = (new_id() if persist else "") if cloning else body.node_id
+    if cloning or current is None:
+        parent = (_common_parent(old, source_nodes, target_nodes)
+                  if cloning and body.parent_strategy == "common_ancestor" else body.target_parent_id)
+        if parent is not None and parent not in nodes:
             raise ValueError("请在目标分支选择有效的上级主题。")
-        restored = {**old, "parent_id": body.target_parent_id, "related": [], "status": "needs_review"}
+        restored = {**old, "id": written_node_id, "parent_id": parent, "related": [], "status": "needs_review",
+                    "ruled_out": old.get("ruled_out", "")}
     else:
         restored = {**current, **{key: old[key] for key in ("conclusion", "reason", "evidence_ids")},
-                    "status": "needs_review"}
+                    "status": "needs_review", "ruled_out": old.get("ruled_out", "")}
     reviewed = []
     for identifier in old["evidence_ids"]:
-        detail = evidence.scope_checked(session, identifier, branch, old["evidence_ids"])
+        try:
+            detail = evidence.scope_checked(session, identifier, branch, old["evidence_ids"])
+        except (KeyError, ValueError) as error:
+            if commit:
+                raise ResearchConflict("adoption_evidence_unavailable", "固定证据已撤回或不可读，无法采纳到新进展。") from error
+            raise
         if commit:
             owner = None
             if detail.get("source_id"):
@@ -369,8 +402,8 @@ def _adoption(session, task, branch, body, *, from_commit):
             if owner is not None and owner.deleted_at is not None:
                 raise ResearchConflict("adoption_evidence_unavailable", "固定证据已撤回，无法采纳到新进展。")
         reviewed.append(detail)
-    nodes[body.node_id] = restored
-    _validate(nodes, body.node_id)
+    nodes[written_node_id] = restored
+    _validate(nodes, written_node_id)
     digest = [source.id, target.id, task.control_version, restored]
     proposal = {
         "source_revision_id": source.id, "target_revision_id": target.id, "node_id": body.node_id,
@@ -379,16 +412,24 @@ def _adoption(session, task, branch, body, *, from_commit):
     origin = {"research_revision_id": source.id}
     if commit:
         reopened = [{"id": key, "question": child["question"]} for key, child in nodes.items()
-                    if key != body.node_id and child["status"] != target_nodes[key]["status"]]
-        digest.extend((commit.id, branch.id, reopened))
-        origin.update(research_commit_id=commit.id, node_id=body.node_id)
+                    if key != written_node_id and key in target_nodes and child["status"] != target_nodes[key]["status"]]
+        parent = restored["parent_id"]
+        digest = [
+            body.mode, source.id, target.id, task.control_version, body.node_id, parent,
+            {key: value for key, value in restored.items() if key != "id"}, commit.id, branch.id, reopened,
+            body.parent_strategy, body.target_parent_id,
+        ]
+        origin.update(research_commit_id=commit.id, node_id=body.node_id, target_node_id=written_node_id, mode=body.mode)
+
         proposal.update(
             source_commit_id=commit.id, source_commit_message=commit.message,
             target_branch_id=branch.id, target_branch_name=branch.name, target_revision_number=target.number,
-            target_parent_title=nodes.get(restored["parent_id"], {}).get("question"),
+            target_parent_title=nodes.get(parent, {}).get("question"),
+            mode=body.mode, resolved_parent_id=parent, resolved_parent_question=nodes.get(parent, {}).get("question"),
+            existing_target_node=current,
             reopened_ancestors=reopened,
             omitted_relations=[{**relation, "question": source_nodes[relation["target_id"]]["question"]}
-                               for relation in old["related"]] if current is None else [],
+                               for relation in old["related"] if relation["target_id"] in source_nodes] if cloning or current is None else [],
         )
     return nodes, {**proposal, "preview_hash": fingerprint(digest)}, origin
 
@@ -402,17 +443,22 @@ def preview(sessions, task_id, body, *, from_commit=False):
 
 def adopt(sessions, task_id, body, *, from_commit=False):
     key = ("research:commit-adopt:" if from_commit else "research:adopt:") + fingerprint([task_id, body.operation_id])
-    request_hash = fingerprint(body.model_dump(exclude={"operation_id"}))
+    payload = body.model_dump(exclude={"operation_id"})
+    if from_commit and body.mode == "replace" and body.parent_strategy == "common_ancestor":
+        del payload["mode"], payload["parent_strategy"]
+    request_hash = fingerprint(payload)
     with sessions.begin() as session:
         lock_control(session)
         prior = _read_receipt(session, key, request_hash)
         if prior is not None:
             return prior
         task, branch = for_task(session, task_id, body.target_branch_id if from_commit else None)
-        nodes, proposal, origin = _adoption(session, task, branch, body, from_commit=from_commit)
+        nodes, proposal, origin = _adoption(session, task, branch, body, from_commit=from_commit, persist=True)
         if proposal["preview_hash"] != body.preview_hash:
             raise ResearchConflict("adoption_conflict", "预览已变化，请复核后再次确认。")
         head = _fixed(session, branch, branch.head_revision_id)
         result = _write(session, task, branch, head, nodes, body.reason, actor="user", origin="map_adopt",
                         adoption=origin)
+        if from_commit:
+            result.update(adopted_node_id=origin["target_node_id"], mode=body.mode)
         return _save_receipt(session, key, request_hash, result)

@@ -180,6 +180,7 @@ def test_adopt_new_node_from_fixed_commit_into_explicit_branch(client, services)
     fixed = client.get(fork_path + "/revisions/" + revision).json()
     assert fixed["state"]["adopted_from"] == {
         "research_revision_id": source["revision_id"], "research_commit_id": source["id"], "node_id": node["id"],
+        "target_node_id": node["id"], "mode": "replace",
     }
     assert client.get(main + "/commits/" + source["id"]).json() == source
     assert client.get(root).json()["write_branch_id"] == task["main_branch_id"]

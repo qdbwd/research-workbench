@@ -499,6 +499,25 @@ class ResearchBranch(Base):
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class ResearchBranchConversation(Base):
+    """会话只能归属一条研发分支，每条分支保留一个活跃窗口。"""
+
+    __tablename__ = "research_branch_conversations"
+    __table_args__ = (
+        UniqueConstraint("conversation_id", name="uq_research_branch_conversations_conv"),
+        CheckConstraint("status IN ('active', 'history')", name="ck_research_branch_conversations_status"),
+        Index("uq_research_branch_active_conv", "branch_id", unique=True, postgresql_where=text("status = 'active'")),
+        Index("ix_research_branch_conversations_branch_status", "branch_id", "status", "created_at"),
+    )
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=new_id)
+    research_task_id: Mapped[str] = mapped_column(String(64), ForeignKey("research_tasks.id", ondelete="CASCADE"))
+    branch_id: Mapped[str] = mapped_column(String(64), ForeignKey("research_branches.id", ondelete="CASCADE"))
+    conversation_id: Mapped[str] = mapped_column(String(64), ForeignKey("conversations.id", ondelete="CASCADE"))
+    status: Mapped[str] = mapped_column(String(16), default="active", server_default="active")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    superseded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class ResearchRevision(Base):
     """保留完整快照和父版本；编辑只允许追加新行。"""
 

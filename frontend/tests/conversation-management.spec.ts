@@ -12,7 +12,7 @@ test('materials stay out of recent chats until a message, and right-click rename
   await page.getByRole('button', { name: '更多设置与材料', exact: true }).click();
   await page.getByRole('menuitem', { name: '文件和文件夹' }).click();
   await page.getByRole('button', { name: '导入材料', exact: true }).click();
-  const importer = page.getByRole('dialog', { name: '导入材料到本会话' });
+  const importer = page.getByRole('dialog', { name: '导入材料', exact: true });
   await expect(importer).toBeVisible();
   await importer.getByRole('button', { name: '粘贴文本' }).click();
   await importer.getByLabel('新材料标题').fill('尚未聊天的材料');
@@ -20,7 +20,7 @@ test('materials stay out of recent chats until a message, and right-click rename
   const imported = page.waitForResponse((response) =>
     response.url().endsWith('/api/sources/text') && response.request().method() === 'POST',
   );
-  await importer.getByRole('button', { name: '保存并关联' }).click();
+  await importer.getByRole('button', { name: '保存到材料库' }).click();
   const savedMaterial = await imported;
   expect(savedMaterial.ok()).toBe(true);
   const { id: materialId } = await savedMaterial.json();

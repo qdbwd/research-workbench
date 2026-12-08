@@ -114,7 +114,7 @@ def request_guidance(jobs, queued_id: str, *, target_id: str, target_generation:
             raise ValueError("目标运行或代次已变化，原消息仍保持排队")
         if not queued.conversation_id or queued.conversation_id != target.conversation_id:
             raise ValueError("只能引导同一会话的当前运行")
-        message = require_queued_message(session, queued)
+        message = require_queued_message(session, queued, research=jobs.adapters.research)
         status = "waiting_approval" if waiting else target.status
         result = _route(jobs, session, target, message, source=queued)
         _wake_waiting(jobs, session, target, status)
@@ -181,13 +181,16 @@ def _resume_with_steer(jobs, ledger, session, run):
 
 
 def steer(jobs, ledger, run_id: str, *, request_key: str, expected_generation: int,
-          content: str, resume: bool = False) -> dict:
+          content: str, resume: bool = False, conversation_id: str | None = None) -> dict:
     """真人原话、回执、授权失效及可选的新代次恢复事务一次提交。"""
     if not content.strip() or len(content) > 20_000 or not 1 <= len(request_key) <= 200:
         raise ValueError("引导须为不超过 20000 字符的非空内容，并提供有效的操作编号")
     request_hash = fingerprint([expected_generation, content, resume])
     with jobs.sessions.begin() as session:
         lock_control(session)
+        if conversation_id is not None:
+            if (target := session.get(Run, run_id)) is None or target.conversation_id != conversation_id:
+                raise KeyError("没有找到该会话的运行。")
         prior = _prior_steer(session, run_id, request_key)
         if prior is not None:
             require_readable_run(session, session.get(Run, run_id))
@@ -196,7 +199,11 @@ def steer(jobs, ledger, run_id: str, *, request_key: str, expected_generation: i
             if prior.request_hash != expected_hash:
                 raise ValueError("同一个操作编号已用于不同的引导请求。")
             return _steer_response(prior.result)
+        if conversation_id is not None:
+            jobs.adapters.research.require_writable_conversation(session, conversation_id)
         run = jobs._locked(session, run_id)
+        if run.conversation_id and run.conversation_id != conversation_id:
+            jobs.adapters.research.require_writable_conversation(session, run.conversation_id)
         waiting = run.status == "interrupted" and run.outcome.get("kind") == "waiting_approval"
         status = "waiting_approval" if waiting else run.status
         editable = {"paused"} if resume else {"running", "waiting_input", "waiting_children", "waiting_approval"}

@@ -45,25 +45,23 @@ const map: ResearchMap = { revision_id: 'rev', number: 2, nodes: [node], baselin
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-it('uses the chosen branch for a clean conversation and supports unbinding from the header menu', async () => {
+it('uses the chosen branch for a clean conversation and lists only the branch active and historical conversations', async () => {
   const changed = vi.fn();
   const switched = { ...task, home_conversation_id: 'fresh', write_branch_id: 'alternative', control_version: 2 };
   const fetch = vi.fn(async (url: string) => Response.json(url.endsWith('/conversation/bind')
     ? { task: switched, conversation: { id: 'fresh', title: '干净会话' } }
-    : url.endsWith('/conversation/unbind') ? { ...task, home_conversation_id: null, control_version: 2 }
-      : [{ id: 'chat', title: '现用会话' }]));
+    : { items: [{ id: 'branch', active_conversation: { id: 'chat', title: '现用会话' },
+      history_conversations: [{ id: 'old', title: '上一会话' }] }] }));
   vi.stubGlobal('fetch', fetch);
   const user = userEvent.setup();
   const first = render(<MemoryRouter><ResearchConversationControl task={task} onChanged={changed} onRefresh={vi.fn()} /></MemoryRouter>);
-  await user.click(await screen.findByRole('button', { name: /已关联会话.*现用会话/ }));
-  const unbind = screen.getByRole('menuitem', { name: /解除会话关联/ });
-  expect(unbind).toHaveClass('text-danger', 'hover:bg-[#fef2f2]');
-  expect(unbind).not.toHaveClass('text-ink');
-  await user.click(unbind);
-  await user.click(screen.getByRole('button', { name: '解除关联' }));
-  await waitFor(() => expect(changed).toHaveBeenCalledWith(expect.objectContaining({ home_conversation_id: null })));
+  await user.click(await screen.findByRole('button', { name: '分支会话' }));
+  expect(await screen.findByRole('menuitem', { name: /现用会话.*当前活跃/ })).toHaveAttribute('href', '/chat/chat');
+  expect(screen.getByRole('menuitem', { name: /上一会话.*历史/ })).toHaveAttribute('href', '/chat/old');
+  expect(screen.getByRole('menuitem', { name: '放弃并新开干净会话' })).toBeVisible();
+  expect(screen.queryByRole('menuitem', { name: /解除|关联空闲会话/ })).not.toBeInTheDocument();
   first.unmount();
-  render(<MemoryRouter><ResearchConversationDialog task={task} intent="new" branchId="alternative"
+  render(<MemoryRouter><ResearchConversationDialog task={task} branchId="alternative"
     onClose={vi.fn()} onChanged={changed} /></MemoryRouter>);
   await user.click(screen.getByRole('button', { name: '新开会话' }));
   await waitFor(() => expect(changed).toHaveBeenCalledWith(switched));
@@ -71,14 +69,15 @@ it('uses the chosen branch for a clean conversation and supports unbinding from 
   expect(JSON.parse(String(options.body))).toMatchObject({ mode: 'new', branch_id: 'alternative', expected_control_version: 1 });
 });
 
-it('switches the dock branch and presents deliverables and unbinding as full-row menu actions', async () => {
+it('switches the dock branch through a conversation choice and preserves full-row menu actions', async () => {
   const changed = vi.fn();
   const switched = { ...task, write_branch_id: 'alternative', write_branch_name: '替代路线', write_version: 2 };
   const fetch = vi.fn(async (url: string) => Response.json(url.endsWith('/branches') ? { items: [
     { id: 'branch', name: 'main', archived_at: null },
-    { id: 'alternative', name: '替代路线', archived_at: null },
+    { id: 'alternative', name: '替代路线', archived_at: null, active_conversation: { id: 'fresh', title: '当前会话' },
+      history_conversations: [{ id: 'prior', title: '历史会话' }] },
     { id: 'archived', name: '旧线路', archived_at: 'date' },
-  ] } : switched));
+  ] } : { task: switched, conversation: { id: 'prior', title: '历史会话' } }));
   vi.stubGlobal('fetch', fetch);
   const user = userEvent.setup();
   render(<MemoryRouter><ResearchDockLip task={task} onOpenPanel={vi.fn()} onChanged={changed} /></MemoryRouter>);
@@ -87,11 +86,18 @@ it('switches the dock branch and presents deliverables and unbinding as full-row
   expect(selected).toHaveClass('bg-[#eef5f2]', 'text-brand', 'hover:bg-[#eef5f2]');
   expect(selected).not.toHaveClass('text-ink');
   await user.click(screen.getByRole('menuitemradio', { name: '替代路线' }));
+  const choice = within(screen.getByRole('dialog', { name: '切换工作分支' }));
+  expect(choice.getByRole('radio', { name: '使用该分支已有会话' })).toBeChecked();
+  await user.click(choice.getByRole('combobox', { name: '选择目标分支会话' }));
+  await user.click(screen.getByRole('option', { name: /历史会话.*选中即激活/ }));
+  await user.click(choice.getByRole('button', { name: '确认切换' }));
   await waitFor(() => expect(changed).toHaveBeenCalledWith(switched));
   await user.click(screen.getByRole('button', { name: '更多研发操作' }));
   const menu = within(screen.getByRole('menu', { name: '更多研发操作' }));
   expect(menu.getByRole('menuitem', { name: '研发成果' })).not.toHaveClass('border');
-  expect(menu.getByRole('menuitem', { name: '解除会话关联' })).toHaveClass('w-full', 'text-danger', 'hover:bg-[#fef2f2]');
+  expect(menu.queryByRole('menuitem', { name: '解除会话关联' })).not.toBeInTheDocument();
+  const [, options] = (fetch.mock.calls as unknown as [string, RequestInit][]).find(([url]) => url.endsWith('/write-branch'))!;
+  expect(JSON.parse(String(options.body))).toMatchObject({ branch_id: 'alternative', conversation_mode: 'use_existing', conversation_id: 'prior' });
   const cancel = menu.getByRole('menuitem', { name: '取消任务' });
   expect(cancel).toHaveClass('text-danger', 'hover:bg-[#fef2f2]');
   expect(cancel).not.toHaveClass('text-ink', 'hover:bg-[#f3f4f6]');

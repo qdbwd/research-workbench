@@ -40,6 +40,10 @@ function NodeDetail({ node, version, nodes, onSelect, metadataOnly = false, retu
       <h4 className="m-0 text-sm font-semibold">{label}</h4>
       <p className="mt-1 mb-0 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{value}</p>
     </section>)}
+    {!metadataOnly && node.ruled_out && <section className="rounded-xl border border-[#eed7ab] bg-[#fef8ec] p-3 text-[#80551d]">
+      <h4 className="m-0 text-xs font-semibold">已排除方向 / 踩坑记录</h4>
+      <p className="mt-1 mb-0 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{node.ruled_out}</p>
+    </section>}
     {!metadataOnly && (node.details || node.evidence.length > 0) && <section className="rounded-xl border border-line bg-canvas p-3.5">
       <Button type="button" className="button-secondary button-compact text-xs" aria-expanded={excerptOpen} onClick={() => setExcerptOpen(!excerptOpen)}>
         {excerptOpen ? '收起原文摘录' : '展开 Markdown 原文摘录'}
@@ -164,12 +168,12 @@ function ResearchMapScreen({ taskId, query, setQuery, initialNodeId, onChanged, 
 
   async function quickStatus(status: ResearchNode['status']) {
     if (!editable || !selected || !task.data || !map.data || statusSaving || status === selected.status) return;
-    const { id, parent_id, required, question, criteria, reason, conclusion, details, evidence_ids, related } = selected;
+    const { id, parent_id, required, question, criteria, reason, conclusion, details, evidence_ids, related, ruled_out } = selected;
     const body = {
       expected_control_version: task.data.control_version,
       expected_revision_id: map.data.revision_id,
       operation: { action: 'save', node: {
-        id, parent_id, required, question, criteria, reason, conclusion, details, evidence_ids, related, status,
+        id, parent_id, required, question, criteria, reason, conclusion, details, evidence_ids, related, status, ruled_out,
       } },
     };
     const signature = JSON.stringify(body);

@@ -112,10 +112,13 @@ it('offers both HEADs and snapshots on either side, swaps them, and shows unchan
   await user.click(await screen.findByRole('button', { name: /全分支 A\/B 对比/ }));
   const left = screen.getByRole('combobox', { name: '左侧版本' });
   const right = screen.getByRole('combobox', { name: '右侧版本' });
+  await user.click(screen.getByRole('combobox', { name: '左侧分支' }));
+  expect(screen.getByRole('group', { name: '已归档分支 · 只读' })).toBeVisible();
+  await user.click(screen.getByRole('option', { name: /^备选$/ }));
   await user.click(left);
-  const mainGroup = screen.getByRole('group', { name: '分支 · main（2 个版本）' });
-  expect(within(mainGroup).getByText('分支 · main（2 个版本）', { exact: true })).toBeVisible();
   await user.click(screen.getByRole('option', { name: /当前工作区.*备选/ }));
+  await user.click(screen.getByRole('combobox', { name: '右侧分支' }));
+  await user.click(screen.getByRole('option', { name: /^main$/ }));
   await user.click(right);
   await user.click(screen.getByRole('option', { name: /abc1234.*固定基线/ }));
   const briefDiff = within(await screen.findByRole('region', { name: '① 研发简报与阶段' }));
@@ -133,6 +136,14 @@ it('offers both HEADs and snapshots on either side, swaps them, and shows unchan
     .toEqual(['main · #abc1234', '备选 · HEAD']);
 });
 
+async function viewBranch(user: ReturnType<typeof userEvent.setup>, name: string) {
+  const lanes = within(screen.getByRole('group', { name: '查看分支' }));
+  const trigger = await lanes.findByRole('combobox', { name: '选择查看分支' });
+  await waitFor(() => expect(trigger).toBeEnabled());
+  await user.click(trigger);
+  await user.click(screen.getByRole('option', { name: new RegExp(name) }));
+}
+
 it.each([
   { status: 'open', viewed: '备选', branchId: 'alt' },
   { status: 'paused', viewed: 'main', branchId: undefined },
@@ -140,10 +151,9 @@ it.each([
   { status: 'completed', viewed: '未使用分叉', branchId: 'fresh' },
 ])('uses only the eligible branch binding for $status / $viewed', async ({ status, viewed, branchId }) => {
   const { fetch, onChanged, user } = scenario(false, { ...task, status });
-  const lanes = within(screen.getByRole('group', { name: '查看分支' }));
-  await user.click(await lanes.findByRole('button', { name: new RegExp(viewed) }));
+  await viewBranch(user, viewed);
   await user.click(screen.getByRole('button', { name: /为此分支新开会话/ }));
-  expect(screen.getByRole('dialog', { name: '新开研究会话' })).toHaveTextContent(viewed);
+  expect(screen.getByRole('dialog', { name: '放弃并新开干净会话' })).toHaveTextContent(viewed);
   await user.click(screen.getByRole('button', { name: '新开会话' }));
   await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
   const [, options] = fetch.mock.calls.find(([url]) => url.endsWith('/conversation/bind'))!;
@@ -155,10 +165,9 @@ it.each([
 
 it('hides new conversation binding on used closed branches and on archived branches', async () => {
   const { user } = scenario(false, { ...task, status: 'closed' });
-  const lanes = within(screen.getByRole('group', { name: '查看分支' }));
-  await user.click(await lanes.findByRole('button', { name: /备选/ }));
+  await viewBranch(user, '备选');
   expect(screen.queryByRole('button', { name: /为此分支新开会话/ })).not.toBeInTheDocument();
-  await user.click(lanes.getByRole('button', { name: /归档分叉/ }));
+  await viewBranch(user, '归档分叉');
   expect(screen.queryByRole('button', { name: /为此分支新开会话/ })).not.toBeInTheDocument();
 });
 

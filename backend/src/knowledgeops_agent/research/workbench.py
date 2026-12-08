@@ -9,7 +9,16 @@ from knowledgeops_agent.persistence.models import (
     ResearchDelivery,
     ResearchExperiment,
 )
-from knowledgeops_agent.research import autonomy, commits, deliveries, focus_skills, maps, methods
+from knowledgeops_agent.research import (
+    autonomy,
+    branch_conversations,
+    commits,
+    deliveries,
+    focus_skills,
+    maps,
+    methods,
+)
+from knowledgeops_agent.research.docs import document_view, materials_view
 
 
 def project(session, task, head, branch):
@@ -43,7 +52,12 @@ def project(session, task, head, branch):
     }
     latest = deliveries.latest_for_branch(session, branch.id)
     conversation = session.get(Conversation, task.home_conversation_id) if task.home_conversation_id else None
+    windows = branch_conversations.branch_view(session, branch)
     return {
+        "documents": document_view(head.state),
+        "materials": materials_view(session, head.state.get("material_refs", [])),
+        "branch_conversations": {"active": int(windows["active_conversation"] is not None),
+                                 "history": len(windows["history_conversations"])},
         "home_conversation_title": conversation.title if conversation else None,
         "counts": {
             "map_nodes": len(nodes), "map_required_total": len(required),

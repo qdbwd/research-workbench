@@ -1,7 +1,7 @@
 """研发绑定、许可与交付的运行生命周期钩子。"""
 
 from knowledgeops_agent.app.runs.adapters import FeaturePack
-from knowledgeops_agent.research import autonomy, deliveries, execution, trial
+from knowledgeops_agent.research import autonomy, branch_conversations, deliveries, execution, trial
 
 
 def _resume_research(session, jobs, run):
@@ -39,6 +39,7 @@ class ResearchAdapter:
     name = "research"
     seed_trial = staticmethod(trial.seed_trial)
     admit = staticmethod(execution.admit)
+    require_writable_conversation = staticmethod(branch_conversations.require_writable)
     record_root = staticmethod(autonomy.record_root)
     restore_latest_root = staticmethod(autonomy.restore_latest_root)
     guard = staticmethod(execution.guard)

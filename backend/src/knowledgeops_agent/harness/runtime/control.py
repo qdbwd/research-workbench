@@ -215,10 +215,10 @@ class RuntimeControlMiddleware(AgentMiddleware):
         if last is not None:
             proposals = [*last.tool_calls, *last.invalid_tool_calls]
             if len(proposals) > 1 and any(
-                item.get("name") in {"set_research_focus", "submit_research_delivery", "update_research_map"}
+                item.get("name") in {"set_research_focus", "submit_research_delivery", "update_research_map", "update_research_docs"}
                 for item in proposals
             ):
-                return ToolMessage(content="未执行：调整焦点、更新地图和提交成果均须单独调用。",
+                return ToolMessage(content="未执行：调整焦点、更新地图、修改固定文档和提交成果均须单独调用。",
                                    name=call["name"], tool_call_id=call["id"], status="error")
         journal, ticket = CommandJournal(context), None
         arg_summary = _summarize_tool_args(call["name"], call.get("args"), context.gateway._redact)

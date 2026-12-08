@@ -13,9 +13,10 @@ export const briefFields = [
   { name: 'key_decisions', label: '关键决策', max: 4000 },
   { name: 'blockers', label: '当前阻塞', max: 4000 },
   { name: 'next_action', label: '下一步', max: 4000 },
+  { name: 'dead_ends', label: '已排除方向 / 踩坑记录', max: 4000 },
 ] as const;
 
-export type Brief = Record<(typeof briefFields)[number]['name'], string>;
+export type Brief = Record<Exclude<(typeof briefFields)[number]['name'], 'dead_ends'>, string> & { dead_ends?: string };
 
 export const sampleBrief: Brief = {
   goal: '比较内部文档检索方案',
@@ -92,12 +93,16 @@ export function ResearchBrief({
     </dl>
     <div className="border-t border-[#f1f3f5] pt-2.5">
       <Button type="button" className="button-quiet" compact aria-expanded={boundaries} onClick={() => showBoundaries(!boundaries)}>
-        范围、约束与验收口径（3 项）{boundaries ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        范围、约束与验收口径 / 已排除方向（4 项）{boundaries ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
       </Button>
       {boundaries && <dl className="mt-2.5 mb-0 grid gap-3 rounded-[10px] border border-line bg-canvas p-3">
         {briefFields.slice(1, 4).map(({ name, label }) => <div key={name} className={briefRow}>
           <dt className="text-xs font-semibold text-muted">{label}</dt><dd className={briefValue}>{brief[name] || '待填写'}</dd>
         </div>)}
+        <div className={briefRow}>
+          <dt className="text-xs font-semibold text-[#80551d]">已排除方向 / 踩坑记录</dt>
+          <dd className={briefValue + ' rounded-lg border border-[#eed7ab] bg-[#fef8ec] px-2.5 py-1.5'}>{brief.dead_ends || '暂无记录'}</dd>
+        </div>
       </dl>}
     </div>
     {Boolean(materials?.length) && <section className="border-t border-line pt-3">

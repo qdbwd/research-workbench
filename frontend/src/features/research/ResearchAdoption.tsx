@@ -11,6 +11,10 @@ export function AdoptionDetails({ preview }: { preview: AdoptionPreview | Commit
             {node ? node.conclusion || '暂无结论' : '目标地图尚无此节点。'}
           </p>
           {node?.reason && <p className="m-0 text-sm text-control [overflow-wrap:anywhere]">{node.reason}</p>}
+          {node?.ruled_out && <div className="mt-2 rounded-lg border border-[#eed7ab] bg-[#fef8ec] p-2 text-xs text-[#80551d]">
+            <strong>已排除方向 / 踩坑记录</strong>
+            <p className="mt-1 mb-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{node.ruled_out}</p>
+          </div>}
         </section>
       ))}
     </div>

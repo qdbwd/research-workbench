@@ -19,6 +19,7 @@ const TOOL_LABELS: Record<string, string> = {
   tool_search: '查找可用工具',
   update_plan: '更新行动计划',
   set_research_focus: '调整研究焦点',
+  update_research_docs: '更新研发固定文档',
   continue_research: '安排下一轮推进',
   submit_research_delivery: '提交研发成果',
   read_research_map: '查看研究地图',

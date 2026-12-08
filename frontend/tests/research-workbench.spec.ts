@@ -315,7 +315,7 @@ test('existing chat refreshes the live research brief without leaving the pane a
     fullPage: true,
   });
   await page.setViewportSize({ width: 390, height: 900 });
-  await expect(page.getByRole('button', { name: /^已关联会话/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: '分支会话' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await page.screenshot({
     path: info.outputPath('research-brief-mobile.png'),

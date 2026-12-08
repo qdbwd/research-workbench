@@ -65,7 +65,7 @@ def test_review_fixed_delivery_and_stop_autonomy(
         selected = client.post(base + "/write-branch", json={
             "operation_id": "select", "branch_id": fork.json()["id"], "expected_write_version": 1,
         })
-        assert selected.status_code == 200, selected.text
+        assert selected.status_code == 409 and selected.json()["code"] == "task_busy"
     finished = execute_run(root_id, 1, services=services, checkpointer=InMemorySaver())
     assert finished["status"] == "completed", finished
     assert finished["outcome"]["kind"] == "research_delivery"
@@ -76,6 +76,18 @@ def test_review_fixed_delivery_and_stop_autonomy(
     assert "先核实正确候选进入最终上下文的比例。" in posted
     assert "固定问题集，逐步追踪检索、截断和生成环节。" in posted
     [delivery] = client.get(base + "/deliveries").json()["items"]
+    if switch_branch:
+        # 旧版本允许在已受理运行期间切工作线，迁移后仍可验收这类历史成果。
+        from knowledgeops_agent.persistence.models import Conversation, ResearchBranch, ResearchTask
+        from knowledgeops_agent.research.branch_conversations import create_clean, set_entry
+
+        with services.sessions.begin() as session:
+            legacy = session.get(ResearchTask, task["id"])
+            target = session.get(ResearchBranch, fork.json()["id"])
+            entered = create_clean(session, legacy, target)
+            assert isinstance(entered, Conversation)
+            set_entry(session, legacy, target, entered)
+            legacy.status = "open"
     current = client.get(base).json()
     assert delivery["status"] == "submitted"
     commit_route = f"{base}/branches/{delivery['branch_id']}/commits"
@@ -203,7 +215,9 @@ def test_review_fixed_delivery_and_stop_autonomy(
 
             assert session.get(ResearchPermit, permit["id"]).status == "revoked"
         assert services.jobs.claim("no-implicit-restart") is None
-        sent = client.post(f"/api/conversations/{chat}/messages", json={
+        reentered_chat = started.json()["home_conversation_id"]
+        assert reentered_chat != chat
+        sent = client.post(f"/api/conversations/{reentered_chat}/messages", json={
             "request_key": "fresh", "content": "从固定证据继续研究。",
         })
         assert sent.status_code == 202, sent.text

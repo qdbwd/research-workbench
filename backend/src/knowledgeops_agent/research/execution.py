@@ -1,10 +1,13 @@
 """从可信会话绑定生成研发运行；旧研究请求不能在新前提下执行。"""
 
+from collections import defaultdict
+
 from sqlalchemy import select
 
 from knowledgeops_agent.app.runs.queue_order import COLLECTIVE_RESUME_GENERATION
 from knowledgeops_agent.app.runs.service import ResumeBlocked, ResumeRejected, RunStopped
 from knowledgeops_agent.persistence.models import (
+    Conversation,
     ResearchBranch,
     ResearchDelivery,
     ResearchRevision,
@@ -12,6 +15,7 @@ from knowledgeops_agent.persistence.models import (
     Run,
 )
 from knowledgeops_agent.research import methods
+from knowledgeops_agent.research.docs import DEFAULT_RESEARCH_RULES_MD, document_view
 
 
 def admit(session, conversation_id: str):
@@ -190,6 +194,24 @@ def apply_control(session, jobs, task, action):
             advance(session, jobs, delivery)
 
 
+def _map_outline(nodes):
+    children = defaultdict(list)
+    for node in sorted(nodes.values(), key=lambda node: (node["question"], node["id"])):
+        parent = node.get("parent_id")
+        children[parent if parent in nodes else None].append(node)
+    pending = list(reversed(children[None]))
+    result = []
+    while pending and len(result) < 40:
+        node = pending.pop()
+        result.append({
+            "id": node["id"], "parent_id": node.get("parent_id"), "status": node["status"],
+            "question": node["question"][:80], "has_conclusion": bool(node.get("conclusion")),
+            "has_ruled_out": bool(node.get("ruled_out")),
+        })
+        pending.extend(reversed(children[node["id"]]))
+    return result
+
+
 def background(session, binding):
     branch = active_binding(session, binding)
     revision = session.get(ResearchRevision, branch.head_revision_id)
@@ -198,7 +220,14 @@ def background(session, binding):
     from knowledgeops_agent.research.autonomy import view
     from knowledgeops_agent.research.deliveries import latest_for_branch
     from knowledgeops_agent.research.focus_skills import available
+    from knowledgeops_agent.research.maps import load
 
+    task = session.get(ResearchTask, branch.task_id)
+    conversation = session.get(Conversation, task.home_conversation_id) if task.home_conversation_id else None
+    docs = document_view(state)
+    handoff = docs["handoff_md"]
+    nodes = load(session, revision)
+    outline = _map_outline(nodes)
     permit = session.get(ResearchPermit, binding["permit_id"]) if "permit_id" in binding else None
     delivery = latest_for_branch(session, branch.id)
     attempts = session.scalars(select(ResearchExperiment).where(
@@ -206,6 +235,12 @@ def background(session, binding):
     ).order_by(ResearchExperiment.created_at.desc(), ResearchExperiment.id.desc()).limit(6))
     return {
         **binding,
+        "research_rules_md": (docs["research_rules_md"] or DEFAULT_RESEARCH_RULES_MD)[:8000],
+        **({"handoff_md": handoff[:8000]} if handoff and task.writing_branch_id == branch.id
+           and conversation and conversation.user_sequence <= 2 else {}),
+        "map_outline": outline,
+        "map_outline_truncated": len(nodes) > len(outline),
+        "map_node_total": len(nodes),
         "phase": state["phase"],
         "phase_pinned": state.get("phase_pinned", False),
         "custom_instructions": state.get("custom_instructions", ""),

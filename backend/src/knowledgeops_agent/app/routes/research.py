@@ -1,13 +1,23 @@
 """手动启用研发、读写简报及查看固定版本的 HTTP 合同。"""
 
-from typing import Annotated
+from typing import Annotated, Literal
+from urllib.parse import quote
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import Field
 
 from knowledgeops_agent.app.dependencies import reasoning_service, svc
-from knowledgeops_agent.research import autonomy, commits, deliveries, experiments, maps
+from knowledgeops_agent.research import (
+    autonomy,
+    commits,
+    deliveries,
+    docs,
+    experiments,
+    export,
+    maps,
+)
 from knowledgeops_agent.research.contracts import (
+    ActivateBranchConversation,
     AdoptFromResearchCommit,
     AdoptResearchConclusion,
     ArchiveResearchBranch,
@@ -31,6 +41,8 @@ from knowledgeops_agent.research.contracts import (
     SetResearchFocus,
     StartResearch,
     SwitchResearchWriteBranch,
+    UpdateResearchDocs,
+    UpdateResearchMaterial,
 )
 from knowledgeops_agent.research.service import (
     FocusSkillUnavailable,
@@ -96,6 +108,21 @@ def switch_write_branch(task_id: str, body: SwitchResearchWriteBranch, request: 
 @router.post("/api/research-tasks/{task_id}/conversation/bind")
 def bind_research_conversation(task_id: str, body: BindResearchConversation, request: Request):
     return service(request).bind_conversation(task_id, body)
+
+
+@router.post("/api/research-tasks/{task_id}/conversation/activate")
+def activate_branch_conversation(task_id: str, body: ActivateBranchConversation, request: Request):
+    return service(request).activate_conversation(task_id, body)
+
+
+@router.post("/api/research-tasks/{task_id}/docs")
+def edit_research_docs(task_id: str, body: UpdateResearchDocs, request: Request):
+    return docs.edit(svc(request).sessions, task_id, body)
+
+
+@router.post("/api/research-tasks/{task_id}/materials")
+def edit_research_material(task_id: str, body: UpdateResearchMaterial, request: Request):
+    return docs.edit(svc(request).sessions, task_id, body, materials=True)
 
 
 @router.post("/api/research-tasks/{task_id}/conversation/unbind")
@@ -238,6 +265,33 @@ def research_branches(task_id: str, request: Request):
 @router.post("/api/research-tasks/{task_id}/branches", status_code=201)
 def fork_research_commit(task_id: str, body: ForkResearchCommit, request: Request):
     return commits.fork(svc(request).sessions, task_id, body)
+
+
+class ForkCommitConversation(Input):
+    operation_id: OperationId
+    name: Annotated[str, Field(min_length=1, max_length=100)]
+    conversation_mode: Literal["none", "clean", "fork_current"] = "none"
+
+
+@router.post("/api/research-tasks/{task_id}/commits/{commit_id}/fork", status_code=201)
+def fork_fixed_commit(task_id: str, commit_id: Identity, body: ForkCommitConversation, request: Request):
+    return commits.fork(svc(request).sessions, task_id, ForkResearchCommit(
+        source_commit_id=commit_id, **body.model_dump(),
+    ))
+
+
+@router.get("/api/research-tasks/{task_id}/branches/{branch_id}/export")
+def export_research_branch(
+    task_id: str, branch_id: str, request: Request, revision_id: Identity | None = None, commit_id: Identity | None = None,
+):
+    if revision_id and commit_id:
+        raise HTTPException(422, "请选择固定修订或提交。")
+    payload, filename = export.branch_zip(svc(request).sessions, task_id, branch_id,
+                                          revision_id=revision_id, commit_id=commit_id)
+    return Response(content=payload, media_type="application/zip", headers={
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
+        "Cache-Control": "no-store",
+    })
 
 
 @router.post("/api/research-tasks/{task_id}/branches/{branch_id}/archive")

@@ -20,6 +20,7 @@ import { EmbeddedResearchDeliveries } from './ResearchDeliveries';
 import { EmbeddedResearchExperiments } from './ResearchExperimentsPage';
 import { ResearchFocus } from './ResearchFocus';
 import { EmbeddedResearchMap } from './ResearchMapPage';
+import { ResearchFixedDocuments, ResearchZipLink } from './ResearchDocuments';
 import { ResearchConversationControl } from './ResearchConversation';
 import {
   displayResearchTitle,
@@ -495,6 +496,7 @@ function CurrentResearch({
               <span className={'size-2 rounded-full bg-current ' + (autonomy === 'active' ? 'animate-pulse motion-reduce:animate-none' : '')} />
               {(permitText[autonomy] ?? autonomy) + activeBudget}
             </span>}
+            <ResearchZipLink task={task.id} branch={task.write_branch_id ?? task.main_branch_id}>导出 Markdown (.zip)</ResearchZipLink>
             <ResearchConversationControl task={task} onRefresh={onRefresh}
               onChanged={(snapshot) => { remember(snapshot); onRefresh(); }} />
             {task.status === 'open' && <Button className="button-secondary button-compact text-xs text-brand" onClick={() => setAdjusting(task.head.state.phase)}>
@@ -579,34 +581,36 @@ function CurrentResearch({
       {/* Tab 1: 简报与方法 */}
       {activeTab === 'brief' && (
         <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_18rem]">
+          <div className="grid min-w-0 gap-4">
           <ResearchBrief brief={task.head.state.brief} initialGoal={task.initial_goal}
             phase={researchPhases[task.head.state.phase]} topic={task.current_topic}
             onOpenTopic={(node) => setParams({ tab: 'map', node }, { state: location.state })}
             onAutoDraft={task.status === 'open' && chat ? () => void requestAutoDraftBrief() : undefined}
             autoDraftBusy={draftBusy} autoDraftNotice={draftNotice} autoDraftChat={chat} />
-
+          <ResearchFixedDocuments task={{ ...task, workbench }} onRefresh={onRefresh}
+            onChanged={(snapshot) => { remember(snapshot); onRefresh(); }} />
+          </div>
 
           <aside className="grid gap-4">
             <WorkbenchPanel title="工作区与提交状态">
-              <p className="m-0 text-xs text-control">{git?.latest_commit_message ?? '尚无正式提交'}</p>
-              <p className="my-2 text-xs text-muted">
-                {cleanWorktree ? '工作区干净' : changes ? `${changes} 处未提交变更` : '待首次封存'}
-              </p>
-              <div className="flex flex-wrap gap-2">
-                <Link to="?tab=commits" className="button button-secondary button-compact text-xs">查看工作区变更</Link>
-                {cleanWorktree ? <Button compact disabled>封存快照</Button>
-                  : <Link to="?tab=commits&action=save" className="button button-compact text-xs">封存快照</Link>}
-              </div>
-            </WorkbenchPanel>
-            <WorkbenchPanel title={`固定锚定资料（${task.head.state.material_refs?.length ?? 0} 份）`}>
-              <div className="grid gap-2">
-                {task.head.state.material_refs?.map((material) =>
-                  <Link key={material.source_version_id}
-                    className="button button-secondary justify-start text-left text-xs [overflow-wrap:anywhere]"
-                    to={`/sources/${material.source_id}?version=${material.source_version_id}`}>
-                    {material.title}
-                  </Link>)}
-                {!task.head.state.material_refs?.length && <p className="m-0 text-xs text-muted">暂无固定资料。</p>}
+              <dl className="m-0 grid gap-2 text-xs">
+                <div className="flex justify-between gap-2"><dt className="text-muted">当前分支</dt>
+                  <dd className="m-0 min-w-0 break-words font-mono">{git?.branch_name ?? task.write_branch_name ?? 'main'}</dd></div>
+                <div className="flex justify-between gap-2"><dt className="text-muted">最新提交</dt>
+                  <dd className="m-0 font-mono" title={git?.latest_commit_message ?? undefined}>{commitLabel}</dd></div>
+                <div className="flex justify-between gap-2"><dt className="text-muted">未提交变更</dt>
+                  <dd className="m-0 text-brand">{cleanWorktree ? '工作区干净' : changes ? `${changes} 项改动` : '待首次封存'}</dd></div>
+                {workbench?.branch_conversations && <div className="flex justify-between gap-2"><dt className="text-muted">分支会话</dt>
+                  <dd className="m-0">{workbench.branch_conversations.active} 活跃 / {workbench.branch_conversations.history} 历史</dd></div>}
+              </dl>
+              <div className="mt-3 grid gap-2 border-t border-line pt-3">
+                <div className="flex flex-wrap gap-2">
+                  <Link to="?tab=commits" className="button button-secondary button-compact flex-1 text-xs">查看工作区变更</Link>
+                  {cleanWorktree ? <Button compact className="flex-1" disabled>封存快照</Button>
+                    : <Link to="?tab=commits&action=save" className="button button-compact flex-1 text-xs">封存快照</Link>}
+                </div>
+                <ResearchZipLink task={task.id} branch={task.write_branch_id ?? task.main_branch_id}>导出当前分支 Markdown (.zip)</ResearchZipLink>
+                <p className="m-0 break-words text-[11.5px] text-muted">只读打包 RESEARCH_RULES.md、HANDOFF.md、BRIEF.md、MAP.md、材料索引、研发成果和实验回执。</p>
               </div>
             </WorkbenchPanel>
           </aside>
@@ -625,6 +629,7 @@ function CurrentResearch({
         <ResearchCommits
           key={task.id + (params.get('action') ?? '')}
           task={task}
+          initialBranch={params.get('branch') ?? undefined}
           startSave={params.get('action') === 'save'}
           onRefresh={onRefresh}
           onChanged={(next) => {

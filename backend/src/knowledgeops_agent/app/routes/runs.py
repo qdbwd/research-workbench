@@ -265,6 +265,16 @@ def steer_run(run_id: str, body: SteerInput, request: Request):
     return steer(dependencies.jobs, dependencies.gateway.ledger, run_id, **body.model_dump())
 
 
+class ConversationSteerInput(SteerInput):
+    run_id: Annotated[str, Field(min_length=1, max_length=36)]
+
+
+@router.post("/api/conversations/{conversation_id}/steer", status_code=202)
+def steer_conversation(conversation_id: str, body: ConversationSteerInput, request: Request):
+    dependencies = svc(request)
+    return steer(dependencies.jobs, dependencies.gateway.ledger, conversation_id=conversation_id, **body.model_dump())
+
+
 @router.get("/api/runs/{run_id}/steer-receipt")
 def get_steer_receipt(
     run_id: str, request_key: Annotated[str, Query(min_length=1, max_length=200)], request: Request,
@@ -325,9 +335,14 @@ def resume(run_id: str, body: ResumeInput, request: Request):
         return dependencies.jobs.resume(run_id, budgets=limits.model_dump())
     if usage["root_used"] >= limits.model_requests:
         raise ValueError("remaining model request budget required before resume")
-    # 先同步账本授权再使任务可投递；任务仍用自身预算取较小上限。
-    dependencies.gateway.ledger.set_root_limit(row["root_id"], limits.model_requests)
-    return dependencies.jobs.resume(run_id, budgets=limits.model_dump())
+    # 全部恢复校验通过并在任务入队提交前同步账本授权，避免被拒请求提前改写根上限。
+    return dependencies.jobs.resume(
+        run_id,
+        budgets=limits.model_dump(),
+        before_commit=lambda: dependencies.gateway.ledger.set_root_limit(
+            row["root_id"], limits.model_requests
+        ),
+    )
 
 
 @router.get("/api/runs/{run_id}/export")

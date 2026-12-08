@@ -43,7 +43,9 @@ def claim_source(session, source_id: str, *, conversation_id: str | None = None,
     owner = trial_scope(session, kind, identity)
     if source.trial_conversation_id != owner:
         raise ValueError("试用材料仅供所属试用会话使用。")
-    targets = [source_id + (":" + identity if kind == "conversation" else "")]
+    # 试用研发任务的分支会话共享初始宿主会话的试用资产与 SourceUse 归属。
+    use_identity = owner if owner is not None else identity
+    targets = [source_id + (":" + use_identity if kind == "conversation" else "")]
     if owner is None and kind != "library":
         targets.append(source_id)
     if session.scalar(select(db.CleanupJob.id).where(
@@ -57,7 +59,7 @@ def claim_source(session, source_id: str, *, conversation_id: str | None = None,
         raise KeyError("source not found")
     if source.deleted_at is not None:
         return
-    uses = [(kind, identity)] if owner is not None else [("library", "default")]
+    uses = [(kind, use_identity)] if owner is not None else [("library", "default")]
     if record_run_capture and root_id:
         uses.append(("run", root_id))
     for owner_kind, owner_id in uses:
@@ -76,8 +78,9 @@ def library_predicate():
 def trial_scope(session, kind: str, identity: str) -> str | None:
     if kind != "conversation":
         return None
-    row = session.get(db.Conversation, identity)
-    return identity if row is not None and row.trial_case else None
+    from knowledgeops_agent.research.trial import trial_owner_for_conversation
+
+    return trial_owner_for_conversation(session, identity)
 
 
 def scope_predicate(session, *, conversation_id=None, root_id=None, include_library=True):
@@ -85,9 +88,10 @@ def scope_predicate(session, *, conversation_id=None, root_id=None, include_libr
     if conversation_id or root_id:
         kind, identity = resolve_owner(session, conversation_id=conversation_id, root_id=root_id)
         owner = trial_scope(session, kind, identity)
+        use_identity = owner if owner is not None else identity
         claimed = select(db.SourceUse.source_id).where(
             db.SourceUse.source_id == db.Source.id,
-            and_(db.SourceUse.owner_kind == kind, db.SourceUse.owner_id == identity),
+            and_(db.SourceUse.owner_kind == kind, db.SourceUse.owner_id == use_identity),
         ).correlate(db.Source).exists()
         if owner is not None:
             return claimed & (db.Source.trial_conversation_id == owner)

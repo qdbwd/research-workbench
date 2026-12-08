@@ -6,6 +6,7 @@ import { Dialog } from '../../shared/ui/Dialog';
 import { ErrorBox, Loading } from '../../shared/ui/components';
 import { researchApi, type ResearchTask } from './api';
 import type { CommitAdoptionPreview, CommitAdoptionSource, ResearchMap } from './mapApi';
+import { ConversationChoice } from './ResearchConversation';
 import { AdoptionDetails } from './ResearchAdoption';
 
 type Target = { id: string; name: string; head: { id: string }; archived_at: string | null };
@@ -14,6 +15,8 @@ type Request = {
   node_id: string;
   target_branch_id: string;
   target_parent_id: string | null;
+  mode: 'replace' | 'clone_as_new';
+  parent_strategy: 'common_ancestor' | 'explicit';
   expected_revision_id: string;
   expected_control_version: number;
 };
@@ -24,6 +27,7 @@ export function ResearchCommitAdoption({ task, source, onClose, onSaved }: {
 }) {
   const [chosen, setChosen] = useState('');
   const [parent, setParent] = useState('');
+  const [mode, setMode] = useState<Request['mode']>('replace');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -39,8 +43,9 @@ export function ResearchCommitAdoption({ task, source, onClose, onSaved }: {
   const map = useResource<ResearchMap>(target ? `${base}/map?revision_id=${encodeURIComponent(target.head.id)}` : null, refresh);
   const exists = map.data?.nodes.some(node => node.id === source.node.id);
   const parents = map.data?.nodes ?? [];
+  const cloning = mode === 'clone_as_new';
   const validParent = parent === 'root' || parents.some(node => node.id === parent);
-  const canPreview = Boolean(target && map.data && (exists ? source.node.conclusion : validParent)
+  const canPreview = Boolean(target && map.data && (cloning ? (!parent || validParent) : exists ? source.node.conclusion : validParent)
     && !branches.loading && !branches.error && !map.loading && !map.error);
 
   function showFailure(failure: unknown) {
@@ -52,9 +57,10 @@ export function ResearchCommitAdoption({ task, source, onClose, onSaved }: {
 
   async function makePreview() {
     if (!target || !branches.data || !canPreview || busy) return;
-    const request = {
+    const request: Request = {
       source_commit_id: source.commitId, node_id: source.node.id, target_branch_id: target.id,
-      target_parent_id: exists || parent === 'root' ? null : parent,
+      mode, parent_strategy: cloning && !parent ? 'common_ancestor' : 'explicit',
+      target_parent_id: (exists && !cloning) || parent === 'root' || !parent ? null : parent,
       expected_revision_id: target.head.id, expected_control_version: branches.data.control_version,
     };
     setBusy(true);
@@ -102,32 +108,40 @@ export function ResearchCommitAdoption({ task, source, onClose, onSaved }: {
   </>}>
     <div className="grid gap-3">
       <p className="m-0 text-sm font-semibold [overflow-wrap:anywhere]">{source.node.question}</p>
-      <div className={`grid gap-3 ${map.data && !exists ? 'grid-cols-2 max-md:grid-cols-1' : ''}`}>
-        <label className="m-0 grid min-w-0 gap-1 text-sm">目标分支
-          <Select value={target?.id ?? ''} onValueChange={(nextValue) => {
-            setChosen(nextValue); setParent(''); setPreview(null); setError(''); setStale(false);
-          }} disabled={busy || branches.loading}>
-            <Select.Option value="" disabled>选择目标分支</Select.Option>
-            {eligible.map(item => <Select.Option key={item.id} value={item.id}>{item.name}</Select.Option>)}
-          </Select>
-        </label>
-        {map.data && !exists && <label className="m-0 grid min-w-0 gap-1 text-sm">目标上级主题
-          <Select value={validParent ? parent : ''} onValueChange={(nextValue) => {
-            setParent(nextValue); setPreview(null); setError(''); setStale(false);
-          }} disabled={busy}>
-            <Select.Option value="">选择放置位置</Select.Option>
-            <Select.Option value="root">作为顶层主题</Select.Option>
-            {parents.map(node => <Select.Option key={node.id} value={node.id}>{node.question}</Select.Option>)}
-          </Select>
-        </label>}
-      </div>
+      <label className="m-0 grid min-w-0 gap-1 text-sm">目标分支
+        <Select value={target?.id ?? ''} onValueChange={(nextValue) => {
+          setChosen(nextValue); setParent(''); setPreview(null); setError(''); setStale(false);
+        }} disabled={busy || branches.loading}>
+          <Select.Option value="" disabled>选择目标分支</Select.Option>
+          {eligible.map(item => <Select.Option key={item.id} value={item.id}>{item.name}</Select.Option>)}
+        </Select>
+      </label>
+      {map.data && <div className="grid gap-2" role="radiogroup" aria-label="选择采纳模式">
+        <ConversationChoice name="commit-adoption-mode" value="replace" title="覆盖目标节点" checked={!cloning}
+          disabled={busy} onChange={() => { setMode('replace'); setParent(''); setPreview(null); setError(''); }}>
+          同步源快照的结论、已排除方向和证据。目标已有的节点进入待复核。
+        </ConversationChoice>
+        <ConversationChoice name="commit-adoption-mode" value="clone_as_new" title="保留为独立新节点" checked={cloning}
+          disabled={busy} onChange={() => { setMode('clone_as_new'); setParent(''); setPreview(null); setError(''); }}>
+          保留目标原节点以及来源记录，把源快照的探索和证据放到新的待复核节点。
+        </ConversationChoice>
+      </div>}
+      {map.data && (cloning || !exists) && <label className="m-0 grid min-w-0 gap-1 text-sm">目标上级主题
+        <Select value={validParent ? parent : ''} onValueChange={(nextValue) => {
+          setParent(nextValue); setPreview(null); setError(''); setStale(false);
+        }} disabled={busy}>
+          <Select.Option value="">{cloning ? '自动匹配最近共同祖先' : '选择放置位置'}</Select.Option>
+          <Select.Option value="root">作为顶层主题</Select.Option>
+          {parents.map(node => <Select.Option key={node.id} value={node.id}>{node.question}</Select.Option>)}
+        </Select>
+      </label>}
       {!branches.loading && !branches.error && !eligible.length && <p className="m-0 text-sm text-control">暂无可采纳的目标分支。</p>}
       {(branches.loading || map.loading) && <Loading />}
-      {exists && !source.node.conclusion && <p className="m-0 text-sm text-control">目标已有此节点，所选提交里暂无结论。</p>}
+      {!cloning && exists && !source.node.conclusion && <p className="m-0 text-sm text-control">目标已有此节点，所选提交里暂无结论。</p>}
       {preview && <>
         <p className="m-0 text-sm text-control [overflow-wrap:anywhere]">
           来源「{preview.result.source_commit_message}」 · 目标「{preview.result.target_branch_name}」V{preview.result.target_revision_number}
-          {' · '}{preview.result.target_parent_title ?? '顶层主题'}
+          {' · '}{preview.result.resolved_parent_question ?? preview.result.target_parent_title ?? '顶层主题'}
         </p>
         <AdoptionDetails preview={preview.result} />
         {!!preview.result.omitted_relations.length && <div className="text-sm">
@@ -140,7 +154,7 @@ export function ResearchCommitAdoption({ task, source, onClose, onSaved }: {
           <ul className="my-1 pl-5">{preview.result.reopened_ancestors.map(node =>
             <li key={node.id}>{node.question}</li>)}</ul>
         </div>}
-        <p className="m-0 text-sm text-control">采纳后，目标节点进入待复核。</p>
+        <p className="m-0 text-sm text-control">{cloning ? '确认后将在目标分支创建独立的待复核节点。' : '采纳后，目标节点进入待复核。'}</p>
         <label className="m-0 grid gap-1 text-sm">采纳理由
           <textarea value={reason} rows={2} maxLength={1000} onChange={event => setReason(event.target.value)} disabled={busy} />
         </label>

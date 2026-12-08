@@ -26,6 +26,7 @@ export type ResearchNode = {
   question: string;
   status: keyof typeof nodeStatuses;
   criteria: string;
+  ruled_out?: string;
   reason: string;
   conclusion: string;
   details: string;
@@ -44,7 +45,8 @@ export type ResearchMap = {
   nodes: ResearchNode[];
   baseline_commit?: { id: string; number: number; message: string; revision_id: string; short_hash?: string } | null;
   baseline_kind?: 'commit' | 'first_revision' | 'none';
-  node_adoptions?: Record<string, { research_commit_id: string; research_revision_id: string; node_id: string }>;
+  node_adoptions?: Record<string, { research_commit_id: string; research_revision_id: string; node_id: string;
+    target_node_id?: string; mode?: 'replace' | 'clone_as_new' }>;
 };
 
 export type MapComparison = {
@@ -71,6 +73,10 @@ export type CommitAdoptionPreview = Omit<AdoptionPreview, 'before'> & {
   target_branch_name: string;
   target_revision_number: number;
   target_parent_title: string | null;
+  mode?: 'replace' | 'clone_as_new';
+  resolved_parent_id?: string | null;
+  resolved_parent_question?: string | null;
+  existing_target_node?: ResearchNode | null;
   omitted_relations: { target_id: string; question: string; description: string }[];
   reopened_ancestors: { id: string; question: string }[];
 };

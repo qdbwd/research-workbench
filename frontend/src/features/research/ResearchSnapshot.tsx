@@ -5,7 +5,7 @@ import { StatusPill } from '../../shared/ui/StatusPill';
 import { DetailDialog } from '../../shared/ui/Workbench';
 import { briefFields } from './ResearchBrief';
 import { ResearchCommitMap } from './ResearchCommitMap';
-import { researchPhases, type ResearchRevision } from './api';
+import { researchPhases, type BranchConversation, type HistoryConversation, type ResearchRevision } from './api';
 import { nodeStatuses, type CommitAdoptionSource, type MapComparison, type ResearchMap, type ResearchNode } from './mapApi';
 
 export type ResearchBranch = {
@@ -13,6 +13,9 @@ export type ResearchBranch = {
   fork_commit_id: string | null; archived_at: string | null;
   fork_source?: { branch_name: string; commit_id: string; short_hash: string } | null;
   commits?: ResearchCommitEntry[];
+  active_conversation?: BranchConversation | null;
+  history_conversations?: HistoryConversation[];
+  conversation?: BranchConversation | null;
 };
 export type ResearchCommitEntry = {
   id: string; branch_id: string; number: number; message: string; created_at: string;
@@ -167,6 +170,9 @@ function NodeValues({ node, nodes }: { node: ResearchNode; nodes: ResearchNode[]
     <p className="m-0">{nodes.find((parent) => parent.id === node.parent_id)?.question ?? '顶层主题'} · {node.required ? '必答' : '可选'}</p>
     {node.conclusion && <p className="m-0 whitespace-pre-wrap">{node.conclusion}</p>}
     {node.criteria && <p className="m-0 whitespace-pre-wrap text-control">解决标准 · {node.criteria}</p>}
+    {node.ruled_out && <p className="m-0 whitespace-pre-wrap rounded-lg border border-[#eed7ab] bg-[#fef8ec] p-2 text-[#80551d]">
+      已排除方向 / 踩坑记录 · {node.ruled_out}
+    </p>}
     {node.reason && <p className="m-0 whitespace-pre-wrap text-control">判断理由 · {node.reason}</p>}
     {node.details && <p className="m-0 whitespace-pre-wrap text-control">{node.details}</p>}
     {node.related.map((edge) => <p key={edge.target_id} className="m-0 text-control">

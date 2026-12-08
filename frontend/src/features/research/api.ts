@@ -1,6 +1,15 @@
 import type { Brief } from './ResearchBrief';
 import { send } from '../../shared/api/api';
 
+export type BranchConversation = { id: string; title: string };
+export type HistoryConversation = BranchConversation & { created_at: string; superseded_at: string | null };
+export type ResearchDocuments = { research_rules_md: string; handoff_md: string };
+export type MaterialCategory = 'raw' | 'note' | 'experiment' | 'reference';
+export type ResearchMaterial = {
+  source_id: string; source_version_id: string; title: string; category: MaterialCategory; note: string;
+  available: boolean; source_kind: string | null;
+};
+export type ResearchConversationResult = { task: ResearchTask; conversation: BranchConversation };
 export const researchPhases = {
   exploration: '探索澄清',
   investigation: '调研拆解',
@@ -37,7 +46,10 @@ export type ResearchRevision = RevisionSummary & {
     capability_source?: 'user' | 'assistant' | null;
     capability_reason?: string;
     capability_override?: ResearchCapability[] | null;
-    material_refs?: { source_id: string; source_version_id: string; title: string }[];
+    material_refs?: (Pick<ResearchMaterial, 'source_id' | 'source_version_id' | 'title'> &
+      Partial<Pick<ResearchMaterial, 'category' | 'note'>>)[];
+    research_rules_md?: string;
+    handoff_md?: string;
   };
 };
 
@@ -57,8 +69,15 @@ export type ResearchTask = ResearchSummary & {
   write_version?: number;
   head: ResearchRevision;
   initial_goal?: string;
+  conversation_role?: 'active' | 'history';
+  conversation_branch_id?: string;
+  conversation_branch_name?: string;
+  active_conversation?: BranchConversation | null;
   current_topic?: { id: string; question: string; revision_id: string; branch_id: string } | null;
   workbench?: {
+    documents?: ResearchDocuments;
+    materials?: ResearchMaterial[];
+    branch_conversations?: { active: number; history: number };
     home_conversation_title?: string | null;
     counts: {
       map_nodes: number; map_required_total: number; map_required_resolved: number;
@@ -111,6 +130,9 @@ export function displayResearchTitle(raw: string, maxLen = 40): string {
 
 export const researchApi = (id: string) => `/api/research-tasks/${encodeURIComponent(id)}`;
 export const researchPath = (id: string) => `/research/${encodeURIComponent(id)}`;
+export const researchExport = (task: string, branch: string, commit?: string) =>
+  `${researchApi(task)}/branches/${encodeURIComponent(branch)}/export` +
+  (commit ? `?commit_id=${encodeURIComponent(commit)}` : '');
 export const revisionSuffix = (branch: string) =>
   `/branches/${encodeURIComponent(branch)}/revisions`;
 
@@ -122,11 +144,11 @@ type ConversationBinding = {
 };
 
 export function bindResearchConversation(task: ResearchTask, operationId: string, options: ConversationBinding) {
-  return send<{ task: ResearchTask; conversation: { id: string; title: string } }>(researchApi(task.id) + '/conversation/bind',
+  return send<ResearchConversationResult>(researchApi(task.id) + '/conversation/bind',
     { ...options, operation_id: operationId, expected_control_version: task.control_version });
 }
 
-export function unbindResearchConversation(task: ResearchTask, operationId: string) {
-  return send<ResearchTask>(researchApi(task.id) + '/conversation/unbind',
-    { operation_id: operationId, expected_control_version: task.control_version });
+export function activateResearchConversation(task: ResearchTask, operationId: string, branchId: string, conversationId: string) {
+  return send<ResearchConversationResult>(researchApi(task.id) + '/conversation/activate',
+    { operation_id: operationId, expected_control_version: task.control_version, branch_id: branchId, conversation_id: conversationId });
 }

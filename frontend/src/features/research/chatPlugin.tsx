@@ -10,12 +10,13 @@ import type { FollowupAnchor } from '../chat/drafts/store';
 import type { ThreadTurn } from '../chat/thread/threadStore';
 import { ResearchDockLip } from './ResearchDockLip';
 import { ResearchChatPane } from './ResearchChatPane';
+import { ResearchReadOnlyBanner, researchContextHint } from './ResearchConversation';
 import { isNewerResearchTask, researchApi, type ResearchTask } from './api';
 import { nodeStatuses, type ResearchMap } from './mapApi';
 
 export function useResearchChat({
   conversationId, archived, checkingArchive, domainRevision, eventRevision,
-  composerState, composerSession, active, isTrial,
+  composerState, composerSession, active,
 }: {
   conversationId?: string;
   archived: boolean;
@@ -25,7 +26,6 @@ export function useResearchChat({
   composerState: ComposerState;
   composerSession: ComposerSession;
   active?: ThreadTurn;
-  isTrial: boolean;
 }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const [requestedTopic, requestTopic] = useState<{ id: string }>();
@@ -43,10 +43,13 @@ export function useResearchChat({
   const conversationTab = useRef<HTMLButtonElement>(null);
   const openedResearchTab = useRef<HTMLButtonElement>(null);
   const [controlledResearch, setControlledResearch] = useState<ResearchTask | null>(null);
-  const loadedResearch = conversationId && research.data?.home_conversation_id === conversationId ? research.data : null;
+  const loadedResearch = conversationId && research.data &&
+    (research.data.conversation_role || research.data.home_conversation_id === conversationId) ? research.data : null;
   const currentResearch = loadedResearch && controlledResearch?.id === loadedResearch.id
     && isNewerResearchTask(controlledResearch, loadedResearch) ? controlledResearch : loadedResearch;
-  const researchTask = currentResearch?.home_conversation_id === conversationId ? currentResearch : null;
+  const researchTask = currentResearch;
+  const readOnly = Boolean(researchTask && (researchTask.conversation_role === 'history'
+    || researchTask.home_conversation_id !== conversationId));
   const hasResearchTab = Boolean(!archived && !checkingArchive && researchTask && researchTab?.taskId === researchTask.id);
   const showResearch = hasResearchTab && researchTab?.selected;
   function selectResearchTab(selected: boolean) {
@@ -99,8 +102,8 @@ export function useResearchChat({
   const workingElsewhere = researchTask && activeResearch?.task_id === researchTask.id
     && activeResearch.branch_id !== (researchTask.write_branch_id ?? researchTask.main_branch_id);
 
-  const topBannerSlot = researchTask && <ResearchDockLip ref={strip} key={researchTask.id} task={researchTask}
-    isRunning={active?.status === 'running'} trial={isTrial}
+  const topBannerSlot = researchTask && !readOnly && <ResearchDockLip ref={strip} key={researchTask.id} task={researchTask}
+    isRunning={active?.status === 'running'}
     workingElsewhereBranch={workingElsewhere ? (activeResearch?.branch_name ?? '原分支') : null}
     onOpenPanel={() => selectResearchTab(true)} onOpenTopic={(id) => {
       requestTopic({ id });
@@ -155,6 +158,8 @@ export function useResearchChat({
         <div className={`min-h-0 min-w-0 flex-1 flex-col ${showResearch ? 'hidden' : 'flex'}`}
           role={hasResearchTab ? 'tabpanel' : undefined} id={`${tabId}-chat-panel`}
           aria-labelledby={hasResearchTab ? `${tabId}-chat` : undefined} inert={Boolean(showResearch)}>
+          {readOnly && researchTask && conversationId && !archived && <ResearchReadOnlyBanner
+            key={conversationId} task={researchTask} conversationId={conversationId} onChanged={researchChanged} />}
           {transcript}
         </div>
     {hasResearchTab && researchTask && <div role="tabpanel" id={`${tabId}-research-panel`} aria-labelledby={`${tabId}-research`}
@@ -185,7 +190,9 @@ export function useResearchChat({
     submission: {
       intent: startingResearch ? 'research' as const : undefined,
       label: startingResearch ? '开始研发' : undefined,
-      placeholder: startingResearch ? '写下研发目标、范围或要验证的问题…' : undefined,
+      placeholder: readOnly ? '此研发会话为只读' : startingResearch ? '写下研发目标、范围或要验证的问题…' : undefined,
+      readOnly,
+      emptyState: researchTask && !readOnly ? researchContextHint : undefined,
       blocked: loadingFollowup || invalidGoal || Boolean(startingResearch && researchBound),
       notice: invalidGoal ? <p role="alert" className="my-1 text-xs text-danger">研发目标最多 2000 字，当前输入已保留。</p> : undefined,
       context,

@@ -16,6 +16,7 @@ const mapChanges: Record<string, string> = {
   removed: '删除',
   moved: '移动',
   conclusion: '结论',
+  ruled_out: '已排除方向',
   status: '状态',
   evidence: '证据',
   description: '内容',
@@ -316,9 +317,14 @@ export function ResearchCommitMap({
           <p className="m-0 whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">
             {focused.conclusion || '暂无结论'}
           </p>
-          <p className="m-0 whitespace-pre-wrap text-xs text-control [overflow-wrap:anywhere]">
-            解决标准 · {focused.criteria}
-          </p>
+          {focused.criteria && (
+            <p className="m-0 whitespace-pre-wrap text-xs text-control [overflow-wrap:anywhere]">
+              解决标准 · {focused.criteria}
+            </p>
+          )}
+          {focused.ruled_out && <div className="rounded-lg border border-[#eed7ab] bg-[#fef8ec] p-2 text-xs text-[#80551d] whitespace-pre-wrap [overflow-wrap:anywhere]">
+            <strong>已排除方向 / 踩坑记录</strong><p className="mt-1 mb-0">{focused.ruled_out}</p>
+          </div>}
           {focused.reason && (
             <p className="m-0 whitespace-pre-wrap text-xs text-control">{focused.reason}</p>
           )}

@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Check, ChevronDown, ExternalLink, GitBranch, Link2Off, MoreHorizontal, Package, Pause, Play, Plus, Sparkles, X } from 'lucide-react';
+import { Check, ChevronDown, ExternalLink, GitBranch, MoreHorizontal, Package, Pause, Play, Plus, Sparkles, X } from 'lucide-react';
 import { ApiError, api, messageOf, send, useResource } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
 import { Dialog } from '../../shared/ui/Dialog';
@@ -8,16 +8,15 @@ import { ErrorBox } from '../../shared/ui/components';
 import { returnLinkState } from '../../shared/ui/Workbench';
 import { StatusPill } from '../../shared/ui/StatusPill';
 import { ResearchAutonomy } from './ResearchAutonomy';
+import { BranchConversationLinks, ResearchConversationDialog, WriteBranchDialog } from './ResearchConversation';
 import { ResearchDeliveries } from './ResearchDeliveries';
 import { VersionDialog, type ResearchBranch, type ResearchCommit } from './ResearchCommits';
 import {
-  bindResearchConversation,
   displayResearchTitle,
   researchApi,
   researchPath,
   researchPhases,
   researchStatuses,
-  unbindResearchConversation,
   type ResearchTask,
 } from './api';
 
@@ -51,27 +50,26 @@ export const ResearchDockLip = forwardRef<
   {
     task: ResearchTask;
     isRunning?: boolean;
-    trial?: boolean;
     workingElsewhereBranch?: string | null;
     onOpenPanel: () => void;
     onOpenTopic?: (id: string) => void;
     onChanged: (task: ResearchTask) => void;
   }
 >(function ResearchDockLip(
-  { task, isRunning = false, trial = false, workingElsewhereBranch, onOpenPanel, onOpenTopic, onChanged },
+  { task, isRunning = false, workingElsewhereBranch, onOpenPanel, onOpenTopic, onChanged },
   panelTriggerRef,
 ) {
   const location = useLocation();
   const navigate = useNavigate();
   const [openMenu, setOpenMenu] = useState<'branch' | 'more' | null>(null);
-  const [forkSource, setForkSource] = useState<ResearchCommit | null>(null);
+  const [forkSource, setForkSource] = useState<{ commit: ResearchCommit; canForkHistory: boolean } | null>(null);
   const [branchRefresh, setBranchRefresh] = useState(0);
   const [confirmingCancel, setConfirmingCancel] = useState(false);
-  const [confirmingUnbind, setConfirmingUnbind] = useState(false);
+  const [writeTarget, setWriteTarget] = useState<ResearchBranch | null>(null);
+  const [newConversation, setNewConversation] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const pending = useRef<ControlRequest | null>(null);
-  const commandKey = useRef<{ identity: string; key: string } | null>(null);
   const menuBox = useRef<HTMLDivElement>(null);
   const branchBox = useRef<HTMLDivElement>(null);
   const moreTrigger = useRef<HTMLButtonElement>(null);
@@ -101,39 +99,6 @@ export const ResearchDockLip = forwardRef<
     };
   }, [openMenu]);
 
-  async function runCommand(identity: string, action: (operationId: string) => Promise<ResearchTask>) {
-    if (busy) return;
-    if (commandKey.current?.identity !== identity) commandKey.current = { identity, key: crypto.randomUUID() };
-    setBusy(true);
-    setError('');
-    try {
-      const next = await action(commandKey.current.key);
-      commandKey.current = null;
-      setOpenMenu(null);
-      setConfirmingUnbind(false);
-      onChanged(next);
-    } catch (failure) {
-      setError(messageOf(failure));
-      if (failure instanceof ApiError && failure.status === 409) {
-        commandKey.current = null;
-        setBranchRefresh((value) => value + 1);
-        try { onChanged(await api<ResearchTask>(base)); } catch { /* 保留原始冲突说明。 */ }
-      }
-    } finally { setBusy(false); }
-  }
-
-  function switchBranch(branch: ResearchBranch) {
-    const closed = ['completed', 'closed'].includes(task.status);
-    const version = closed ? task.control_version : task.write_version ?? 1;
-    return runCommand(`switch:${branch.id}:${version}`, (id) => closed
-      ? send<ResearchTask>(`${base}/branches/${encodeURIComponent(branch.id)}/restart`, {
-        operation_id: id, expected_control_version: version,
-      })
-      : send<ResearchTask>(base + '/write-branch', {
-        operation_id: id, expected_write_version: version, branch_id: branch.id,
-      }));
-  }
-
   async function openFork() {
     const commitId = current?.latest_commit_id ?? current?.fork_commit_id;
     const fromBranch = current?.latest_commit_id ? writingId
@@ -142,21 +107,11 @@ export const ResearchDockLip = forwardRef<
     setBusy(true);
     setError('');
     try {
-      setForkSource(await api<ResearchCommit>(`${base}/branches/${encodeURIComponent(fromBranch)}/commits/${encodeURIComponent(commitId)}`));
+      const commit = await api<ResearchCommit>(`${base}/branches/${encodeURIComponent(fromBranch)}/commits/${encodeURIComponent(commitId)}`);
+      setForkSource({ commit, canForkHistory: Boolean(branches.data?.items.find((branch) => branch.id === fromBranch)?.active_conversation) });
       setOpenMenu(null);
     } catch (failure) { setError(messageOf(failure)); }
     finally { setBusy(false); }
-  }
-
-  function newConversation() {
-    return runCommand(`bind:${task.control_version}:${writingId}`, async (id) => {
-      const result = await bindResearchConversation(task, id, {
-        mode: 'new',
-        ...(task.status === 'open' ? { branch_id: writingId } : {}),
-      });
-      navigate(`/chat/${encodeURIComponent(result.conversation.id)}`);
-      return result.task;
-    });
   }
 
   async function control(action: Action) {
@@ -238,7 +193,7 @@ export const ResearchDockLip = forwardRef<
           </button>
           {openMenu === 'branch' && <div role="menu" aria-label="切换当前会话写入分支"
             className={menuSurface + ' left-0 max-h-[45dvh] w-[min(260px,calc(100vw-36px))] overflow-y-auto'}>
-            <div className="px-2.5 py-1.5 text-[11px] font-semibold text-muted">切换当前会话写入分支</div>
+            <div className="px-2.5 py-1.5 text-[11px] font-semibold text-muted">切换工作分支</div>
             {branches.loading && !branches.data && <p className="m-0 px-2.5 py-1 text-muted" role="status">正在读取分支…</p>}
             <ErrorBox message={branches.error} />
             {branches.data?.items?.filter((branch) => !branch.archived_at).map((branch) => {
@@ -252,7 +207,7 @@ export const ResearchDockLip = forwardRef<
                 className={selected ? menuRowSelected : menuRowDefault}
                 onClick={() => {
                   if (selected) { setOpenMenu(null); branchTrigger.current?.focus(); }
-                  else void switchBranch(branch);
+                  else { setOpenMenu(null); setWriteTarget(branch); }
                 }}>
                 <GitBranch size={13} className="shrink-0" aria-hidden="true" />
                 <span className="min-w-0 flex-1 break-words">{branch.name}{note && <span className="block text-[11px] font-normal text-muted">{note}</span>}</span>
@@ -264,9 +219,10 @@ export const ResearchDockLip = forwardRef<
               className={menuRowDefault} onClick={() => void openFork()}>
               <Plus size={14} aria-hidden="true" /> 从当前快照分叉新分支…
             </button>
-            <button role="menuitem" type="button" disabled={busy || trial}
-              className={menuRowDefault} onClick={() => void newConversation()}>
-              <Sparkles size={14} aria-hidden="true" /> 为当前分支新开会话
+            <BranchConversationLinks branch={current} onNavigate={() => setOpenMenu(null)} className={menuRowDefault} />
+            <button role="menuitem" type="button" disabled={busy}
+              className={menuRowDefault} onClick={() => { setOpenMenu(null); setNewConversation(true); }}>
+              <Sparkles size={14} aria-hidden="true" /> 放弃并新开干净会话
             </button>
           </div>}
         </div>
@@ -357,11 +313,6 @@ export const ResearchDockLip = forwardRef<
                   暂停研发
                 </button>
               )}
-              <button role="menuitem" type="button" disabled={busy} className={menuRowDanger} onClick={() => {
-                setOpenMenu(null);
-                setError('');
-                setConfirmingUnbind(true);
-              }}><Link2Off size={14} aria-hidden="true" /> 解除会话关联</button>
               {canCancel && (
                 <>
                   <div className="my-1 h-px bg-[#f1f3f5]" role="separator" />
@@ -392,23 +343,22 @@ export const ResearchDockLip = forwardRef<
           <span className="min-w-0 truncate">当前议题 · {task.current_topic.question}</span>
         </Button>
       </div>}
-      {!confirmingCancel && !confirmingUnbind && error && (
+      {!confirmingCancel && error && (
         <div className="w-full">
           <ErrorBox message={error} />
         </div>
       )}
 
-      {forkSource && <VersionDialog base={base + '/branches'} taskTitle={task.title} fromCommit={forkSource} onClose={() => setForkSource(null)}
-        onSaved={() => {}} onForked={() => { setForkSource(null); setOpenMenu('branch'); setBranchRefresh((value) => value + 1); }} />}
-      {confirmingUnbind && <Dialog title="解除会话关联？" size="small" busy={busy}
-        onClose={() => setConfirmingUnbind(false)} footer={<>
-          <Button type="button" variant="secondary" disabled={busy} onClick={() => setConfirmingUnbind(false)}>返回</Button>
-          <Button type="button" disabled={busy} onClick={() => void runCommand(`unbind:${task.control_version}`,
-            (id) => unbindResearchConversation(task, id))}>解除会话关联</Button>
-        </>}>
-        <p className="m-0 text-sm text-control">原会话将恢复普通对话。聊天历史与工作台进展都会保留。</p>
-        <ErrorBox message={error} />
-      </Dialog>}
+      {forkSource && <VersionDialog base={base + '/branches'} taskTitle={task.title} fromCommit={forkSource.commit}
+        canForkHistory={forkSource.canForkHistory} onClose={() => setForkSource(null)}
+        onForked={(created) => {
+          setForkSource(null);
+          if (created.conversation) navigate('/chat/' + encodeURIComponent(created.conversation.id));
+          else { setOpenMenu('branch'); setBranchRefresh((value) => value + 1); }
+        }} />}
+      {writeTarget && <WriteBranchDialog task={task} branch={writeTarget}
+        onClose={() => setWriteTarget(null)} onChanged={onChanged} onRefresh={() => setBranchRefresh((value) => value + 1)} />}
+      {newConversation && <ResearchConversationDialog task={task} onChanged={onChanged} onClose={() => setNewConversation(false)} />}
 
       {confirmingCancel && (
         <Dialog

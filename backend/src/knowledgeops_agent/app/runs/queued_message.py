@@ -8,11 +8,15 @@ from knowledgeops_agent.app.lifecycle.idempotency import freeze_request
 from knowledgeops_agent.persistence.models import ChatMessage, RunDispatch, RunEvent, TaskGrant
 
 
-def require_queued_message(session, run) -> ChatMessage:
+def require_queued_message(session, run, *, research) -> ChatMessage:
     if (run.parent_id or run.kind != "agent" or run.origin != "human"
             or run.status != "queued" or run.execution_sequence is not None):
         raise ValueError("该消息已开始执行或已离开队列")
-    if not run.conversation_id or require_conversation(session, run.conversation_id).archived_at:
+    if not run.conversation_id:
+        raise ValueError("只能修改未归档会话中的排队消息")
+    conversation = require_conversation(session, run.conversation_id)
+    research.require_writable_conversation(session, run.conversation_id)
+    if conversation.archived_at:
         raise ValueError("只能修改未归档会话中的排队消息")
     message = session.scalar(select(ChatMessage).where(
         ChatMessage.run_id == run.id, ChatMessage.role == "user",
@@ -27,7 +31,7 @@ def edit_queued_message(jobs, run_id: str, content: str) -> dict:
         raise ValueError("排队消息须为不超过 100000 字符的非空内容")
     with jobs.sessions.begin() as session:
         run = jobs._locked(session, run_id)
-        message = require_queued_message(session, run)
+        message = require_queued_message(session, run, research=jobs.adapters.research)
         if message.content == content:
             return jobs._view(run)
         queued = session.scalar(select(RunEvent).where(
@@ -54,7 +58,7 @@ def withdraw_queued_message(jobs, run_id: str) -> dict:
         run = jobs._locked(session, run_id)
         if run.status == "cancelled" and run.outcome.get("kind") == "withdrawn":
             return jobs._view(run)
-        message = require_queued_message(session, run)
+        message = require_queued_message(session, run, research=jobs.adapters.research)
         message_id = message.id
         session.delete(message)
         session.execute(delete(TaskGrant).where(TaskGrant.root_id == run.id))

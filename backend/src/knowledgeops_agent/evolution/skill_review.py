@@ -8,7 +8,7 @@ from typing import Literal
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from knowledgeops_agent.core.resources import managed_resource_root, resource_path
 from knowledgeops_agent.evolution.review import _read_slice, _safe, _scan, _source
@@ -30,8 +30,10 @@ from knowledgeops_agent.persistence.models import (
     EvolutionChange,
     EvolutionJob,
     ResearchBranch,
+    ResearchBranchConversation,
     ResearchDelivery,
     ResearchTask,
+    Run,
     RunEvent,
     SkillPackageState,
     new_id,
@@ -77,14 +79,35 @@ def skill_manager(sessions):
 
 
 def _deliveries(conversation_id):
-    return (
-        select(ResearchDelivery)
-        .join(ResearchBranch, ResearchBranch.id == ResearchDelivery.branch_id)
+    # 与 deliveries.py 验收回流口径保持一致：优先匹配提交该成果的会话及分支登记会话，并兼容旧主会话指针。
+    submitted_here = (
+        select(Run.id)
+        .where(
+            Run.id == ResearchDelivery.submit_run_id,
+            Run.conversation_id == conversation_id,
+        )
+        .exists()
+    )
+    branch_here = (
+        select(ResearchBranchConversation.id)
+        .where(
+            ResearchBranchConversation.branch_id == ResearchDelivery.branch_id,
+            ResearchBranchConversation.conversation_id == conversation_id,
+        )
+        .exists()
+    )
+    home_here = (
+        select(ResearchBranch.id)
         .join(ResearchTask, ResearchTask.id == ResearchBranch.task_id)
         .where(
+            ResearchBranch.id == ResearchDelivery.branch_id,
             ResearchTask.home_conversation_id == conversation_id,
-            ResearchDelivery.status == "accepted",
         )
+        .exists()
+    )
+    return select(ResearchDelivery).where(
+        ResearchDelivery.status == "accepted",
+        or_(submitted_here, branch_here, home_here),
     )
 
 

@@ -545,6 +545,7 @@ class RunService:
                 ):
                     raise ValueError("idempotency key belongs to a different request")
                 return self._view(prior)
+            self.adapters.research.require_writable_conversation(session, conversation_id)
             # 确认属于新消息写入后，再在与归档共用的控制锁内校验是否已归档。
             if conversation.archived_at is not None:
                 raise ValueError("会话已归档，请先恢复后再继续对话")
@@ -1675,12 +1676,15 @@ class RunService:
     def resume(
         self, run_id: str, *, budgets: dict | None = None, session=None,
         invalidate_pending_guidance: bool = False, prioritize_paused: bool = True,
+        before_commit=None,
     ) -> dict:
         """仅由用户入口恢复。新预算是总上限，不重置已消费次数或活跃时长。"""
         with (self.sessions.begin() if session is None else nullcontext(session)) as session:
             run = self._locked(session, run_id)
             if run.kind == "evolution_review":
                 raise ValueError("复盘中断后请重新发起，原运行不会继续。")
+            if run.conversation_id:
+                self.adapters.research.require_writable_conversation(session, run.conversation_id)
             if run.outcome.get("kind") == "guidance":
                 raise ValueError("真人引导已投递，来源不能作为独立任务恢复。")
             if run.outcome.get("kind") == "withdrawn":
@@ -1793,6 +1797,8 @@ class RunService:
                 or run.active_ms >= limits["active_seconds"] * 1000
             ):
                 raise ResumeRejected("remaining budget required before resume")
+            if before_commit is not None:
+                before_commit()
             self._remove_stopped_assistant_messages(session, run)
             run.budgets = limits
             was_paused = run.status == "paused"

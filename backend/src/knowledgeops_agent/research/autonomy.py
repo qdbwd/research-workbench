@@ -43,7 +43,10 @@ def view(permit):
 def _scope(revision):
     return {
         "brief": {key: revision.state["brief"].get(key, "") for key in SCOPE_KEYS},
-        "material_refs": revision.state["material_refs"],
+        "material_refs": [
+            {"source_id": item["source_id"], "source_version_id": item["source_version_id"]}
+            for item in revision.state.get("material_refs", [])
+        ],
     }
 
 

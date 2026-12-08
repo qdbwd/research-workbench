@@ -71,8 +71,8 @@ def test_existing_map_node_accepts_partial_patch_and_replays(client, services):
     }
     assert current["status"] == "investigating" and current["conclusion"] == "连接池容量低于预期"
     assert changed["revision_id"] == services.jobs.get_run(run["id"])["input"]["research"]["research_revision_id"]
-    with pytest.raises(ValueError, match="question.*criteria"):
-        tool(action="save", reason="缺少评估标准", question="是否有标准？",
+    with pytest.raises(ValueError, match="question"):
+        tool(action="save", reason="缺少具体问题", criteria="标准可选",
              runtime=SimpleNamespace(context=context, tool_call_id="incomplete"))
 
 

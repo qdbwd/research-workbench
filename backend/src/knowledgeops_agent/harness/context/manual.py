@@ -55,6 +55,9 @@ def enqueue(jobs, gateway, conversation_id, request_key):
             if prior.kind != "context_compaction" or prior.conversation_id != conversation_id:
                 raise ValueError("idempotency key belongs to a different request")
             return jobs._view(prior)
+        jobs.adapters.research.require_writable_conversation(session, conversation_id)
+        if conversation.archived_at is not None:
+            raise ValueError("会话已归档，请先恢复后再压缩上下文。")
         if _pending(session, conversation_id):
             raise ValueError("请先结束或取消当前任务，再压缩上下文。")
         if not gateway.enabled:

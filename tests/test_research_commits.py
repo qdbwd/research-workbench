@@ -69,14 +69,17 @@ def test_cancel_fork_restart_and_archive_retains_history(client, services):
     assert copied.status_code == 201 and copied.json()['head']['state'] == commit['snapshot']['revision']['state']
     pinned = commit['snapshot']['material_refs'][0]['source_version_id']
     assert pinned
-    sent = client.post(conversation + '/messages', json={
+    resumed_conversation = f"/api/conversations/{started.json()['home_conversation_id']}"
+    assert resumed_conversation != conversation
+    assert client.get(resumed_conversation + '/trial').json()
+    sent = client.post(resumed_conversation + '/messages', json={
         'request_key': 'new-run', 'content': '从固定的试点范围重新核对。',
     }).json()
     assert sent['input']['research']['branch_id'] == fork['id']
     assert sent['id'] != previous['id']
 
 
-def test_write_branch_switch_preserves_admitted_run_and_routes_next_message(client, services):
+def test_write_branch_switch_waits_for_admitted_run_and_routes_next_message(client, services):
     from knowledgeops_agent.persistence.models import Run
     from knowledgeops_agent.research.execution import active_binding
 
@@ -100,39 +103,13 @@ def test_write_branch_switch_preserves_admitted_run_and_routes_next_message(clie
     })
     assert original.status_code == 202, original.text
     original_id = original.json()['id']
-    command = {'operation_id': 'select-fork', 'expected_write_version': 1, 'branch_id': fork['id']}
-    changed = client.post(base + '/write-branch', json=command)
-    assert changed.status_code == 200, changed.text
-    assert changed.json()['write_branch_id'] == fork['id']
-    assert changed.json()['head']['id'] == fork['head']['id']
-    assert changed.json()['control_version'] == task['control_version']
-    assert client.post(base + '/write-branch', json=command).json() == changed.json()
-    current = client.get(conversation + '/research-task').json()
-    assert current.pop('workbench')['git']['branch_name'] == changed.json()['write_branch_name']
-    assert current == changed.json()
-    stale = client.post(base + '/write-branch', json={**command, 'operation_id': 'stale', 'branch_id': task['main_branch_id']})
-    assert stale.status_code == 409
-    assert stale.json()['code'] == 'write_branch_conflict'
+    command = {'operation_id': 'select-fork', 'expected_write_version': 1, 'branch_id': fork['id'],
+               'conversation_mode': 'new_clean'}
+    blocked = client.post(base + '/write-branch', json=command)
+    assert blocked.status_code == 409 and blocked.json()['code'] == 'task_busy'
     with services.sessions() as session:
         old = session.get(Run, original_id).input_data['research']
         assert active_binding(session, old).id == task['main_branch_id']
-    blocked_archive = client.post(main + '/archive', json={
-        'operation_id': 'archive-while-queued', 'expected_revision_id': old['research_revision_id'],
-    })
-    assert blocked_archive.status_code == 409 and blocked_archive.json()['code'] == 'branch_busy'
-
-    next_message = client.post(conversation + '/messages', json={
-        'request_key': 'message-new', 'content': '分支里核对候选排序。',
-    })
-    assert next_message.status_code == 202, next_message.text
-    with services.sessions() as session:
-        run = session.get(Run, next_message.json()['id'])
-        assert active_binding(session, run.input_data['research']).id == fork['id']
-        assert session.get(Run, original_id).input_data['research'] == old
-    repeated = client.post(conversation + '/messages', json={
-        'request_key': 'message-old', 'content': '主线先核对证据来源。',
-    })
-    assert repeated.json()['id'] == original_id
     for action, version, status in [('pause', 1, 'paused'), ('resume', 2, 'open')]:
         response = client.post(base + '/control', json={
             'action': action, 'operation_id': action, 'expected_control_version': version,
@@ -143,6 +120,37 @@ def test_write_branch_switch_preserves_admitted_run_and_routes_next_message(clie
     assert resumed['status'] == 'queued'
     assert resumed['checkpoint_id'] == original.json()['checkpoint_id']
     assert resumed['input']['research'] == {**old, 'control_version': 3}
+
+    services.jobs.cancel(original_id)
+    absent = client.post(base + '/write-branch', json={**command, 'conversation_mode': 'use_existing'})
+    assert absent.status_code == 409 and absent.json()['code'] == 'branch_has_no_conversation'
+    changed = client.post(base + '/write-branch', json=command)
+    assert changed.status_code == 200, changed.text
+    next_task = changed.json()['task']
+    assert next_task['write_branch_id'] == fork['id']
+    assert next_task['head']['id'] == fork['head']['id']
+    assert next_task['control_version'] == resumed['input']['research']['control_version'] + 1
+    assert client.post(base + '/write-branch', json=command).json() == changed.json()
+    current = client.get(conversation + '/research-task').json()
+    assert current['workbench']['git']['branch_name'] == current['conversation_branch_name'] == 'main'
+    assert current['conversation_role'] == 'active'
+    stale = client.post(base + '/write-branch', json={**command, 'operation_id': 'stale', 'branch_id': task['main_branch_id']})
+    assert stale.status_code == 409 and stale.json()['code'] == 'write_branch_conflict'
+    foreign = client.post(conversation + '/messages', json={'request_key': 'wrong-window', 'content': '旧分支窗口'})
+    assert foreign.status_code == 409 and foreign.json()['code'] == 'research_branch_conversation_readonly'
+    entered = f"/api/conversations/{changed.json()['conversation']['id']}"
+    next_message = client.post(entered + '/messages', json={
+        'request_key': 'message-new', 'content': '分支里核对候选排序。',
+    })
+    assert next_message.status_code == 202, next_message.text
+    with services.sessions() as session:
+        run = session.get(Run, next_message.json()['id'])
+        assert active_binding(session, run.input_data['research']).id == fork['id']
+        assert session.get(Run, original_id).input_data['research'] == resumed['input']['research']
+    repeated = client.post(conversation + '/messages', json={
+        'request_key': 'message-old', 'content': '主线先核对证据来源。',
+    })
+    assert repeated.json()['id'] == original_id
 
 
 def test_commit_preview_blocks_stale_progress_and_can_fork_frozen_case(client, services):
@@ -224,9 +232,10 @@ def test_unarchive_branch_restores_active_without_reviving_permits_or_switching_
 
     switched = client.post(base + '/write-branch', json={
         'operation_id': 'switch-to-alt', 'branch_id': forked['id'], 'expected_write_version': task['write_version'],
+        'conversation_mode': 'new_clean',
     })
     assert switched.status_code == 200, switched.text
-    current_task = switched.json()
+    current_task = switched.json()['task']
     assert current_task['write_branch_id'] == forked['id']
 
     # 2. 归档 main 分支 -> 旧 Permit 被撤回
@@ -264,7 +273,8 @@ def test_unarchive_branch_restores_active_without_reviving_permits_or_switching_
         'operation_id': 'switch-back-main', 'branch_id': main_id, 'expected_write_version': after_task['write_version'],
     })
     assert switched_back.status_code == 200, switched_back.text
-    assert switched_back.json()['write_branch_id'] == main_id
+    assert switched_back.json()['task']['write_branch_id'] == main_id
+    assert switched_back.json()['conversation']['id'] == chat['id']
 
 
 def _start_snapshot_task(client):
@@ -428,7 +438,7 @@ def test_unbind_preserves_chat_history_and_new_conversation_uses_selected_branch
     detached = response.json()
     assert detached['home_conversation_id'] is None
     assert client.post(unbind, json=command).json() == detached
-    assert client.get(chat + '/research-task').json() is None
+    assert client.get(chat + '/research-task').json()['conversation_role'] == 'history'
     assert client.get(chat + '/messages').json() == old_messages
     with services.sessions() as session:
         assert session.get(ResearchPermit, 'unbind-permit').status == 'revoked'
@@ -473,21 +483,24 @@ def test_conversation_binding_rejects_busy_trial_archived_and_owned_targets(clie
         'request_key': 'target-busy', 'content': '目标会话仍在执行',
     }).json()
     busy = client.post(bind, json={**command, 'mode': 'existing', 'conversation_id': target})
-    assert busy.status_code == 409 and busy.json()['code'] == 'task_busy'
+    assert busy.status_code == 409 and busy.json()['code'] == 'conversation_not_in_branch'
     assert client.get(chat + '/research-task').json()['id'] == task['id']
     services.jobs.cancel(target_run['id'])
-    for conversation_id, code in [(trial, 'conversation_unavailable'), (archived, 'conversation_unavailable'),
-                                  (occupied_route.split('/')[-1], 'conversation_bound')]:
+    for conversation_id in [trial, archived, occupied_route.split('/')[-1], target]:
         response = client.post(bind, json={
             **command, 'operation_id': conversation_id, 'mode': 'existing', 'conversation_id': conversation_id,
         })
-        assert response.status_code == 409 and response.json()['code'] == code
+        assert response.status_code == 409 and response.json()['code'] == 'conversation_not_in_branch'
+    fresh = client.post(bind, json={**command, 'operation_id': 'fresh', 'mode': 'new'})
+    assert fresh.status_code == 200, fresh.text
+    current = fresh.json()
+    with services.sessions.begin() as session:
+        session.get(Conversation, chat.split('/')[-1]).archived_at = utcnow()
     response = client.post(bind, json={
-        **command, 'mode': 'existing', 'conversation_id': target,
+        'operation_id': 'archived-history', 'expected_control_version': current['task']['control_version'],
+        'mode': 'existing', 'conversation_id': chat.split('/')[-1],
     })
-    assert response.status_code == 200, response.text
-    assert response.json()['task']['home_conversation_id'] == target
-    assert client.get(chat + '/research-task').json() is None
+    assert response.status_code == 409 and response.json()['code'] == 'conversation_unavailable'
 
 
 def test_binding_reopens_closed_task_into_unused_fork(client):

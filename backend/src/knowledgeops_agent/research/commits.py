@@ -23,8 +23,9 @@ from knowledgeops_agent.persistence.models import (
     new_id,
     utcnow,
 )
-from knowledgeops_agent.research import autonomy, maps
+from knowledgeops_agent.research import autonomy, branch_conversations, maps
 from knowledgeops_agent.research import experiments as experiment_service
+from knowledgeops_agent.research.docs import DEFAULT_RESEARCH_RULES_MD
 from knowledgeops_agent.research.service import (
     ResearchConflict,
     _append,
@@ -117,6 +118,7 @@ def _branch_view(session, branch, commits=None):
         "commits": commits,
         "archived_at": branch.archived_at.isoformat() if branch.archived_at else None,
         "head": revision_view(session.get(ResearchRevision, branch.head_revision_id)),
+        **branch_conversations.branch_view(session, branch),
     }
 
 
@@ -215,11 +217,9 @@ def restart(sessions, task_id, branch_id, body):
         if _unsettled(session, task.id):
             raise ResearchConflict("branch_busy", "上一轮运行仍在收尾，请等待停止后再开始。")
         # 重开将改变任务的工作范围，旧分支仍存的许可也不得跨控制版本续用。
-        autonomy.invalidate(session, task.id, "研发已从固定提交开始新一轮。")
+        conversation = branch_conversations.create_clean(session, task, branch)
+        branch_conversations.set_entry(session, task, branch, conversation)
         task.status = "open"
-        task.control_version += 1
-        task.write_branch_id = branch.id
-        task.write_version += 1
         return _save_receipt(session, key, request_hash, task_view(task, head, branch))
 
 
@@ -378,8 +378,12 @@ def get(sessions, task_id, branch_id, commit_id):
 
 
 def fork(sessions, task_id, body):
+    from knowledgeops_agent.app.conversation_management import fork_transcript
+    from knowledgeops_agent.persistence.models import Conversation
+    from knowledgeops_agent.research.service import _require_idle_research
+
     key = "research:fork:" + fingerprint([task_id, body.operation_id])
-    request_hash = fingerprint(body.model_dump(exclude={"operation_id"}))
+    request_hash = fingerprint(body.model_dump(exclude={"operation_id"}, exclude_defaults=True))
     with sessions.begin() as session:
         lock_control(session)
         prior = _read_receipt(session, key, request_hash)
@@ -396,14 +400,37 @@ def fork(sessions, task_id, body):
         session.flush()
         initial = session.get(ResearchRevision, source.revision_id)
         _append(session, branch, initial.state, parent=None, reason=f"从提交 {source.message} 继承", origin="fork")
-        return _save_receipt(session, key, request_hash, _branch_view(session, branch))
+        conversation = None
+        if body.conversation_mode != "none":
+            _require_idle_research(session, task)
+            if task.status not in {"open", "closed", "completed"}:
+                raise ResearchConflict("task_unavailable", "当前任务状态不允许从提交开启工作分支。")
+            if body.conversation_mode == "clean" and not task.home_conversation_id and trial_conversation_id(session, task):
+                raise ResearchConflict("trial_task", "试用研发任务无法转移到普通会话。")
+            if body.conversation_mode == "clean":
+                conversation = branch_conversations.create_clean(session, task, branch)
+            else:
+                source_branch = _branch(session, task, source.branch_id)
+                linked = branch_conversations.select_existing(session, task, source_branch)
+                cloned = fork_transcript(session, linked, title=f"{task.title} · {branch.name}"[:300], allow_empty=True,
+                                         trial_case=linked.trial_case)
+                conversation = session.get(Conversation, cloned["id"])
+            branch_conversations.set_entry(session, task, branch, conversation)
+            task.status = "open"
+        return _save_receipt(session, key, request_hash, {
+            **_branch_view(session, branch),
+            "conversation": branch_conversations.summary(conversation) if conversation else None,
+        })
 
 
 _BRIEF_LABELS = {
     "goal": "目标", "scope": "范围", "constraints": "约束", "acceptance_criteria": "验收标准",
     "key_decisions": "关键决策", "blockers": "阻塞问题", "next_action": "下一步行动",
+    "dead_ends": "已排除方向 / 踩坑记录",
 }
 _STAGE_FIELDS = {
+    "research_rules_md": ("研发工作守则", DEFAULT_RESEARCH_RULES_MD),
+    "handoff_md": ("交接文档", ""),
     "phase": ("研发阶段", "exploration"), "phase_pinned": ("阶段锁定", False),
     "custom_instructions": ("补充指令", ""), "active_capabilities": ("研发方法", []),
     "skill_names": ("补充技能", []), "capability_override": ("固定研发方法", None),

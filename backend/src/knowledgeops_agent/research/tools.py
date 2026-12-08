@@ -17,6 +17,7 @@ from knowledgeops_agent.research.contracts import (
     NodeStatus,
     RemoveResearchNode,
     ResearchCapability,
+    ResearchMarkdown,
     ResearchNode,
     ResearchPhase,
     ResearchRelation,
@@ -116,7 +117,8 @@ def update_research_map(
     node_id: _MapIdentity = None,
     parent_id: _MapIdentity = None,
     question: Annotated[str | None, Field(min_length=3, max_length=300)] = None,
-    criteria: Annotated[str | None, Field(min_length=1, max_length=1200)] = None,
+    criteria: Annotated[str | None, Field(max_length=1200)] = None,
+    ruled_out: Annotated[str | None, Field(max_length=2000)] = None,
     status: NodeStatus | None = None,
     conclusion: Annotated[str | None, Field(max_length=4000)] = None,
     details: Annotated[str | None, Field(max_length=4000)] = None,
@@ -127,7 +129,7 @@ def update_research_map(
 ) -> dict:
     """更新主线的一个主题。必须单独调用，直接传平铺参数（切勿外包 operation 或 node 嵌套对象）。
 
-    新增主题传 action="save"、question、criteria 和本次更新 reason。
+    新增主题传 action="save"、question 和本次更新 reason。criteria 与 ruled_out 可选，后者用于记录已排除方向及踩坑记录。
     修改既有主题时传 node_id、reason 及需要修改的字段，省略的字段保留原值。
     挂载子节点传 parent_id；删除主题传 action="remove" 与 node_id。
     已解决节点（status="resolved"）必须有 conclusion 与已读 evidence_ids；无 node_reason 时沿用本次 reason。
@@ -147,11 +149,11 @@ def update_research_map(
             raise ValueError("删除研究主题必须提供 node_id。")
         body = RemoveResearchNode(action="remove", node_id=node_id).model_dump()
     else:
-        if node_id is None and (not question or not criteria):
-            raise ValueError("新建研究主题必须提供 question 与 criteria。")
+        if node_id is None and not question:
+            raise ValueError("新建研究主题必须提供 question。")
         patch = {key: value for key, value in {
             "id": node_id, "parent_id": parent_id, "required": required,
-            "question": question, "status": status, "criteria": criteria,
+            "question": question, "status": status, "criteria": criteria, "ruled_out": ruled_out,
             "reason": node_reason, "conclusion": conclusion, "details": details,
             "evidence_ids": evidence_ids, "related": related,
         }.items() if value is not None}
@@ -171,6 +173,8 @@ def update_research_map(
             # 旧版只接受完整 question/criteria，回执摘要包含当时工具的默认字段。
             if receipt.request_hash != request_hash and action == "save" and question and criteria:
                 legacy = SaveResearchNode(action="save", node=ResearchNode.model_validate(patch)).model_dump()
+                if ruled_out is None:
+                    legacy["node"].pop("ruled_out")
                 if receipt.request_hash == fingerprint([legacy, reason]):
                     return receipt.result
             return _read_receipt(session, key, request_hash)
@@ -273,6 +277,7 @@ def set_research_focus(
     key_decisions: BriefText | None = None,
     blockers: BriefText | None = None,
     next_action: BriefText | None = None,
+    dead_ends: BriefText | None = None,
     goal: GoalText | None = None,
     current_topic_node_id: Annotated[str | None, Field(max_length=36)] = None,
 ) -> dict:
@@ -297,6 +302,7 @@ def set_research_focus(
             ("key_decisions", key_decisions),
             ("blockers", blockers),
             ("next_action", next_action),
+            ("dead_ends", dead_ends),
             ("goal", goal),
         )
         if value is not None
@@ -379,3 +385,43 @@ def set_research_focus(
             "updated_fields": updated_fields,
             "revision_id": head.id,
         })
+
+
+
+@tool
+def update_research_docs(
+    reason: Annotated[str, Field(min_length=1, max_length=500)],
+    runtime: ToolRuntime[Any],
+    research_rules_md: ResearchMarkdown | None = None,
+    handoff_md: ResearchMarkdown | None = None,
+) -> dict:
+    """单独更新分支的 RESEARCH_RULES.md 或 HANDOFF.md。传入需替换的完整 Markdown，并说明理由。"""
+    from knowledgeops_agent.research.docs import append_metadata
+
+    context = runtime.context
+    if context.run_id != context.root_id or not runtime.tool_call_id:
+        raise PermissionError("只有可写研发主运行可以更新固定文档。")
+    changes = {key: value for key, value in {
+        "research_rules_md": research_rules_md, "handoff_md": handoff_md,
+    }.items() if value is not None}
+    if not changes or not reason.strip():
+        raise ValueError("至少提供一份固定文档，并说明更新理由。")
+    key = "research:tool-docs:" + fingerprint([context.run_id, runtime.tool_call_id])
+    digest = fingerprint([changes, reason])
+    with context.jobs.sessions.begin() as session:
+        root, _ = context.jobs.execution_guard(session, context.run_id, context.worker_id)
+        binding = root.input_data.get("research")
+        if not binding or binding.get("review_only"):
+            raise PermissionError("本运行未绑定可写入的研发任务。")
+        if (prior := _read_receipt(session, key, digest)) is not None:
+            return prior
+        branch = active_binding(session, binding)
+        if unsettled_children(session, root.id):
+            raise ValueError("请先收齐子任务结果，再更新固定文档。")
+        task = session.get(ResearchTask, branch.task_id)
+        head = session.get(ResearchRevision, branch.head_revision_id)
+        updated = append_metadata(session, task, branch, head, changes, reason=reason, origin="docs_edit", actor="assistant")
+        if updated is not head:
+            root.input_data = {**root.input_data, "research": {**binding, "research_revision_id": updated.id}}
+            notify_revision(session, task, branch, updated, run_id=root.id, bridge=context.jobs.event_bridge)
+        return _save_receipt(session, key, digest, {"revision_id": updated.id, "updated": updated is not head})

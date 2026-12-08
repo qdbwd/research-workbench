@@ -1,5 +1,4 @@
 import { expect, test, type Page } from '@playwright/test';
-import { chooseSelect } from './choose-select';
 
 const widths = [1440, 390] as const;
 
@@ -9,7 +8,7 @@ async function resize(page: Page, width: typeof widths[number]) {
 
 async function capture(page: Page, name: string, width: typeof widths[number]) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-  await page.screenshot({ path: `../artifacts/verification/exec12/screenshots/${name}-${width}.png`,
+  await page.screenshot({ path: `${process.env.KNOWLEDGEOPS_BROWSER_SCREENSHOTS ?? '../artifacts/verification/exec12/screenshots'}/${name}-${width}.png`,
     fullPage: true, animations: 'disabled' });
 }
 
@@ -111,23 +110,24 @@ test('switches writing branches in the chat dock and rebinds a clean conversatio
     const more = page.getByRole('menu', { name: '更多研发操作' });
     await expect(more.getByRole('menuitem', { name: '研发成果' })).toHaveCSS('border-top-width', '0px');
     await expect(more.getByRole('menuitem', { name: '取消任务' })).toHaveCSS('color', 'rgb(160, 62, 54)');
-    await expect(more.getByRole('menuitem', { name: /解除会话关联/ })).toHaveCSS('color', 'rgb(160, 62, 54)');
+    await expect(more.getByRole('menuitem', { name: /解除会话关联/ })).toHaveCount(0);
     await capture(page, 'dock-more-menu', width);
     await page.keyboard.press('Escape');
   }
   await page.getByRole('button', { name: /切换写入分支/ }).click();
   await page.getByRole('menuitemradio', { name: /RFC-B 异步方案/ }).click();
+  const switchDialog = page.getByRole('dialog', { name: '切换工作分支' });
+  await expect(switchDialog.getByRole('radio', { name: '使用该分支已有会话' })).toBeDisabled();
+  await switchDialog.getByRole('button', { name: '确认切换' }).click();
   await expect(page.getByRole('button', { name: /切换写入分支.*RFC-B 异步方案/ })).toBeVisible();
-  await page.getByRole('button', { name: /切换写入分支/ }).click();
-  await page.getByRole('menuitem', { name: '为当前分支新开会话' }).click();
   await expect(page).not.toHaveURL(new RegExp(`/chat/${prior.id}$`));
-  await expect(page.getByRole('button', { name: /切换写入分支.*RFC-B 异步方案/ })).toBeVisible();
-  expect(await (await page.request.get(`/api/conversations/${prior.id}/research-task`)).json()).toBeNull();
+  const previous = await (await page.request.get(`/api/conversations/${prior.id}/research-task`)).json();
+  expect(previous.conversation_role).toBe('active');
+  expect(previous.conversation_branch_name).toBe('main');
 });
 
-test('the workbench removes and reconnects the conversation without deleting the original chat history', async ({ page }) => {
+test('the workbench creates a branch conversation and preserves the previous one as read-only', async ({ page }) => {
   const first = await (await page.request.post('/api/conversations', { data: { title: '已关联支付路线' } })).json();
-  const idle = await (await page.request.post('/api/conversations', { data: { title: '空闲研发笔记' } })).json();
   const response = await page.request.post(`/api/conversations/${first.id}/research-task`, {
     data: { auto_run: false, operation_id: crypto.randomUUID(), goal: '核对主线流量阈值' },
   });
@@ -136,26 +136,20 @@ test('the workbench removes and reconnects the conversation without deleting the
   await page.goto(`/research/${task.id}`);
   for (const width of widths) {
     await resize(page, width);
-    await page.getByRole('button', { name: /已关联会话.*已关联支付路线/ }).click();
-    const menu = page.getByRole('menu', { name: '会话与任务关联' });
-    await expect(menu.getByRole('menuitem', { name: '打开当前对话' })).toHaveAttribute('href', '/chat/' + first.id);
-    await expect(menu.getByRole('menuitem', { name: /为当前分支新开干净会话/ })).toBeVisible();
-    await expect(menu.getByRole('menuitem', { name: /解除会话关联/ })).toHaveCSS('color', 'rgb(160, 62, 54)');
+    await page.getByRole('button', { name: '分支会话' }).click();
+    const menu = page.getByRole('menu', { name: '分支会话' });
+    await expect(menu.getByRole('menuitem', { name: /已关联支付路线.*当前活跃/ })).toHaveAttribute('href', '/chat/' + first.id);
+    await expect(menu.getByRole('menuitem', { name: '放弃并新开干净会话' })).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: /解除会话关联|关联空闲会话/ })).toHaveCount(0);
     await capture(page, 'workbench-conversation-menu', width);
     await page.keyboard.press('Escape');
   }
-  await page.getByRole('button', { name: /已关联会话/ }).click();
-  await page.getByRole('menuitem', { name: /解除会话关联/ }).click();
-  await page.getByRole('dialog', { name: '解除会话关联' }).getByRole('button', { name: '解除关联' }).click();
-  await expect(page.getByRole('button', { name: '未关联会话', exact: true })).toBeVisible();
-  const firstMessages = await (await page.request.get(`/api/conversations/${first.id}/messages`)).json();
-  expect(firstMessages.some((message: { content: string }) => message.content.includes('核对主线流量阈值'))).toBeTruthy();
-  await page.getByRole('button', { name: '未关联会话', exact: true }).click();
-  await page.getByRole('menuitem', { name: /关联空闲会话/ }).click();
-  const picker = page.getByRole('dialog', { name: '关联空闲会话' });
-  await picker.getByRole('searchbox', { name: '搜索会话' }).fill('空闲研发');
-  await chooseSelect(picker.getByRole('combobox', { name: '选择空闲会话' }), idle.id);
-  await picker.getByRole('button', { name: '确认关联' }).click();
-  await expect(page.getByRole('button', { name: /已关联会话.*空闲研发笔记/ })).toBeVisible();
-  expect((await (await page.request.get('/api/research-tasks/' + task.id)).json()).home_conversation_id).toBe(idle.id);
+  await page.getByRole('button', { name: '分支会话' }).click();
+  await page.getByRole('menuitem', { name: '放弃并新开干净会话' }).click();
+  await page.getByRole('dialog', { name: '放弃并新开干净会话' }).getByRole('button', { name: '新开会话' }).click();
+  await expect(page.getByText(/已自动加载本分支的 RESEARCH_RULES.md/)).toBeVisible();
+  await page.goto(`/chat/${first.id}`);
+  await expect(page.getByText('分支历史研发会话', { exact: true })).toBeVisible();
+  await expect(page.getByText('核对主线流量阈值', { exact: true })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: '发送给研发助手的消息' })).toBeDisabled();
 });

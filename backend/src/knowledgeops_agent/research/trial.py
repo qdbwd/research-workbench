@@ -3,14 +3,18 @@
 import json
 from functools import cache
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from knowledgeops_agent.core.resources import bundled_resource
 from knowledgeops_agent.persistence.models import (
     Conversation,
     KnowledgeDocument,
     KnowledgeVersion,
+    OperationReceipt,
+    ResearchBranchConversation,
+    ResearchTask,
     Run,
+    Source,
     new_id,
 )
 from knowledgeops_agent.retrieval.index import add_knowledge_index
@@ -49,12 +53,141 @@ def completed_trial() -> dict | None:
     return case
 
 
+def trial_owner_for_task(session, task: ResearchTask | None) -> str | None:
+    """确定性解析试用研发任务的初始资产宿主会话 ID（即最初写入试用知识与材料的宿主会话）。"""
+    if task is None:
+        return None
+    initial = session.scalar(
+        select(Conversation.id)
+        .join(
+            OperationReceipt,
+            OperationReceipt.result["home_conversation_id"].as_string() == Conversation.id,
+        )
+        .where(
+            Conversation.trial_case.is_not(None),
+            OperationReceipt.result["id"].as_string() == task.id,
+            or_(
+                OperationReceipt.operation_key.startswith("research:create:"),
+                OperationReceipt.operation_key.startswith("research:start:"),
+            ),
+        )
+        .limit(1)
+    )
+    if initial is not None:
+        return initial
+    linked = select(ResearchBranchConversation.conversation_id).where(
+        ResearchBranchConversation.research_task_id == task.id,
+    )
+    seeded = session.scalar(
+        select(Conversation.id)
+        .where(
+            Conversation.id.in_(linked),
+            Conversation.trial_case.is_not(None),
+            or_(
+                select(KnowledgeDocument.id)
+                .where(KnowledgeDocument.trial_conversation_id == Conversation.id)
+                .exists(),
+                select(Source.id)
+                .where(Source.trial_conversation_id == Conversation.id)
+                .exists(),
+            ),
+        )
+        .limit(1)
+    )
+    if seeded is not None:
+        return seeded
+    earliest = session.scalar(
+        select(Conversation.id)
+        .join(
+            ResearchBranchConversation,
+            ResearchBranchConversation.conversation_id == Conversation.id,
+        )
+        .where(
+            ResearchBranchConversation.research_task_id == task.id,
+            Conversation.trial_case.is_not(None),
+        )
+        .order_by(
+            (ResearchBranchConversation.branch_id == task.main_branch_id).desc(),
+            ResearchBranchConversation.created_at.asc(),
+            ResearchBranchConversation.id.asc(),
+        )
+        .limit(1)
+    )
+    if earliest is not None:
+        return earliest
+    if not task.home_conversation_id:
+        return None
+    conversation = session.get(Conversation, task.home_conversation_id)
+    return conversation.id if conversation is not None and conversation.trial_case else None
+
+
+def trial_owner_for_conversation(session, conversation_id: str | None) -> str | None:
+    """解析会话归属的试用资产宿主会话 ID；同一试用研发任务下所有分支会话共享初始宿主资产。"""
+    if not conversation_id:
+        return None
+    conversation = session.get(Conversation, conversation_id)
+    if conversation is None or not conversation.trial_case:
+        return None
+    link = session.scalar(
+        select(ResearchBranchConversation).where(
+            ResearchBranchConversation.conversation_id == conversation_id,
+        )
+    )
+    if link is not None:
+        owner = trial_owner_for_task(session, session.get(ResearchTask, link.research_task_id))
+        if owner is not None:
+            return owner
+    return conversation.id
+
+
+def trial_shared_research_tasks(session, conversation_id: str) -> list[str]:
+    """若待删会话是某试用研发任务的初始资产宿主，且该任务仍有其他未删除存活分支会话，返回对应任务 ID。"""
+    conversation = session.get(Conversation, conversation_id)
+    if conversation is None or not conversation.trial_case:
+        return []
+    task_ids = set(
+        session.scalars(
+            select(ResearchBranchConversation.research_task_id).where(
+                ResearchBranchConversation.conversation_id == conversation_id,
+            )
+        )
+    )
+    task_ids.update(
+        session.scalars(
+            select(OperationReceipt.result["id"].as_string()).where(
+                OperationReceipt.result["home_conversation_id"].as_string() == conversation_id,
+                or_(
+                    OperationReceipt.operation_key.startswith("research:create:"),
+                    OperationReceipt.operation_key.startswith("research:start:"),
+                ),
+            )
+        )
+    )
+    blocked: list[str] = []
+    for task_id in sorted(task_ids):
+        task = session.get(ResearchTask, task_id)
+        if task is None or trial_owner_for_task(session, task) != conversation_id:
+            continue
+        other = session.scalar(
+            select(ResearchBranchConversation.conversation_id)
+            .join(Conversation, Conversation.id == ResearchBranchConversation.conversation_id)
+            .where(
+                ResearchBranchConversation.research_task_id == task_id,
+                ResearchBranchConversation.conversation_id != conversation_id,
+                Conversation.deletion_state != "deleted",
+            )
+            .limit(1)
+        )
+        if other is not None:
+            blocked.append(task_id)
+    return blocked
+
+
 def run_trial_owner(session, root_id: str | None) -> str | None:
     if root_id is None:
         return None
-    return session.scalar(select(Conversation.id).join(Run, Run.conversation_id == Conversation.id).where(
-        Run.id == root_id, Conversation.trial_case.is_not(None),
-    ))
+    conversation_id = session.scalar(select(Run.conversation_id).where(Run.id == root_id))
+    return trial_owner_for_conversation(session, conversation_id)
 
 
 def seed_trial(session, conversation: Conversation, sources) -> None:

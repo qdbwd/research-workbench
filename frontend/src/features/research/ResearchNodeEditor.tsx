@@ -60,7 +60,7 @@ export function ResearchNodeEditor({ task, map, node, onSaved, onClose, onConfli
     const operation = remove ? { action: 'remove', node_id: node?.id } : {
       action: 'save', node: {
         id: node?.id, question: read('question'), parent_id: parentId, required: Boolean(values.get('required')),
-        status: read('status'), criteria: read('criteria'), conclusion: read('conclusion'),
+        status: read('status'), criteria: read('criteria'), conclusion: read('conclusion'), ruled_out: read('ruled_out'),
         reason: read('assessment'), details: read('details'), evidence_ids: evidenceIds, related: node?.related ?? [],
       },
     };
@@ -107,8 +107,8 @@ export function ResearchNodeEditor({ task, map, node, onSaved, onClose, onConfli
         <label className="grid gap-1 text-sm font-semibold">具体问题
           <input name="question" defaultValue={field('question', node?.question)} required minLength={3} maxLength={300} autoFocus={!inline} />
         </label>
-        <label className="grid gap-1 text-sm font-semibold">解决标准
-          <textarea name="criteria" defaultValue={field('criteria', node?.criteria)} required maxLength={1200} rows={2} />
+        <label className="grid gap-1 text-sm font-semibold">解决标准（可选）
+          <textarea name="criteria" defaultValue={field('criteria', node?.criteria)} maxLength={1200} rows={2} />
         </label>
         <div className="grid grid-cols-2 gap-3 max-[420px]:grid-cols-1">
           <label className="grid gap-1 text-sm font-semibold">上级主题
@@ -133,6 +133,7 @@ export function ResearchNodeEditor({ task, map, node, onSaved, onClose, onConfli
         </label>
         {[
           { name: 'conclusion', label: '结论', initial: node?.conclusion, maxLength: 4000 },
+          { name: 'ruled_out', label: '已排除方向 / 踩坑记录（可选）', initial: node?.ruled_out, maxLength: 2000 },
           { name: 'assessment', label: '判断理由', initial: node?.reason, maxLength: 1200 },
           { name: 'details', label: '详情记录', initial: node?.details, maxLength: 4000 },
         ].map(({ name, label, initial, maxLength }) => <label key={name} className="grid gap-1 text-sm font-semibold">

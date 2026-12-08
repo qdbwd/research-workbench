@@ -22,7 +22,9 @@ from knowledgeops_agent.harness.tools.groups import (
 from knowledgeops_agent.persistence.models import ToolPolicy, ToolPolicyRevision
 
 POLICY_ID = "default"
-FEATURE_DEFAULT_IDS = frozenset({"builtin:list_evidence", "builtin:search_references", "middleware:tool_search"})
+FEATURE_DEFAULT_IDS = frozenset({
+    "builtin:list_evidence", "builtin:search_references", "middleware:tool_search", "builtin:update_research_docs",
+})
 # 已发布的零版本也是恢复合同：将来增加目录项不能改变旧零版本的许可。
 # 新工具须通过当前配置显式启用；不能根据当前目录重新生成历史默认权限。
 _BASELINE_IDS = (
