@@ -3,7 +3,7 @@
 import hashlib
 import json
 
-from sqlalchemy import case, delete, func, select, update
+from sqlalchemy import case, delete, func, or_, select, update
 
 from knowledgeops_agent.app.lifecycle.assets import (
     collect_knowledge_version_files,
@@ -125,10 +125,18 @@ class ConversationCleaner:
         if session.scalar(select(db.Run.id).where(db.Run.continuation_snapshot_id.in_(snapshots),
             db.Run.id.not_in(self._runs(conversation_id))).limit(1)):
             blockers.append("snapshot_used_by_other_conversation")
+        branch_ids_for_conv = select(db.ResearchBranchConversation.branch_id).where(
+            db.ResearchBranchConversation.conversation_id == conversation_id,
+        )
+        home_branch_ids = select(db.ResearchBranch.id).join(
+            db.ResearchTask, db.ResearchTask.id == db.ResearchBranch.task_id,
+        ).where(db.ResearchTask.home_conversation_id == conversation_id)
         blockers.extend(f"research_experiment:{identity}:{status}" for identity, status in session.execute(
-            select(db.ResearchExperiment.id, db.ResearchExperiment.status).join(db.ResearchBranch)
-            .join(db.ResearchTask, db.ResearchTask.id == db.ResearchBranch.task_id).where(
-                db.ResearchTask.home_conversation_id == conversation_id,
+            select(db.ResearchExperiment.id, db.ResearchExperiment.status).where(
+                or_(
+                    db.ResearchExperiment.branch_id.in_(branch_ids_for_conv),
+                    db.ResearchExperiment.branch_id.in_(home_branch_ids),
+                ),
                 db.ResearchExperiment.status.in_({"unknown", "running", "dispatched", "cancel_requested"}),
             )
         ))
@@ -147,8 +155,13 @@ class ConversationCleaner:
             "snapshots": session.scalar(select(func.count()).select_from(db.ContinuationSnapshot).where(db.ContinuationSnapshot.conversation_id == conversation_id)),
             "history_records": session.scalar(select(func.count()).select_from(db.TaskHistoryRecord).where(db.TaskHistoryRecord.scope.in_(self._scopes(session, conversation_id)))),
             "learning_tasks": session.scalar(select(func.count()).select_from(db.LearningTask).where(db.LearningTask.conversation_id == conversation_id)),
-            "research_tasks": session.scalar(select(func.count()).select_from(db.ResearchTask).where(
-                db.ResearchTask.home_conversation_id == conversation_id,
+            "research_tasks": session.scalar(select(func.count(func.distinct(db.ResearchTask.id))).select_from(db.ResearchTask).where(
+                or_(
+                    db.ResearchTask.home_conversation_id == conversation_id,
+                    db.ResearchTask.id.in_(select(db.ResearchBranchConversation.research_task_id).where(
+                        db.ResearchBranchConversation.conversation_id == conversation_id,
+                    )),
+                )
             )),
         }
         tasks = list(session.execute(select(db.LearningTask.id, db.LearningTask.revision).where(db.LearningTask.conversation_id == conversation_id).order_by(db.LearningTask.id)))

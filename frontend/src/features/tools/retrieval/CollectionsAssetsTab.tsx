@@ -52,7 +52,7 @@ export function CollectionsAssetsTab({ groups, revision, canEmbed, onChange, onP
   }
 
   return <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
-    <aside className={`${panel} p-3.5`}>
+    <aside className={`${panel} p-3.5 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-6rem)] lg:overflow-y-auto scrollbar-subtle`}>
       <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
         <h2 className="m-0 text-sm font-semibold">知识集（Collections）</h2>
         <button className={`inline-flex items-center gap-1 ${primaryClass}`} onClick={() => setDialog({ kind: 'create' })}><Plus size={13} />新建</button>

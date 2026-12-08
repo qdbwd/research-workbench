@@ -1,4 +1,4 @@
-import type { ComponentProps, ReactNode, RefObject } from 'react';
+import { useLayoutEffect, type ComponentProps, type ReactNode, type RefObject } from 'react';
 import { Button } from '../../shared/ui/Button';
 import { ComposerControls } from './ComposerControls';
 
@@ -21,6 +21,24 @@ export function Composer({
   onSubmit: (steer?: boolean) => void;
   controls?: ComponentProps<typeof ComposerControls>;
 }) {
+  useLayoutEffect(() => {
+    const el = input.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const viewportCap = typeof window !== 'undefined' && window.innerHeight > 0
+      ? Math.floor(window.innerHeight * 0.36)
+      : 280;
+    const maxHeight = Math.min(viewportCap || 280, 280);
+    const scrollHeight = el.scrollHeight;
+    if (scrollHeight > 0) {
+      const nextHeight = Math.min(Math.max(scrollHeight, 44), maxHeight);
+      el.style.height = `${nextHeight}px`;
+      el.style.overflowY = scrollHeight > maxHeight ? 'auto' : 'hidden';
+    } else {
+      el.style.overflowY = 'hidden';
+    }
+  }, [input, value]);
+
   return <form className={`composer composer-box relative m-0 w-full border border-line bg-white px-[15px] pt-[13px] pb-2.5 focus-within:border-[#cbd5e1] max-md:px-2.5 max-md:pt-2.5 max-md:pb-2 ${
     withBanner ? 'rounded-[16px] shadow-[0_1px_4px_rgba(15,23,42,0.03)]'
       : 'rounded-[20px] shadow-[0_2px_12px_rgba(15,23,42,0.04)]'
@@ -32,7 +50,7 @@ export function Composer({
     {beforeInput && <div className="active-caps-strip -mx-[15px] mb-2 flex flex-wrap items-center gap-[5px] border-b border-line px-3 pb-1.5 max-md:-mx-2.5">{beforeInput}</div>}
     <label className="sr-only" htmlFor="message">发送给研发助手的消息</label>
     <textarea ref={input} id="message" rows={2} value={value} placeholder={placeholder} disabled={readOnly}
-      className="min-h-[44px] max-h-[140px] resize-none border-0 p-0 text-[14.5px] placeholder:text-[#9ca3af] focus:outline-none"
+      className="scrollbar-subtle min-h-[44px] max-h-[min(36dvh,280px)] resize-none border-0 p-0 text-[14.5px] leading-relaxed placeholder:text-[#9ca3af] focus:outline-none"
       onChange={(event) => onEdit(event.target.value)}
       onKeyDown={(event) => {
         // 中文输入法选字期间不要把 Enter 当作发送。

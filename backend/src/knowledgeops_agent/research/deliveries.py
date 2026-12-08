@@ -85,14 +85,15 @@ def for_task(session, task_id, branch_id=None):
     return task, branch
 
 
-def list_deliveries(sessions, task_id):
+def list_deliveries(sessions, task_id, branch_id=None):
     with sessions() as session:
-        for_task(session, task_id)
-        items = list(session.scalars(select(ResearchDelivery).join(
+        for_task(session, task_id, branch_id)
+        query = select(ResearchDelivery).join(
             ResearchBranch, ResearchBranch.id == ResearchDelivery.branch_id,
-        ).where(
-            ResearchBranch.task_id == task_id,
-        ).order_by(ResearchDelivery.created_at.desc(), ResearchDelivery.id.desc()).limit(20)))
+        ).where(ResearchBranch.task_id == task_id)
+        if branch_id is not None:
+            query = query.where(ResearchDelivery.branch_id == branch_id)
+        items = list(session.scalars(query.order_by(ResearchDelivery.created_at.desc(), ResearchDelivery.id.desc()).limit(20)))
         return {"items": [view(session, row) for row in items]}
 
 
@@ -193,8 +194,13 @@ def submit(jobs, run_id, worker_id, call_id, content):
         if not identifiers and not content["limitations"]:
             raise ValueError("缺少固定依据时请具体说明依据不足的限制。")
         delivery_id = new_id()
+        from knowledgeops_agent.research.docs import sync_handoff_md
+
+        task = session.get(ResearchTask, branch.task_id)
+        synced_handoff = sync_handoff_md(session, task, branch, head.state)
         head = _append(session, branch, {
             **head.state,
+            "handoff_md": synced_handoff,
             "deliveries": [*head.state.get("deliveries", []), delivery_id],
             "provenance_refs": [
                 *previous_refs,
@@ -307,9 +313,11 @@ def advance(session, jobs, row):
     if branch.pending_delivery_id != row.id:
         return
     task = session.get(ResearchTask, branch.task_id)
-    is_writing = task.writing_branch_id == branch.id
-    if (task.status in {"paused", "closed"} or (is_writing and task.status != "open")
-            or branch.head_revision_id != row.source_revision_id):
+    if (
+        branch.archived_at is not None
+        or task.status != "open"
+        or branch.head_revision_id != row.source_revision_id
+    ):
         row.status = "superseded"
     session.flush()
     from knowledgeops_agent.research.experiments import blockers as experiment_blockers
@@ -326,9 +334,8 @@ def advance(session, jobs, row):
     if row.status == "superseded":
         return
     row.status = "submitted"
-    if is_writing:
-        task.status = "awaiting_acceptance"
-        task.control_version += 1
+    task.status = "awaiting_acceptance"
+    task.control_version += 1
     root = session.get(Run, row.submit_run_id)
     if root is None or root.lifecycle_state != "active":
         return
@@ -337,13 +344,14 @@ def advance(session, jobs, row):
     root.outcome = {**root.outcome, "kind": "research_delivery", "answer": answer, "research_delivery_id": row.id}
     root.finished_at = jobs.now()
     jobs._event(session, root, "finished", {"status": root.status, "outcome": root.outcome})
-    if task.home_conversation_id:
+    target_conversation_id = root.conversation_id or task.home_conversation_id
+    if target_conversation_id:
         text, _ = _chat_delivery(session, task, row, answer)
         session.add(ChatMessage(
-            id=row.id, conversation_id=task.home_conversation_id, run_id=root.id, role="assistant",
+            id=row.id, conversation_id=target_conversation_id, run_id=root.id, role="assistant",
             content=text, user_sequence=root.conversation_sequence or 0, created_at=jobs.now(),
         ))
-        touch_messages(session, task.home_conversation_id, activity_at=jobs.now())
+        touch_messages(session, target_conversation_id, activity_at=jobs.now())
 
 
 def recover(session, jobs):
@@ -396,7 +404,8 @@ def review(sessions, task_id, delivery_id, body, *, evolution=None):
             for identifier in row.content.get("evidence_ids", []):
                 evidence.scope_checked(session, identifier, branch, row.content["evidence_ids"])
             row.status = "accepted"
-            acceptance_commit_id = ensure_acceptance_commit(session, task, branch, row).id
+            commit_msg = f"验收里程碑：{body.reason}" if body.reason else None
+            acceptance_commit_id = ensure_acceptance_commit(session, task, branch, row, message=commit_msg).id
             _save_receipt(session, f"research:delivery-acceptance:{row.id}", request_hash, {
                 "commit_id": acceptance_commit_id,
             })
@@ -405,7 +414,7 @@ def review(sessions, task_id, delivery_id, body, *, evolution=None):
                 evolution.on_research_delivery_accepted(session, submitted_by.conversation_id, row.id)
         else:
             row.status = "changes_requested"
-        if is_writing:
+        if task.status == "awaiting_acceptance" or is_writing:
             task.status = "completed" if body.action == "accept" else "open"
             task.control_version += 1
         writing = session.get(ResearchBranch, task.writing_branch_id)

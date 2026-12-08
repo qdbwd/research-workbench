@@ -13,6 +13,7 @@ from knowledgeops_agent.app.schemas import (
     MemoryInput,
     MemoryMerge,
     MemoryRollback,
+    MemoryTrashEmptyInput,
     MemoryUpdate,
     PreferenceInput,
     PreferenceUpdate,
@@ -43,6 +44,25 @@ def edit_preference(preference_id: str, body: PreferenceUpdate, request: Request
 @router.get("/api/preferences/{preference_id}/history")
 def preference_history(preference_id: str, request: Request):
     return PreferenceService(svc(request).sessions).history(preference_id)
+
+
+@router.post("/api/preferences/trash/empty")
+def empty_preference_trash(body: MemoryTrashEmptyInput, request: Request):
+    return MemoryService(svc(request).sessions).empty_trash(dry_run=body.dry_run)
+
+
+@router.post("/api/preferences/{memory_id}/restore")
+def restore_preference(memory_id: str, body: MemoryExpectedRevision, request: Request):
+    return MemoryService(svc(request).sessions).restore(memory_id, **body.model_dump())
+
+
+@router.delete("/api/preferences/{memory_id}/purge")
+def purge_preference(
+    memory_id: str,
+    request: Request,
+    expected_revision: int | None = Query(default=None, ge=1),
+):
+    return MemoryService(svc(request).sessions).purge(memory_id, expected_revision=expected_revision)
 
 
 @router.get("/api/memories")
@@ -110,6 +130,11 @@ def merge_memories(body: MemoryMerge, request: Request):
     return MemoryService(svc(request).sessions).merge(**body.model_dump())
 
 
+@router.post("/api/memories/trash/empty")
+def empty_memory_trash(body: MemoryTrashEmptyInput, request: Request):
+    return MemoryService(svc(request).sessions).empty_trash(dry_run=body.dry_run)
+
+
 @router.get("/api/memories/{memory_id}")
 def memory_detail(memory_id: str, request: Request):
     return MemoryService(svc(request).sessions).get(memory_id)
@@ -135,3 +160,17 @@ def rollback_memory(memory_id: str, body: MemoryRollback, request: Request):
 @router.post("/api/memories/{memory_id}/undo-merge")
 def undo_memory_merge(memory_id: str, body: MemoryExpectedRevision, request: Request):
     return MemoryService(svc(request).sessions).undo_merge(memory_id, **body.model_dump())
+
+
+@router.post("/api/memories/{memory_id}/restore")
+def restore_memory(memory_id: str, body: MemoryExpectedRevision, request: Request):
+    return MemoryService(svc(request).sessions).restore(memory_id, **body.model_dump())
+
+
+@router.delete("/api/memories/{memory_id}/purge")
+def purge_memory(
+    memory_id: str,
+    request: Request,
+    expected_revision: int | None = Query(default=None, ge=1),
+):
+    return MemoryService(svc(request).sessions).purge(memory_id, expected_revision=expected_revision)

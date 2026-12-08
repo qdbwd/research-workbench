@@ -20,20 +20,36 @@ from knowledgeops_agent.research.docs import DEFAULT_RESEARCH_RULES_MD, document
 
 def admit(session, conversation_id: str):
     """调用者已持有运行控制锁，与消息、Run 和 outbox 一并提交。"""
-    from knowledgeops_agent.research.service import _append, require_writable_branch
+    from knowledgeops_agent.research import branch_conversations
+    from knowledgeops_agent.research.service import (
+        ResearchConflict,
+        _append,
+        require_writable_branch,
+    )
 
-    task = session.scalar(select(ResearchTask).where(
-        ResearchTask.home_conversation_id == conversation_id,
-        ResearchTask.status.in_(["open", "paused", "awaiting_acceptance", "completed"]),
-        ResearchTask.deleted_at.is_(None),
-    ))
-    if task is None:
+    link = branch_conversations.link_for(session, conversation_id)
+    if link is not None:
+        if link.status != "active":
+            return None
+        task = session.get(ResearchTask, link.research_task_id)
+        if task is None or task.deleted_at is not None or task.status not in {
+            "open", "paused", "awaiting_acceptance", "completed",
+        }:
+            return None
+        branch = session.get(ResearchBranch, link.branch_id)
+    else:
+        task = session.scalar(select(ResearchTask).where(
+            ResearchTask.home_conversation_id == conversation_id,
+            ResearchTask.status.in_(["open", "paused", "awaiting_acceptance", "completed"]),
+            ResearchTask.deleted_at.is_(None),
+        ))
+        if task is None:
+            return None
+        branch = session.get(ResearchBranch, task.writing_branch_id)
+    if branch is None or branch.task_id != task.id:
         return None
-    branch = session.get(ResearchBranch, task.writing_branch_id)
     require_writable_branch(branch)
     if branch.pending_delivery_id:
-        from knowledgeops_agent.research.service import ResearchConflict
-
         raise ResearchConflict("delivery_finalizing", "研发成果仍在收尾，请先查看提交状态。")
     revision = session.get(ResearchRevision, branch.head_revision_id)
     review_only = task.status != "open"
@@ -117,6 +133,23 @@ def paused_runs_for_resume(session, task, *, exclude_run_id=None):
     return runs
 
 
+def conversation_matches_branch(session, task, conversation_id, branch_id):
+    """核对运行归属的会话仍为目标分支的活跃未归档窗口；无映射的历史任务回退 home_conversation_id。"""
+    from knowledgeops_agent.research import branch_conversations
+
+    branch = session.get(ResearchBranch, branch_id)
+    if branch is None or branch.task_id != task.id or branch.archived_at is not None:
+        return False
+    link = branch_conversations.link_for(session, conversation_id)
+    if link is not None:
+        return (
+            link.research_task_id == task.id
+            and link.branch_id == branch_id
+            and link.status == "active"
+        )
+    return task.home_conversation_id == conversation_id
+
+
 def resume_paused_runs(session, jobs, task, runs, *, require_progress=True):
     """任务恢复与合法兄弟入队同事务，过期兄弟不能继续占住会话暂停屏障。"""
     from knowledgeops_agent.research.autonomy import apply_control as control_permit
@@ -127,7 +160,8 @@ def resume_paused_runs(session, jobs, task, runs, *, require_progress=True):
     blocked, resumed = None, []
     for run in runs:
         binding = run.input_data["research"]
-        if (run.cancel_requested or run.conversation_id != task.home_conversation_id
+        if (run.cancel_requested
+                or not conversation_matches_branch(session, task, run.conversation_id, binding["branch_id"])
                 or binding.get("review_only") or binding["control_version"] != before_pause):
             jobs.cancel(run.id, session=session, stop_reason="原暂停运行已过期，未在当前研发版本下恢复。")
             continue
@@ -217,13 +251,20 @@ def background(session, binding):
     revision = session.get(ResearchRevision, branch.head_revision_id)
     state = revision.state
     from knowledgeops_agent.persistence.models import ResearchExperiment, ResearchPermit
+    from knowledgeops_agent.research import branch_conversations
     from knowledgeops_agent.research.autonomy import view
     from knowledgeops_agent.research.deliveries import latest_for_branch
     from knowledgeops_agent.research.focus_skills import available
     from knowledgeops_agent.research.maps import load
 
     task = session.get(ResearchTask, branch.task_id)
-    conversation = session.get(Conversation, task.home_conversation_id) if task.home_conversation_id else None
+    active_link = branch_conversations.active_for(session, branch.id)
+    conversation_id = (
+        active_link.conversation_id
+        if active_link is not None
+        else (task.home_conversation_id if branch.id == task.writing_branch_id else None)
+    )
+    conversation = session.get(Conversation, conversation_id) if conversation_id else None
     docs = document_view(state)
     handoff = docs["handoff_md"]
     nodes = load(session, revision)
@@ -236,8 +277,7 @@ def background(session, binding):
     return {
         **binding,
         "research_rules_md": (docs["research_rules_md"] or DEFAULT_RESEARCH_RULES_MD)[:8000],
-        **({"handoff_md": handoff[:8000]} if handoff and task.writing_branch_id == branch.id
-           and conversation and conversation.user_sequence <= 2 else {}),
+        **({"handoff_md": handoff[:8000]} if handoff and conversation and conversation.user_sequence <= 2 else {}),
         "map_outline": outline,
         "map_outline_truncated": len(nodes) > len(outline),
         "map_node_total": len(nodes),

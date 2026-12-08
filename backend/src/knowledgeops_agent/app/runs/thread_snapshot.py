@@ -16,10 +16,12 @@ from knowledgeops_agent.app.runs.thread_items import (
 from knowledgeops_agent.harness.permissions.settings import settings_view
 from knowledgeops_agent.persistence.models import (
     ChatMessage,
+    Conversation,
     ConversationEvent,
     ConversationEventClock,
     MessageDelivery,
     RagCollection,
+    ResearchBranchConversation,
     Run,
 )
 
@@ -150,12 +152,47 @@ def _turn(run, messages, projected, counts):
             "user_message": message_view(initial) if initial else None}
 
 
-def _last_run_preferences(session, cid):
-    inputs = session.scalar(select(Run.input_data).where(
+def _latest_human_run_inputs(session, cid):
+    return session.scalar(select(Run.input_data).where(
         Run.conversation_id == cid, Run.parent_id.is_(None), Run.lifecycle_state == "active",
         Run.kind == "agent", Run.origin == "human",
         func.coalesce(Run.outcome["kind"].astext, "").not_in(("guidance", "withdrawn")),
     ).order_by(Run.conversation_sequence.desc().nullslast(), Run.created_at.desc(), Run.id.desc()).limit(1))
+
+
+def _last_run_preferences(session, conversation):
+    inputs = _latest_human_run_inputs(session, conversation.id)
+    if inputs is None and conversation.forked_from_conversation_id:
+        source = session.get(Conversation, conversation.forked_from_conversation_id)
+        if source is not None and source.deletion_state == "active" and source.trial_case == conversation.trial_case:
+            inputs = _latest_human_run_inputs(session, source.id)
+    if inputs is None:
+        link = session.scalar(select(ResearchBranchConversation).where(
+            ResearchBranchConversation.conversation_id == conversation.id,
+        ))
+        if link is not None:
+            same_trial = (
+                Conversation.trial_case.is_(None)
+                if conversation.trial_case is None
+                else Conversation.trial_case == conversation.trial_case
+            )
+            inputs = session.scalar(
+                select(Run.input_data)
+                .join(Conversation, Conversation.id == Run.conversation_id)
+                .join(ResearchBranchConversation, ResearchBranchConversation.conversation_id == Conversation.id)
+                .where(
+                    ResearchBranchConversation.research_task_id == link.research_task_id,
+                    Conversation.deletion_state == "active",
+                    same_trial,
+                    Run.parent_id.is_(None),
+                    Run.lifecycle_state == "active",
+                    Run.kind == "agent",
+                    Run.origin == "human",
+                    func.coalesce(Run.outcome["kind"].astext, "").not_in(("guidance", "withdrawn")),
+                )
+                .order_by(Run.created_at.desc(), Run.id.desc())
+                .limit(1)
+            )
     if inputs is None:
         return None
     ids = inputs.get("collection_ids") or []
@@ -202,7 +239,7 @@ def thread_snapshot(sessions, cid, *, cursor=None, message_id=None, queue_after=
                              "forked_from_conversation_id": conversation.forked_from_conversation_id,
                              "forked_from_message_id": conversation.forked_from_message_id,
                              "runtime_settings": settings_view(conversation), "runtime_revision": conversation.runtime_revision},
-            "last_run_preferences": _last_run_preferences(session, cid),
+            "last_run_preferences": _last_run_preferences(session, conversation),
             "event_cursor": event_cursor, "active_turn_id": running, "waiting_turn_ids": waiting,
             "turns": [_turn(run, messages[run.id], items[run.id], counts[run.id]) for run in page],
             "older_cursor": older, "newer_cursor": newer, "queue": queue,

@@ -18,6 +18,7 @@ from knowledgeops_agent.persistence.models import (
     EvolutionChange,
     EvolutionCursor,
     EvolutionJob,
+    Preference,
     Run,
     RunDispatch,
     RunEvent,
@@ -105,7 +106,7 @@ def job_view(row):
 CURATOR_RECEIPT_PREFIX = "curator:"
 
 
-def change_view(row, *, job_type=None, run_id=None):
+def change_view(row, *, job_type=None, run_id=None, target_available=None):
     fields = (
         "id",
         "job_id",
@@ -131,7 +132,14 @@ def change_view(row, *, job_type=None, run_id=None):
             job_type, run_id = job.job_type, job.run_id
     if row.job_id is None and row.idempotency_key.startswith(CURATOR_RECEIPT_PREFIX):
         job_type = "curator"
-    value.update(job_type=job_type, run_id=run_id)
+    if target_available is None:
+        if row.target_kind == "memory" and row.target_id and session is not None:
+            ids = [part for part in row.target_id.split("/") if part]
+            existing = set(session.scalars(select(Preference.id).where(Preference.id.in_(ids)))) if ids else set()
+            target_available = all(part in existing for part in ids)
+        else:
+            target_available = True
+    value.update(job_type=job_type, run_id=run_id, target_available=target_available)
     if row.diff_artifact_path:
         from knowledgeops_agent.evolution.skill_review import read_diff
 
@@ -564,9 +572,31 @@ class EvolutionService:
                     if exclude_job_type == "curator"
                     else EvolutionJob.job_type.is_distinct_from(exclude_job_type)
                 )
+            rows = session.execute(
+                query.order_by(change.created_at.desc(), change.id.desc()).limit(limit)
+            ).all()
+            memory_ids = {
+                part
+                for row, _, _ in rows
+                if row.target_kind == "memory" and row.target_id
+                for part in row.target_id.split("/")
+                if part
+            }
+            existing_memories = (
+                set(session.scalars(select(Preference.id).where(Preference.id.in_(memory_ids))))
+                if memory_ids
+                else set()
+            )
             return [
-                change_view(row, job_type=kind, run_id=run_id)
-                for row, kind, run_id in session.execute(
-                    query.order_by(change.created_at.desc(), change.id.desc()).limit(limit)
+                change_view(
+                    row,
+                    job_type=kind,
+                    run_id=run_id,
+                    target_available=(
+                        all(part in existing_memories for part in row.target_id.split("/") if part)
+                        if row.target_kind == "memory" and row.target_id
+                        else True
+                    ),
                 )
+                for row, kind, run_id in rows
             ]

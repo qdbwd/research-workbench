@@ -85,20 +85,22 @@ export function ResearchExperimentResult({ result, status }: Pick<Attempt, 'resu
   </div>;
 }
 
-function ExperimentsScreen({ taskId, embedded = false }: { taskId: string; embedded?: boolean }) {
+function ExperimentsScreen({ taskId, branchId, embedded = false }: { taskId: string; branchId?: string; embedded?: boolean }) {
   const location = useLocation();
   const returnToExp = returnLinkState(location, '返回独立实验');
   const base = researchApi(taskId);
   const [version, refresh] = useState(0);
   const [params] = useSearchParams();
+  const effectiveBranch = branchId ?? params.get('branch') ?? undefined;
+  const branchSuffix = effectiveBranch ? `?branch_id=${encodeURIComponent(effectiveBranch)}` : '';
   const [selection, setSelection] = useState<string>();
   const [action, setAction] = useState<Action>();
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const pending = useRef<{ signature: string; operationId: string } | null>(null);
-  const task = useResource<ResearchTask>(base, version);
-  const collection = useResource<{ enabled: boolean; items: Attempt[] }>(base + '/experiments', version);
+  const task = useResource<ResearchTask>(base + branchSuffix, version);
+  const collection = useResource<{ enabled: boolean; items: Attempt[] }>(base + '/experiments' + branchSuffix, version);
   const selected = collection.data?.items.find(row => row.id === (selection ?? params.get('attempt'))) ?? collection.data?.items[0];
   const dataset = useResource<{ dataset: unknown }>(
     selected && action === 'approve' ? base + '/experiments/' + encodeURIComponent(selected.id) : null,
@@ -148,6 +150,7 @@ function ExperimentsScreen({ taskId, embedded = false }: { taskId: string; embed
     <ErrorBox message={task.error || collection.error} />
     {collection.data?.enabled === false && <p className="mb-4 rounded-xl border border-line bg-canvas px-4 py-2.5 text-xs text-control">当前部署尚未配置独立执行器。</p>}
     <div className="grid items-start gap-5 lg:grid-cols-[minmax(16rem,0.85fr)_minmax(0,1.6fr)]">
+      <div className="min-w-0 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-6rem)] lg:overflow-y-auto scrollbar-subtle">
       <WorkbenchPanel title={`实验尝试${collection.data?.items.length ? `（${collection.data.items.length}）` : ''}`}>
         {collection.data?.items.length ? <ul className="m-0 grid list-none gap-2 p-0">
           {collection.data.items.map(row => <li key={row.id}>
@@ -164,6 +167,7 @@ function ExperimentsScreen({ taskId, embedded = false }: { taskId: string; embed
           </li>)}
         </ul> : <p className="text-sm text-muted">{collection.loading ? '正在读取实验…' : '本任务尚无实验提案。'}</p>}
       </WorkbenchPanel>
+      </div>
       {selected ? <WorkbenchPanel title={selected.question}>
         <div className="grid gap-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -183,7 +187,7 @@ function ExperimentsScreen({ taskId, embedded = false }: { taskId: string; embed
           </div>
           {selected.reason && <p className="m-0 text-sm text-control">{selected.reason}</p>}
           <ResearchExperimentResult result={selected.result} status={selected.status} />
-          <dl className="m-0 grid gap-2 sm:grid-cols-3 text-xs">
+          <dl className="m-0 grid gap-2 md:grid-cols-3 text-xs">
             <div className="rounded-lg border border-[#eef0f2] bg-canvas px-3 py-2 break-all">
               <dt className="text-muted">执行镜像</dt>
               <dd className="mt-0.5 ml-0 font-mono text-ink">{selected.image}</dd>
@@ -197,14 +201,21 @@ function ExperimentsScreen({ taskId, embedded = false }: { taskId: string; embed
               <dd className="mt-0.5 ml-0 font-mono text-ink">{selected.case_count} 题 · {selected.timeout_seconds}s</dd>
             </div>
           </dl>
+          {(task.data?.viewed_branch_archived || (task.data && task.data.status !== 'open')) && (
+            <p className="m-0 rounded-xl border border-[#eed7ab] bg-[#fef8ec] px-3.5 py-2 text-xs text-[#80551d]" role="status">
+              {task.data?.viewed_branch_archived
+                ? '当前分支已归档为只读，无法审批、撤回或发起复现实验。'
+                : '当前研发任务处于非进行中锁定态，实验仅支持只读查看。'}
+            </p>
+          )}
           <div className="flex flex-wrap gap-2">
-            {task.data?.status === 'open' && collection.data?.enabled && selected.status === 'awaiting_approval'
+            {!task.data?.viewed_branch_archived && task.data?.status === 'open' && collection.data?.enabled && selected.status === 'awaiting_approval'
               && <Button type="button" className="rounded-full" onClick={() => setAction('approve')}>审批实验</Button>}
-            {['awaiting_approval', 'approved', 'dispatched', 'running'].includes(selected.status)
+            {!task.data?.viewed_branch_archived && ['awaiting_approval', 'approved', 'dispatched', 'running'].includes(selected.status)
               && <Button type="button" className="button-secondary rounded-full" onClick={() => setAction('cancel')}>撤回实验</Button>}
-            {selected.status === 'unknown' && <Button type="button" className="button-secondary rounded-full"
+            {!task.data?.viewed_branch_archived && selected.status === 'unknown' && <Button type="button" className="button-secondary rounded-full"
               onClick={() => setAction('acknowledge_stop')}>记录停止确认</Button>}
-            {task.data?.status === 'open' && ['completed', 'failed', 'cancelled', 'timed_out', 'stale'].includes(selected.status)
+            {!task.data?.viewed_branch_archived && task.data?.status === 'open' && ['completed', 'failed', 'cancelled', 'timed_out', 'stale'].includes(selected.status)
               && <Button type="button" className="button-secondary rounded-full" onClick={() => setAction('reproduce')}>准备复现</Button>}
           </div>
         </div>
@@ -253,6 +264,6 @@ export function ResearchExperimentsPage() {
   return taskId ? <ExperimentsScreen key={taskId} taskId={taskId} /> : null;
 }
 
-export function EmbeddedResearchExperiments({ taskId }: { taskId: string }) {
-  return <ExperimentsScreen key={taskId} taskId={taskId} embedded />;
+export function EmbeddedResearchExperiments({ taskId, branchId }: { taskId: string; branchId?: string }) {
+  return <ExperimentsScreen key={`${taskId}:${branchId ?? ''}`} taskId={taskId} branchId={branchId} embedded />;
 }

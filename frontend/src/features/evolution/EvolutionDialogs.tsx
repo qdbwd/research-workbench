@@ -24,17 +24,29 @@ export type EvolutionSettings = typeof defaults & {
   daily_remaining: number;
 };
 const switches = [
-  ['auto_review_enabled', '自动后台复盘'],
-  ['memory_auto_write', '记忆默认自动写入'],
-  ['skill_auto_write', '技能默认自动发布'],
+  [
+    'auto_review_enabled',
+    '自动后台复盘',
+    '达到轮次或工具阈值后在后台低优先级提炼记忆与技能改进',
+  ],
+  [
+    'memory_auto_write',
+    '记忆默认自动写入',
+    '通过安全校验的普通记忆直接生效，锁定或超容仍需人工审核',
+  ],
+  [
+    'skill_auto_write',
+    '技能默认自动发布',
+    '未锁定技能的补丁自动生成新版本，随时支持一键回滚',
+  ],
 ] as const;
 const limits = [
-  ['user_slot_char_limit', '用户画像上限（字）', 200, 20000],
-  ['system_slot_char_limit', '环境与系统知识上限（字）', 200, 30000],
-  ['review_turn_threshold', '记忆复盘轮次阈值', 1, 100],
-  ['skill_tool_threshold', '技能工具调用阈值', 1, 100],
-  ['curator_stale_days', '整理过时天数', 7, 365],
-  ['daily_budget_requests', '每日复盘入队上限', 0, 500],
+  ['user_slot_char_limit', '用户画像容量上限', 'user 槽注入对话的总字数', '字', 200, 20000],
+  ['system_slot_char_limit', '环境与系统知识上限', 'system 槽注入对话的总字数', '字', 200, 30000],
+  ['review_turn_threshold', '记忆复盘触发阈值', '单会话累计对话轮次', '轮', 1, 100],
+  ['skill_tool_threshold', '技能复盘触发阈值', '单会话累计工具调用次数', '次', 1, 100],
+  ['curator_stale_days', '整理过时判定周期', '超过该天数未用提醒复核', '天', 7, 365],
+  ['daily_budget_requests', '每日复盘入队上限', 'UTC 当日自动+手动总次数', '次/日', 0, 500],
 ] as const;
 
 export function EvolutionSettingsDialog({
@@ -80,14 +92,17 @@ export function EvolutionSettingsDialog({
   return (
     <Dialog
       title="自进化设置"
+      subtitle="控制后台复盘自动化程度、记忆容量与每日频次上限"
+      size="medium"
       busy={busy}
+      neutralBackdrop
       onClose={onClose}
       footer={
         <>
-          <Button type="button" className="button-secondary" disabled={busy} onClick={onClose}>
+          <Button type="button" variant="secondary" compact className="min-h-8" disabled={busy} onClick={onClose}>
             取消
           </Button>
-          <Button type="submit" form="evolution-settings-form" disabled={busy}>
+          <Button type="submit" form="evolution-settings-form" compact className="min-h-8" disabled={busy}>
             保存自进化设置
           </Button>
         </>
@@ -96,38 +111,60 @@ export function EvolutionSettingsDialog({
       <form
         id="evolution-settings-form"
         onSubmit={(event) => void save(event)}
-        className="grid gap-3"
+        className="grid gap-3.5"
       >
-        <fieldset disabled={busy} className="grid min-w-0 gap-2">
-          {switches.map(([key, label]) => (
-            <label key={key} className="check flex-row items-center gap-2">
-              <input
-                type="checkbox"
-                checked={draft[key]}
-                onChange={(event) => setDraft({ ...draft, [key]: event.target.checked })}
-              />
-              {label}
+        <div className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-white">
+          {switches.map(([key, label, hint]) => (
+            <div key={key} className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+              <div className="min-w-0">
+                <div className="text-[13px] font-semibold text-ink">{label}</div>
+                <div className="text-[11.5px] leading-snug text-muted">{hint}</div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-label={label}
+                aria-checked={draft[key]}
+                disabled={busy}
+                onClick={() => setDraft({ ...draft, [key]: !draft[key] })}
+                className="group relative h-[22px] w-10 shrink-0 cursor-pointer rounded-full border border-[#d1d5db] bg-[#e5e7eb] transition-colors aria-checked:border-brand aria-checked:bg-brand disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <span
+                  aria-hidden="true"
+                  className="absolute top-0.5 left-0.5 size-4 rounded-full bg-white shadow-sm transition-transform group-aria-checked:translate-x-[18px]"
+                />
+              </button>
+            </div>
+          ))}
+        </div>
+        <div className="grid gap-2.5 md:grid-cols-2">
+          {limits.map(([key, label, hint, unit, min, max]) => (
+            <label
+              key={key}
+              className="m-0 grid min-w-0 gap-1 rounded-[10px] border border-line bg-canvas p-2.5"
+            >
+              <span className="text-xs font-semibold text-ink">{label}</span>
+              <span className="text-[11px] font-normal text-muted">{hint}</span>
+              <div className="mt-1 flex items-center overflow-hidden rounded-lg border border-line bg-white focus-within:border-brand">
+                <input
+                  type="number"
+                  min={min}
+                  max={max}
+                  required
+                  disabled={busy}
+                  aria-label={label}
+                  value={draft[key]}
+                  onChange={(event) => setDraft({ ...draft, [key]: Number(event.target.value) })}
+                  className="min-w-0 flex-1 border-0 bg-transparent px-2.5 py-1.5 text-[13px] font-medium text-ink shadow-none outline-none"
+                />
+                <span className="shrink-0 pr-2.5 text-xs font-normal text-muted">{unit}</span>
+              </div>
             </label>
           ))}
-        </fieldset>
-        <fieldset disabled={busy} className="grid min-w-0 gap-3 md:grid-cols-2">
-          {limits.map(([key, label, min, max]) => (
-            <label key={key} className="min-w-0">
-              {label}
-              <input
-                type="number"
-                min={min}
-                max={max}
-                required
-                value={draft[key]}
-                onChange={(event) => setDraft({ ...draft, [key]: Number(event.target.value) })}
-              />
-            </label>
-          ))}
-        </fieldset>
+        </div>
         <ErrorBox message={error} />
         {error && (
-          <Button type="button" className="button-secondary justify-self-start" onClick={onReload}>
+          <Button type="button" variant="secondary" compact className="justify-self-start" onClick={onReload}>
             重新载入设置
           </Button>
         )}

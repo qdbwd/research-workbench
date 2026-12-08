@@ -167,11 +167,13 @@ export function MCPPage() {
   const result = useResource<Connection[]>('/api/mcp/connections', version);
   const [importing, setImporting] = useState(false);
   const changed = () => setVersion((value) => value + 1);
-  const guide = useFeatureGuide('接入与安全说明', [
-    '外部 MCP 提供可扩展工具。内置动态浏览器取证在「工具与策略 → 动态浏览器取证」。',
-    '导入候选后经容器锁文件预装、测试发现、逐项授权，才会在新任务中生效。',
-    '运行期间禁用临时 npx 或 uvx 拉包。高风险工具可配置每次确认，停用连接可撤回旧绑定。',
-  ]);
+  const guide = useFeatureGuide('接入与安全说明', {
+    purpose: '接入外部 MCP 服务为助手扩展工具（内置动态浏览器取证在「工具与策略 → 动态浏览器取证」管理）。',
+    steps: [
+      '导入或添加配置后，先测试连接并发现工具，再按需逐项授权才会对新任务生效。',
+      '运行期禁止临时拉包；高风险工具可设为每次确认，停用连接即可撤回旧绑定。',
+    ],
+  });
   return (
     <>
       <PageTitle title="智能体设置" />

@@ -136,8 +136,12 @@ def test_write_branch_switch_waits_for_admitted_run_and_routes_next_message(clie
     assert current['conversation_role'] == 'active'
     stale = client.post(base + '/write-branch', json={**command, 'operation_id': 'stale', 'branch_id': task['main_branch_id']})
     assert stale.status_code == 409 and stale.json()['code'] == 'write_branch_conflict'
-    foreign = client.post(conversation + '/messages', json={'request_key': 'wrong-window', 'content': '旧分支窗口'})
-    assert foreign.status_code == 409 and foreign.json()['code'] == 'research_branch_conversation_readonly'
+    # EXEC-25 B1：多分支活跃会话均可直接写入并各自绑定所属分支（不再被 writing_branch 硬锁 409）。
+    foreign = client.post(conversation + '/messages', json={'request_key': 'main-parallel-window', 'content': '旧分支窗口继续推进'})
+    assert foreign.status_code == 202, foreign.text
+    with services.sessions() as session:
+        assert active_binding(session, session.get(Run, foreign.json()['id']).input_data['research']).id == task['main_branch_id']
+    services.jobs.cancel(foreign.json()['id'])
     entered = f"/api/conversations/{changed.json()['conversation']['id']}"
     next_message = client.post(entered + '/messages', json={
         'request_key': 'message-new', 'content': '分支里核对候选排序。',
@@ -385,12 +389,12 @@ def test_restore_appends_and_keeps_later_history(client, services):
             scope_revision_id=changed['head']['id'], status='active', budgets={}, usage={},
         ))
     body = {'operation_id': 'restore', 'expected_control_version': changed['control_version'],
-            'expected_revision_id': changed['head']['id'], 'commit_id': first['id']}
+            'expected_revision_id': second['revision_id'], 'commit_id': first['id']}
     result = client.post(branch + '/restore', json=body)
     assert result.status_code == 200, result.text
     restored = result.json()
     assert restored['head']['origin'] == 'restore'
-    assert restored['head']['parent_revision_id'] == changed['head']['id']
+    assert restored['head']['parent_revision_id'] == second['revision_id']
     assert restored['head']['state']['brief']['scope'] == ''
     assert client.post(branch + '/restore', json=body).json() == restored
     stale = client.post(branch + '/restore', json={**body, 'operation_id': 'stale'})

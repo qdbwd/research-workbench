@@ -277,8 +277,12 @@ function GroupEditor({
 }
 
 export function useToolGroupsGuide() {
-  return useFeatureGuide('工具组说明',
-    '把经常搭配使用的工具打包，供主智能体和各个子智能体选择。编辑或删除前可预览受影响的角色。');
+  return useFeatureGuide('使用说明', {
+    purpose: '把常用工具打包成复用的工具组，方便为主智能体和不同子智能体批量分配权限。',
+    steps: [
+      '编辑或删除工具组前，系统会预览受影响的角色，避免误收窄正在使用的权限。',
+    ],
+  });
 }
 
 export function ToolGroupsPanel({ onChanged }: { onChanged?: () => void }) {

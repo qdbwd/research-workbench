@@ -233,7 +233,7 @@ it('renders Markdown, accepts without a reason, and supports draft, download and
   const view = (current: ResearchTask) => <MemoryRouter><EmbeddedResearchDeliveries task={current} onChanged={onChanged} /></MemoryRouter>;
   const { rerender } = render(view(initial));
   expect((await screen.findByText('阈值核对')).tagName).toBe('STRONG');
-  expect(screen.getByPlaceholderText('验收备注（可选，留空可直接点通过验收）')).toHaveAttribute('maxlength', '1000');
+  expect(screen.getByPlaceholderText('验收备注（可选，同步作为里程碑提交说明；留空可直接通过验收）')).toHaveAttribute('maxlength', '1000');
   await user.click(screen.getByRole('button', { name: /通过验收/ }));
   await screen.findByText('成果状态已更新');
   await user.click(screen.getByRole('button', { name: /通过验收/ }));

@@ -53,11 +53,13 @@ export function ExecutionRules() {
   }
   return (
     <section className="space-y-3" aria-label="规则与审批">
-      <FeatureGuide label="与「替我审批」的关系" entries={[
-        '默认审批模式下，没有匹配规则时每条命令都要审批。只有明确开启「替我审批」才会改变默认处理方式。',
-        '优先级为「拒绝 → 强制询问 → 允许 → 默认模式」。替我审批也遵守拒绝和强制询问规则。',
-        '修改、停用或删除规则会在下一次启动命令前重新核对。规则只约束命令审批，工作区路径照常受权限校验。',
-      ]} />
+      <FeatureGuide label="审批规则说明" content={{
+        purpose: '自定义哪些命令行操作直接放行、强制确认或一律拒绝。',
+        steps: [
+          '命中优先级固定为「拒绝 → 强制询问 → 允许 → 默认模式」，开启「替我审批」时仍遵守拒绝与强制询问规则。',
+          '修改、停用或删除规则会在下次执行命令前生效，工作区路径仍受权限边界约束。',
+        ],
+      }} />
       <p className="muted text-muted small text-xs">
         工作区：{root.data?.workspace ?? '尚未加载'}。规则约束是否启动命令，不提供操作系统隔离。
       </p>

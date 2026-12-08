@@ -12,9 +12,10 @@ import { nodeStatuses, type ResearchMap, type ResearchNode } from './mapApi';
 import { ResearchMapCanvas, ResearchMapGraph } from './ResearchCommitMap';
 import { ResearchNodeEditor, type ResearchNodeDraft } from './ResearchNodeEditor';
 
-function NodeDetail({ node, version, nodes, onSelect, metadataOnly = false, returnState, taskId }: {
+function NodeDetail({ node, version, nodes, onSelect, metadataOnly = false, returnState, taskId, branchParam }: {
   node?: ResearchNode;
   taskId?: string;
+  branchParam?: string;
   version?: number;
   nodes: ResearchNode[];
   onSelect?: (id: string) => void;
@@ -22,6 +23,7 @@ function NodeDetail({ node, version, nodes, onSelect, metadataOnly = false, retu
   returnState?: { returnTo?: string; returnLabel?: string };
 }) {
   const [excerptOpen, setExcerptOpen] = useState(false);
+  const branchSuffix = branchParam ? `&branch=${encodeURIComponent(branchParam)}` : '';
   if (!node) return <p className="m-0 text-sm text-control">这个版本没有该主题。</p>;
   return <article className="grid min-w-0 gap-4">
     <header>
@@ -67,7 +69,7 @@ function NodeDetail({ node, version, nodes, onSelect, metadataOnly = false, retu
         <h4 className="m-0 mb-2 text-sm font-semibold">关联实验验证</h4>
         {node.linked_experiments?.map((experiment) => <Link key={experiment.id}
           className="button button-secondary mb-1 flex justify-start text-left text-xs"
-          to={researchPath(taskId) + '?tab=experiments&attempt=' + encodeURIComponent(experiment.id)}>
+          to={researchPath(taskId) + '?tab=experiments&attempt=' + encodeURIComponent(experiment.id) + branchSuffix}>
           <FlaskConical size={13} className="shrink-0" aria-hidden="true" /> {experiment.question} · {experiment.status === 'completed' ? '已完成' : experiment.status}
         </Link>)}
         {!node.linked_experiments?.length && <p className="m-0 text-xs text-muted">暂无关联实验。</p>}
@@ -76,7 +78,7 @@ function NodeDetail({ node, version, nodes, onSelect, metadataOnly = false, retu
         <h4 className="m-0 mb-2 text-sm font-semibold">关联研发成果</h4>
         {node.linked_deliveries?.map((delivery) => <Link key={delivery.id}
           className="button button-secondary mb-1 flex justify-start text-left text-xs"
-          to={researchPath(taskId) + '?tab=deliveries&delivery=' + encodeURIComponent(delivery.id)}>
+          to={researchPath(taskId) + '?tab=deliveries&delivery=' + encodeURIComponent(delivery.id) + branchSuffix}>
           {delivery.title} ↗
         </Link>)}
         {!node.linked_deliveries?.length && <p className="m-0 text-xs text-muted">暂无关联成果。</p>}
@@ -96,14 +98,15 @@ function NodeDetail({ node, version, nodes, onSelect, metadataOnly = false, retu
   </article>;
 }
 
-function ResearchMapScreen({ taskId, query, setQuery, initialNodeId, onChanged, onShowVersions, embedded = false }: {
-  taskId: string; query: URLSearchParams; setQuery: (next: Record<string, string>) => void;
+function ResearchMapScreen({ taskId, branchId, activeConversationId, query, setQuery, initialNodeId, onChanged, onShowVersions, embedded = false }: {
+  taskId: string; branchId?: string; activeConversationId?: string; query: URLSearchParams; setQuery: (next: Record<string, string>) => void;
   initialNodeId?: string; onChanged?: () => void; onShowVersions?: () => void; embedded?: boolean;
 }) {
   const [view, setView] = useState<'tree' | 'graph'>('tree');
   const mapArea = useRef<HTMLDivElement>(null);
   const anchor = query.get('node') ?? initialNodeId;
   const fixed = query.get('revision');
+  const effectiveBranch = branchId ?? query.get('branch') ?? undefined;
   const [refresh, setRefresh] = useState(0);
   const [selectedId, setSelected] = useState(anchor);
   const [edit, setEdit] = useState<{ node: ResearchNode | null; remove?: boolean; inline?: boolean; parentId?: string } | null>(null);
@@ -113,11 +116,15 @@ function ResearchMapScreen({ taskId, query, setQuery, initialNodeId, onChanged, 
   const statusOperation = useRef<{ signature: string; id: string } | null>(null);
   const [error, setError] = useState('');
   const base = researchApi(taskId);
-  const task = useResource<ResearchTask>(base, refresh);
-  const map = useResource<ResearchMap>(base + '/map' + (
-    fixed ? `?revision_id=${encodeURIComponent(fixed)}` : ''
-  ), refresh);
-  const branch = task.data?.write_branch_id ?? task.data?.main_branch_id;
+  const taskUrl = effectiveBranch ? `${base}?branch_id=${encodeURIComponent(effectiveBranch)}` : base;
+  const mapQuery = new URLSearchParams();
+  if (fixed) mapQuery.set('revision_id', fixed);
+  else if (effectiveBranch) mapQuery.set('branch_id', effectiveBranch);
+  const mapQueryStr = mapQuery.toString();
+  const task = useResource<ResearchTask>(taskUrl, refresh);
+  const map = useResource<ResearchMap>(base + '/map' + (mapQueryStr ? `?${mapQueryStr}` : ''), refresh);
+  const branch = effectiveBranch ?? task.data?.viewed_branch_id ?? task.data?.head.branch_id ?? task.data?.write_branch_id ?? task.data?.main_branch_id;
+  const writingBranchId = task.data?.write_branch_id ?? task.data?.main_branch_id;
   const nodes = map.data?.nodes ?? [];
   const currentById = new Map(nodes.map((node) => [node.id, node]));
   const differences = new Map<string, string[]>();
@@ -127,7 +134,19 @@ function ResearchMapScreen({ taskId, query, setQuery, initialNodeId, onChanged, 
   }
   const selected = nodes.find(node => node.id === selectedId) ?? nodes[0];
   const adopted = selected ? map.data?.node_adoptions?.[selected.id] : undefined;
-  const editable = !fixed && task.data?.status === 'open' && task.data.head.id === map.data?.revision_id;
+  const branchArchived = Boolean(task.data?.viewed_branch_archived);
+  const editable = !fixed && !branchArchived && task.data?.status === 'open' && task.data.head.id === map.data?.revision_id;
+  const lockLabel = fixed
+    ? '冻结快照 · 只读'
+    : branchArchived
+      ? '已归档分支 · 只读'
+      : task.data?.status === 'completed'
+        ? '已验收锁定 · 请开启新一轮'
+        : task.data?.status === 'awaiting_acceptance'
+          ? '待验收已锁定 · 退回修订后可编辑'
+          : task.data && task.data.status !== 'open'
+            ? '当前状态只读'
+            : '';
   const draftKey = branch && selected ? branch + ':' + selected.id : '';
   const draft = drafts[draftKey];
   const inline = editable && Boolean(edit?.inline && edit.node?.id === selected?.id);
@@ -172,6 +191,7 @@ function ResearchMapScreen({ taskId, query, setQuery, initialNodeId, onChanged, 
     const body = {
       expected_control_version: task.data.control_version,
       expected_revision_id: map.data.revision_id,
+      ...(branch && branch !== writingBranchId ? { branch_id: branch } : {}),
       operation: { action: 'save', node: {
         id, parent_id, required, question, criteria, reason, conclusion, details, evidence_ids, related, status, ruled_out,
       } },
@@ -208,9 +228,10 @@ function ResearchMapScreen({ taskId, query, setQuery, initialNodeId, onChanged, 
   const statusClass = 'button button-secondary button-compact text-xs ' + (dirty
     ? 'border-[#fde68a] bg-[#fffbeb] text-[#92400e]' : 'border-[#cde0d8] bg-[#eef5f2] text-brand');
   const statusLabel = <><GitBranch size={13} aria-hidden="true" />
-    {git?.branch_name ?? task.data?.write_branch_name ?? 'main'} · {ref ? '#' + ref : '未封存'}
-    {dirty ? ' + ' + dirty + ' 处未提交变更' : ref ? ' · 工作区干净' : ' · 待首次封存'} <span aria-hidden="true">↗</span></>;
-  const chat = task.data?.home_conversation_id;
+    {git?.branch_name ?? task.data?.viewed_branch_name ?? task.data?.write_branch_name ?? 'main'} · {ref ? '#' + ref : '未提交'}
+    {dirty ? ' + ' + dirty + ' 处未提交变更' : ref ? ' · 工作区干净' : ' · 待首次提交'} <span aria-hidden="true">↗</span></>;
+  const chat = activeConversationId ?? task.data?.home_conversation_id;
+  const branchSuffix = effectiveBranch ? `&branch=${encodeURIComponent(effectiveBranch)}` : '';
   const shortTitle = task.data ? displayResearchTitle(task.data.title, 36) : '研发工作台';
 
   return <div className={embedded ? 'min-w-0' : 'mx-auto max-w-6xl'}>
@@ -221,7 +242,7 @@ function ResearchMapScreen({ taskId, query, setQuery, initialNodeId, onChanged, 
         <div className="flex flex-wrap items-center gap-2 text-xs">
           {!fixed && (onShowVersions
             ? <Button type="button" className={statusClass} onClick={onShowVersions}>{statusLabel}</Button>
-            : <Link className={statusClass} to={researchPath(taskId) + '?tab=commits'}>{statusLabel}</Link>)}
+            : <Link className={statusClass} to={researchPath(taskId) + '?tab=commits' + branchSuffix}>{statusLabel}</Link>)}
           <span className="rounded-full border border-[#cde0d8] bg-[#eef5f2] px-2.5 py-1 text-brand">
             必答议题 {resolvedCount}/{required.length} 已解决
           </span>
@@ -240,7 +261,12 @@ function ResearchMapScreen({ taskId, query, setQuery, initialNodeId, onChanged, 
               </Link>}
             <Button type="button" className="button-secondary text-xs" onClick={() => setQuery({})}>返回当前工作区</Button>
           </>}
-          {editable && <Button type="button" className="text-xs" onClick={() => setEdit({ node: null })}>
+          {!fixed && lockLabel && (
+            <span className="rounded-full border border-[#eed7ab] bg-[#fef8ec] px-2.5 py-0.5 text-[11px] font-medium text-[#80551d]">
+              {lockLabel}
+            </span>
+          )}
+          {!fixed && <Button type="button" className="text-xs" disabled={!editable} onClick={() => setEdit({ node: null })}>
             <Plus size={14} aria-hidden="true" /> 新增主题
           </Button>}
         </div>
@@ -248,7 +274,7 @@ function ResearchMapScreen({ taskId, query, setQuery, initialNodeId, onChanged, 
     </header>
     {latest && !fixed && <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#cde0d8] bg-[#eef5f2] px-3.5 py-3 text-xs text-brand">
       <span><strong>当前成果锚点</strong> · {latest.title}</span>
-      <Link className="button button-compact text-xs" to={researchPath(taskId) + '?tab=deliveries&delivery=' + encodeURIComponent(latest.id)}>
+      <Link className="button button-compact text-xs" to={researchPath(taskId) + '?tab=deliveries&delivery=' + encodeURIComponent(latest.id) + branchSuffix}>
         {latest.status === 'submitted' ? '查看并验收成果 ↗' : '查看研发成果 ↗'}
       </Link>
     </div>}
@@ -258,7 +284,8 @@ function ResearchMapScreen({ taskId, query, setQuery, initialNodeId, onChanged, 
         selectedId={selected?.id} onSelect={chooseNode} />
     </div>}
     <div className={selected && view === 'tree' ? 'grid items-start gap-5 lg:grid-cols-[340px_minmax(0,1fr)]' : 'grid items-start gap-5'}>
-      {(view === 'tree' || map.loading) && <WorkbenchPanel title="研究主题"
+      {(view === 'tree' || map.loading) && <div className="min-w-0 lg:max-h-[calc(100dvh-13rem)] lg:overflow-y-auto scrollbar-subtle">
+      <WorkbenchPanel title="研究主题"
         description={map.data ? '版本 ' + map.data.number : undefined}>
         <div ref={mapArea} className="-mx-5 md:-mx-6">
           {task.data && !map.loading && <ResearchMapCanvas nodes={nodes} taskTitle={shortTitle}
@@ -268,17 +295,24 @@ function ResearchMapScreen({ taskId, query, setQuery, initialNodeId, onChanged, 
           <MapIcon size={16} aria-hidden="true" />
           正在读取地图…
         </p>}
-      </WorkbenchPanel>}
-      {selected && <WorkbenchPanel title="主题详情">
+      </WorkbenchPanel>
+      </div>}
+      {selected && <div className="min-w-0 lg:max-h-[calc(100dvh-13rem)] lg:overflow-y-auto scrollbar-subtle">
+      <WorkbenchPanel title="主题详情">
           <div className="sticky top-0 z-10 mb-3 flex flex-wrap items-center gap-1.5 rounded-lg border border-line bg-white p-2">
-            {editable && !inline && <>
-              <Select aria-label="快捷修改主题状态" value={selected.status} disabled={statusSaving || map.loading || task.loading}
+            {!fixed && !inline && <>
+              {editable && <Select aria-label="快捷修改主题状态" value={selected.status} disabled={statusSaving || map.loading || task.loading}
                 onValueChange={(status) => void quickStatus(status as ResearchNode['status'])}>
                 {Object.entries(nodeStatuses).map(([value, label]) => <Select.Option key={value} value={value}>{label}</Select.Option>)}
-              </Select>
+              </Select>}
               <Button type="button" className="button-secondary button-compact text-xs text-brand"
-                onClick={() => setEdit({ node: selected, inline: true })}>编辑主题</Button>
+                disabled={!editable} onClick={() => setEdit({ node: selected, inline: true })}>编辑主题</Button>
             </>}
+            {lockLabel && !inline && (
+              <span className="rounded-full border border-[#eed7ab] bg-[#fef8ec] px-2 py-0.5 text-[11px] font-medium text-[#80551d]">
+                {lockLabel}
+              </span>
+            )}
             {chat && <Link className="button button-secondary button-compact text-xs"
               to={'/chat/' + encodeURIComponent(chat) + '?followup_node=' + encodeURIComponent(selected.id) + (fixed ? '&followup_revision=' + encodeURIComponent(fixed) : '')}>
               在聊天中追问
@@ -288,7 +322,7 @@ function ResearchMapScreen({ taskId, query, setQuery, initialNodeId, onChanged, 
               <Button type="button" className="button-secondary button-compact text-xs text-danger" onClick={() => setEdit({ node: selected, remove: true })}>移除</Button>
             </>}
           </div>
-          <NodeDetail key={selected.id} node={selected} taskId={taskId} nodes={nodes} onSelect={chooseNode}
+          <NodeDetail key={selected.id} node={selected} taskId={taskId} branchParam={effectiveBranch} nodes={nodes} onSelect={chooseNode}
             metadataOnly={inline} returnState={returnToMap} />
           {adopted && <p className="mt-2 mb-0 text-xs text-control">
             来源提交 {adopted.research_commit_id.slice(0, 8)} · <Link target="_blank" rel="noreferrer"
@@ -303,7 +337,8 @@ function ResearchMapScreen({ taskId, query, setQuery, initialNodeId, onChanged, 
               onSaved={() => { clearDraft(); afterWrite(); }} onClose={() => { clearDraft(); setEdit(null); }}
               onConflict={() => setRefresh(value => value + 1)} />
           </div>}
-      </WorkbenchPanel>}
+      </WorkbenchPanel>
+      </div>}
     </div>
     {edit && !edit.inline && task.data && map.data && <ResearchNodeEditor task={task.data} map={map.data} node={edit.node}
       parentId={edit.parentId} remove={edit.remove} onSaved={(next) => {
@@ -322,8 +357,10 @@ export function ResearchMapPage() {
 }
 
 /** 会话内浏览地图使用局部参数，避免改变会话锚点或丢失草稿。 */
-export function EmbeddedResearchMap({ taskId, initialNodeId, workbenchQuery, onWorkbenchQuery, onChanged }: {
+export function EmbeddedResearchMap({ taskId, branchId, activeConversationId, initialNodeId, workbenchQuery, onWorkbenchQuery, onChanged }: {
   taskId: string;
+  branchId?: string;
+  activeConversationId?: string;
   initialNodeId?: string;
   workbenchQuery?: URLSearchParams;
   onWorkbenchQuery?: (next: Record<string, string>) => void;
@@ -331,7 +368,8 @@ export function EmbeddedResearchMap({ taskId, initialNodeId, workbenchQuery, onW
 }) {
   const [query, setQuery] = useState<Record<string, string>>({});
   const effective = workbenchQuery ?? new URLSearchParams(query);
-  return <ResearchMapScreen key={taskId} taskId={taskId}
+  return <ResearchMapScreen key={`${taskId}:${branchId ?? ''}`} taskId={taskId} branchId={branchId}
+    activeConversationId={activeConversationId}
     query={effective} setQuery={onWorkbenchQuery ?? setQuery} initialNodeId={initialNodeId} onChanged={onChanged}
     onShowVersions={onWorkbenchQuery ? () => onWorkbenchQuery({ tab: 'commits' }) : undefined} embedded />;
 }

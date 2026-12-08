@@ -90,9 +90,9 @@ def view(row, *, include_dataset=False, approval_expired=False):
     }
 
 
-def list_attempts(sessions, task_id):
+def list_attempts(sessions, task_id, branch_id=None):
     with sessions() as session:
-        task, branch = for_task(session, task_id)
+        task, branch = for_task(session, task_id, branch_id)
         rows = session.scalars(select(ResearchExperiment).where(
             ResearchExperiment.branch_id == branch.id,
         ).order_by(ResearchExperiment.created_at.desc(), ResearchExperiment.id.desc()).limit(30))
@@ -203,8 +203,10 @@ def act(sessions, task_id, attempt_id, body, *, jobs):
         prior = _read_receipt(session, key, digest)
         if prior is not None:
             return prior
-        task, branch = for_task(session, task_id)
-        row = _visible(session, branch, attempt_id)
+        row = session.get(ResearchExperiment, attempt_id)
+        if row is None:
+            raise KeyError("没有找到当前研发的实验尝试。")
+        task, branch = for_task(session, task_id, row.branch_id)
         require_writable_branch(branch)
         if (task.control_version, branch.head_revision_id) != (body.expected_control_version, body.expected_revision_id):
             raise ResearchConflict("experiment_conflict", "任务或研究版本已变化，请重新核对。", task=task, branch=branch)

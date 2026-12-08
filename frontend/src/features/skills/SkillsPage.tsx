@@ -21,11 +21,13 @@ import type { SkillEntry } from './types';
 
 export function SkillsPage() {
   const { version, refresh } = useWorkspace();
-  const guide = useFeatureGuide('技能说明', [
-    '技能把常用方法与工作流程写成 Markdown。任务匹配时，助手会按需读取。',
-    '导入或启用技能不会安装依赖或授予工具权限。工具开关和命令审批独立生效。',
-    '可锁定核心技能以防止自动改写，也可在技能复盘中查看改进与回滚。',
-  ], ['什么是技能（Skill）？', '与工具权限的区别', '保护与回滚'], { flat: true });
+  const guide = useFeatureGuide('使用说明', {
+    purpose: '管理可复用的 Markdown 工作方法与操作手册，任务匹配时由助手按需读取。',
+    steps: [
+      '导入或启用技能不会安装依赖，也不会授予工具权限，工具与命令审批仍独立生效。',
+      '核心技能可设为锁定防止后台复盘自动改写，改写记录可在复盘中心随时回滚。',
+    ],
+  });
   const [local, setLocal] = useState(0);
   const [includeArchived, setIncludeArchived] = useState(false);
   const viewVersion = String(version) + ':' + String(local);

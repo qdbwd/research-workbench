@@ -144,6 +144,10 @@ class MemoryExpectedRevision(InputModel):
     expected_revision: int = Field(ge=1)
 
 
+class MemoryTrashEmptyInput(InputModel):
+    dry_run: bool = False
+
+
 class MemoryClassificationInput(MemoryExpectedRevision):
     request_key: str = Field(min_length=1, max_length=200)
 

@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 Identity = Annotated[str, Field(min_length=1, max_length=36)]
 OperationId = Annotated[str, Field(min_length=1, max_length=200)]
@@ -128,6 +128,7 @@ class ActivateBranchConversation(ResearchCommand):
 
 class UpdateResearchDocs(ResearchCommand):
     expected_revision_id: Identity
+    branch_id: Identity | None = None
     research_rules_md: ResearchMarkdown | None = None
     handoff_md: ResearchMarkdown | None = None
     reason: Annotated[str, Field(max_length=500)] | None = None
@@ -141,6 +142,7 @@ class UpdateResearchDocs(ResearchCommand):
 
 class UpdateResearchMaterial(ResearchCommand):
     expected_revision_id: Identity
+    branch_id: Identity | None = None
     source_version_id: Identity
     category: MaterialCategory = "raw"
     note: Annotated[str, Field(max_length=500)] = ""
@@ -149,6 +151,11 @@ class UpdateResearchMaterial(ResearchCommand):
 class ArchiveResearchBranch(Input):
     operation_id: OperationId
     expected_revision_id: Identity
+
+
+class RenameResearchBranch(Input):
+    operation_id: OperationId
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 
 
 class ResearchBudget(Input):
@@ -174,6 +181,7 @@ class ControlAutonomy(ResearchCommand):
 
 class SetResearchFocus(ResearchCommand):
     expected_revision_id: Identity
+    branch_id: Identity | None = None
     phase: ResearchPhase
     capabilities: list[ResearchCapability] = Field(default_factory=list, max_length=3)
     pinned: bool = False
@@ -287,6 +295,7 @@ MapOperation = Annotated[SaveResearchNode | RemoveResearchNode, Field(discrimina
 
 class EditResearchMap(ResearchCommand):
     expected_revision_id: Identity
+    branch_id: Identity | None = None
     reason: Annotated[str, Field(max_length=1000)] = ""
     operation: MapOperation
 
@@ -299,6 +308,7 @@ class NodeAdoptionTarget(Input):
 
 class MapAdoptionPreview(NodeAdoptionTarget):
     source_revision_id: Identity
+    branch_id: Identity | None = None
 
 
 class AdoptResearchConclusion(MapAdoptionPreview):

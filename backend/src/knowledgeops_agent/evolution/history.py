@@ -2,13 +2,14 @@
 
 from datetime import timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, or_, select
 
 from knowledgeops_agent.app.runs.control import lock_control
 from knowledgeops_agent.evolution.settings import EvolutionConflict
 from knowledgeops_agent.persistence import models as db
 
 FINISHED = ("completed", "failed", "cancelled")
+NON_APPLIED_STATES = ("rejected", "skipped_conflict", "superseded")
 
 
 def pending_change():
@@ -25,7 +26,11 @@ def active_cursor():
 
 
 def _remove(session, job):
-    # Job FK 的 SET NULL 仅解绑看板，保留可回滚变更与其不可变修订。
+    # 先级联清理该任务下的非生效变更，保留 pending_review / applied / approved / rolled_back 审计回滚链。
+    session.execute(delete(db.EvolutionChange).where(
+        db.EvolutionChange.job_id == job.id,
+        db.EvolutionChange.review_state.in_(NON_APPLIED_STATES),
+    ))
     run = session.get(db.Run, job.run_id)
     if run is not None:
         history = {"counts_daily": job.job_type != "curator" or run.input_data.get(
@@ -82,3 +87,26 @@ def cleanup_jobs(sessions, *, now, scope, older_than_days=30, dry_run=False, lim
         for row in rows:
             _remove(session, row)
         return {"matched": len(rows), "deleted": len(rows), "skipped_pending": skipped}
+
+
+def cleanup_changes(sessions, *, now, scope="non_applied", older_than_days=30, dry_run=False):
+    """清理非生效历史变更（含 job_id IS NULL 孤儿记录），严禁碰待审与已生效回滚链。"""
+    change = db.EvolutionChange
+    finished_job = select(db.EvolutionJob.id).where(
+        db.EvolutionJob.id == change.job_id,
+        db.EvolutionJob.status.in_(FINISHED),
+    ).exists()
+    criteria = [
+        change.review_state.in_(NON_APPLIED_STATES),
+        or_(change.job_id.is_(None), finished_job),
+    ]
+    if scope == "older_than_days":
+        timestamp = func.coalesce(change.resolved_at, change.created_at)
+        criteria.append(timestamp < now() - timedelta(days=older_than_days))
+    with sessions.begin() as session:
+        lock_control(session)
+        matched = session.scalar(select(func.count()).select_from(change).where(*criteria)) or 0
+        if dry_run:
+            return {"matched": matched, "deleted": 0}
+        result = session.execute(delete(change).where(*criteria))
+        return {"matched": matched, "deleted": result.rowcount or 0}

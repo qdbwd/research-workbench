@@ -198,11 +198,11 @@ it('opens a concise directory with optional templates and no forced role or inli
   expect(screen.queryByRole('link', { name: '使用只读研究者模板' })).not.toBeInTheDocument();
   expect(screen.queryByRole('form')).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '查看历史' })).not.toBeInTheDocument();
-  const help = screen.getByRole('button', { name: '子智能体说明' });
+  const help = screen.getByRole('button', { name: '使用说明' });
   await userEvent.click(help);
   expect(help).toHaveAttribute('aria-expanded', 'true');
-  expect(screen.getByText(/只读角色并行处理/)).toHaveTextContent('继承主任务模型，共享预算');
-  expect(screen.getByText(/新任务使用新配置/)).toBeVisible();
+  expect(screen.getByText(/只读协作者/)).toHaveTextContent('共享主任务模型与预算');
+  expect(screen.getByText(/新配置对后续任务生效/)).toBeVisible();
 });
 
 it('creates only explicitly selected tools and skills, with no implicit defaults', async () => {

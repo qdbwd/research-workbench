@@ -67,7 +67,9 @@ def test_evolution_jobs_list_and_delete_preserve_review_history_and_budget(servi
     with services.sessions() as session:
         assert session.get(db.EvolutionJob, job) is None
         assert session.get(db.Run, run) is not None
-        assert len(list(session.scalars(select(db.EvolutionChange).where(db.EvolutionChange.job_id.is_(None))))) == 5
+        # B7 语义：删除复盘任务时级联清理 rejected/superseded，仅保留已应用/批准/回滚记录供审计。
+        remaining = list(session.scalars(select(db.EvolutionChange).where(db.EvolutionChange.job_id.is_(None))))
+        assert {row.review_state for row in remaining} == {"applied", "approved", "rolled_back"}
         assert session.get(db.Preference, memory["id"]).content == "已生效的长期记忆"
         assert session.get(db.PreferenceRevision, (memory["id"], 1)) is not None
         assert session.get(db.SkillPackageState, "cleanup-fixture").revision == 2

@@ -35,11 +35,13 @@ export function CapabilitySelector({
   const [draft, setDraft] = useState<string[]>([]);
   const [detail, setDetail] = useState<CapabilityChoice | null>(null);
   const inputPrefix = useId();
-  const guide = useFeatureGuide('开关说明', [
-    '控制内置工具或技能是否对主智能体和子智能体开放，用来收口安全边界，减少无关工具占用的提示词 Token。',
-    '内置工具随应用提供，按需停用即可。导入的外部 MCP 和技能可在各自管理页删除。',
-    '完成后还需保存工具配置。新策略用于新任务，停用工具也会限制进行中任务的后续调用。',
-  ], ['这是干嘛的？', '自带工具能删除吗？', '何时生效？'], { initiallyOpen: true, flat: true });
+  const guide = useFeatureGuide('使用说明', {
+    purpose: '统一开关内置工具或技能，既可收口安全边界，也能减少无关工具占用的提示词长度。',
+    steps: [
+      '内置工具随应用提供，不需要时直接停用即可；外部 MCP 与技能可在各自管理页删除。',
+      '勾选调整后请点击页面上的「保存」使策略生效；停用工具会立即限制进行中任务的后续调用。',
+    ],
+  });
 
   const current = globalSwitch && open ? draft : selected;
   const chosenIds = new Set(current);

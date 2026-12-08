@@ -34,8 +34,9 @@ const promptInfo: Record<ResearchPhase, { meta: string; summary: string }> = {
 };
 
 
-export function ResearchFocus({ task, initialPhase, onClose, onSaved, onRefresh }: {
+export function ResearchFocus({ task, branchId, initialPhase, onClose, onSaved, onRefresh }: {
   task: ResearchTask;
+  branchId?: string;
   initialPhase?: ResearchPhase;
   onClose: () => void;
   onSaved: (task: ResearchTask) => void;
@@ -58,8 +59,11 @@ export function ResearchFocus({ task, initialPhase, onClose, onSaved, onRefresh 
 
   async function save() {
     if (busy || stale) return;
+    const targetBranch = branchId ?? task.head.branch_id;
+    const writingBranch = task.write_branch_id ?? task.main_branch_id;
     const body = {
       phase, pinned, custom_instructions: instructions.trim(),
+      ...(targetBranch && targetBranch !== writingBranch ? { branch_id: targetBranch } : {}),
       ...(methods?.version === 1 && current.active_capabilities?.length
         ? { capabilities: current.active_capabilities } : {}),
       expected_revision_id: task.head.id,

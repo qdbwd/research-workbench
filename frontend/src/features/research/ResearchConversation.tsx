@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import { ArrowUpRight, ChevronDown, GitBranch, LockKeyhole, MessageSquare, MessageSquarePlus } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ApiError, messageOf, send, useResource } from '../../shared/api/api';
+import { notifyConversationDirectory } from '../../shared/state/workspace';
 import { Button } from '../../shared/ui/Button';
 import { Dialog } from '../../shared/ui/Dialog';
 import { ErrorBox } from '../../shared/ui/components';
@@ -68,6 +69,7 @@ export function ResearchConversationDialog({ task, branchId, branchName, onChang
     try {
       const result = await bindResearchConversation(task, request.current.id, { mode: 'new', branch_id: branchId });
       onChanged(result.task);
+      notifyConversationDirectory({ conversationId: result.conversation.id });
       onClose();
       navigate(chatPath(result.conversation.id));
     } catch (failure) {
@@ -117,6 +119,7 @@ export function WriteBranchDialog({ task, branch, onClose, onChanged, onRefresh 
         conversation_mode: choice, ...(choice === 'use_existing' ? { conversation_id: selected } : {}),
       });
       onChanged(result.task);
+      notifyConversationDirectory({ conversationId: result.conversation.id });
       onClose();
       navigate(chatPath(result.conversation.id));
     } catch (failure) {
@@ -186,15 +189,17 @@ export function ResearchReadOnlyBanner({ task, conversationId, onChanged }: {
   </aside>;
 }
 
-export function ResearchConversationControl({ task, onChanged, onRefresh }: {
-  task: ResearchTask; onChanged: (task: ResearchTask) => void; onRefresh: () => void;
+export function ResearchConversationControl({ task, branchId, readonly = false, onChanged, onRefresh }: {
+  task: ResearchTask; branchId?: string; readonly?: boolean;
+  onChanged: (task: ResearchTask) => void; onRefresh: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [adding, setAdding] = useState(false);
   const wrapper = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const targetBranchId = branchId ?? task.viewed_branch_id ?? task.head.branch_id ?? task.write_branch_id ?? task.main_branch_id;
   const branches = useResource<{ items: ResearchBranch[] }>(open ? researchApi(task.id) + '/branches' : null, task.control_version);
-  const branch = branches.data?.items?.find((item) => item.id === (task.write_branch_id ?? task.main_branch_id));
+  const branch = branches.data?.items?.find((item) => item.id === targetBranchId);
 
   useEffect(() => {
     if (!open) return;
@@ -231,11 +236,12 @@ export function ResearchConversationControl({ task, onChanged, onRefresh }: {
       {!branch && task.home_conversation_id && !branches.loading && <Link role="menuitem" className={menuRow} to={chatPath(task.home_conversation_id)}>
         <ArrowUpRight size={14} aria-hidden="true" /> 前往当前活跃会话
       </Link>}
-      <button type="button" role="menuitem" className={menuRow} onClick={() => { setOpen(false); setAdding(true); }}>
-        <MessageSquarePlus size={14} className="shrink-0" aria-hidden="true" /> 放弃并新开干净会话
+      <button type="button" role="menuitem" disabled={readonly} className={`${menuRow} disabled:opacity-50`} onClick={() => { setOpen(false); setAdding(true); }}>
+        <MessageSquarePlus size={14} className="shrink-0" aria-hidden="true" /> {readonly ? '放弃并新开干净会话（只读禁用）' : '放弃并新开干净会话'}
       </button>
     </div>}
-    {adding && <ResearchConversationDialog task={task} onChanged={onChanged} onConflict={onRefresh}
+    {adding && <ResearchConversationDialog task={task} branchId={targetBranchId} branchName={branch?.name ?? task.viewed_branch_name ?? task.write_branch_name}
+      onChanged={onChanged} onConflict={onRefresh}
       onClose={() => { setAdding(false); requestAnimationFrame(() => trigger.current?.focus()); }} />}
   </div>;
 }

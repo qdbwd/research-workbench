@@ -1,11 +1,11 @@
-import { Check, Plus, UserRound } from 'lucide-react';
+import { Check, Plus, RotateCcw, Trash2, UserRound } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ApiError, api, messageOf, send, useResource } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
+import { Dialog } from '../../shared/ui/Dialog';
 import { Select } from '../../shared/ui/Select';
 import { StatusPill } from '../../shared/ui/StatusPill';
-import { Switch } from '../../shared/ui/Switch';
 import { ErrorBox, Loading } from '../../shared/ui/components';
 import { DetailDialog } from '../../shared/ui/Workbench';
 import { useWorkspace } from '../../shared/state/workspace';
@@ -35,6 +35,7 @@ type Preference = {
   display_category_id?: string | null;
   classification?: { status: string; source: string; error?: string; run_id?: string };
   needs_review?: boolean;
+  trashed_at?: string | null;
   source: {
     kind: string;
     quote?: string;
@@ -44,8 +45,16 @@ type Preference = {
   evidence?: { id: string; quote: string; context_key?: string }[];
 };
 
-const statusLabel = { active: '已生效', pending: '待确认', inactive: '已停用', deleted: '已删除' };
+const statusLabel = { active: '已生效', pending: '待确认', inactive: '已停用', deleted: '回收站' };
 const statusTone = { active: 'success', pending: 'warning', inactive: 'neutral', deleted: 'danger' } as const;
+
+function remainingTrashDays(trashedAt?: string | null): number {
+  if (!trashedAt) return 30;
+  const parsed = Date.parse(trashedAt);
+  if (Number.isNaN(parsed)) return 30;
+  const remainingMs = 30 * 86_400_000 - Math.max(0, Date.now() - parsed);
+  return Math.max(0, Math.min(30, Math.ceil(remainingMs / 86_400_000)));
+}
 const categoryLabel: Record<string, string> = {
   preference: '表达偏好', background: '用户背景', behavior: '协作习惯',
   cognitive: '思考与学习习惯', goal: '持续目标', correction: '明确纠正',
@@ -108,6 +117,7 @@ function PreferenceCard({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [conflict, setConflict] = useState(false);
+  const [confirmPurge, setConfirmPurge] = useState(false);
   const writing = useRef(false);
   const editorId = useId();
   const traceId = useId();
@@ -192,6 +202,23 @@ function PreferenceCard({
     }
   }
 
+  async function purge() {
+    if (writing.current) return;
+    writing.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      await send(`${path}/purge?expected_revision=${base.revision}`, undefined, 'DELETE');
+      setConfirmPurge(false);
+      onChanged();
+    } catch (failure) {
+      setFailure(failure);
+    } finally {
+      setBusy(false);
+      writing.current = false;
+    }
+  }
+
   function toggleEditor() {
     if (editing && !conflict) accept(row);
     onEdit(!editing);
@@ -211,7 +238,15 @@ function PreferenceCard({
           </button>}
           <StatusPill square>{categories.find(item => item.id === displayId(row))?.name
             ?? (row.display_category_id === undefined ? categoryLabel[row.category ?? 'preference'] : '未分类')}</StatusPill>
-          <StatusPill tone={statusTone[row.status]}>{statusLabel[row.status]}</StatusPill>
+          {row.status === 'deleted' ? (
+            <StatusPill tone="danger">
+              {remainingTrashDays(row.trashed_at) > 0
+                ? `回收站 · 剩余 ${remainingTrashDays(row.trashed_at)} 天自动清除`
+                : '回收站 · 即将自动清除'}
+            </StatusPill>
+          ) : (
+            <StatusPill tone={statusTone[row.status]}>{statusLabel[row.status]}</StatusPill>
+          )}
           <StatusPill>{slotLabels[currentSlot]}</StatusPill>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
@@ -229,7 +264,7 @@ function PreferenceCard({
         </div>
       </div>
 
-      <p className="mt-0 mb-2.5 whitespace-pre-wrap text-[14.5px] leading-[1.7]">{row.content}</p>
+      <p className={'mt-0 mb-2.5 whitespace-pre-wrap text-[14.5px] leading-[1.7] ' + (row.status === 'deleted' ? 'text-muted' : '')}>{row.content}</p>
       {row.source.quote && <blockquote className="mt-0 mb-2.5 rounded-lg border border-line border-l-[3px] border-l-brand bg-canvas px-3 py-[7px] text-[12.5px] text-control">
         原话依据：「{row.source.quote}」
       </blockquote>}
@@ -291,9 +326,32 @@ function PreferenceCard({
             {row.status === 'active' ? '停用' : '重新启用'}
           </Button>}
           {row.status !== 'deleted' && <Button type="button" variant="danger" compact className="min-h-8"
-            disabled={disabled || locked} onClick={() => void write({ status: 'deleted' })}>删除记忆</Button>}
+            disabled={disabled || locked} onClick={() => void write({ status: 'deleted' })}>移入回收站</Button>}
+          {row.status === 'deleted' && <>
+            <Button type="button" variant="secondary" compact className="min-h-8"
+              disabled={disabled}
+              onClick={() => void write({}, 'restore')}>
+              <RotateCcw size={13} aria-hidden="true" /> 恢复为有效
+            </Button>
+            <Button type="button" variant="danger" compact className="min-h-8"
+              disabled={disabled || locked} title={locked ? '已锁定记忆请先恢复并解锁后再彻底删除' : undefined}
+              onClick={() => setConfirmPurge(true)}>
+              <Trash2 size={13} aria-hidden="true" /> 彻底删除
+            </Button>
+          </>}
         </div>
       </div>
+
+      {confirmPurge && <Dialog title="彻底删除这条记忆？" size="narrow" neutralBackdrop busy={busy}
+        onClose={() => setConfirmPurge(false)} footer={<>
+          <Button type="button" variant="secondary" compact disabled={busy} onClick={() => setConfirmPurge(false)}>取消</Button>
+          <Button type="button" variant="danger" compact disabled={busy} onClick={() => void purge()}>确认彻底删除</Button>
+        </>}>
+        <p className="m-0 text-[13px] leading-relaxed text-control">
+          将从数据库物理删除该记忆及其全部修订历史与来源证据，此操作不可恢复；关联的待审核复盘建议会自动置为已被替代。
+        </p>
+        <ErrorBox message={error} />
+      </Dialog>}
 
       {(editing || dirty || conflict || error) && <div id={editorId} className="mt-3 grid gap-3 border-t border-line pt-3.5">
         <ErrorBox message={error} />
@@ -482,7 +540,12 @@ export function PreferencesPage() {
   const poll = useCallback(() => setTick(value => value + 1), []);
   const revision = version + ':' + tick;
   const [slot, setSlot] = useState<MemorySlot | 'all'>('all');
-  const [showDeleted, setShowDeleted] = useState(false);
+  const [memView, setMemView] = useState<'active' | 'trash'>('active');
+  const [emptyTrashOpen, setEmptyTrashOpen] = useState(false);
+  const [emptyTrashBusy, setEmptyTrashBusy] = useState(false);
+  const [emptyTrashError, setEmptyTrashError] = useState('');
+  const [emptyTrashPreview, setEmptyTrashPreview] = useState<{ matched: number; skipped_locked: number } | null>(null);
+  const [trashNotice, setTrashNotice] = useState('');
   const [dialog, setDialog] = useState<'settings' | 'review' | 'categories' | null>(null);
   const [editingId, setEditingId] = useState('');
   const [traceId, setTraceId] = useState('');
@@ -494,7 +557,7 @@ export function PreferencesPage() {
   const [mergeBusy, setMergeBusy] = useState(false);
   const [mergeError, setMergeError] = useState('');
   const categories = useResource<MemoryCategory[]>('/api/memory-categories', revision);
-  const rows = useResource<Preference[]>('/api/memories?include_deleted=' + showDeleted, revision);
+  const rows = useResource<Preference[]>('/api/memories?include_deleted=true', revision);
   const matches = useResource<Preference[]>(searchPath, revision);
   const settings = useResource<EvolutionSettings>('/api/evolution/settings', revision);
   const reviewChanges = useEvolutionChanges('review', tab === 'review', revision);
@@ -524,16 +587,67 @@ export function PreferencesPage() {
     chooseTab('memory');
   }
 
-  const visibleRows = (searchPath ? matches.data : rows.data)?.filter(row =>
-    (slot === 'all' || slotOf(row) === slot) && (
-      searchPath || (
-        row.content.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
-        && row.topic.toLocaleLowerCase().includes(topic.trim().toLocaleLowerCase())
-      )
-    ),
-  );
-  const picked = (rows.data ?? []).filter(row => selected[row.id] === row.revision && mergeable(row));
+  const allRows = rows.data ?? [];
+  const activeCount = allRows.filter(row => row.status !== 'deleted').length;
+  const trashCount = allRows.filter(row => row.status === 'deleted').length;
+  const sourceRows = memView === 'trash'
+    ? allRows.filter(row => row.status === 'deleted')
+    : (searchPath ? (matches.data ?? []) : allRows.filter(row => row.status !== 'deleted'));
+  const visibleRows = rows.data || (memView === 'active' && searchPath && matches.data)
+    ? sourceRows.filter(row =>
+      (slot === 'all' || slotOf(row) === slot) && (
+        (memView === 'active' && Boolean(searchPath)) || (
+          row.content.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
+          && row.topic.toLocaleLowerCase().includes(topic.trim().toLocaleLowerCase())
+        )
+      ),
+    )
+    : undefined;
+  const picked = allRows.filter(row => row.status !== 'deleted' && selected[row.id] === row.revision && mergeable(row));
   const selection = Object.fromEntries(picked.map(row => [row.id, row.revision]));
+
+  async function openEmptyTrash() {
+    setEmptyTrashError('');
+    setEmptyTrashPreview(null);
+    setEmptyTrashOpen(true);
+    try {
+      const preview = await send<{ matched: number; skipped_locked?: number }>(
+        '/api/memories/trash/empty',
+        { dry_run: true },
+      );
+      setEmptyTrashPreview({
+        matched: preview.matched ?? 0,
+        skipped_locked: preview.skipped_locked ?? 0,
+      });
+    } catch (failure) {
+      setEmptyTrashError(messageOf(failure));
+    }
+  }
+
+  async function confirmEmptyTrash() {
+    if (emptyTrashBusy) return;
+    setEmptyTrashBusy(true);
+    setEmptyTrashError('');
+    try {
+      const res = await send<{ deleted?: number; purged?: number; skipped_locked?: number }>(
+        '/api/memories/trash/empty',
+        { dry_run: false },
+      );
+      const deletedCount = res.deleted ?? res.purged ?? 0;
+      const skippedLocked = res.skipped_locked ?? 0;
+      setEmptyTrashOpen(false);
+      setTrashNotice(
+        skippedLocked > 0
+          ? `已彻底删除 ${deletedCount} 条回收站记忆，跳过 ${skippedLocked} 条已锁定记忆。`
+          : `已清空回收站，彻底删除 ${deletedCount} 条记忆。`,
+      );
+      changed();
+    } catch (failure) {
+      setEmptyTrashError(messageOf(failure));
+    } finally {
+      setEmptyTrashBusy(false);
+    }
+  }
 
   async function merge() {
     if (mergeBusy || !mergeContent.trim() || picked.length < 2 || picked.length > 10) return;
@@ -556,7 +670,7 @@ export function PreferencesPage() {
         <h1 className="m-0 text-[22px] font-bold tracking-[-0.01em]">记忆与进化</h1>
         <div className="flex flex-wrap items-center gap-2">
           <Link to="/learning-profiles" className="button button-brand-outline button-compact min-h-8">
-            <UserRound size={14} strokeWidth={1.8} aria-hidden="true" /> 读者角色画像 ↗
+            <UserRound size={14} strokeWidth={1.8} aria-hidden="true" /> 学习风格与偏好 ↗
           </Link>
           <Button type="button" variant="secondary" compact className="min-h-8" onClick={() => setDialog('review')}>立即复盘</Button>
           <Button type="button" variant="secondary" compact className="min-h-8" disabled={!settings.data?.slots}
@@ -603,27 +717,54 @@ export function PreferencesPage() {
       {tab === 'curator' && <CuratorPanel version={revision} refresh={changed} records={curatorChanges} />}
       <section hidden={tab !== 'memory'} aria-label="记忆清单">
         <ErrorBox message={rows.error || categories.error || matches.error} />
+        {trashNotice && <p role="status" className="mb-3 text-xs text-brand">{trashNotice}</p>}
         <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-line bg-canvas px-3.5 py-3">
-          <form className="flex min-w-0 flex-[1_1_320px] flex-wrap items-center gap-2"
-            onSubmit={event => {
-              event.preventDefault();
-              if (!query.trim()) { setSearchPath(null); return; }
-              const search = new URLSearchParams({ query: query.trim(), topic: topic.trim(), limit: '20' });
-              setSearchPath('/api/memories/search?' + search.toString());
-            }}>
-            <input aria-label="查找相关记忆" className={inputClass + ' min-[641px]:w-[220px]'} placeholder="检索记忆正文关键词…"
-              value={query} onChange={event => { setQuery(event.target.value); setSearchPath(null); }} maxLength={500} />
-            <input aria-label="适用主题（可选）" className={inputClass + ' min-[641px]:w-[148px]'} placeholder="适用主题（可选）"
-              value={topic} onChange={event => { setTopic(event.target.value); setSearchPath(null); }} maxLength={200} />
-            <Button type="submit" variant="secondary" compact className="min-h-8" disabled={!query.trim() && !topic.trim()}>检索</Button>
-            {(searchPath || query || topic) && <Button type="button" variant="secondary" compact className={quiet}
-              onClick={() => { setQuery(''); setTopic(''); setSearchPath(null); }}>重置</Button>}
-          </form>
           <div className="flex flex-wrap items-center gap-2.5">
-            <Switch checked={showDeleted} onChange={setShowDeleted}>显示已删除</Switch>
+            <div role="tablist" aria-label="记忆清单视图"
+              className="inline-flex rounded-[9px] border border-line bg-white p-[3px] gap-0.5">
+              <button type="button" role="tab" aria-selected={memView === 'active'}
+                onClick={() => { setMemView('active'); setTrashNotice(''); }}
+                className={'cursor-pointer rounded-[6px] border-0 px-2.5 py-1 text-xs font-medium '
+                  + (memView === 'active' ? 'bg-brand text-white' : 'bg-transparent text-control hover:bg-canvas')}>
+                有效记忆（{activeCount}）
+              </button>
+              <button type="button" role="tab" aria-selected={memView === 'trash'}
+                onClick={() => { setMemView('trash'); setSearchPath(null); clearSelection(); setTrashNotice(''); }}
+                className={'cursor-pointer rounded-[6px] border-0 px-2.5 py-1 text-xs font-medium '
+                  + (memView === 'trash' ? 'bg-brand text-white' : 'bg-transparent text-control hover:bg-canvas')}>
+                回收站（{trashCount}）
+              </button>
+            </div>
+            <form className="flex min-w-0 flex-wrap items-center gap-2"
+              onSubmit={event => {
+                event.preventDefault();
+                if (memView === 'trash' || !query.trim()) { setSearchPath(null); return; }
+                const search = new URLSearchParams({ query: query.trim(), topic: topic.trim(), limit: '20' });
+                setSearchPath('/api/memories/search?' + search.toString());
+              }}>
+              <input aria-label="查找相关记忆" className={inputClass + ' min-[641px]:w-[200px]'} placeholder="检索记忆正文关键词…"
+                value={query} onChange={event => { setQuery(event.target.value); setSearchPath(null); }} maxLength={500} />
+              <input aria-label="适用主题（可选）" className={inputClass + ' min-[641px]:w-[140px]'} placeholder="适用主题（可选）"
+                value={topic} onChange={event => { setTopic(event.target.value); setSearchPath(null); }} maxLength={200} />
+              {memView === 'active' && <Button type="submit" variant="secondary" compact className="min-h-8" disabled={!query.trim() && !topic.trim()}>检索</Button>}
+              {(searchPath || query || topic) && <Button type="button" variant="secondary" compact className={quiet}
+                onClick={() => { setQuery(''); setTopic(''); setSearchPath(null); }}>重置</Button>}
+            </form>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {memView === 'trash' && trashCount > 0 && (
+              <Button type="button" variant="danger" compact className="min-h-8" onClick={() => void openEmptyTrash()}>
+                一键清空回收站
+              </Button>
+            )}
             <CreateMemoryDialog slot={slot === 'all' ? 'user' : slot} categories={categories.data ?? []} changed={changed} />
           </div>
         </div>
+        {memView === 'trash' && (
+          <div className="mb-3.5 rounded-[10px] border border-[#fde68a] bg-[#fffbeb] px-3.5 py-2.5 text-[12.5px] leading-relaxed text-[#92400e]">
+            回收站内的记忆不再注入对话，满 <strong>30 天自动从数据库彻底物理清除</strong>；你也可以立即恢复或彻底删除。
+          </div>
+        )}
 
         {picked.length >= 2 && <form className="mb-3.5 grid gap-2.5 rounded-xl border border-[#cde0d8] bg-[#eef5f2] px-4 py-3.5"
           onSubmit={event => { event.preventDefault(); void merge(); }}>
@@ -642,8 +783,12 @@ export function PreferencesPage() {
         </form>}
         {(searchPath ? matches.loading : rows.loading) && !visibleRows && <Loading />}
         {visibleRows?.length === 0 && <div className="rounded-xl border border-line bg-white">
-          <TimelineEmpty title={searchPath || query || topic || slot !== 'all' ? '当前筛选下没有匹配的记忆' : '还没有长期记忆'}>
-            {searchPath || query || topic || slot !== 'all' ? '尝试清空关键词或切换顶部记忆槽位。' : '可点右上角「新增记忆」手动添加，或在对话纠偏后由后台复盘提炼。'}
+          <TimelineEmpty title={memView === 'trash'
+            ? (query || topic || slot !== 'all' ? '回收站中没有匹配的记忆' : '回收站为空')
+            : (searchPath || query || topic || slot !== 'all' ? '当前筛选下没有匹配的记忆' : '还没有长期记忆')}>
+            {memView === 'trash'
+              ? '已移入回收站的记忆会在这里保留 30 天，期间可随时恢复或彻底删除。'
+              : (searchPath || query || topic || slot !== 'all' ? '尝试清空关键词或切换顶部记忆槽位。' : '可点右上角「新增记忆」手动添加，或在对话纠偏后由后台复盘提炼。')}
           </TimelineEmpty>
         </div>}
         <div className="grid gap-3">
@@ -662,6 +807,27 @@ export function PreferencesPage() {
         </div>
       </section>
 
+      {emptyTrashOpen && <Dialog title="清空记忆回收站？" size="narrow" neutralBackdrop busy={emptyTrashBusy}
+        onClose={() => setEmptyTrashOpen(false)} footer={<>
+          <Button type="button" variant="secondary" compact disabled={emptyTrashBusy} onClick={() => setEmptyTrashOpen(false)}>取消</Button>
+          <Button type="button" variant="danger" compact disabled={emptyTrashBusy || !emptyTrashPreview?.matched}
+            onClick={() => void confirmEmptyTrash()}>
+            {emptyTrashBusy ? '正在清空…' : '确认彻底清空'}
+          </Button>
+        </>}>
+        <div className="space-y-2.5 text-[13px]">
+          <p className="m-0 leading-relaxed text-control">
+            将从数据库物理删除回收站中所有未锁定记忆及其历史修订与证据，操作不可恢复。
+          </p>
+          <div className="rounded-xl border border-line bg-canvas p-3 text-xs" role="status">
+            {emptyTrashPreview ? <>
+              本次预计彻底删除 <strong>{emptyTrashPreview.matched} 条</strong>
+              {emptyTrashPreview.skipped_locked > 0 && <> · 跳过 {emptyTrashPreview.skipped_locked} 条已锁定记忆</>}
+            </> : emptyTrashError ? '未能读取回收站统计。' : '正在核对回收站记录…'}
+          </div>
+          <ErrorBox message={emptyTrashError} />
+        </div>
+      </Dialog>}
       {dialog === 'settings' && settings.data && <EvolutionSettingsDialog key={settings.data.revision}
         data={settings.data} onClose={() => setDialog(null)} onReload={changed}
         onSaved={() => { changed(); setDialog(null); }} />}

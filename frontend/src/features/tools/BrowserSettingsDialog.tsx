@@ -79,11 +79,13 @@ export function BrowserSettingsDialog({ initial, onClose, onSaved }: {
   const launchReady = deployment.browser_enabled && deployment.entrypoint_ready && deployment.chromium_ready;
   const attachReady = deployment.local_attach_available && deployment.entrypoint_ready;
   const changed = allowAttach !== base.local_attach_enabled || mode !== base.default_mode;
-  const guide = useFeatureGuide('使用说明', [
-    '内置取证工具可以保存网页正文与 PNG，并生成不可变引用链接。',
-    '容器模式适用于普通网页。需要你手动登录或使用内网权限时，可按次选择本机可见浏览器。',
-    '仅主智能体可用，点击须来自最新观察。在此关闭本机挂接可撤销后续任务的本机使用许可。',
-  ]);
+  const guide = useFeatureGuide('使用说明', {
+    purpose: '配置内置浏览器取证工具的默认运行方式，用于抓取动态网页正文与截图并生成不可变引用。',
+    steps: [
+      '普通公开网页优先使用「容器内无头浏览器」；需手动登录或访问内网时，可按次选择「本机可见浏览器」。',
+      '在此关闭本机挂接即可撤回后续任务的本机浏览器许可；浏览器取证仅主智能体可用。',
+    ],
+  });
 
   async function save() {
     setWorking('save');

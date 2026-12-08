@@ -11,13 +11,18 @@ def _resume_research(session, jobs, run):
     from knowledgeops_agent.persistence.models import ResearchTask
     from knowledgeops_agent.research.execution import (
         check_resume_binding,
+        conversation_matches_branch,
         paused_runs_for_resume,
         resume_paused_runs,
     )
 
     unavailable = "研发状态、简报或授权已变化。请放弃这次暂停，或在新会话下继续。"
     task = session.get(ResearchTask, binding["task_id"], with_for_update=True)
-    if task is None or task.deleted_at is not None or task.home_conversation_id != run.conversation_id:
+    if (
+        task is None
+        or task.deleted_at is not None
+        or not conversation_matches_branch(session, task, run.conversation_id, binding["branch_id"])
+    ):
         raise ValueError(unavailable)
     if task.status == "paused":
         # 只接受暂停前的写入上下文。不得将旧版本或审阅模式悄悄升级为写入。

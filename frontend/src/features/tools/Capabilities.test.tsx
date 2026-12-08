@@ -13,13 +13,14 @@ const file: CapabilityChoice = { id: 'middleware:read_file', name: 'read_file' }
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 it('places the circled question mark after the guide label and toggles the guide', async () => {
-  render(<FeatureGuide label="开关说明" entries={['用途', '时机', '安全']} />);
-  const trigger = screen.getByRole('button', { name: '开关说明' });
-  expect(trigger.firstChild?.textContent).toBe('开关说明');
+  render(<FeatureGuide label="使用说明" content={{ purpose: '控制工具可见范围', steps: ['勾选后点击保存'] }} />);
+  const trigger = screen.getByRole('button', { name: '使用说明' });
+  expect(trigger.firstChild?.textContent).toBe('使用说明');
   expect(trigger.lastChild?.textContent).toBe('?');
   expect(trigger).toHaveAttribute('aria-expanded', 'false');
   await userEvent.click(trigger);
   expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.queryByText('这是干嘛的？')).not.toBeInTheDocument();
   await userEvent.click(trigger);
   expect(trigger).toHaveAttribute('aria-expanded', 'false');
 });

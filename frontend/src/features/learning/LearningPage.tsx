@@ -65,11 +65,13 @@ const statuses: Record<string, string> = {
 };
 
 export function useLearningGuide(initiallyOpen = false) {
-  return useFeatureGuide('功能说明', [
-    '把长篇资料或专题拆成有序学习单元，通过整理、读者追问和审读沉淀为知识文章。',
-    '学习与整理用于系统掌握已有知识并形成笔记。研发工作台用于开放工程问题、方案取舍与实验验证。',
-    '默认由你审阅后再发布知识草稿。可以在任务配置中为已确认范围开启通过审读后自动保存。',
-  ], ['这是干嘛的？', '与研发工作台的区别', '安全与确认'], { initiallyOpen, flat: true });
+  return useFeatureGuide('使用说明', {
+    purpose: '把长篇资料或专题拆成有序学习单元，通过整理、读者追问和审读沉淀为知识文章。',
+    steps: [
+      '新建学习任务并挂载资料后，按单元逐步生成草稿、追问盲区并审读打磨。',
+      '默认由你确认后再发布到知识库；也可在任务配置里为已确认范围开启通过审读后自动保存。',
+    ],
+  }, { initiallyOpen });
 }
 
 const ended = (status: string) => ['completed', 'cancelled'].includes(status);
@@ -344,7 +346,7 @@ function TaskEditor({ task, changed }: { task: LearningTask; changed: () => void
       )}
       {task.conversation_available === false && (
         <p className="notice border-l-[3px] border-[#c0a76b] bg-[#f5f0e0] px-4 py-3 text-[13px] [overflow-wrap:anywhere]">
-          原会话已删除。学习目标、成果与配置保留，可在新建任务后通过“学习配置与读者角色”复用。
+          原会话已删除。学习目标、成果与配置保留，可在新建任务后通过「学习风格与偏好」复用。
         </p>
       )}
       <ErrorBox message={error} />
@@ -367,7 +369,7 @@ function TaskEditor({ task, changed }: { task: LearningTask; changed: () => void
         >
           切换到此任务并进入对话
         </Button>
-        <Link className="button button-secondary button-compact" to={`/learning-profiles?task_id=${task.id}`}>学习配置与读者角色</Link>
+        <Link className="button button-secondary button-compact" to={`/learning-profiles?task_id=${task.id}`}>学习风格与偏好</Link>
       </div>
       <section className="card mb-5.5 rounded-[11px] border border-line bg-white p-6.5 max-md:p-4.5">
         <h2>任务要求与初始框架</h2>

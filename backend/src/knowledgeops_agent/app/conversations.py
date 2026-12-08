@@ -22,6 +22,7 @@ from knowledgeops_agent.persistence.models import (
     Conversation,
     ConversationIndexState,
     MessageDelivery,
+    ResearchBranchConversation,
     Run,
 )
 
@@ -64,10 +65,17 @@ def conversation_summary(row: Conversation) -> dict:
 
 
 def has_visible_history():
-    # 草稿空壳仍隐藏；可见分支也可能只复制到一条助手回执。
-    return or_(Conversation.forked_from_conversation_id.is_not(None), select(ChatMessage.id).where(
-        ChatMessage.conversation_id == Conversation.id, ChatMessage.role == "user",
-    ).exists())
+    # 草稿空壳仍隐藏；可见分支也可能只复制到一条助手回执；活跃研发分支会话 0 消息即可见。
+    return or_(
+        Conversation.forked_from_conversation_id.is_not(None),
+        select(ChatMessage.id).where(
+            ChatMessage.conversation_id == Conversation.id, ChatMessage.role == "user",
+        ).exists(),
+        select(ResearchBranchConversation.id).where(
+            ResearchBranchConversation.conversation_id == Conversation.id,
+            ResearchBranchConversation.status == "active",
+        ).exists(),
+    )
 
 
 def directory_order():

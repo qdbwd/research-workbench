@@ -90,11 +90,13 @@ export function RunDiagnostics({ run, refreshKey }: { run: Run; refreshKey: stri
   const [eventVisibility, setEventVisibility] = useState<boolean>();
   const eventsId = useId();
   const [boundaries, setBoundaries] = useState<Record<number, { raw: string; withoutDelta?: string }>>({});
-  const guide = useFeatureGuide('这是干嘛的', [
-    '查看每次发给模型的实际提示词、返回内容、Token 消耗与耗时。',
-    '任务排队、工具耗时或异常中断时，可展开事件流逐步核对时间节点。',
-    '诊断记录可查看或导出，重型载荷按保留期限自动清理。',
-  ], ['模型调用（最常用）', '底层事件流（排障专用）', '只读与自动过期']);
+  const guide = useFeatureGuide('诊断说明', {
+    purpose: '查看本次运行发给模型的实际提示词、返回内容、Token 消耗与底层事件时间线。',
+    steps: [
+      '排查回答异常优先看「模型调用」；排查排队卡顿或工具耗时可展开「底层事件流」核对时间间隔。',
+    ],
+    note: '诊断记录只读，重型载荷按保留期限自动清理。',
+  });
   const records = useResource<Records>(
     run.details_available === false ? null : `/api/runs/${run.id}/records?after=${after}`,
     `${refreshKey}:${retry}`,

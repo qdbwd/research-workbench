@@ -12,8 +12,13 @@ import { EffectiveCapabilities } from '../tools/EffectiveCapabilities';
 import type { Role } from './SubagentFields';
 
 export function useSubagentGuide() {
-  return useFeatureGuide('子智能体说明',
-    '主智能体可把检索、查证等子任务交给只读角色并行处理。子智能体继承主任务模型，共享预算，受配置中的工具和技能上限约束。只有主智能体可委派。新任务使用新配置，停用或收窄权限会限制后续调用。');
+  return useFeatureGuide('使用说明', {
+    purpose: '配置可由主智能体按需委派的只读协作者（如读者替身、检索查证），共享主任务模型与预算。',
+    steps: [
+      '点进具体角色可调整可用工具组、技能范围或启停状态，新配置对后续任务生效。',
+      '只有主智能体可以发起委派，子智能体不会递归派生任务。',
+    ],
+  });
 }
 
 function RoleCard({ row, changed }: { row: Role; changed: () => void }) {

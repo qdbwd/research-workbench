@@ -82,6 +82,11 @@ def revision_view(row):
 
 def task_view(task, head, branch):
     session = object_session(head)
+    writing = (
+        branch
+        if branch.id == task.writing_branch_id
+        else (session.get(ResearchBranch, task.writing_branch_id) if session is not None else None)
+    )
     initial = head if head.branch_id == task.main_branch_id and head.number == 1 else session.scalar(
         select(ResearchRevision).where(ResearchRevision.branch_id == task.main_branch_id, ResearchRevision.number == 1),
     )
@@ -99,7 +104,10 @@ def task_view(task, head, branch):
         "home_conversation_id": task.home_conversation_id,
         "main_branch_id": task.main_branch_id,
         "write_branch_id": task.writing_branch_id,
-        "write_branch_name": branch.name,
+        "write_branch_name": writing.name if writing is not None else branch.name,
+        "viewed_branch_id": branch.id,
+        "viewed_branch_name": branch.name,
+        "viewed_branch_archived": branch.archived_at is not None,
         "write_version": task.write_version,
         "control_version": task.control_version,
         "initial_goal": initial.state.get("brief", {}).get("goal", "") if initial else "",
@@ -109,10 +117,16 @@ def task_view(task, head, branch):
 
 
 def notify_revision(session, task, branch, revision, *, run_id=None, bridge=None):
-    if task.home_conversation_id and branch.id == task.writing_branch_id:
+    active = sessions_by_branch.active_for(session, branch.id)
+    target_conversation_id = (
+        active.conversation_id
+        if active is not None
+        else (task.home_conversation_id if branch.id == task.writing_branch_id else None)
+    )
+    if target_conversation_id:
         from knowledgeops_agent.app.runs.conversation_events import append_conversation_event
 
-        append_conversation_event(session, task.home_conversation_id, "research_state_changed", {
+        append_conversation_event(session, target_conversation_id, "research_state_changed", {
             "task_id": task.id, "branch_id": branch.id, "revision_id": revision.id,
         }, run_id=run_id, bridge=bridge or session.info.get("conversation_event_bridge"))
 
@@ -479,6 +493,20 @@ class ResearchService:
             if new_clean:
                 if not task.home_conversation_id and trial_conversation_id(session, task):
                     raise ResearchConflict("trial_task", "试用研发任务无法转移到普通会话。")
+                from knowledgeops_agent.research.docs import (
+                    append_metadata,
+                    can_auto_sync_handoff,
+                    sync_handoff_md,
+                )
+
+                if can_auto_sync_handoff(session, task, branch, head):
+                    synced = sync_handoff_md(session, task, branch, head.state)
+                    if synced != (head.state.get("handoff_md") or ""):
+                        head = append_metadata(
+                            session, task, branch, head, {"handoff_md": synced},
+                            reason="新开干净会话前自动同步 HANDOFF.md 受管区",
+                            origin="handoff_sync", actor="system",
+                        )
                 conversation = sessions_by_branch.create_clean(session, task, branch, body.title)
             else:
                 conversation = sessions_by_branch.select_existing(session, task, branch, body.conversation_id)
@@ -546,6 +574,8 @@ class ResearchService:
 
         key = "research:focus:" + fingerprint([task_id, body.operation_id])
         payload = body.model_dump(exclude={"operation_id"})
+        if payload.get("branch_id") is None:
+            payload.pop("branch_id", None)
         # 新增可选字段缺省时，沿用旧客户端操作回执的原请求指纹。
         for field in ("custom_instructions", "skill_names"):
             if not payload[field]:
@@ -559,7 +589,10 @@ class ResearchService:
             prior = _read_receipt(session, key, request_hash)
             if prior is not None:
                 return prior
-            branch = session.get(ResearchBranch, task.writing_branch_id)
+            branch = session.get(ResearchBranch, body.branch_id or task.writing_branch_id)
+            if branch is None or branch.task_id != task.id:
+                raise KeyError("没有找到该任务的研发分支。")
+            require_writable_branch(branch)
             if body.expected_control_version != task.control_version:
                 raise ResearchConflict("control_conflict", "任务状态已变化，请核对最新版。", task=task, branch=branch)
             if body.expected_revision_id != branch.head_revision_id:
@@ -587,16 +620,31 @@ class ResearchService:
             }
             if state != head.state:
                 head = _append(session, branch, state, parent=head, reason=reason, origin="focus_edit")
+                notify_revision(session, task, branch, head)
             return _save_receipt(session, key, request_hash, task_view(task, head, branch))
 
-    def get(self, task_id):
+    def get(self, task_id, branch_id=None):
         with self.sessions() as session:
-            pair = session.execute(_current_tasks().where(ResearchTask.id == task_id)).one_or_none()
-            if pair is None:
+            task = session.scalar(select(ResearchTask).where(
+                ResearchTask.id == task_id, ResearchTask.deleted_at.is_(None),
+            ))
+            if task is None:
                 raise KeyError("没有找到该研发任务。")
+            writing = session.get(ResearchBranch, task.writing_branch_id)
+            branch = session.get(ResearchBranch, branch_id) if branch_id is not None else writing
+            if branch is None or branch.task_id != task.id:
+                raise KeyError("没有找到该任务的研发分支。")
+            head = session.get(ResearchRevision, branch.head_revision_id)
             from knowledgeops_agent.research.workbench import project
 
-            return {**task_view(*pair), "workbench": project(session, *pair)}
+            return {
+                **task_view(task, head, branch),
+                "write_branch_name": writing.name if writing is not None else branch.name,
+                "viewed_branch_id": branch.id,
+                "viewed_branch_name": branch.name,
+                "viewed_branch_archived": branch.archived_at is not None,
+                "workbench": project(session, task, head, branch),
+            }
 
     def for_conversation(self, conversation_id):
         with self.sessions() as session:
@@ -621,6 +669,9 @@ class ResearchService:
             return {
                 **task_view(task, head, branch),
                 "write_branch_name": writing.name,
+                "viewed_branch_id": branch.id,
+                "viewed_branch_name": branch.name,
+                "viewed_branch_archived": branch.archived_at is not None,
                 "workbench": project(session, task, head, branch),
                 "conversation_role": relation.status,
                 "conversation_branch_id": branch.id,

@@ -429,7 +429,7 @@ def test_material_classification_and_read_only_export_degrade_safely(client, ser
         })
         assert fork.status_code == 201, fork.text
         archived = client.post(branch + "/archive", json={
-            "expected_revision_id": task["head"]["id"], "operation_id": "archive",
+            "expected_revision_id": commit["revision_id"], "operation_id": "archive",
         })
         assert archived.status_code == 200, archived.text
         historical = client.get(branch + "/export")

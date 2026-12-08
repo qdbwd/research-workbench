@@ -59,8 +59,13 @@ function PolicyEditor({
   const [saved, setSaved] = useState(currentPolicy);
   const [draft, setDraft] = useState(currentPolicy);
   const [mainSelection, setMainSelection] = useState<Pick<Policy, 'main_tools' | 'main_tool_groups'> | null>(null);
-  const mainGuide = useFeatureGuide('配置说明',
-    '默认继承全局已启用的本地工具。取消继承后，可用工具组和单独工具细化主智能体的权限。MCP 许可在 MCP 页单独管理。');
+  const mainGuide = useFeatureGuide('使用说明', {
+    purpose: '控制主智能体默认可使用的本地工具范围。',
+    steps: [
+      '默认继承全局已启用的本地工具；取消继承后，可按工具组或单个工具精细收窄权限。',
+      '外部 MCP 工具的授权在「MCP 连接」标签页单独管理。',
+    ],
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const inherited = draft.main_tools === null && draft.main_tool_groups === null;

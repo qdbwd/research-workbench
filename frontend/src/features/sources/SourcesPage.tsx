@@ -18,8 +18,13 @@ import { AssetDeletionDialog, AssetDeletionHistory } from './AssetDeletion';
 
 export function SourcesPage() {
   const { version, refresh } = useWorkspace();
-  const guide = useFeatureGuide('材料说明',
-    '保存上传的文件、粘贴文本和网页快照。原件与解析正文按固定版本保存，可在知识问答和研发工作台中引用。');
+  const guide = useFeatureGuide('使用说明', {
+    purpose: '统一存放上传的文件、粘贴文本和网页快照，供知识问答与研发工作台按固定版本引用。',
+    steps: [
+      '点右上角导入本地文件、粘贴文本或抓取公开网页，解析正文与原件会分开保存。',
+      '可在「知识检索」页将常用材料编入知识集，方便按专题挂载。',
+    ],
+  });
   const [search] = useSearchParams();
   const { state } = useLocation();
   const conversationId = search.get('conversation_id');

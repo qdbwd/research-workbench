@@ -48,8 +48,18 @@ export function useResearchChat({
   const currentResearch = loadedResearch && controlledResearch?.id === loadedResearch.id
     && isNewerResearchTask(controlledResearch, loadedResearch) ? controlledResearch : loadedResearch;
   const researchTask = currentResearch;
-  const readOnly = Boolean(researchTask && (researchTask.conversation_role === 'history'
-    || researchTask.home_conversation_id !== conversationId));
+  const readOnly = Boolean(
+    researchTask && (
+      researchTask.conversation_role === 'history'
+      || researchTask.viewed_branch_archived
+      || (!researchTask.conversation_role && researchTask.home_conversation_id !== conversationId)
+    ),
+  );
+  const conversationBranchId = researchTask?.conversation_branch_id
+    ?? researchTask?.viewed_branch_id
+    ?? researchTask?.head.branch_id
+    ?? researchTask?.write_branch_id
+    ?? researchTask?.main_branch_id;
   const hasResearchTab = Boolean(!archived && !checkingArchive && researchTask && researchTab?.taskId === researchTask.id);
   const showResearch = hasResearchTab && researchTab?.selected;
   function selectResearchTab(selected: boolean) {
@@ -64,7 +74,13 @@ export function useResearchChat({
   const followupId = searchParams.get('followup_node');
   const followupRevision = searchParams.get('followup_revision');
   const followup = useResource<ResearchMap>(researchTask && followupId
-    ? researchApi(researchTask.id) + '/map' + (followupRevision ? '?revision_id=' + encodeURIComponent(followupRevision) : '') : null,
+    ? researchApi(researchTask.id) + '/map?' + new URLSearchParams(
+      followupRevision
+        ? { revision_id: followupRevision }
+        : conversationBranchId
+          ? { branch_id: conversationBranchId }
+          : {},
+    ).toString() : null,
   researchTask?.head.id);
   const followupNode = followupId ? followup.data?.nodes.find((node) => node.id === followupId) : null;
   const loadingFollowup = Boolean(followupId && (research.loading || followup.loading));
@@ -100,7 +116,7 @@ export function useResearchChat({
   }
   const activeResearch = active?.input?.research;
   const workingElsewhere = researchTask && activeResearch?.task_id === researchTask.id
-    && activeResearch.branch_id !== (researchTask.write_branch_id ?? researchTask.main_branch_id);
+    && activeResearch.branch_id !== conversationBranchId;
 
   const topBannerSlot = researchTask && !readOnly && <ResearchDockLip ref={strip} key={researchTask.id} task={researchTask}
     isRunning={active?.status === 'running'}
@@ -168,6 +184,7 @@ export function useResearchChat({
       <ResearchChatPane
         key={researchTask.id}
         task={researchTask}
+        conversationId={conversationId}
         activeRun={active}
         onRunChanged={refreshResearch}
         onOpenChat={() => selectResearchTab(false)}

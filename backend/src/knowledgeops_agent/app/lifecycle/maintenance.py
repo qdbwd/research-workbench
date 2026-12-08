@@ -39,6 +39,7 @@ class LifecycleMaintenance:
         self.legacy_html = LegacyHtmlCleaner(self.sessions, self.jobs)
         self.enabled, self.interval, self.job_retention = enabled, scan_interval_seconds, job_retention_days
         self.evolution_scan_after = None
+        self.memory_trash_scan_after = None
         self.skill_manager = skill_manager
         self.mcp_manager = mcp_manager
         store = self.sessions.kw.get("info", {}).get("file_store")
@@ -82,6 +83,7 @@ class LifecycleMaintenance:
             result["scan"] = self.scan_step()
             result["jobs_expired"] = self.jobs.prune_completed(retention_days=self.job_retention, limit=self.details.batch_size)
             result["evolution_jobs"] = self._expire_evolution_jobs()
+            result["memory_trash"] = self._expire_memory_trash()
         if self.skill_manager is not None:
             try:
                 result["skills"] = self.skill_manager.maintain(expire=self.enabled, retention_days=self.job_retention)
@@ -108,6 +110,26 @@ class LifecycleMaintenance:
             result = {"error": type(error).__name__}
             interval = self.jobs.retry_seconds
         self.evolution_scan_after = stamp + timedelta(seconds=interval)
+        return result
+
+    def _expire_memory_trash(self):
+        """按周期节流清理满 30 天的回收站非锁定记忆；失败隔离不影响其他维护任务。"""
+        stamp = self.now()
+        if self.memory_trash_scan_after is not None and stamp < self.memory_trash_scan_after:
+            return None
+        try:
+            from knowledgeops_agent.memory.service import MemoryService
+
+            result = MemoryService(self.sessions).empty_trash(
+                older_than_days=self.job_retention,
+                limit=self.details.batch_size,
+                now=self.now,
+            )
+            interval = 0 if result["purged"] == self.details.batch_size else self.interval
+        except Exception as error:
+            result = {"error": type(error).__name__}
+            interval = self.jobs.retry_seconds
+        self.memory_trash_scan_after = stamp + timedelta(seconds=interval)
         return result
 
     def advance(self, identity: str | None = None):

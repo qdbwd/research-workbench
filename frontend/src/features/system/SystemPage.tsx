@@ -79,8 +79,12 @@ function Row({ label, ok, tone, detail }: { label: string; ok?: boolean; tone?: 
 
 export function SystemPage() {
   const [tick, setTick] = useState(0);
-  const guide = useFeatureGuide('运维说明',
-    '查看后台队列、待投递任务和基础依赖。服务重启后，中断任务会等待你在运行记录中决定是否恢复。');
+  const guide = useFeatureGuide('使用说明', {
+    purpose: '查看数据库、Redis、后台队列与执行器心跳等运行健康状态，以及近期备份核验记录。',
+    steps: [
+      '服务重启后中断的后台任务不会自动重跑，请前往「运行记录」按需手动恢复。',
+    ],
+  });
   const { data, loading, error } = useResource<Readiness>('/api/readiness', tick);
   const backups = useResource<BackupRecords>('/api/maintenance/backups', tick);
   useEffect(() => {

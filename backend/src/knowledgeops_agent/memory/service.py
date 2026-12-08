@@ -12,11 +12,11 @@ import re
 import unicodedata
 from collections.abc import Callable
 from contextlib import nullcontext
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.orm import Session, object_session
 
 from knowledgeops_agent.app.lifecycle.access import require_conversation
@@ -34,7 +34,9 @@ from knowledgeops_agent.memory.categories import (
 )
 from knowledgeops_agent.persistence.models import (
     ChatMessage,
+    EvolutionChange,
     MemoryEvidence,
+    MemorySearchChunk,
     Preference,
     PreferenceExtraction,
     PreferenceRevision,
@@ -181,6 +183,71 @@ def _memory_evidence(message: str, item: PreferenceProposal) -> tuple[str, str]:
     return "active", "真人原话包含自述；语义分类、范围和明确性仍分别校验"
 
 
+def _trashed_at_iso(row: Preference) -> str | None:
+    if row.status != "deleted":
+        return None
+    if stored := (row.source or {}).get("trashed_at"):
+        return str(stored)
+    if (session := object_session(row)) is not None:
+        latest_ts = session.scalar(
+            select(PreferenceRevision.created_at)
+            .where(PreferenceRevision.preference_id == row.id)
+            .order_by(PreferenceRevision.revision.desc())
+            .limit(1)
+        )
+        if latest_ts is not None:
+            return latest_ts.isoformat()
+    return row.created_at.isoformat() if row.created_at else None
+
+
+def _trashed_at_dt(session: Session, row: Preference) -> datetime:
+    raw = (row.source or {}).get("trashed_at")
+    if raw:
+        try:
+            parsed = datetime.fromisoformat(str(raw))
+            return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+        except ValueError:
+            pass
+    latest_ts = session.scalar(
+        select(PreferenceRevision.created_at)
+        .where(PreferenceRevision.preference_id == row.id)
+        .order_by(PreferenceRevision.revision.desc())
+        .limit(1)
+    )
+    ts = latest_ts or row.created_at or utcnow()
+    return ts if ts.tzinfo is not None else ts.replace(tzinfo=UTC)
+
+
+def _supersede_pending_changes(session: Session, memory_id: str, now: datetime) -> None:
+    """物理清除记忆前，先将指向该记忆（含合并提案）的待审核复盘变更置为 superseded。"""
+    pending = session.scalars(
+        select(EvolutionChange)
+        .where(
+            EvolutionChange.target_kind == "memory",
+            EvolutionChange.review_state == "pending_review",
+        )
+        .with_for_update()
+    ).all()
+    for change in pending:
+        payload = change.proposal_payload if isinstance(change.proposal_payload, dict) else {}
+        revisions = payload.get("revisions") if isinstance(payload.get("revisions"), dict) else {}
+        target_parts = change.target_id.split("/") if change.target_id else []
+        if change.target_id == memory_id or memory_id in target_parts or memory_id in revisions:
+            change.review_state = "superseded"
+            change.resolved_at = now
+            change.proposal_payload = {}
+
+
+def _physical_delete_memory(session: Session, memory_id: str, now: datetime) -> None:
+    """按 4 表外键安全顺序彻底物理删除回收站记忆。"""
+    _supersede_pending_changes(session, memory_id, now)
+    session.execute(update(Preference).where(Preference.supersedes_id == memory_id).values(supersedes_id=None))
+    session.execute(delete(MemorySearchChunk).where(MemorySearchChunk.preference_id == memory_id))
+    session.execute(delete(MemoryEvidence).where(MemoryEvidence.preference_id == memory_id))
+    session.execute(delete(PreferenceRevision).where(PreferenceRevision.preference_id == memory_id))
+    session.execute(delete(Preference).where(Preference.id == memory_id))
+
+
 def preference_view(row: Preference) -> dict:
     classification = dict(row.classification or {})
     # 分类的进度属于任务状态，不为每次排队/暂停改写一份记忆正文修订。
@@ -211,6 +278,7 @@ def preference_view(row: Preference) -> dict:
         "confirmed_at": row.confirmed_at.isoformat() if row.confirmed_at else None,
         "review_after": row.review_after.isoformat() if row.review_after else None,
         "needs_review": bool(row.review_after and row.review_after <= utcnow()),
+        "trashed_at": _trashed_at_iso(row),
     }
 
 
@@ -500,10 +568,14 @@ class MemoryService:
                 old.revocation_epoch += 1
                 self._save(session, old)
                 row.supersedes_id = old.id
+            previous_status = row.status
             if new_status != row.status and (row.status == "active" or new_status == "deleted"):
                 row.revocation_epoch += 1
             row.status, row.revision = new_status, row.revision + 1
-            row.source = {**row.source, "last_editor": "evolution_review" if message else "user"}
+            next_source = {**row.source, "last_editor": "evolution_review" if message else "user"}
+            if new_status == "deleted" and previous_status != "deleted":
+                next_source["trashed_at"] = utcnow().isoformat()
+            row.source = next_source
             if message is not None:
                 row.source_message_id = message.id
             row.confidence = 1.0
@@ -978,6 +1050,79 @@ class MemoryService:
             if not result:
                 raise KeyError("记忆不可读、已撤回或不在本运行范围")
             return result[0]
+
+    def restore(self, memory_id: str, *, expected_revision: int) -> dict:
+        """从回收站恢复为有效记忆：复核槽位容量、清理 trashed_at、追加修订并重建索引。"""
+        with self.sessions.begin() as session:
+            lock_control(session)
+            row = session.scalar(select(Preference).where(Preference.id == memory_id).with_for_update())
+            if row is None:
+                raise KeyError("记忆不存在")
+            if row.status != "deleted":
+                raise ValueError("该记忆不在回收站中")
+            if row.revision != expected_revision:
+                raise ValueError("记忆修订已变化，请刷新后再操作")
+            require_capacity(session, row.memory_slot, row.content)
+            next_source = {k: v for k, v in (row.source or {}).items() if k != "trashed_at"}
+            next_source["last_editor"] = "user"
+            row.source = next_source
+            row.status = "active"
+            row.revision += 1
+            row.confirmed_at = utcnow()
+            self._save(session, row)
+            return preference_view(row)
+
+    def purge(self, memory_id: str, *, expected_revision: int | None = None) -> dict:
+        """彻底物理删除回收站内非锁定记忆（含外键依赖与待审提案清理）。"""
+        with self.sessions.begin() as session:
+            lock_control(session)
+            row = session.scalar(select(Preference).where(Preference.id == memory_id).with_for_update())
+            if row is None:
+                raise KeyError("记忆不存在")
+            if row.status != "deleted":
+                raise ValueError("仅回收站内的记忆可彻底删除")
+            if row.protection_level == "locked":
+                raise ValueError(LOCKED_ERROR)
+            if expected_revision is not None and row.revision != expected_revision:
+                raise ValueError("记忆修订已变化，请刷新后再操作")
+            _physical_delete_memory(session, row.id, utcnow())
+            return {"purged": True, "id": memory_id}
+
+    def empty_trash(
+        self,
+        *,
+        dry_run: bool = False,
+        older_than_days: int | None = None,
+        limit: int | None = None,
+        now: Callable[[], datetime] | None = None,
+    ) -> dict:
+        """批量物理清空回收站内全部非锁定记忆（支持 dry_run 与按天数定时清理）。"""
+        stamp = now() if now is not None else utcnow()
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=UTC)
+        with self.sessions.begin() as session:
+            lock_control(session)
+            all_deleted = list(
+                session.scalars(
+                    select(Preference)
+                    .where(Preference.status == "deleted")
+                    .order_by(Preference.created_at, Preference.id)
+                    .with_for_update()
+                )
+            )
+            if older_than_days is not None:
+                cutoff = stamp - timedelta(days=older_than_days)
+                all_deleted = [row for row in all_deleted if _trashed_at_dt(session, row) <= cutoff]
+            skipped_locked = sum(1 for row in all_deleted if row.protection_level == "locked")
+            rows = [row for row in all_deleted if row.protection_level != "locked"]
+            matched = len(rows)
+            if dry_run:
+                return {"matched": matched, "purged": 0, "deleted": 0, "skipped_locked": skipped_locked}
+            targets = rows[:limit] if limit is not None else rows
+            for row in targets:
+                _physical_delete_memory(session, row.id, stamp)
+            purged = len(targets)
+            return {"matched": matched, "purged": purged, "deleted": purged, "skipped_locked": skipped_locked}
 
     def rebuild_index(self) -> dict:
         from knowledgeops_agent.memory.retrieval import index_revision

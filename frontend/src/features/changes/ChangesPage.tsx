@@ -20,8 +20,13 @@ import { KnowledgeTabs } from '../knowledge/KnowledgeTabs';
 export function ChangesPage() {
   const { version } = useWorkspace();
   const [status, setStatus] = useState('pending');
-  const guide = useFeatureGuide('审阅说明',
-    '助手整理或修改知识库正文时会先生成草稿。你可以核对变更、编辑内容，确认发布后才会写入正式知识库。');
+  const guide = useFeatureGuide('审阅说明', {
+    purpose: '查看助手提交的知识库新增或修改草稿，核对无误后再发布为正式知识文章。',
+    steps: [
+      '点开待审草稿检查改动内容，可直接编辑后再点「发布」。',
+      '不需要的草稿可直接拒绝，不会影响现有正式文档。',
+    ],
+  });
   const result = usePagedResource<ChangeSet>(`/api/changesets/page?status=${status}`, version);
   return (
     <>

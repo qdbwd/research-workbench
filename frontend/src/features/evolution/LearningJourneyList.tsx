@@ -31,6 +31,7 @@ export type Change = {
   run_id?: string | null;
   target_kind?: 'memory' | 'skill';
   target_id?: string | null;
+  target_available?: boolean;
   conversation_id: string | null;
   action: string;
   review_state: string;
@@ -160,6 +161,7 @@ export function ChangeCard({ change, refreshed, jobRunId, compactDiff = false, h
   const pending = change.review_state === 'pending_review';
   const applied = ['applied', 'approved'].includes(change.review_state);
   const skill = change.target_kind === 'skill';
+  const targetPurged = !skill && change.target_available === false;
   const curator = change.job_type === 'curator';
   const runId = change.run_id ?? jobRunId;
   const statusTone = pending ? 'warning' : applied ? 'success' : change.review_state === 'rejected' ? 'danger' : 'neutral';
@@ -204,15 +206,19 @@ export function ChangeCard({ change, refreshed, jobRunId, compactDiff = false, h
     </div>
     {(pending || applied || rollback_revision) && <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-canvas px-3.5 py-2.5">
       <span className="text-xs text-muted">
-        {rollback_revision ? '回滚修订 ' + rollback_revision : applied && change.applied_revision
-          ? (skill ? '已写入技能版本 r' : '已写入记忆修订 r') + change.applied_revision : pending ? '批准后写入不可变修订，支持单项回滚' : ''}
+        {targetPurged && applied ? '目标记忆已彻底删除，无法回滚'
+          : rollback_revision ? '回滚修订 ' + rollback_revision : applied && change.applied_revision
+            ? (skill ? '已写入技能版本 r' : '已写入记忆修订 r') + change.applied_revision : pending ? '批准后写入不可变修订，支持单项回滚' : ''}
       </span>
       <div className="flex flex-wrap gap-2">
         {pending && <>
           <Button type="button" variant="danger" compact className="min-h-8" disabled={busy} onClick={() => void resolve('reject')}>驳回建议</Button>
           <Button type="button" compact className="min-h-8" disabled={busy} onClick={() => void resolve('approve')}>批准并应用</Button>
         </>}
-        {applied && <Button type="button" variant="danger" compact className="min-h-8" disabled={busy} onClick={() => void resolve('rollback')}>单项回滚</Button>}
+        {applied && <Button type="button" variant="danger" compact className="min-h-8"
+          disabled={busy || targetPurged}
+          title={targetPurged ? '目标记忆已彻底删除，无法回滚' : undefined}
+          onClick={() => void resolve('rollback')}>单项回滚</Button>}
       </div>
     </footer>}
   </article>;
@@ -296,6 +302,7 @@ export function LearningJourneyList({
   const [busy, setBusy] = useState(false);
   const [deleteError, setDeleteError] = useState('');
   const [cleanup, setCleanup] = useState(false);
+  const [cleanupChangesOpen, setCleanupChangesOpen] = useState(false);
   const [notice, setNotice] = useState('');
   const [filter, setFilter] = useState<ChangeFilter>('all');
   const [kind, setKind] = useState<Kind>(initialKind);
@@ -367,11 +374,13 @@ export function LearningJourneyList({
     }
   }
 
-  const guide = useFeatureGuide('功能说明', [
-    '后台复盘从对话纠正与已验收成果中提炼长期记忆和技能补丁。点击左侧任一复盘任务，右侧联动筛选该次产出的变更。',
-    '在右侧核对改动说明、原话依据与红绿 Diff，点击「批准并应用」或「驳回建议」。已应用的变更支持单项回滚。',
-    '清理已结束且无待审核变更的任务历史，已生效的长期记忆和技能版本会保留。',
-  ], ['复盘怎么工作？', '如何审阅与回滚？', '清理安全边界'], { flat: true });
+  const guide = useFeatureGuide('使用说明', {
+    purpose: '查看后台复盘从对话纠正与已验收成果中提炼的长期记忆和技能补丁建议。',
+    steps: [
+      '点击左侧某次复盘任务可筛选该次产出的变更，在右侧核对依据与差异后批准或驳回。',
+      '已生效的变更支持单项回滚；清理历史任务或无效记录不会影响已生效的记忆与技能。',
+    ],
+  });
   const jobRow = 'relative min-w-0 border-l-[3px] px-3.5 py-3 transition-colors hover:bg-canvas ';
   const activeRow = 'border-l-brand bg-[#eef5f2]';
   const scopedPending = ordinaryChanges.filter(item => hasChangeState(item, 'pending_review')).length;
@@ -447,6 +456,8 @@ export function LearningJourneyList({
       <ScrollPanel compact title="记忆与技能变更" count={visibleChanges.length} height="max-h-[480px]"
         actions={<div className="flex flex-wrap items-center gap-2">
           <ChangeStateSelect items={scopedChanges} value={filter} onChange={setFilter} />
+          <Button type="button" variant="danger" compact className="min-h-8"
+            onClick={() => setCleanupChangesOpen(true)}>清理已驳回 / 无效记录</Button>
           {selectedJob && <Button type="button" variant="secondary" compact className="button-quiet min-h-8"
             onClick={() => setSelectedJobId('all')}>查看全部变更</Button>}
         </div>}
@@ -478,11 +489,19 @@ export function LearningJourneyList({
     </Dialog>}
     {cleanup && <HistoryCleanupDialog title="清理已结束的复盘任务历史" url="/api/evolution/jobs/cleanup" field="scope"
       scopes={[{ value: 'finished_no_pending', label: '已结束且无待审核变更' }]}
-      description="仅清理已完成、已失败或已取消且没有待审核变更的复盘任务记录。已应用的长期记忆和技能版本将保留。"
+      description="仅清理已完成、已失败或已取消且没有待审核变更的复盘任务记录，并一并清除其关联的已驳回、冲突跳过与已被替代变更；已应用的长期记忆和技能版本将保留。"
       confirmLabel="确认清理" onClose={() => setCleanup(false)} onDone={result => {
         setCleanup(false);
         setSelectedJobId('all');
         setNotice('已清理 ' + result.deleted + ' 条复盘任务记录。');
+        refreshed();
+      }} />}
+    {cleanupChangesOpen && <HistoryCleanupDialog title="清理已驳回 / 无效变更记录" url="/api/evolution/changes/cleanup" field="scope"
+      scopes={[{ value: 'non_applied', label: '所有已驳回、冲突跳过与已被替代记录（含孤儿历史）' }]}
+      description="清理已驳回、因修订冲突跳过或已被替代的变更记录（包括原复盘任务已删除后的遗留记录）。待审核、已生效和已回滚记录不会被删除。"
+      confirmLabel="确认清理" onClose={() => setCleanupChangesOpen(false)} onDone={result => {
+        setCleanupChangesOpen(false);
+        setNotice('已清理 ' + result.deleted + ' 条无效变更记录。');
         refreshed();
       }} />}
   </section>;

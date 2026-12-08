@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { ArrowUpRight, ChevronDown, Download, FileCheck, GitFork, Map as MapIcon, Sparkles } from 'lucide-react';
 import { ApiError, api, messageOf, send, useResource } from '../../shared/api/api';
+import { notifyConversationDirectory } from '../../shared/state/workspace';
 import { Button } from '../../shared/ui/Button';
 import { Dialog } from '../../shared/ui/Dialog';
 import { ErrorBox, Markdown } from '../../shared/ui/components';
@@ -70,19 +71,21 @@ function downloadMarkdown(delivery: Delivery) {
   window.setTimeout(() => URL.revokeObjectURL(href), 1000);
 }
 
-export function ResearchDeliveries({ task }: { task: ResearchTask }) {
-  return <Link to={researchPath(task.id) + '?tab=deliveries'} className="button button-secondary text-xs">
+export function ResearchDeliveries({ task, branchId }: { task: ResearchTask; branchId?: string }) {
+  const query = branchId ? `?tab=deliveries&branch=${encodeURIComponent(branchId)}` : '?tab=deliveries';
+  return <Link to={researchPath(task.id) + query} className="button button-secondary text-xs">
     <FileCheck size={14} aria-hidden="true" /> 研发成果
   </Link>;
 }
 
 type RestartAttempt = { name: string; fork: string; restart: string; control: number; branch?: string };
 
-function DeliveryBody({ selected, task, onChanged, onRefresh, restartAttempts }: {
+function DeliveryBody({ selected, task, onChanged, onRefresh, onSelectBranch, restartAttempts }: {
   selected: Delivery;
   task: ResearchTask;
   onChanged: (task: ResearchTask) => void;
   onRefresh: () => void;
+  onSelectBranch?: (branchId: string) => void;
   restartAttempts: RefObject<Map<string, RestartAttempt>>;
 }) {
   const [params, setParams] = useSearchParams();
@@ -94,6 +97,7 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, restartAttempts }:
   const [reason, setReason] = useState('');
   const [acceptNote, setAcceptNote] = useState('');
   const [evidence, setEvidence] = useState<{ id: string; label: string; excerpt?: boolean } | null>(null);
+  const [expandedEvidenceGroup, setExpandedEvidenceGroup] = useState<string | null>(null);
   const [exit, setExit] = useState<'draft' | 'restart' | null>(null);
   const [branchName, setBranchName] = useState(() => restartAttempts.current.get(selected.id)?.name ?? '');
   const [busy, setBusy] = useState(false);
@@ -203,12 +207,19 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, restartAttempts }:
         });
         attempt.branch = branch.id;
       }
-      const next = await send<ResearchTask>(base + '/branches/' + encodeURIComponent(attempt.branch) + '/restart', {
+      const restartedBranchId = attempt.branch;
+      const next = await send<ResearchTask>(base + '/branches/' + encodeURIComponent(restartedBranchId) + '/restart', {
         operation_id: attempt.restart, expected_control_version: attempt.control,
       });
       restartAttempts.current.delete(selected.id);
+      if (next.home_conversation_id) notifyConversationDirectory({ conversationId: next.home_conversation_id });
       onChanged(next);
-      closeExit();
+      if (onSelectBranch) {
+        setExit(null);
+        onSelectBranch(restartedBranchId);
+      } else {
+        closeExit();
+      }
       setNotice('已从验收里程碑开启新一轮研发。');
     } catch (failure) {
       setError(messageOf(failure));
@@ -245,8 +256,25 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, restartAttempts }:
   </> : evidenceTab && <PreviewPane tabs={[evidenceTab]} active={evidenceTab} activate={() => undefined}
     close={() => setEvidence(null)} collapse={() => setEvidence(null)} narrow={false} embedded />);
   const git = task.workbench?.git;
-  const milestone = git?.latest_commit_id === selected.acceptance_commit_id && git?.latest_commit_number
-    ? 'C' + git.latest_commit_number : null;
+  const milestone = git?.latest_commit_id === selected.acceptance_commit_id && git?.latest_commit_short_hash
+    ? `#${git.latest_commit_short_hash}`
+    : git?.latest_commit_id === selected.acceptance_commit_id && git?.latest_commit_number
+      ? 'C' + git.latest_commit_number
+      : null;
+
+  // 按 source_version_id 严格去重锚定资料；按标题归组固定证据摘录避免同资料刷屏。
+  const uniqueMaterials = Array.from(
+    new Map(selected.content.materials.map((item) => [item.source_version_id, item])).values(),
+  );
+  const evidenceGroups = Array.from(
+    selected.evidence.reduce((map, item) => {
+      const title = item.title ?? '原依据无法读取';
+      const list = map.get(title) ?? [];
+      list.push(item);
+      map.set(title, list);
+      return map;
+    }, new Map<string, MapEvidence[]>()),
+  );
 
   return <div className={'grid min-w-0 items-start gap-4 ' + (evidence && !narrow ? 'lg:grid-cols-[minmax(0,1fr)_20rem]' : '')}>
   <article className="grid min-w-0 gap-4 rounded-2xl border border-line bg-white p-4 md:p-5">
@@ -256,10 +284,10 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, restartAttempts }:
           <div className="mb-1 flex flex-wrap items-center gap-2 text-xs">
             <span role="status" className={'rounded-full border px-2.5 py-0.5 font-semibold ' + (accepted
               ? 'border-[#cde0d8] bg-[#eef5f2] text-brand' : 'border-[#fde68a] bg-[#fef3c7] text-[#92400e]')}>
-              {statuses[selected.status] ?? selected.status}{milestone && ' · 封存 ' + milestone}
+              {statuses[selected.status] ?? selected.status}{milestone && ' · 提交 ' + milestone}
             </span>
             <span className="rounded-full border border-line bg-canvas px-2.5 py-0.5">
-              分支 {selected.branch_name} · 锚定 {selected.content.materials.length} 份资料 · {selected.evidence.length} 条证据
+              分支 {selected.branch_name} · {uniqueMaterials.length} 份锚定资料 · {selected.evidence.length} 条证据摘录
             </span>
           </div>
           <h2 className="m-0 text-lg font-semibold [overflow-wrap:anywhere]">{selected.content.title}</h2>
@@ -270,6 +298,11 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, restartAttempts }:
           {draftLink ? <Link className="button button-secondary text-xs" to={draftLink}>审阅知识草稿 ↗</Link>
             : <Button className="button-secondary text-xs text-brand" disabled={!accepted || busy}
               onClick={() => void createDraft()}><Sparkles size={13} /> 转为知识库草稿</Button>}
+          {accepted && (
+            <Button className="text-xs" disabled={!canRestart} onClick={() => { setError(''); setExit('restart'); }}>
+              <GitFork size={13} aria-hidden="true" /> 基于本次验收开启新一轮
+            </Button>
+          )}
         </div>
       </div>
       <div className="flex flex-wrap gap-2">
@@ -285,7 +318,7 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, restartAttempts }:
           <Link className="button button-secondary button-compact text-xs" to={readingPath}>在研究地图中打开只读视图 ↗</Link>
         </div>
         <ErrorBox message={snapshot.error} />
-        <div className="grid gap-2 md:grid-cols-3">
+        <div className="scrollbar-subtle grid max-h-[42vh] gap-2 overflow-y-auto pr-1 md:grid-cols-3">
           {snapshot.data?.nodes.map((node) => <Link key={node.id} className="flex min-w-0 flex-col items-start gap-1.5 rounded-lg border border-line bg-white p-2.5 text-xs hover:border-brand hover:no-underline"
             to={readingPath + '&node=' + encodeURIComponent(node.id)}>
             <span className="w-fit rounded-full border border-line bg-canvas px-2 py-0.5 text-brand">{nodeStatuses[node.status]}</span>
@@ -302,24 +335,92 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, restartAttempts }:
       {notice} {draftLink && <Link to={draftLink} className="button button-compact ml-2 text-xs">前往审阅草稿 ↗</Link>}
     </p>}
     {sections(selected).filter(([, value]) => value).map(([label, value]) => <section key={label}
-      className="min-w-0 rounded-xl border border-line bg-canvas p-3.5 sm:p-4">
+      className="min-w-0 rounded-xl border border-line bg-canvas p-3.5 md:p-4">
       <h3 className="m-0 flex items-center gap-2 text-[13.5px] font-semibold text-brand"><span className="size-2 rounded-full bg-brand" />{label}</h3>
       <div className="mt-2 [&_.markdown]:text-sm">
         <Markdown text={value} onOpenEvidence={(id, title) => setEvidence({ id, label: title })} />
       </div>
     </section>)}
-    {(selected.evidence.length > 0 || selected.content.materials.length > 0) && <section className="grid gap-2 rounded-xl border border-line p-3.5">
-      <h3 className="m-0 text-[13.5px] font-semibold text-brand">固定证据与资料</h3>
-      <div className="flex flex-wrap gap-1.5">
-        {selected.evidence.map((item) => <Button key={item.id} disabled={!item.available} className="button-secondary button-compact rounded-full text-xs"
-          onClick={() => setEvidence({ id: item.id, label: item.title ?? '固定证据', excerpt: item.url?.startsWith('/research/') })}>
-          {item.title ?? '原依据无法读取'}
-        </Button>)}
-        {selected.content.materials.map((material) => <Link key={material.source_version_id}
-          className="button button-secondary button-compact rounded-full text-xs"
-          to={'/sources/' + material.source_id + '?version=' + material.source_version_id}>{material.title}</Link>)}
-      </div>
-    </section>}
+    {(evidenceGroups.length > 0 || uniqueMaterials.length > 0) && (
+      <section className="grid gap-3 rounded-xl border border-line p-3.5" aria-label="固定证据与资料">
+        {uniqueMaterials.length > 0 && (
+          <div>
+            <h3 className="m-0 mb-2 text-xs font-semibold text-brand">
+              锚定资料（按版本去重 · {uniqueMaterials.length} 份）
+            </h3>
+            <div className="flex flex-wrap gap-1.5">
+              {uniqueMaterials.map((material) => (
+                <Link
+                  key={material.source_version_id}
+                  className="button button-secondary button-compact rounded-full text-xs"
+                  to={'/sources/' + material.source_id + '?version=' + material.source_version_id}
+                >
+                  {material.title}
+                </Link>
+              ))}
+            </div>
+          </div>
+        )}
+        {evidenceGroups.length > 0 && (
+          <div className={uniqueMaterials.length > 0 ? 'border-t border-line pt-3' : ''}>
+            <h3 className="m-0 mb-2 text-xs font-semibold text-ink">
+              固定证据摘录（按资料归组计数 · 点开看具体段落）
+            </h3>
+            <div className="flex flex-wrap gap-1.5">
+              {evidenceGroups.map(([title, items]) => {
+                const isOpen = expandedEvidenceGroup === title;
+                const single = items.length === 1 ? items[0] : null;
+                return (
+                  <Button
+                    key={title}
+                    type="button"
+                    variant="secondary"
+                    compact
+                    aria-expanded={single ? undefined : isOpen}
+                    disabled={single ? !single.available : false}
+                    className={`rounded-full text-xs ${isOpen ? 'border-[#cde0d8] bg-[#eef5f2] text-brand' : ''}`}
+                    onClick={() => {
+                      if (single) {
+                        setEvidence({ id: single.id, label: title, excerpt: single.url?.startsWith('/research/') });
+                      } else {
+                        setExpandedEvidenceGroup(isOpen ? null : title);
+                      }
+                    }}
+                  >
+                    <span className="max-w-[260px] truncate">{title}</span>
+                    <span className="rounded-full border border-[#cde0d8] bg-[#eef5f2] px-1.5 text-[10.5px] text-brand">
+                      {items.length} 条
+                    </span>
+                  </Button>
+                );
+              })}
+            </div>
+            {expandedEvidenceGroup && (() => {
+              const items = evidenceGroups.find(([title]) => title === expandedEvidenceGroup)?.[1] ?? [];
+              if (!items.length) return null;
+              return (
+                <div className="mt-2.5 grid gap-1.5 rounded-xl border border-line bg-canvas p-2.5">
+                  {items.map((item, idx) => (
+                    <Button
+                      key={item.id}
+                      type="button"
+                      variant="secondary"
+                      compact
+                      disabled={!item.available}
+                      className="justify-start text-left text-xs"
+                      onClick={() => setEvidence({ id: item.id, label: expandedEvidenceGroup, excerpt: item.url?.startsWith('/research/') })}
+                    >
+                      <span className="shrink-0 font-mono text-muted">#{idx + 1}</span>
+                      <span className="min-w-0 truncate">{item.quote || item.title || '打开固定证据'}</span>
+                    </Button>
+                  ))}
+                </div>
+              );
+            })()}
+          </div>
+        )}
+      </section>
+    )}
     {selected.review_reason && <p className="m-0 text-xs text-control">验收意见 · {selected.review_reason}</p>}
     {selected.blockers.length > 0 && <p className="m-0 text-xs text-control">
       仍有 {selected.blockers.length} 项运行或操作需要核对。
@@ -330,7 +431,7 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, restartAttempts }:
     {canReview && <section className="grid gap-3 rounded-xl border border-[#cde0d8] bg-[#eef5f2] p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div><h3 className="m-0 text-sm font-semibold text-brand">人工验收决定</h3>
-          <p className="mt-1 mb-0 text-xs text-control">通过后自动封存成果与研究地图的里程碑。</p></div>
+          <p className="mt-1 mb-0 text-xs text-control">通过后自动固定成果与研究地图的里程碑提交，下方验收备注将同步作为提交说明。</p></div>
         <div className="flex flex-wrap gap-2">
           <Button disabled={busy} onClick={() => void update('accept')}>✓ 通过验收</Button>
           <Button className="button-secondary text-danger" aria-expanded={revise} disabled={busy} onClick={() => setRevise(!revise)}>要求修订…</Button>
@@ -339,7 +440,7 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, restartAttempts }:
       <input type="text" value={acceptNote} maxLength={1000} disabled={busy}
         className="w-full rounded-lg border border-line bg-white px-3 py-1.5 text-[12.5px]"
         onChange={(event) => setAcceptNote(event.target.value)}
-        aria-label="验收备注（可选）" placeholder="验收备注（可选，留空可直接点通过验收）" />
+        aria-label="验收备注（可选，同步作为里程碑提交说明）" placeholder="验收备注（可选，同步作为里程碑提交说明；留空可直接通过验收）" />
       {revise && <form className="grid gap-2 rounded-lg border border-line bg-white p-3" onSubmit={(event) => {
         event.preventDefault();
         if (reason.trim()) void update('request_changes');
@@ -354,7 +455,7 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, restartAttempts }:
       </form>}
     </section>}
     {accepted && <section className="grid gap-2 rounded-xl border border-[#cde0d8] bg-[#eef5f2] p-4">
-      <p className="m-0 text-[13px] font-medium text-brand">✓ 已验收通过{milestone && ' · 已封存里程碑 ' + milestone}</p>
+      <p className="m-0 text-[13px] font-medium text-brand">✓ 已验收通过{milestone && ' · 已固定里程碑提交 ' + milestone}</p>
       <div className="flex flex-wrap items-center gap-2">
       {draftLink ? <Link className="button button-secondary text-xs text-brand" to={draftLink}>前往审阅草稿 ↗</Link>
         : <Button className="button-secondary text-xs text-brand" disabled={busy} onClick={() => void createDraft()}>
@@ -394,7 +495,7 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, restartAttempts }:
       <ErrorBox message={error} />
     </Dialog>}
   </article>
-  {evidence && !narrow && <aside aria-label="同页溯源" className="sticky top-3 grid min-w-0 rounded-xl border border-line bg-white">
+  {evidence && !narrow && <aside aria-label="同页溯源" className="lg:sticky lg:top-4 grid min-w-0 rounded-xl border border-line bg-white">
     <header className="flex items-center justify-between gap-2 border-b border-line p-3.5">
       <h3 className="m-0 text-sm font-semibold text-brand">同页溯源</h3>
       <Button className="button-secondary button-compact text-xs" aria-label="关闭同页溯源" onClick={() => setEvidence(null)}>关闭</Button>
@@ -405,15 +506,19 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, restartAttempts }:
 }
 
 /** 工作台成果历史和当前正文共用选择状态，兼容旧会话中的成果深链。 */
-export function EmbeddedResearchDeliveries({ task, onChanged, onRefresh }: {
+export function EmbeddedResearchDeliveries({ task, branchId, onSelectBranch, onChanged, onRefresh }: {
   task: ResearchTask;
+  branchId?: string;
+  onSelectBranch?: (branchId: string) => void;
   onChanged: (task: ResearchTask) => void;
   onRefresh?: () => void;
 }) {
   const [params, setParams] = useSearchParams();
   const [version, setVersion] = useState(0);
   const restartAttempts = useRef(new Map<string, RestartAttempt>());
-  const result = useResource<{ items: Delivery[] }>(researchApi(task.id) + '/deliveries', version);
+  const effectiveBranch = branchId ?? params.get('branch') ?? undefined;
+  const deliveriesUrl = researchApi(task.id) + '/deliveries' + (effectiveBranch ? `?branch_id=${encodeURIComponent(effectiveBranch)}` : '');
+  const result = useResource<{ items: Delivery[] }>(deliveriesUrl, version);
   const items = result.data?.items ?? [];
   const selectedId = params.get('delivery');
   const selected = selectedId ? items.find(({ id }) => id === selectedId) : items[0];
@@ -423,7 +528,12 @@ export function EmbeddedResearchDeliveries({ task, onChanged, onRefresh }: {
     {items.length > 1 && <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-white p-3">
       <span className="text-xs text-muted">成果提交历史（{items.length}）</span>
       <Select aria-label="成果提交历史" value={selected?.id ?? ''} onValueChange={(id) =>
-        setParams({ tab: 'deliveries', delivery: id }, { replace: true })}>
+        setParams((previous) => {
+          const next = new URLSearchParams(previous);
+          next.set('tab', 'deliveries');
+          next.set('delivery', id);
+          return next;
+        }, { replace: true })}>
         {!selected && <Select.Option value="">选择一份成果</Select.Option>}
         {items.map((row) => <Select.Option key={row.id} value={row.id}>
           {row.content.title} · {row.branch_name} · {statuses[row.status] ?? row.status}
@@ -431,6 +541,7 @@ export function EmbeddedResearchDeliveries({ task, onChanged, onRefresh }: {
       </Select>
     </div>}
     {selected ? <DeliveryBody key={selected.id} selected={selected} task={task} restartAttempts={restartAttempts}
+      onSelectBranch={onSelectBranch}
       onRefresh={() => { setVersion((revision) => revision + 1); onRefresh?.(); }}
       onChanged={(value) => { onChanged(value); setVersion((revision) => revision + 1); }} /> : <div className="grid min-h-40 place-content-center rounded-xl border border-dashed border-line bg-canvas p-5 text-sm text-muted">
       {result.loading ? '正在读取成果…' : selectedId ? '无法找到这个研发成果。' : '等待阶段研发成果提交'}

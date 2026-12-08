@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { Archive, ChevronDown, Folder, FolderOpen, FolderPlus, List, MoreHorizontal, Pencil, Pin, PinOff, Plus, Search, X } from 'lucide-react';
-import { messageOf, send, usePagedResource, useResource } from '../../shared/api/api';
-import { useWorkspace } from '../../shared/state/workspace';
+import { api, messageOf, send, usePagedResource, useResource } from '../../shared/api/api';
+import { DIRECTORY_REFRESH_EVENT, useWorkspace, type DirectoryRefreshDetail } from '../../shared/state/workspace';
 import type { Conversation, ConversationProject } from '../../shared/types/types';
 import { Button } from '../../shared/ui/Button';
 import { Dialog } from '../../shared/ui/Dialog';
@@ -165,6 +165,36 @@ export function ConversationDirectory({ onOpen }: { onOpen?: () => void }) {
   const showRecent = expanded.recent || Boolean(query);
   const recentRows = usePagedResource<Conversation>(showRecent ? pagePath('unfiled', query) : null, version, true);
   const archivedRows = usePagedResource<Conversation>(archiveOpen ? pagePath(null, query, 'only') : null, version, true);
+
+  useEffect(() => {
+    function expandProject(projectId: string | null | undefined) {
+      if (!projectId) return;
+      setExpanded((previous) => {
+        const current = readExpansion(previous);
+        if (current.projects.includes(projectId)) return current;
+        const next = { ...current, projects: [...current.projects, projectId] };
+        try {
+          localStorage.setItem(expansionKey, JSON.stringify(next));
+        } catch {
+          // 忽略本地存储受限错误。
+        }
+        return next;
+      });
+    }
+    function handleRefresh(event: Event) {
+      const detail = (event as CustomEvent<DirectoryRefreshDetail | undefined>).detail;
+      if (detail?.projectId) {
+        expandProject(detail.projectId);
+      } else if (detail?.conversationId) {
+        void api<{ conversation?: { project_id?: string | null } }>(
+          `/api/conversations/${encodeURIComponent(detail.conversationId)}/snapshot`,
+        ).then((snap) => expandProject(snap?.conversation?.project_id)).catch(() => {});
+      }
+      refresh();
+    }
+    window.addEventListener(DIRECTORY_REFRESH_EVENT, handleRefresh);
+    return () => window.removeEventListener(DIRECTORY_REFRESH_EVENT, handleRefresh);
+  }, [refresh]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setQuery(search.trim()), 120);

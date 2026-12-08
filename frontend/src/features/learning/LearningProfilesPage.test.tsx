@@ -40,10 +40,10 @@ it('keeps human-edited profile text when the displayed version conflicts', async
   const input = await screen.findByRole('textbox', { name: '人工配置正文' });
   expect(await screen.findByText(/只从「用户画像（user）」槽位选择有效长期记忆/))
     .toHaveTextContent('「环境与系统知识（system）」仅用于 Agent 工作经验');
-  expect(screen.getByRole('link', { name: '维护自动部分的记忆来源' })).toHaveAttribute('href', '/memories');
+  expect(screen.getByRole('link', { name: /去维护/ })).toHaveAttribute('href', '/memories');
   await userEvent.clear(input);
   await userEvent.type(input, '新的人工说明');
-  await userEvent.click(screen.getByRole('button', { name: '保存配置' }));
+  await userEvent.click(screen.getByRole('button', { name: '保存偏好' }));
   expect(await screen.findByText('学习配置修订已变化，请刷新后重试')).toBeInTheDocument();
   expect(input).toHaveValue('新的人工说明');
   expect(writes).toEqual([{ expected_revision: 2, content: '新的人工说明' }]);

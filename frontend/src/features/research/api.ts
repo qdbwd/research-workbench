@@ -67,6 +67,9 @@ export type ResearchTask = ResearchSummary & {
   write_branch_id?: string;
   write_branch_name?: string;
   write_version?: number;
+  viewed_branch_id?: string;
+  viewed_branch_name?: string;
+  viewed_branch_archived?: boolean;
   head: ResearchRevision;
   initial_goal?: string;
   conversation_role?: 'active' | 'history';
@@ -106,6 +109,8 @@ export type ResearchTask = ResearchSummary & {
 };
 
 export function isNewerResearchTask(candidate: ResearchTask, current: ResearchTask) {
+  // 切换查看分支时禁止用旧分支的 observed 覆盖新分支 loaded，彻底杜绝多分支数据串态。
+  if (candidate.head.branch_id !== current.head.branch_id) return false;
   if (candidate.control_version !== current.control_version) return candidate.control_version > current.control_version;
   const candidateWrite = candidate.write_version ?? 1;
   const currentWrite = current.write_version ?? 1;
@@ -118,8 +123,8 @@ export const researchStatuses: Record<string, string> = {
 };
 
 /** 对历史长目标标题做前端展示收短，完整目标保留在研发目标正文与悬停提示中。 */
-export function displayResearchTitle(raw: string, maxLen = 40): string {
-  const clean = raw.replace(/\s+/g, ' ').trim();
+export function displayResearchTitle(raw: string | null | undefined, maxLen = 40): string {
+  const clean = (raw ?? '').replace(/\s+/g, ' ').trim();
   if (clean.length <= maxLen) return clean;
   for (const sep of ['。', '；', '？', '！', '. ', '; ']) {
     const idx = clean.indexOf(sep);
@@ -151,4 +156,12 @@ export function bindResearchConversation(task: ResearchTask, operationId: string
 export function activateResearchConversation(task: ResearchTask, operationId: string, branchId: string, conversationId: string) {
   return send<ResearchConversationResult>(researchApi(task.id) + '/conversation/activate',
     { operation_id: operationId, expected_control_version: task.control_version, branch_id: branchId, conversation_id: conversationId });
+}
+
+export function renameResearchBranch(taskId: string, branchId: string, operationId: string, name: string) {
+  return send<{ id: string; name: string }>(
+    `${researchApi(taskId)}/branches/${encodeURIComponent(branchId)}`,
+    { operation_id: operationId, name },
+    'PATCH',
+  );
 }

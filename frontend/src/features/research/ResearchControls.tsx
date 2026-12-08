@@ -3,7 +3,6 @@ import { ApiError, api, messageOf, send } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
 import { Dialog } from '../../shared/ui/Dialog';
 import { ErrorBox } from '../../shared/ui/components';
-import { ResearchAutonomy } from './ResearchAutonomy';
 import { researchApi } from './api';
 import type { ResearchTask } from './api';
 
@@ -56,7 +55,6 @@ export function ResearchControls({ task, onChanged }: {
   return (
     <>
       <div className="flex flex-wrap items-center gap-1.5">
-          <ResearchAutonomy task={task} onChanged={onChanged} />
           {(open || paused) && (
             <Button type="button" className="button-secondary text-xs" disabled={busy}
               onClick={() => void control(open ? 'pause' : 'resume')}>{open ? '暂停' : '继续'}</Button>

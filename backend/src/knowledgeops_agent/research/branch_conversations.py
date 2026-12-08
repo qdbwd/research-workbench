@@ -1,10 +1,13 @@
 """研发分支的会话归属。调用方持运行控制锁后才能改变入口。"""
 
+from copy import deepcopy
+
 from sqlalchemy import delete, select
 
 from knowledgeops_agent.app.conversations import touch_directory
 from knowledgeops_agent.persistence.models import (
     Conversation,
+    ResearchBranch,
     ResearchBranchConversation,
     ResearchTask,
     utcnow,
@@ -75,9 +78,13 @@ def create_clean(session, task, branch, title=None):
             link.research_task_id == task.id, Conversation.deletion_state == "active",
         ).order_by((link.branch_id == task.writing_branch_id).desc(),
                    link.superseded_at.desc().nulls_last(), link.created_at.desc(), link.id.desc()).limit(1))
-    conversation = Conversation(title=title or f"{task.title} · {branch.name}"[:300],
-                                project_id=source.project_id if source else None,
-                                trial_case=source.trial_case if source else None)
+    conversation = Conversation(
+        title=title or f"{task.title} · {branch.name}"[:300],
+        project_id=source.project_id if source else None,
+        trial_case=source.trial_case if source else None,
+        activity_at=utcnow(),
+        runtime_settings=deepcopy(source.runtime_settings) if source and source.runtime_settings else {},
+    )
     session.add(conversation)
     session.flush()
     touch_directory(session)
@@ -141,12 +148,15 @@ def require_writable(session, conversation_id):
     if link is None:
         return
     task = session.get(ResearchTask, link.research_task_id)
-    if task.deleted_at is not None:
+    if task is None or task.deleted_at is not None:
         return
     if link.status == "history":
         raise ResearchConflict(
             "research_history_conversation_readonly",
             "该会话为分支历史研发会话，请前往当前活跃会话或先将其重新激活",
         )
-    if task.home_conversation_id != conversation_id:
-        raise ResearchConflict("research_branch_conversation_readonly", "请先切换为该工作分支，再继续对话。")
+    branch = session.get(ResearchBranch, link.branch_id)
+    if branch is not None and branch.archived_at is not None:
+        raise ResearchConflict("branch_archived", "该研发分支已归档，可查看历史或从固定提交创建新分支。")
+    if branch is not None and branch.pending_delivery_id is not None:
+        raise ResearchConflict("delivery_finalizing", "研发成果仍在收尾，请先查看提交状态。")

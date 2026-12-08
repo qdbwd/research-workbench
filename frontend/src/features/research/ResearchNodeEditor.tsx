@@ -36,8 +36,13 @@ export function ResearchNodeEditor({ task, map, node, onSaved, onClose, onConfli
   const [evidenceIds, setEvidenceIds] = useState(draft?.evidenceIds ?? node?.evidence_ids ?? []);
   const pending = useRef<{ signature: string; key: string } | null>(null);
   const base = researchApi(task.id) + '/map';
+  const targetBranchId = map.branch_id ?? task.head?.branch_id;
+  const writingBranchId = task.write_branch_id ?? task.main_branch_id;
+  const branchQuery = targetBranchId && targetBranchId !== writingBranchId
+    ? `&branch_id=${encodeURIComponent(targetBranchId)}`
+    : '';
   const catalog = useResource<{ items: MapEvidence[]; next_offset: number | null }>(
-    remove ? null : `${base}/evidence?offset=${offset}`,
+    remove ? null : `${base}/evidence?offset=${offset}${branchQuery}`,
   );
   const evidence = new Map((node?.evidence ?? []).map(item => [item.id, item]));
   for (const item of catalog.data?.items ?? []) evidence.set(item.id, item);
@@ -66,6 +71,7 @@ export function ResearchNodeEditor({ task, map, node, onSaved, onClose, onConfli
     };
     const body = {
       expected_revision_id: binding.revision, expected_control_version: binding.control,
+      ...(targetBranchId && targetBranchId !== writingBranchId ? { branch_id: targetBranchId } : {}),
       reason: read('change_reason'), operation,
     };
     const signature = JSON.stringify(body);

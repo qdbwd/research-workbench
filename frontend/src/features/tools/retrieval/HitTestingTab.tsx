@@ -62,7 +62,7 @@ export function HitTestingTab({ groups, settings, onPreview }: {
   }
 
   return <div className="grid items-start gap-4 lg:grid-cols-[330px_minmax(0,1fr)]">
-    <form className={`${box} grid gap-3`} onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+    <form className={`${box} grid gap-3 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-6rem)] lg:overflow-y-auto scrollbar-subtle`} onSubmit={(event) => { event.preventDefault(); void submit(); }}>
       <div>
         <h2 className="mb-1 mt-0 text-sm font-semibold">在线召回测试（Hit Testing）</h2>
         <p className="m-0 text-xs text-muted">只读查询，用于查看召回命中、排序分数和每阶段耗时。</p>

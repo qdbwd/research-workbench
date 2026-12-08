@@ -34,6 +34,7 @@ from knowledgeops_agent.research.contracts import (
     Input,
     MapAdoptionPreview,
     OperationId,
+    RenameResearchBranch,
     ResearchCommand,
     RestoreResearchCommit,
     ReviewDelivery,
@@ -96,8 +97,8 @@ def start_receipt(conversation_id: str, operation_id: OperationId, request: Requ
 
 
 @router.get("/api/research-tasks/{task_id}")
-def research_task(task_id: str, request: Request):
-    return service(request).get(task_id)
+def research_task(task_id: str, request: Request, branch_id: Identity | None = None):
+    return service(request).get(task_id, branch_id=branch_id)
 
 
 @router.post("/api/research-tasks/{task_id}/write-branch")
@@ -148,8 +149,13 @@ def control_autonomy(task_id: str, body: ControlAutonomy, request: Request):
 
 
 @router.get("/api/research-tasks/{task_id}/map")
-def research_map(task_id: str, request: Request, revision_id: Identity | None = None):
-    return maps.get(svc(request).sessions, task_id, revision_id)
+def research_map(
+    task_id: str,
+    request: Request,
+    revision_id: Identity | None = None,
+    branch_id: Identity | None = None,
+):
+    return maps.get(svc(request).sessions, task_id, revision_id, branch_id=branch_id)
 
 
 @router.post("/api/research-tasks/{task_id}/map")
@@ -164,9 +170,13 @@ def compare_maps(task_id: str, before: Identity, after: Identity, request: Reque
 
 @router.get("/api/research-tasks/{task_id}/map/evidence")
 def map_evidence(
-    task_id: str, request: Request, offset: int = Query(0, ge=0), limit: int = Query(25, ge=1, le=50),
+    task_id: str,
+    request: Request,
+    offset: int = Query(0, ge=0),
+    limit: int = Query(25, ge=1, le=50),
+    branch_id: Identity | None = None,
 ):
-    return maps.evidence_catalog(svc(request).sessions, task_id, offset, limit)
+    return maps.evidence_catalog(svc(request).sessions, task_id, offset, limit, branch_id=branch_id)
 
 
 @router.get("/api/research-tasks/{task_id}/evidence/{evidence_id}")
@@ -195,8 +205,8 @@ def adopt_from_commit(task_id: str, body: AdoptFromResearchCommit, request: Requ
 
 
 @router.get("/api/research-tasks/{task_id}/deliveries")
-def research_deliveries(task_id: str, request: Request):
-    return deliveries.list_deliveries(svc(request).sessions, task_id)
+def research_deliveries(task_id: str, request: Request, branch_id: Identity | None = None):
+    return deliveries.list_deliveries(svc(request).sessions, task_id, branch_id=branch_id)
 
 
 @router.get("/api/research-tasks/{task_id}/deliveries/{delivery_id}")
@@ -205,8 +215,8 @@ def research_delivery(task_id: str, delivery_id: Identity, request: Request):
 
 
 @router.get("/api/research-tasks/{task_id}/experiments")
-def research_experiments(task_id: str, request: Request):
-    return experiments.list_attempts(svc(request).sessions, task_id)
+def research_experiments(task_id: str, request: Request, branch_id: Identity | None = None):
+    return experiments.list_attempts(svc(request).sessions, task_id, branch_id=branch_id)
 
 
 @router.get("/api/research-tasks/{task_id}/experiments/{attempt_id}")
@@ -292,6 +302,11 @@ def export_research_branch(
         "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
         "Cache-Control": "no-store",
     })
+
+
+@router.patch("/api/research-tasks/{task_id}/branches/{branch_id}")
+def rename_research_branch(task_id: str, branch_id: str, body: RenameResearchBranch, request: Request):
+    return commits.rename(svc(request).sessions, task_id, branch_id, body)
 
 
 @router.post("/api/research-tasks/{task_id}/branches/{branch_id}/archive")

@@ -77,17 +77,17 @@ function scenario(dirty: boolean, initial = task) {
 it('shows a clean working tree and disables sealing a duplicate snapshot', async () => {
   const { fetch } = scenario(false);
   await screen.findByText('✓ 工作区干净');
-  expect(screen.getByRole('button', { name: '封存快照' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: '提交当前变更' })).toBeDisabled();
   expect(fetch.mock.calls.some(([url]) => url.endsWith('/commit-preview'))).toBe(false);
 });
 
 it('seals with an empty message and the server-generated summary preview', async () => {
   const { fetch, user } = scenario(true);
-  const seal = await screen.findByRole('button', { name: '封存快照' });
+  const seal = await screen.findByRole('button', { name: '提交当前变更' });
   await waitFor(() => expect(seal).toBeEnabled());
   await user.click(seal);
-  const dialog = within(screen.getByRole('dialog', { name: '封存全量研发快照' }));
-  const confirm = dialog.getByRole('button', { name: '确认封存快照' });
+  const dialog = within(screen.getByRole('dialog', { name: '提交当前变更（Commit）' }));
+  const confirm = dialog.getByRole('button', { name: '确认提交' });
   await waitFor(() => expect(confirm).toBeEnabled());
   expect(dialog.getByPlaceholderText(/快照：更新 1 项简报/)).toHaveValue('');
   await user.click(confirm);

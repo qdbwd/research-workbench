@@ -2,12 +2,12 @@ import { forwardRef, useEffect, useRef, useState, type KeyboardEvent as ReactKey
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Check, ChevronDown, ExternalLink, GitBranch, MoreHorizontal, Package, Pause, Play, Plus, Sparkles, X } from 'lucide-react';
 import { ApiError, api, messageOf, send, useResource } from '../../shared/api/api';
+import { notifyConversationDirectory } from '../../shared/state/workspace';
 import { Button } from '../../shared/ui/Button';
 import { Dialog } from '../../shared/ui/Dialog';
 import { ErrorBox } from '../../shared/ui/components';
 import { returnLinkState } from '../../shared/ui/Workbench';
 import { StatusPill } from '../../shared/ui/StatusPill';
-import { ResearchAutonomy } from './ResearchAutonomy';
 import { BranchConversationLinks, ResearchConversationDialog, WriteBranchDialog } from './ResearchConversation';
 import { ResearchDeliveries } from './ResearchDeliveries';
 import { VersionDialog, type ResearchBranch, type ResearchCommit } from './ResearchCommits';
@@ -75,10 +75,12 @@ export const ResearchDockLip = forwardRef<
   const moreTrigger = useRef<HTMLButtonElement>(null);
   const branchTrigger = useRef<HTMLButtonElement>(null);
   const base = researchApi(task.id);
-  const writingId = task.write_branch_id ?? task.main_branch_id;
+  const currentBranchId = task.conversation_branch_id ?? task.viewed_branch_id ?? task.head.branch_id ?? task.write_branch_id ?? task.main_branch_id;
+  const currentBranchName = task.conversation_branch_name ?? task.viewed_branch_name ?? task.write_branch_name ?? 'main';
+  const branchQuery = `?branch=${encodeURIComponent(currentBranchId)}`;
   const branches = useResource<{ items: ResearchBranch[] }>(openMenu === 'branch' ? base + '/branches' : null,
     `${task.control_version}:${task.write_version}:${task.head.id}:${branchRefresh}`);
-  const current = branches.data?.items?.find(({ id }) => id === writingId);
+  const current = branches.data?.items?.find(({ id }) => id === currentBranchId);
 
   useEffect(() => {
     if (!openMenu) return;
@@ -101,7 +103,7 @@ export const ResearchDockLip = forwardRef<
 
   async function openFork() {
     const commitId = current?.latest_commit_id ?? current?.fork_commit_id;
-    const fromBranch = current?.latest_commit_id ? writingId
+    const fromBranch = current?.latest_commit_id ? currentBranchId
       : branches.data?.items?.find(({ commits }) => commits?.some(({ id }) => id === commitId))?.id;
     if (!commitId || !fromBranch || busy) return;
     setBusy(true);
@@ -183,12 +185,12 @@ export const ResearchDockLip = forwardRef<
           {statusLabel} · {phaseLabel}
         </span>
         <div ref={branchBox} className="min-w-0 md:relative" onKeyDown={moveMenuFocus}>
-          <button ref={branchTrigger} type="button" aria-label={`切换写入分支 · ${task.write_branch_name ?? 'main'}`}
+          <button ref={branchTrigger} type="button" aria-label={`切换写入分支 · ${currentBranchName}`}
             aria-haspopup="menu" aria-expanded={openMenu === 'branch'}
             onClick={() => setOpenMenu((open) => open === 'branch' ? null : 'branch')}
             className="inline-flex h-6 max-w-[min(210px,65vw)] items-center gap-1 rounded-full border border-line bg-white px-2.5 text-[11.5px] font-medium text-control hover:bg-[#f3f4f6]">
             <GitBranch size={12} className="shrink-0" aria-hidden="true" />
-            <span className="min-w-0 truncate">{task.write_branch_name ?? 'main'}</span>
+            <span className="min-w-0 truncate">{currentBranchName}</span>
             <ChevronDown size={12} className="shrink-0" aria-hidden="true" />
           </button>
           {openMenu === 'branch' && <div role="menu" aria-label="切换当前会话写入分支"
@@ -197,7 +199,7 @@ export const ResearchDockLip = forwardRef<
             {branches.loading && !branches.data && <p className="m-0 px-2.5 py-1 text-muted" role="status">正在读取分支…</p>}
             <ErrorBox message={branches.error} />
             {branches.data?.items?.filter((branch) => !branch.archived_at).map((branch) => {
-              const selected = branch.id === writingId;
+              const selected = branch.id === currentBranchId;
               const latest = branch.commits?.[0];
               const fork = branch.fork_source;
               const note = [latest?.short_hash ? '#' + latest.short_hash : null,
@@ -217,7 +219,7 @@ export const ResearchDockLip = forwardRef<
             <div role="separator" className="my-1 border-t border-line" />
             <button role="menuitem" type="button" disabled={busy || !(current?.latest_commit_id || current?.fork_commit_id)}
               className={menuRowDefault} onClick={() => void openFork()}>
-              <Plus size={14} aria-hidden="true" /> 从当前快照分叉新分支…
+              <Plus size={14} aria-hidden="true" /> 从当前提交分叉新分支…
             </button>
             <BranchConversationLinks branch={current} onNavigate={() => setOpenMenu(null)} className={menuRowDefault} />
             <button role="menuitem" type="button" disabled={busy}
@@ -239,8 +241,6 @@ export const ResearchDockLip = forwardRef<
         >
           研发面板
         </button>
-
-        <ResearchAutonomy task={task} onChanged={onChanged} showTrigger={open && !isRunning} />
 
         {open && isRunning && (
           <button
@@ -265,7 +265,7 @@ export const ResearchDockLip = forwardRef<
         )}
 
         {task.status === 'awaiting_acceptance' && (
-          <ResearchDeliveries task={task} />
+          <ResearchDeliveries task={task} branchId={currentBranchId} />
         )}
 
         <div ref={menuBox} className="relative" onKeyDown={moveMenuFocus}>
@@ -288,7 +288,7 @@ export const ResearchDockLip = forwardRef<
             >
               <Link
                 role="menuitem"
-                to={researchPath(task.id)}
+                to={researchPath(task.id) + branchQuery}
                 state={returnLinkState(location, '返回对话')}
                 onClick={() => setOpenMenu(null)}
                 className={menuRowDefault}
@@ -296,7 +296,7 @@ export const ResearchDockLip = forwardRef<
                 <ExternalLink size={14} className="text-control" aria-hidden="true" />
                 打开完整工作台
               </Link>
-              <Link role="menuitem" className={menuRowDefault} to={researchPath(task.id) + '?tab=deliveries'}
+              <Link role="menuitem" className={menuRowDefault} to={`${researchPath(task.id)}?tab=deliveries&branch=${encodeURIComponent(currentBranchId)}`}
                 state={returnLinkState(location, '返回对话')} onClick={() => setOpenMenu(null)}>
                 <Package size={14} aria-hidden="true" /> 研发成果
                 {task.status === 'awaiting_acceptance' && <span className="ml-auto"><StatusPill tone="warning">1</StatusPill></span>}
@@ -337,6 +337,37 @@ export const ResearchDockLip = forwardRef<
         </div>
       </div>
 
+      {(task.status === 'awaiting_acceptance' || task.status === 'completed') && (
+        <div
+          role="note"
+          className="order-last flex min-w-0 basis-full flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[#eed7ab] bg-[#fef8ec] px-2.5 py-1.5 text-[11.5px] text-[#80551d]"
+        >
+          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+            {task.status === 'awaiting_acceptance'
+              ? '待验收写锁 · 当前对话仅支持只读核对问答，退回修订后恢复写入。'
+              : '已验收里程碑 · 当前对话仅支持只读核对问答，不可修改研究地图与固定文档。'}
+          </span>
+          {task.status === 'awaiting_acceptance' ? (
+            <Link
+              to={`${researchPath(task.id)}?tab=deliveries&branch=${encodeURIComponent(currentBranchId)}`}
+              state={returnLinkState(location, '返回对话')}
+              className="button button-secondary button-compact text-[11.5px]"
+            >
+              去成果页验收 ↗
+            </Link>
+          ) : (
+            <Link
+              to={`${researchPath(task.id)}?tab=deliveries&branch=${encodeURIComponent(currentBranchId)}${
+                task.workbench?.latest_delivery?.id ? `&delivery=${encodeURIComponent(task.workbench.latest_delivery.id)}&action=restart` : ''
+              }`}
+              state={returnLinkState(location, '返回对话')}
+              className="button button-secondary button-compact text-[11.5px] text-brand"
+            >
+              开启新一轮
+            </Link>
+          )}
+        </div>
+      )}
       {task.current_topic && onOpenTopic && <div className="order-last flex min-w-0 basis-full">
         <Button type="button" variant="secondary" compact className="max-w-full rounded-full border-[#cde0d8] bg-[#eef5f2] text-brand"
           title={task.current_topic.question} onClick={() => onOpenTopic(task.current_topic!.id)}>
@@ -353,12 +384,15 @@ export const ResearchDockLip = forwardRef<
         canForkHistory={forkSource.canForkHistory} onClose={() => setForkSource(null)}
         onForked={(created) => {
           setForkSource(null);
-          if (created.conversation) navigate('/chat/' + encodeURIComponent(created.conversation.id));
-          else { setOpenMenu('branch'); setBranchRefresh((value) => value + 1); }
+          if (created.conversation) {
+            notifyConversationDirectory({ conversationId: created.conversation.id });
+            navigate('/chat/' + encodeURIComponent(created.conversation.id));
+          } else { setOpenMenu('branch'); setBranchRefresh((value) => value + 1); }
         }} />}
       {writeTarget && <WriteBranchDialog task={task} branch={writeTarget}
         onClose={() => setWriteTarget(null)} onChanged={onChanged} onRefresh={() => setBranchRefresh((value) => value + 1)} />}
-      {newConversation && <ResearchConversationDialog task={task} onChanged={onChanged} onClose={() => setNewConversation(false)} />}
+      {newConversation && <ResearchConversationDialog task={task} branchId={currentBranchId} branchName={currentBranchName}
+        onChanged={onChanged} onClose={() => setNewConversation(false)} />}
 
       {confirmingCancel && (
         <Dialog

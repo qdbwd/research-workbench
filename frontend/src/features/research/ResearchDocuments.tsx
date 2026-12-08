@@ -18,7 +18,7 @@ const documents: { key: keyof Documents; name: string; description: string }[] =
   { key: 'research_rules_md', name: 'RESEARCH_RULES.md',
     description: '创建任务时自动按默认研发守则初始化，可在对话中请助手定制，也可手动微调。' },
   { key: 'handoff_md', name: 'HANDOFF.md',
-    description: '交接文档。换班前可请助手更新，新会话前两轮自动加载。' },
+    description: '交接文档。受管区在提交 / 交付 / 新开会话时自动同步，新会话前两轮自动加载，人工精修区永不覆盖。' },
 ];
 
 export function ResearchZipLink({ task, branch, commit, children }: {
@@ -45,9 +45,13 @@ function EditResearchMetadata({ task, editing, onClose, onChanged, onRefresh }: 
   const [branchId] = useState(task.head.branch_id);
   const [expected, setExpected] = useState({ expected_revision_id: task.head.id, expected_control_version: task.control_version });
   const request = useRef<{ signature: string; id: string } | null>(null);
+  const writingBranchId = task.write_branch_id ?? task.main_branch_id;
   async function confirm() {
     if (busy || stale) return;
-    const payload = document ? { [document.key]: value } : { source_version_id: material?.source_version_id, category, note: value };
+    const branchPart = branchId && branchId !== writingBranchId ? { branch_id: branchId } : {};
+    const payload = document
+      ? { [document.key]: value, ...branchPart }
+      : { source_version_id: material?.source_version_id, category, note: value, ...branchPart };
     const signature = JSON.stringify([expected, payload]);
     if (request.current?.signature !== signature) request.current = { signature, id: crypto.randomUUID() };
     setBusy(true);
@@ -66,9 +70,12 @@ function EditResearchMetadata({ task, editing, onClose, onChanged, onRefresh }: 
     if (busy) return;
     setBusy(true);
     try {
-      const latest = await api<ResearchTask>(researchApi(task.id));
+      const url = branchId && branchId !== writingBranchId
+        ? `${researchApi(task.id)}?branch_id=${encodeURIComponent(branchId)}`
+        : researchApi(task.id);
+      const latest = await api<ResearchTask>(url);
       if (latest.head.branch_id !== branchId) {
-        setError('写入分支已切换。请回到原分支后重试，当前编辑仍保留。');
+        setError('目标分支已变化。请回到原分支后重试，当前编辑仍保留。');
         return;
       }
       setExpected({ expected_revision_id: latest.head.id, expected_control_version: latest.control_version });
@@ -85,7 +92,7 @@ function EditResearchMetadata({ task, editing, onClose, onChanged, onRefresh }: 
         : <Button type="button" disabled={busy} onClick={() => void confirm()}>{document ? '保存文档修订' : '保存分类与备注'}</Button>}
     </>}>
     <div className="grid gap-3">
-      <p className="m-0 text-xs text-control">{document ? '保存后追加不可变修订，当前活跃的自主推进许可继续有效。'
+      <p className="m-0 text-xs text-control">{document ? '保存后追加不可变修订，不影响其他分支。'
         : '仅对当前研发任务生效，不修改全局材料库原件。'}</p>
       {material && <>
         <strong className="break-words text-sm">{material.title}</strong>
@@ -121,7 +128,17 @@ export function ResearchFixedDocuments({ task, onChanged, onRefresh }: {
     ...projected.get(material.source_version_id), ...material,
   }));
   const visible = filter === 'all' ? materials : materials.filter((item) => item.category === filter);
-  const canEdit = task.status === 'open';
+  const archived = Boolean(task.viewed_branch_archived);
+  const canEdit = task.status === 'open' && !archived;
+  const lockHint = archived
+    ? '已归档分支 · 只读'
+    : task.status === 'completed'
+      ? '已验收锁定 · 开启新一轮后可编辑'
+      : task.status === 'awaiting_acceptance'
+        ? '待验收写锁 · 退回修订后可编辑'
+        : task.status !== 'open'
+          ? '当前状态只读 · 暂不可编辑'
+          : '';
   return <>
     <section className="grid min-w-0 gap-2.5 rounded-[14px] border border-line bg-white p-4" aria-label="研发固定文档">
       <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
@@ -132,11 +149,24 @@ export function ResearchFixedDocuments({ task, onChanged, onRefresh }: {
               className="rounded-lg px-2 py-1 font-mono text-xs text-control aria-pressed:bg-white aria-pressed:font-semibold aria-pressed:text-brand aria-pressed:shadow-sm"
               onClick={() => setSelected(entry.key)}>{entry.name}</button>)}
           </div>
+          {selected === 'handoff_md' && (
+            <span className="rounded-full border border-[#cde0d8] bg-[#eef5f2] px-2 py-0.5 text-[11px] font-medium text-brand">
+              受管区在提交 / 交付 / 新开会话自动同步
+            </span>
+          )}
         </div>
-        {canEdit && <Button type="button" variant="secondary" compact aria-label={selected === 'handoff_md' ? '编辑交接文档' : '编辑研发工作守则'}
-          onClick={() => setEditing({ document: selectedDocument, value: content })}>
-          <Pencil size={13} aria-hidden="true" />编辑定制
-        </Button>}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {lockHint && (
+            <span className="rounded-full border border-[#eed7ab] bg-[#fef8ec] px-2.5 py-0.5 text-[11px] font-medium text-[#80551d]">
+              {lockHint}
+            </span>
+          )}
+          <Button type="button" variant="secondary" compact disabled={!canEdit}
+            aria-label={selected === 'handoff_md' ? '编辑交接文档' : '编辑研发工作守则'}
+            onClick={() => setEditing({ document: selectedDocument, value: content })}>
+            <Pencil size={13} aria-hidden="true" />编辑定制
+          </Button>
+        </div>
       </div>
       <p className="m-0 text-xs text-muted">{selectedDocument.description}</p>
       <pre className="scrollbar-subtle m-0 max-h-60 min-w-0 overflow-auto whitespace-pre-wrap rounded-xl border border-line bg-canvas p-3 font-mono text-xs leading-relaxed [overflow-wrap:anywhere]">
@@ -166,7 +196,7 @@ export function ResearchFixedDocuments({ task, onChanged, onRefresh }: {
             <p className="mt-1 mb-0 text-muted">格式：{material.source_kind ?? '未知'} · 固定版本 {material.source_version_id}</p>
             {material.note && <p className="mt-1 mb-0 whitespace-pre-wrap text-control">{material.note}</p>}
           </div>
-          {canEdit && <Button type="button" variant="secondary" compact onClick={() => setEditing({ material })}>分类/备注</Button>}
+          <Button type="button" variant="secondary" compact disabled={!canEdit} onClick={() => setEditing({ material })}>分类/备注</Button>
         </div>)}
         {!visible.length && <p className="m-0 p-4 text-center text-xs text-muted">此分类暂无固定资料。</p>}
       </ScrollPanel>

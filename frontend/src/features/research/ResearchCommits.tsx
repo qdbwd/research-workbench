@@ -1,6 +1,7 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowLeftRight, ArrowUpRight, GitBranch, GitCommitHorizontal, LockKeyhole, RotateCcw } from 'lucide-react';
 import { ApiError, api, messageOf, send, useResource } from '../../shared/api/api';
+import { notifyConversationDirectory } from '../../shared/state/workspace';
 import { Button } from '../../shared/ui/Button';
 import { Dialog } from '../../shared/ui/Dialog';
 import { Select } from '../../shared/ui/Select';
@@ -64,31 +65,31 @@ export function VersionDialog({ base, taskTitle, fromCommit, canForkHistory = tr
     }
   }
 
-  return <Dialog title={fromCommit ? '从提交创建分支' : '封存全量研发快照'} onClose={onClose} busy={saving} footer={<>
+  return <Dialog title={fromCommit ? '从提交创建分支' : '提交当前变更（Commit）'} onClose={onClose} busy={saving} footer={<>
     <Button type="button" variant="secondary" disabled={saving} onClick={onClose}>取消</Button>
     {(stale || preview.error) && <Button type="button" variant="secondary" onClick={() => {
       setError(''); setStale(false); setRetry((previous) => previous + 1);
     }}>重新预览</Button>}
-    <Button type="button" disabled={disabled} onClick={() => void save()}>{fromCommit ? '创建分支' : '确认封存快照'}</Button>
+    <Button type="button" disabled={disabled} onClick={() => void save()}>{fromCommit ? '创建分支' : '确认提交'}</Button>
   </>}>
-    {!fromCommit && <p className="mt-0 text-[12.5px] text-control">将同时固定当前工作线的<strong>简报、研究地图、实验回执与资料及成果</strong>，生成唯一短哈希指纹。</p>}
+    {!fromCommit && <p className="mt-0 text-[12.5px] text-control">将同时固定当前分支的<strong>简报、研究地图、实验回执与资料及成果</strong>，并自动同步最新 <code>HANDOFF.md</code> 受管区块，生成唯一短哈希。</p>}
     <label className="grid gap-2 text-[12.5px] font-semibold">
-      {fromCommit ? '研发分支名称' : <span>快照说明 <span className="font-normal text-muted">（可选，留空自动使用下方变更摘要）</span></span>}
-      <input aria-label={fromCommit ? '研发分支名称' : '快照说明'} value={value} onChange={(event) => setValue(event.target.value)}
+      {fromCommit ? '研发分支名称' : <span>提交说明（Commit Message）<span className="font-normal text-muted">（可选，留空自动生成变更摘要）</span></span>}
+      <input aria-label={fromCommit ? '研发分支名称' : '提交说明'} value={value} onChange={(event) => setValue(event.target.value)}
         maxLength={fromCommit ? 100 : 1000} disabled={saving} placeholder={preview.data?.auto_message ? `自动摘要：${preview.data.auto_message}` : undefined} />
     </label>
     <ErrorBox message={error || preview.error} />
     {preview.loading && <Loading />}
     {preview.data && !preview.loading && !preview.error && (preview.data.has_changes ? <div className="mt-3 grid gap-2.5">
       <div className="rounded-[10px] border border-line bg-canvas p-3 text-xs text-control">
-        <strong>本次待封存 4 维差异</strong>
+        <strong>本次待提交 4 维差异</strong>
         {preview.data.auto_message && <p className="my-1">{preview.data.auto_message}</p>}
         {preview.data.difference && <ul className="m-0 pl-4">
           {differenceCounts(preview.data.difference).map((count, index) => <li key={dimensions[index]}>{dimensions[index]} · {count ? `${count} 项变更` : '无变更'}</li>)}
         </ul>}
       </div>
       <SnapshotContent snapshot={preview.data.snapshot} preview taskTitle={taskTitle} />
-    </div> : <p className="mb-0 text-sm text-brand">工作区干净，当前进展已封存。</p>)}
+    </div> : <p className="mb-0 text-sm text-brand">工作区干净，当前进展已全部提交。</p>)}
     {fromCommit && <div className="mt-3 grid gap-2.5" role="radiogroup" aria-label="新分支会话初始化方式">
       <p className="m-0 text-sm text-control">从「{fromCommit.message}」继承简报、研究地图和两份固定文档。</p>
         <ConversationChoice name="fork-conversation" title="新开干净会话" value="clean" checked={conversationMode === 'clean'}
@@ -124,13 +125,13 @@ function RestoreDialog({ task, branch, commit, onClose, onSaved }: {
       setBusy(false);
     }
   }
-  return <Dialog title={commit ? '恢复工作区到此快照' : '丢弃未提交改动'} onClose={onClose} busy={busy} footer={<>
+  return <Dialog title={commit ? '恢复工作区到此提交' : '丢弃未提交改动'} onClose={onClose} busy={busy} footer={<>
     <Button type="button" variant="secondary" disabled={busy} onClick={onClose}>取消</Button>
     <Button type="button" disabled={busy} variant={commit || stale ? 'primary' : 'danger'} onClick={() => void submit()}>
       {stale ? '刷新工作区' : commit ? '确认恢复' : '确认丢弃'}
     </Button>
   </>}>
-    <p className="m-0 text-sm">将 <strong>{branch.name}</strong> 的工作区恢复到{commit ? `快照 ${snapshotHash(commit)}` : '分支的最新快照'}。恢复会追加一条修订，保留历史快照、实验回执与成果。</p>
+    <p className="m-0 text-sm">将 <strong>{branch.name}</strong> 的工作区恢复到{commit ? `提交 ${snapshotHash(commit)}` : '分支的最新提交'}。恢复会追加一条修订，保留历史提交、实验回执与成果。</p>
     <ErrorBox message={error} />
   </Dialog>;
 }
@@ -183,7 +184,7 @@ function CompareCommits({ base, branches, branch, initial, refresh, onAdopt }: {
     const choice = choices.find((entry) => entry.branch.id === selection.branchId);
     const classes = 'min-w-0 w-full [&>button]:min-w-0 [&>button]:w-full [&>button]:rounded-[10px] [&>button]:text-[12.5px]';
     return <div className="grid min-w-0 gap-1.5">
-      <span className="text-xs font-semibold text-muted">{label}（分支 / 快照）</span>
+      <span className="text-xs font-semibold text-muted">{label}（分支 / 提交）</span>
       <div className="grid min-w-0 grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-2">
         <Select className={classes} aria-label={label.slice(0, 2) + '分支'} value={selection.branchId}
           onValueChange={(branchId) => {
@@ -207,7 +208,7 @@ function CompareCommits({ base, branches, branch, initial, refresh, onAdopt }: {
   return <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
     <header className="flex flex-wrap items-start justify-between gap-2">
       <div><h2 className="m-0 text-[15px] font-semibold">全分支 · 全版本对称对比（Split Diff）</h2>
-        <p className="my-1 text-xs text-muted">任意分支的所有快照与工作区 HEAD 均可两两对比（{branches.length + commits.length} 个版本）。</p></div>
+        <p className="my-1 text-xs text-muted">任意分支的所有提交与工作区 HEAD 均可两两对比（{branches.length + commits.length} 个版本）。</p></div>
       <Segments label="对比内容"><Segment active={onlyChanged} onClick={() => setOnlyChanged(true)}>仅看变更（{changed}）</Segment>
         <Segment active={!onlyChanged} onClick={() => setOnlyChanged(false)}>查看全部（{total}）</Segment></Segments>
     </header>
@@ -255,9 +256,11 @@ function BranchLifecycleDialog({ action, task, branch, onClose, onChanged, onRef
           operation_id: operation.current, expected_revision_id: branch.head.id,
         });
       } else {
-        onChanged(await send<ResearchTask>(`${branchPath(base, branch.id)}/restart`, {
+        const updated = await send<ResearchTask>(`${branchPath(base, branch.id)}/restart`, {
           operation_id: operation.current, expected_control_version: version,
-        }));
+        });
+        if (updated.home_conversation_id) notifyConversationDirectory({ conversationId: updated.home_conversation_id });
+        onChanged(updated);
       }
       onRefresh();
       onClose();
@@ -288,13 +291,21 @@ function BranchLifecycleDialog({ action, task, branch, onClose, onChanged, onRef
 }
 
 
-export function ResearchCommits({ task, onChanged, onRefresh, startSave = false, initialBranch }: {
-  task: ResearchTask; onChanged: (task: ResearchTask) => void; onRefresh?: () => void; startSave?: boolean; initialBranch?: string;
+export function ResearchCommits({ task, onChanged, onRefresh, onSelectBranch, startSave = false, initialBranch }: {
+  task: ResearchTask; onChanged: (task: ResearchTask) => void; onRefresh?: () => void; onSelectBranch?: (branchId: string) => void;
+  startSave?: boolean; initialBranch?: string;
 }) {
   const navigate = useNavigate();
   const base = researchApi(task.id);
   const [refresh, setRefresh] = useState(0);
-  const [viewBranch, setViewBranch] = useState(initialBranch || task.write_branch_id || task.main_branch_id);
+  const [viewBranch, setViewBranch] = useState(initialBranch || task.viewed_branch_id || task.write_branch_id || task.main_branch_id);
+  useEffect(() => {
+    if (initialBranch && initialBranch !== viewBranch) {
+      setViewBranch(initialBranch);
+      setSelected('');
+      setMode('work');
+    }
+  }, [initialBranch, viewBranch]);
   const [selected, setSelected] = useState('');
   const [mode, setMode] = useState<'work' | 'snapshot' | 'compare'>('work');
   const [action, setAction] = useState<'save' | 'fork' | null>(startSave ? 'save' : null);
@@ -317,12 +328,13 @@ export function ResearchCommits({ task, onChanged, onRefresh, startSave = false,
   const writingId = task.write_branch_id ?? task.main_branch_id;
   const ended = task.status === 'closed' || task.status === 'completed';
   const canReopen = ended && viewed?.id !== writingId && Boolean(viewed?.fork_commit_id && viewed.head?.number === 1);
-  const canBindConversation = viewed && !viewed.archived_at && (task.status === 'open' || viewed.id === writingId || canReopen);
+  const canBindConversation = viewed && !viewed.archived_at
+    && (task.status === 'open' || (viewed.id === writingId && !['awaiting_acceptance', 'completed'].includes(task.status)) || canReopen);
   const difference = working.data?.difference;
   const counts = differenceCounts(difference);
   const total = counts.reduce((sum, value) => sum + value, 0);
   const dirty = working.data?.has_changes ?? (total > 0);
-  const canSave = Boolean(viewed && !viewed.archived_at && dirty && !working.loading && !working.error);
+  const canSave = Boolean(viewed && !viewed.archived_at && task.status === 'open' && dirty && !working.loading && !working.error);
   const canRestore = Boolean(viewed && !viewed.archived_at && task.status === 'open' && !branches.loading);
   const baseLabel = working.data?.base_short_hash ? '#' + working.data.base_short_hash : '初始进展';
   const commitName = (id?: string | null) => {
@@ -337,6 +349,7 @@ export function ResearchCommits({ task, onChanged, onRefresh, startSave = false,
     setSelected('');
     setMode('work');
     setNotice('');
+    onSelectBranch?.(id);
   }
   function restored(next?: ResearchTask) {
     setRestore(undefined);
@@ -352,40 +365,41 @@ export function ResearchCommits({ task, onChanged, onRefresh, startSave = false,
   return <div className="grid gap-3.5">
     <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-line bg-white px-4 py-3">
       <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs" role="group" aria-label="查看分支">
-        <span className="text-muted">查看分支</span>
-        <Select aria-label="选择查看分支" value={viewBranch} onValueChange={switchBranch} disabled={!items.length}
-          className="min-w-0 w-[min(260px,100%)] [&>button]:w-full">
-          {[false, true].flatMap((archived) => items.filter((item) => Boolean(item.archived_at) === archived).map((item) =>
-            <Select.Option key={item.id} value={item.id} group={archived ? '已归档分支 · 只读' : '活跃分支'}>
-              {item.name}{item.id === writingId ? '（当前写入）' : ''}{archived ? ' · 只读' : ''}
-            </Select.Option>))}
-        </Select>
-        {viewed && <ResearchZipLink task={task.id} branch={viewed.id}>{`导出 ${viewed.name} 工作区 (.zip)`}</ResearchZipLink>}
+        {!onSelectBranch && (
+          <>
+            <span className="text-muted">查看分支</span>
+            <Select aria-label="选择查看分支" value={viewBranch} onValueChange={switchBranch} disabled={!items.length}
+              className="min-w-0 w-[min(260px,100%)] [&>button]:w-full">
+              {[false, true].flatMap((archived) => items.filter((item) => Boolean(item.archived_at) === archived).map((item) =>
+                <Select.Option key={item.id} value={item.id} group={archived ? '已归档分支 · 只读' : '活跃分支'}>
+                  {item.name}{item.id === writingId ? '（当前写入）' : ''}{archived ? ' · 只读' : ''}
+                </Select.Option>))}
+            </Select>
+          </>
+        )}
         {working.data && !working.error && !working.loading && <StatusPill tone={dirty ? 'warning' : 'success'}>
-          {dirty ? (total ? `● 工作区有 ${total} 处未提交变更` : '● 工作区待首次封存') : '工作区干净'}
+          {dirty ? (total ? `● 工作区有 ${total} 处未提交变更` : '● 工作区待首次提交') : '工作区干净'}
         </StatusPill>}
+        {viewed && <ResearchZipLink task={task.id} branch={viewed.id}>{`导出 ${viewed.name} 工作区 (.zip)`}</ResearchZipLink>}
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <Segments label="版本视图">
+        <Segments label="提交子视图">
           <Segment active={mode === 'work'} onClick={() => setMode('work')}>工作区变更</Segment>
-          <Segment active={mode === 'snapshot'} disabled={!entries.length} onClick={() => setMode('snapshot')}>快照详情</Segment>
+          <Segment active={mode === 'snapshot'} disabled={!entries.length} onClick={() => setMode('snapshot')}>提交详情</Segment>
           <Segment active={mode === 'compare'} disabled={!viewed} onClick={() => setMode('compare')}>
             <ArrowLeftRight size={13} aria-hidden="true" /> 全分支 A/B 对比
           </Segment>
         </Segments>
-        <Button type="button" className={compact} disabled={!canSave} onClick={() => setAction('save')}>
-          <GitCommitHorizontal size={14} aria-hidden="true" /> 封存快照
-        </Button>
       </div>
     </div>
 
     {viewed?.archived_at && <p className="m-0 flex items-start gap-2 rounded-xl border border-[#eed7ab] bg-[#fef8ec] px-4 py-2.5 text-xs text-[#80551d]">
       <LockKeyhole size={15} className="shrink-0" aria-hidden="true" />
-      <span><strong>已归档分支（严格只读）</strong> · 可浏览历史快照、对比、分叉和导出 Markdown (.zip)。</span>
+      <span><strong>已归档分支（严格只读）</strong> · 可浏览历史提交、对比、分叉和导出 Markdown (.zip)。</span>
     </p>}
     {viewed && (viewed.id !== writingId || viewed.archived_at) && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-white px-4 py-2.5 text-xs">
       <span className="text-muted">当前正在浏览分支 <strong className="text-ink">{viewed.name}</strong>
-        {task.home_conversation_id && `（会话当前写入：${task.write_branch_name ?? 'main'}）`}</span>
+        {task.home_conversation_id && `（默认主入口：${task.write_branch_name ?? 'main'}）`}</span>
       <div className="flex flex-wrap gap-2">
         {!viewed.archived_at && task.status === 'open' && <Button type="button" variant="secondary" className={compact}
           onClick={() => setWriteTarget(viewed)}>切换为此工作分支</Button>}
@@ -402,15 +416,15 @@ export function ResearchCommits({ task, onChanged, onRefresh, startSave = false,
     {notice && <p className="m-0 rounded-xl bg-[#eef5f2] px-3.5 py-2 text-xs text-brand" role="status">{notice}</p>}
 
     <div className="grid min-w-0 items-start gap-3.5 min-[901px]:grid-cols-[minmax(250px,310px)_minmax(0,1fr)]">
-      <aside className="min-w-0 rounded-2xl border border-line bg-white p-3.5" aria-label="快照历史">
+      <aside className="scrollbar-subtle min-w-0 rounded-2xl border border-line bg-white p-3.5 lg:max-h-[calc(100dvh-13rem)] lg:overflow-y-auto" aria-label="提交历史">
         <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="m-0 min-w-0 text-[13.5px] font-semibold [overflow-wrap:anywhere]">快照历史 · {viewed?.name ?? task.write_branch_name ?? 'main'}（{entries.length}）</h2>
+          <h2 className="m-0 min-w-0 text-[13.5px] font-semibold [overflow-wrap:anywhere]">提交历史 · {viewed?.name ?? task.viewed_branch_name ?? task.write_branch_name ?? 'main'}（{entries.length}）</h2>
           {canBindConversation && <Button type="button" variant="secondary" className={compact}
             onClick={() => setCreatingConversation(true)}>为此分支新开会话 <ArrowUpRight size={13} aria-hidden="true" /></Button>}
         </div>
         <p className="mt-0 mb-2.5 text-[11.5px] text-muted">{viewed?.fork_source
           ? <>分叉自 {viewed.fork_source.branch_name} <span className={hashStyle}>#{viewed.fork_source.short_hash}</span></>
-          : '初始工作线 · 快照固定简报、地图、实验与成果。'}</p>
+          : '初始工作线 · 提交固定简报、地图、实验与成果，并自动同步 HANDOFF.md。'}</p>
         {(branches.loading || history.loading) && !entries.length && <Loading />}
         {!branches.loading && !history.loading && !entries.length && <p className="m-0 rounded-xl border border-dashed border-line bg-canvas px-3 py-4 text-center text-xs text-muted">此分支还没有正式提交。</p>}
         <div className="grid gap-2">
@@ -434,7 +448,7 @@ export function ResearchCommits({ task, onChanged, onRefresh, startSave = false,
         </div>
       </aside>
 
-      <section className="min-w-0 rounded-2xl border border-line bg-white p-3.5 md:p-4">
+      <section className="scrollbar-subtle min-w-0 rounded-2xl border border-line bg-white p-3.5 md:p-4 lg:max-h-[calc(100dvh-13rem)] lg:overflow-y-auto">
         {mode === 'compare' && viewed && <CompareCommits key={viewed.id} base={base} branches={items} branch={viewed} initial={selected}
           refresh={changeKey} onAdopt={task.status === 'open' ? setAdoption : undefined} />}
         {mode === 'snapshot' && <>
@@ -448,14 +462,14 @@ export function ResearchCommits({ task, onChanged, onRefresh, startSave = false,
                 </div>
                 <h2 className="mb-0.5 mt-1.5 text-[15px] font-semibold [overflow-wrap:anywhere]">{fixed.data.message}</h2>
                 <span className="text-xs text-muted">{new Date(fixed.data.created_at).toLocaleString('zh-CN', { dateStyle: 'short', timeStyle: 'short' })}
-                  {commitName(fixed.data.parent_commit_id) && ` · 父快照 ${commitName(fixed.data.parent_commit_id)}`} · 快照详情 · 只读</span>
+                  {commitName(fixed.data.parent_commit_id) && ` · 父提交 ${commitName(fixed.data.parent_commit_id)}`} · 提交详情 · 只读</span>
               </div>
               <div className="flex flex-wrap gap-1.5">
-                <ResearchZipLink task={task.id} branch={viewBranch} commit={fixed.data.id}>导出此快照 (.zip)</ResearchZipLink>
+                <ResearchZipLink task={task.id} branch={viewBranch} commit={fixed.data.id}>导出此提交 (.zip)</ResearchZipLink>
                 {viewed && canRestore && <Button type="button" variant="secondary" className={compact}
-                  onClick={() => setRestore({ branch: viewed, commit: fixed.data })}><RotateCcw size={13} aria-hidden="true" /> 恢复工作区到此快照</Button>}
+                  onClick={() => setRestore({ branch: viewed, commit: fixed.data })}><RotateCcw size={13} aria-hidden="true" /> 恢复工作区到此提交</Button>}
                 <Button type="button" variant="secondary" className={`${compact} border-[#cde0d8] bg-[#eef5f2] text-brand`} onClick={() => setAction('fork')}>
-                  <GitBranch size={13} aria-hidden="true" /> 从此快照分叉
+                  <GitBranch size={13} aria-hidden="true" /> 从此提交创建分支
                 </Button>
               </div>
             </div>
@@ -470,23 +484,23 @@ export function ResearchCommits({ task, onChanged, onRefresh, startSave = false,
             <div className="flex flex-wrap items-start justify-between gap-2.5">
               <div>
                 <h2 className="m-0 text-[15px] font-semibold">当前工作区相对 <span className={hashStyle}>{baseLabel}</span> 的未提交变更</h2>
-                <p className="mb-0 mt-1 text-xs text-muted">覆盖简报、研究地图、实验验证与资料及成果四个维度。</p>
+                <p className="mb-0 mt-1 text-xs text-muted">提交将固定 4 维状态并自动同步最新 HANDOFF.md 受管区块。</p>
               </div>
-              {dirty && <div className="flex flex-wrap gap-2">
-                {viewed && canRestore && total > 0 && (viewed.latest_commit_id || viewed.fork_commit_id) && <Button type="button" variant="danger" className={compact}
+              <div className="flex flex-wrap gap-2">
+                {dirty && viewed && canRestore && total > 0 && (viewed.latest_commit_id || viewed.fork_commit_id) && <Button type="button" variant="danger" className={compact}
                   onClick={() => setRestore({ branch: viewed, commit: null })}><RotateCcw size={13} aria-hidden="true" /> 丢弃未提交改动</Button>}
                 <Button type="button" className={compact} disabled={!canSave} onClick={() => setAction('save')}>
-                  <GitCommitHorizontal size={14} aria-hidden="true" /> 封存为新快照
+                  <GitCommitHorizontal size={14} aria-hidden="true" /> 提交当前变更
                 </Button>
-              </div>}
+              </div>
             </div>
             {dirty ? <>
               <Dimensions values={counts.map((count) => count ? `${count} 项变更` : '无变更')} changed={counts.map(Boolean)} />
               {difference && total > 0 ? <SplitDiff groups={buildDiffGroups(difference)} onlyChanges leftLabel={`基线 ${baseLabel}`} rightLabel="当前工作区 HEAD" />
-                : <p className="m-0 rounded-xl border border-dashed border-line p-4 text-sm text-muted">封存首个快照可固定当前工作区的完整研发状态。</p>}
+                : <p className="m-0 rounded-xl border border-dashed border-line p-4 text-sm text-muted">首次提交可固定当前工作区的完整研发状态。</p>}
             </> : <div className="rounded-xl border border-dashed border-line p-8 text-center text-sm text-muted">
               <strong className="mb-1 block text-brand">✓ 工作区干净</strong>
-              当前简报、地图、实验与成果均与最新快照 <span className={hashStyle}>{baseLabel}</span> 一致。
+              当前简报、地图、实验与成果均与最新提交 <span className={hashStyle}>{baseLabel}</span> 一致。
             </div>}
           </div>}
         </>}
@@ -499,8 +513,10 @@ export function ResearchCommits({ task, onChanged, onRefresh, startSave = false,
       canForkHistory={Boolean(viewed?.active_conversation)}
       onForked={(created) => {
         setAction(null);
-        if (created.conversation) navigate('/chat/' + encodeURIComponent(created.conversation.id));
-        else { switchBranch(created.id); refreshView(); onRefresh?.(); }
+        if (created.conversation) {
+          notifyConversationDirectory({ conversationId: created.conversation.id });
+          navigate('/chat/' + encodeURIComponent(created.conversation.id));
+        } else { switchBranch(created.id); refreshView(); onRefresh?.(); }
       }} />}
     {writeTarget && <WriteBranchDialog task={task} branch={writeTarget} onClose={() => setWriteTarget(null)} onChanged={onChanged} onRefresh={onRefresh} />}
     {lifecycle && <BranchLifecycleDialog task={task} {...lifecycle} onChanged={onChanged}

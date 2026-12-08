@@ -76,12 +76,14 @@ def _fixed(session, branch, revision_id):
     return row
 
 
-def get(sessions, task_id, revision_id=None):
+def get(sessions, task_id, revision_id=None, branch_id=None):
     with sessions() as session:
         revision = session.get(ResearchRevision, revision_id) if revision_id else None
         if revision_id and revision is None:
             raise KeyError("没有找到该研发的固定研究版本。")
-        _, branch = for_task(session, task_id, revision.branch_id if revision else None)
+        if revision is not None and branch_id is not None and revision.branch_id != branch_id:
+            raise KeyError("没有找到该主线的固定研究版本。")
+        _, branch = for_task(session, task_id, revision.branch_id if revision else branch_id)
         head = _fixed(session, branch, revision_id or branch.head_revision_id)
         return _workbench_map(session, branch, head)
 
@@ -144,9 +146,9 @@ def _workbench_map(session, branch, head):
     return result
 
 
-def evidence_catalog(sessions, task_id, offset, limit):
+def evidence_catalog(sessions, task_id, offset, limit, branch_id=None):
     with sessions() as session:
-        task, branch = for_task(session, task_id)
+        task, branch = for_task(session, task_id, branch_id)
         bound = Run.input_data["research"]
         scope = (bound["task_id"].as_string() == task.id, bound["branch_id"].as_string() == branch.id)
         observed = select(Evidence.id, Evidence.created_at).join(
@@ -251,9 +253,7 @@ def _write(session, task, branch, head, nodes, reason, *, actor, origin, adoptio
     from knowledgeops_agent.research.service import notify_revision
 
     notify_revision(session, task, branch, new, run_id=(run_change or {}).get("run_id"))
-    writing = branch if task.writing_branch_id == branch.id else session.get(ResearchBranch, task.writing_branch_id)
-    current = new if writing.id == branch.id else session.get(ResearchRevision, writing.head_revision_id)
-    return {"task": task_view(task, current, writing), "map": _map_view(session, new, nodes)}
+    return {"task": task_view(task, new, branch), "map": _map_view(session, new, nodes)}
 
 
 def apply(session, task, branch, operation, reason, *, actor, run_id=None):
@@ -288,6 +288,8 @@ def apply(session, task, branch, operation, reason, *, actor, run_id=None):
 def edit(sessions, task_id, body):
     key = "research:map:" + fingerprint([task_id, body.operation_id])
     payload = body.model_dump(exclude={"operation_id"})
+    if payload.get("branch_id") is None:
+        payload.pop("branch_id", None)
     if body.operation.action == "save" and "ruled_out" not in body.operation.node.model_fields_set:
         payload["operation"]["node"].pop("ruled_out")
     request_hash = fingerprint(payload)
@@ -296,7 +298,7 @@ def edit(sessions, task_id, body):
         prior = _read_receipt(session, key, request_hash)
         if prior is not None:
             return prior
-        task, branch = for_task(session, task_id)
+        task, branch = for_task(session, task_id, body.branch_id)
         _check_head(task, branch, body)
         result = apply(session, task, branch, body.operation, body.reason, actor="user")
         return _save_receipt(session, key, request_hash, result)
@@ -436,7 +438,8 @@ def _adoption(session, task, branch, body, *, from_commit, persist=False):
 
 def preview(sessions, task_id, body, *, from_commit=False):
     with sessions() as session:
-        task, branch = for_task(session, task_id, body.target_branch_id if from_commit else None)
+        branch_id = body.target_branch_id if from_commit else body.branch_id
+        task, branch = for_task(session, task_id, branch_id)
         _, proposal, _ = _adoption(session, task, branch, body, from_commit=from_commit)
         return proposal
 
@@ -444,6 +447,8 @@ def preview(sessions, task_id, body, *, from_commit=False):
 def adopt(sessions, task_id, body, *, from_commit=False):
     key = ("research:commit-adopt:" if from_commit else "research:adopt:") + fingerprint([task_id, body.operation_id])
     payload = body.model_dump(exclude={"operation_id"})
+    if not from_commit and payload.get("branch_id") is None:
+        payload.pop("branch_id", None)
     if from_commit and body.mode == "replace" and body.parent_strategy == "common_ancestor":
         del payload["mode"], payload["parent_strategy"]
     request_hash = fingerprint(payload)
@@ -452,7 +457,8 @@ def adopt(sessions, task_id, body, *, from_commit=False):
         prior = _read_receipt(session, key, request_hash)
         if prior is not None:
             return prior
-        task, branch = for_task(session, task_id, body.target_branch_id if from_commit else None)
+        branch_id = body.target_branch_id if from_commit else body.branch_id
+        task, branch = for_task(session, task_id, branch_id)
         nodes, proposal, origin = _adoption(session, task, branch, body, from_commit=from_commit, persist=True)
         if proposal["preview_hash"] != body.preview_hash:
             raise ResearchConflict("adoption_conflict", "预览已变化，请复核后再次确认。")

@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Check,
+  ChevronDown,
   ChevronRight,
   GitBranch,
+  LockKeyhole,
   MessageSquare,
+  Pencil,
   Plus,
   Search,
   Trash2,
@@ -14,7 +18,7 @@ import { Dialog } from '../../shared/ui/Dialog';
 import { Empty, ErrorBox, Loading } from '../../shared/ui/components';
 import { BackLink, returnLinkState, WorkbenchHeading, WorkbenchPanel } from '../../shared/ui/Workbench';
 import { ResearchBrief } from './ResearchBrief';
-import { ResearchCommits } from './ResearchCommits';
+import { ResearchCommits, type ResearchBranch } from './ResearchCommits';
 import { ResearchControls } from './ResearchControls';
 import { EmbeddedResearchDeliveries } from './ResearchDeliveries';
 import { EmbeddedResearchExperiments } from './ResearchExperimentsPage';
@@ -25,6 +29,7 @@ import { ResearchConversationControl } from './ResearchConversation';
 import {
   displayResearchTitle,
   isNewerResearchTask,
+  renameResearchBranch,
   researchApi,
   researchPath,
   researchPhases,
@@ -142,7 +147,7 @@ export function ResearchList() {
               </button>
             ))}
           </div>
-          <div className="relative w-60 max-sm:w-full">
+          <div className="relative w-60 max-md:w-full">
             <input
               type="search"
               aria-label="搜索研发任务"
@@ -339,6 +344,80 @@ function resolveTab(raw: string | null, fallback: ResearchTab): ResearchTab {
   return fallback;
 }
 
+function RenameBranchDialog({
+  taskId,
+  branch,
+  onClose,
+  onRenamed,
+}: {
+  taskId: string;
+  branch: ResearchBranch;
+  onClose: () => void;
+  onRenamed: () => void;
+}) {
+  const [name, setName] = useState(branch.name);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const operation = useRef<{ name: string; id: string } | null>(null);
+  const trimmed = name.trim();
+  const disabled = busy || !trimmed || trimmed === branch.name;
+
+  async function save() {
+    if (disabled) return;
+    if (operation.current?.name !== trimmed) {
+      operation.current = { name: trimmed, id: crypto.randomUUID() };
+    }
+    setBusy(true);
+    setError('');
+    try {
+      await renameResearchBranch(taskId, branch.id, operation.current.id, trimmed);
+      onRenamed();
+      onClose();
+    } catch (failure) {
+      setError(messageOf(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog
+      title="重命名分支"
+      size="narrow"
+      busy={busy}
+      onClose={onClose}
+      footer={
+        <>
+          <Button type="button" variant="secondary" disabled={busy} onClick={onClose}>取消</Button>
+          <Button type="button" disabled={disabled} onClick={() => void save()}>
+            {busy ? '正在保存…' : '保存名称'}
+          </Button>
+        </>
+      }
+    >
+      <label className="m-0 grid gap-1.5 text-xs font-semibold text-ink">
+        新分支名称（同任务下不可重名，不中断运行中的会话）
+        <input
+          type="text"
+          aria-label="新分支名称"
+          value={name}
+          maxLength={100}
+          autoFocus
+          disabled={busy}
+          onChange={(event) => setName(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !disabled) {
+              event.preventDefault();
+              void save();
+            }
+          }}
+        />
+      </label>
+      <ErrorBox message={error} />
+    </Dialog>
+  );
+}
+
 function CurrentResearch({
   loaded,
   defaultTab = 'brief',
@@ -352,20 +431,36 @@ function CurrentResearch({
   const location = useLocation();
   const [observed, setObserved] = useState<ResearchTask | null>(null);
   const [adjusting, setAdjusting] = useState<ResearchPhase | null>(null);
+  const [branchMenuOpen, setBranchMenuOpen] = useState(false);
+  const [renamingBranch, setRenamingBranch] = useState<ResearchBranch | null>(null);
+  const [stoppingAutonomy, setStoppingAutonomy] = useState(false);
   const [draftSubmitting, setDraftSubmitting] = useState(false);
   const [draftRun, setDraftRun] = useState<string | null>(null);
   const draftRequest = useRef<string | null>(null);
+  const branchMenuRef = useRef<HTMLDivElement>(null);
+  const branchTriggerRef = useRef<HTMLButtonElement>(null);
   const draftBusy = draftSubmitting || draftRun !== null;
   const [draftNotice, setDraftNotice] = useState('');
   const [draftError, setDraftError] = useState('');
 
-  // 丢失旧响应后重放可能返回较早的回执；当前页仍以已知的最新修订为准。
+  // 丢失旧响应后重放可能返回较早的回执；仅同分支按版本号比较，防止切换分支串态。
   const task = observed && isNewerResearchTask(observed, loaded) ? observed : loaded;
+  const viewedBranchId = task.viewed_branch_id ?? task.head.branch_id ?? task.write_branch_id ?? task.main_branch_id;
+  const viewedBranchName = task.viewed_branch_name ?? task.workbench?.git.branch_name ?? task.write_branch_name ?? 'main';
+  const viewedBranchArchived = Boolean(task.viewed_branch_archived);
+  const isMainBranch = viewedBranchId === task.main_branch_id;
+  const isReadonly = viewedBranchArchived || task.status !== 'open';
   const activeTab = resolveTab(params.get('tab'), params.has('delivery') ? 'deliveries' : defaultTab);
   const workbench = task.workbench ?? loaded.workbench;
   const git = workbench?.git;
   const counts = workbench?.counts;
   const latest = workbench?.latest_delivery;
+  const branches = useResource<{ items: ResearchBranch[] }>(
+    `${researchApi(task.id)}/branches`,
+    `${task.control_version}:${task.write_version ?? 1}:${task.head.id}:${viewedBranchName}`,
+  );
+  const branchItems = branches.data?.items ?? [];
+  const currentBranchMeta = branchItems.find((item) => item.id === viewedBranchId);
   const phases = Object.keys(researchPhases) as ResearchPhase[];
   const stage = phases.indexOf(task.head.state.phase);
   const stageDescriptions = [
@@ -375,8 +470,43 @@ function CurrentResearch({
     '查漏补缺、结构化结论与固定交付',
   ];
 
+  useEffect(() => {
+    if (!branchMenuOpen) return;
+    const onPointer = (event: PointerEvent) => {
+      if (!branchMenuRef.current?.contains(event.target as Node)) setBranchMenuOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setBranchMenuOpen(false);
+        branchTriggerRef.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', onPointer);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onPointer);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [branchMenuOpen]);
+
   function remember(snapshot: ResearchTask) {
     setObserved((prior) => (prior && isNewerResearchTask(prior, snapshot) ? prior : snapshot));
+  }
+
+  function selectBranch(branchId: string) {
+    setBranchMenuOpen(false);
+    setObserved(null);
+    setParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        next.set('branch', branchId);
+        next.delete('action');
+        next.delete('delivery');
+        ['node', 'revision', 'before', 'after', 'diff'].forEach((key) => next.delete(key));
+        return next;
+      },
+      { replace: true, state: location.state },
+    );
   }
 
   function selectTab(tab: ResearchTab) {
@@ -392,6 +522,25 @@ function CurrentResearch({
       },
       { replace: true, state: location.state },
     );
+  }
+
+  async function stopLegacyAutonomy() {
+    if (stoppingAutonomy) return;
+    setStoppingAutonomy(true);
+    setDraftError('');
+    try {
+      const next = await send<ResearchTask>(`${researchApi(task.id)}/control`, {
+        action: 'pause',
+        expected_control_version: task.control_version,
+        operation_id: crypto.randomUUID(),
+      });
+      remember(next);
+      onRefresh();
+    } catch (failure) {
+      setDraftError(messageOf(failure));
+    } finally {
+      setStoppingAutonomy(false);
+    }
   }
 
   useEffect(() => {
@@ -431,14 +580,26 @@ function CurrentResearch({
     };
   }, [draftRun, onRefresh]);
 
+  const activeBranchConvId = currentBranchMeta?.active_conversation?.id
+    ?? (viewedBranchId === (task.write_branch_id ?? task.main_branch_id) ? task.home_conversation_id : null);
+  const tabRefs = useRef<Partial<Record<ResearchTab, HTMLButtonElement | null>>>({});
+
+  useEffect(() => {
+    const el = tabRefs.current[activeTab];
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+    }
+  }, [activeTab]);
+
   async function requestAutoDraftBrief() {
-    if (!task.home_conversation_id || draftBusy) return;
+    const targetConversationId = activeBranchConvId ?? task.home_conversation_id;
+    if (!targetConversationId || draftBusy) return;
     setDraftSubmitting(true);
     setDraftError('');
     setDraftNotice('');
     draftRequest.current ??= crypto.randomUUID();
     try {
-      const run = await send<{ id: string }>(`/api/conversations/${encodeURIComponent(task.home_conversation_id)}/messages`, {
+      const run = await send<{ id: string }>(`/api/conversations/${encodeURIComponent(targetConversationId)}/messages`, {
         content: '请根据当前目标与固定材料，调用 set_research_focus 补全简报的空白字段。保留已填写内容与用户锁定的阶段，完成后给出简要说明。',
         request_key: draftRequest.current,
       });
@@ -452,8 +613,8 @@ function CurrentResearch({
     }
   }
 
-  const chat = task.home_conversation_id ? '/chat/' + encodeURIComponent(task.home_conversation_id) : null;
-  const commitLabel = git?.latest_commit_short_hash ? `#${git.latest_commit_short_hash}` : '未封存';
+  const chat = activeBranchConvId ? '/chat/' + encodeURIComponent(activeBranchConvId) : null;
+  const commitLabel = git?.latest_commit_short_hash ? `#${git.latest_commit_short_hash}` : '未提交';
   const changes = git?.uncommitted_total ?? 0;
   const cleanWorktree = Boolean(counts?.commits_total && changes === 0);
   const tabBadges = {
@@ -462,18 +623,22 @@ function CurrentResearch({
     deliveries: counts?.deliveries_pending ? `${counts.deliveries_pending} 待验收` : counts?.deliveries_total,
   };
   const permit = workbench?.autonomy;
-  const autonomy = permit?.status;
-  const activeBudget = autonomy === 'active' && permit?.budgets && permit.usage
+  const legacyAutonomyActive = permit?.status === 'active';
+  const activeBudget = legacyAutonomyActive && permit?.budgets && permit.usage
     ? ' · ' + permit.usage.model_requests + '/' + permit.budgets.model_requests + ' 请求 · 剩余 '
       + Math.max(0, Math.ceil((permit.budgets.active_seconds - permit.usage.active_ms / 1000) / 60)) + ' 分钟'
     : '';
-  const permitTone = autonomy === 'active' ? 'border-[#cde0d8] bg-[#eef5f2] text-brand'
-    : autonomy === 'revoked' ? 'border-line bg-canvas text-control'
-      : 'border-[#fde68a] bg-[#fef3c7] text-[#b45309]';
-  const permitText: Record<string, string> = {
-    active: '自主推进运行中', paused: '自主推进已暂停', recovery_required: '等待恢复',
-    exhausted: '自主推进额度已用完', revoked: '自主授权已结束',
-  };
+  const activeBranches = branchItems.filter((item) => !item.archived_at);
+  const archivedBranches = branchItems.filter((item) => Boolean(item.archived_at));
+  const canRenameCurrent = Boolean(currentBranchMeta && !isMainBranch && !viewedBranchArchived && task.status === 'open');
+  const renameLabel = isMainBranch
+    ? '重命名当前分支（main 保留为主分支名）'
+    : viewedBranchArchived
+      ? '重命名当前分支（已归档不可改）'
+      : task.status !== 'open'
+        ? '重命名当前分支（锁定态不可改）'
+        : `重命名「${viewedBranchName}」…`;
+  const branchParamSuffix = params.get('branch') ? `&branch=${encodeURIComponent(viewedBranchId)}` : '';
 
   return (
     <div className="mx-auto max-w-6xl">
@@ -485,36 +650,171 @@ function CurrentResearch({
               <span role="status" className={`rounded-full border px-2.5 py-0.5 font-medium ${statusBadgeClass(task.status)}`}>
                 {task.status === 'open' ? '进行中' : researchStatuses[task.status] ?? task.status}
               </span>
-              <span className="inline-flex items-center gap-1 rounded-full border border-line bg-canvas px-2.5 py-0.5 font-mono text-control">
-                <GitBranch size={12} aria-hidden="true" /> {git?.branch_name ?? task.write_branch_name ?? 'main'} · {commitLabel}
-                {changes > 0 ? ` + ${changes} 处未提交变更` : ''}
-              </span>
+              {/* 顶栏全局分支切换下拉（联动全部 5-Tab） */}
+              <div ref={branchMenuRef} className="relative inline-block max-w-full">
+                <button
+                  ref={branchTriggerRef}
+                  type="button"
+                  aria-label="切换查看分支"
+                  aria-haspopup="menu"
+                  aria-expanded={branchMenuOpen}
+                  onClick={() => setBranchMenuOpen((open) => !open)}
+                  className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-[10px] border border-line bg-white px-2.5 py-1 text-xs font-medium text-ink transition-colors hover:border-[#cbd5e1] hover:bg-canvas"
+                >
+                  <GitBranch size={13} className="shrink-0 text-brand" aria-hidden="true" />
+                  <strong className="max-w-[200px] truncate">
+                    {viewedBranchName}{isMainBranch ? '（主分支）' : viewedBranchArchived ? '（只读）' : ''}
+                  </strong>
+                  <span className="rounded-md border border-[#cde0d8] bg-[#eef5f2] px-1.5 py-px font-mono text-[11px] font-semibold text-brand">
+                    {commitLabel}
+                  </span>
+                  {changes > 0 && !viewedBranchArchived && (
+                    <span className="text-[11px] text-[#80551d]">+{changes}</span>
+                  )}
+                  <ChevronDown size={13} className="shrink-0 text-control" aria-hidden="true" />
+                </button>
+                {branchMenuOpen && (
+                  <div
+                    role="menu"
+                    aria-label="切换研发工作台查看分支"
+                    className="absolute top-[calc(100%+6px)] left-0 z-40 grid max-h-[55dvh] min-w-[260px] max-w-[min(340px,calc(100vw-32px))] gap-0.5 overflow-y-auto rounded-xl border border-line bg-white p-1.5 shadow-[0_12px_30px_rgba(15,23,42,0.12)]"
+                  >
+                    <div className="px-2 py-1 text-[11px] font-semibold text-muted">
+                      活跃分支（各自会话均可直接对话）
+                    </div>
+                    {activeBranches.map((item) => {
+                      const selected = item.id === viewedBranchId;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={selected}
+                          onClick={() => selectBranch(item.id)}
+                          className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border-0 px-2.5 py-2 text-left text-xs ${
+                            selected ? 'bg-[#eef5f2] font-semibold text-brand' : 'bg-transparent text-ink hover:bg-[#f3f4f6]'
+                          }`}
+                        >
+                          <span className="min-w-0 truncate">
+                            {item.name}{item.id === task.main_branch_id ? ' · 主分支' : ''}
+                          </span>
+                          <span className="inline-flex shrink-0 items-center gap-1.5">
+                            {item.active_conversation && (
+                              <span className="rounded-full border border-[#cde0d8] bg-[#eef5f2] px-1.5 text-[10.5px] text-brand">1 活跃</span>
+                            )}
+                            {selected && <Check size={13} aria-hidden="true" />}
+                          </span>
+                        </button>
+                      );
+                    })}
+                    {archivedBranches.length > 0 && (
+                      <>
+                        <div className="mt-1 px-2 py-1 text-[11px] font-semibold text-muted">已归档分支 · 只读</div>
+                        {archivedBranches.map((item) => {
+                          const selected = item.id === viewedBranchId;
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              role="menuitemradio"
+                              aria-checked={selected}
+                              onClick={() => selectBranch(item.id)}
+                              className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border-0 px-2.5 py-2 text-left text-xs ${
+                                selected ? 'bg-[#eef5f2] font-semibold text-brand' : 'bg-transparent text-ink hover:bg-[#f3f4f6]'
+                              }`}
+                            >
+                              <span className="min-w-0 truncate">{item.name} · 仅读</span>
+                              <span className="inline-flex shrink-0 items-center gap-1.5">
+                                <span className="rounded-full border border-line bg-canvas px-1.5 text-[10.5px] text-control">只读</span>
+                                {selected && <Check size={13} aria-hidden="true" />}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </>
+                    )}
+                    <div role="separator" className="my-1 h-px bg-line" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={!canRenameCurrent}
+                      onClick={() => {
+                        setBranchMenuOpen(false);
+                        if (currentBranchMeta) setRenamingBranch(currentBranchMeta);
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2 rounded-lg border-0 bg-transparent px-2.5 py-2 text-left text-xs text-ink hover:bg-[#f3f4f6] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <Pencil size={13} className="shrink-0" aria-hidden="true" />
+                      <span className="min-w-0 truncate">{renameLabel}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
           <div className="relative flex flex-wrap items-center gap-2 max-md:w-full">
-            {autonomy && <span className={'inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium ' + permitTone}>
-              <span className={'size-2 rounded-full bg-current ' + (autonomy === 'active' ? 'animate-pulse motion-reduce:animate-none' : '')} />
-              {(permitText[autonomy] ?? autonomy) + activeBudget}
-            </span>}
-            <ResearchZipLink task={task.id} branch={task.write_branch_id ?? task.main_branch_id}>导出 Markdown (.zip)</ResearchZipLink>
-            <ResearchConversationControl task={task} onRefresh={onRefresh}
-              onChanged={(snapshot) => { remember(snapshot); onRefresh(); }} />
-            {task.status === 'open' && <Button className="button-secondary button-compact text-xs text-brand" onClick={() => setAdjusting(task.head.state.phase)}>
+            {legacyAutonomyActive && (
+              <span className="inline-flex items-center gap-2 rounded-lg border border-[#cde0d8] bg-[#eef5f2] px-2.5 py-1 text-xs font-medium text-brand">
+                <span className="size-2 rounded-full bg-current animate-pulse motion-reduce:animate-none" />
+                <span>遗留自主推进运行中{activeBudget}</span>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  compact
+                  disabled={stoppingAutonomy}
+                  onClick={() => void stopLegacyAutonomy()}
+                >
+                  {stoppingAutonomy ? '停止中…' : '停止'}
+                </Button>
+              </span>
+            )}
+            <ResearchZipLink task={task.id} branch={viewedBranchId}>导出 Markdown (.zip)</ResearchZipLink>
+            <ResearchConversationControl
+              task={task}
+              branchId={viewedBranchId}
+              readonly={isReadonly}
+              onRefresh={onRefresh}
+              onChanged={(snapshot) => { remember(snapshot); onRefresh(); }}
+            />
+            <Button
+              className="button-secondary button-compact text-xs text-brand"
+              disabled={isReadonly}
+              onClick={() => setAdjusting(task.head.state.phase)}
+            >
               阶段纠偏与任务偏好
-            </Button>}
+            </Button>
             <ResearchControls task={task} onChanged={(snapshot) => { remember(snapshot); onRefresh(); }} />
           </div>
         </div>
-        <h1 className="m-0 text-[17px] font-semibold text-ink [overflow-wrap:anywhere]">{task.title}</h1>
+        <div>
+          <h1 className="m-0 text-[17px] font-semibold text-ink [overflow-wrap:anywhere]">{task.title}</h1>
+          <p className="mt-1 mb-0 text-xs text-muted">
+            {viewedBranchArchived
+              ? `当前全页 5 个标签页展示已归档分支「${viewedBranchName}」（严格只读，支持浏览、对比、分叉与导出 ZIP）。`
+              : `当前全页 5 个标签页均展示分支「${viewedBranchName}」；分支间会话互不锁死，按全局研发队列有序推进。`}
+          </p>
+        </div>
+
+        {viewedBranchArchived && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#eed7ab] bg-[#fef8ec] px-3.5 py-2.5 text-xs text-[#80551d]">
+            <span className="flex items-center gap-1.5">
+              <LockKeyhole size={14} className="shrink-0" aria-hidden="true" />
+              <strong>已归档分支（严格只读）</strong> — 可自由浏览 5-Tab 历史、A/B 对比、分叉与导出 ZIP，已禁用所有写操作与重命名。
+            </span>
+            <Button type="button" variant="secondary" compact onClick={() => selectBranch(task.main_branch_id)}>
+              切回主分支
+            </Button>
+          </div>
+        )}
 
         {task.status === 'completed' && latest?.status === 'accepted' && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#cde0d8] bg-[#eef5f2] px-4 py-3 text-xs text-brand">
-            <span><strong>✓ 本轮研发已验收完成</strong> · 已封存里程碑 {commitLabel}</span>
+            <span><strong>✓ 本轮研发已验收完成</strong> · 已固定里程碑提交 {commitLabel}</span>
             <div className="flex flex-wrap gap-2">
               {latest.knowledge_draft_id
                 ? <Link to={'/knowledge/reviews/' + encodeURIComponent(latest.knowledge_draft_id)} className="button button-secondary text-xs">前往审阅草稿 ↗</Link>
-                : <Link to={`?tab=deliveries&delivery=${latest.id}&action=draft`} className="button button-secondary text-xs">✦ 转为知识库草稿</Link>}
-              <Link to={`?tab=deliveries&delivery=${latest.id}&action=restart`} className="button text-xs">基于 {commitLabel} 开启新一轮研发</Link>
+                : <Link to={`?tab=deliveries&delivery=${latest.id}&action=draft${branchParamSuffix}`} className="button button-secondary text-xs">转为知识库草稿</Link>}
+              <Link to={`?tab=deliveries&delivery=${latest.id}&action=restart${branchParamSuffix}`} className="button text-xs">基于本次验收开启新一轮</Link>
             </div>
           </div>
         )}
@@ -532,8 +832,8 @@ function CurrentResearch({
             {phases.map((phase, index) => {
               const current = index === stage;
               return <button type="button" key={phase} aria-current={current ? 'step' : undefined}
-                disabled={task.status !== 'open'} onClick={() => setAdjusting(phase)}
-                className={`rounded-xl border px-3.5 py-2.5 text-left enabled:cursor-pointer enabled:hover:border-brand ${current
+                disabled={isReadonly} onClick={() => setAdjusting(phase)}
+                className={`rounded-xl border px-3.5 py-2.5 text-left enabled:cursor-pointer enabled:hover:border-brand disabled:opacity-70 ${current
                   ? 'border-brand bg-[#eef5f2] text-brand ring-1 ring-brand' : 'border-line bg-white text-control'}`}>
                 <span className="flex flex-wrap items-center justify-between gap-x-2 text-xs font-semibold">
                   <span>{index + 1}. {researchPhases[phase]}</span>
@@ -561,6 +861,7 @@ function CurrentResearch({
           return (
             <button
               key={id}
+              ref={(el) => { tabRefs.current[id] = el; }}
               type="button"
               role="tab"
               aria-selected={active}
@@ -584,32 +885,32 @@ function CurrentResearch({
           <div className="grid min-w-0 gap-4">
           <ResearchBrief brief={task.head.state.brief} initialGoal={task.initial_goal}
             phase={researchPhases[task.head.state.phase]} topic={task.current_topic}
-            onOpenTopic={(node) => setParams({ tab: 'map', node }, { state: location.state })}
-            onAutoDraft={task.status === 'open' && chat ? () => void requestAutoDraftBrief() : undefined}
+            onOpenTopic={(node) => setParams({ tab: 'map', node, ...(params.get('branch') ? { branch: viewedBranchId } : {}) }, { state: location.state })}
+            onAutoDraft={!isReadonly && chat ? () => void requestAutoDraftBrief() : undefined}
             autoDraftBusy={draftBusy} autoDraftNotice={draftNotice} autoDraftChat={chat} />
           <ResearchFixedDocuments task={{ ...task, workbench }} onRefresh={onRefresh}
             onChanged={(snapshot) => { remember(snapshot); onRefresh(); }} />
           </div>
 
-          <aside className="grid gap-4">
+          <aside className="grid gap-4 lg:sticky lg:top-4">
             <WorkbenchPanel title="工作区与提交状态">
               <dl className="m-0 grid gap-2 text-xs">
-                <div className="flex justify-between gap-2"><dt className="text-muted">当前分支</dt>
-                  <dd className="m-0 min-w-0 break-words font-mono">{git?.branch_name ?? task.write_branch_name ?? 'main'}</dd></div>
+                <div className="flex justify-between gap-2"><dt className="text-muted">查看分支</dt>
+                  <dd className="m-0 min-w-0 break-words font-mono">{viewedBranchName}</dd></div>
                 <div className="flex justify-between gap-2"><dt className="text-muted">最新提交</dt>
                   <dd className="m-0 font-mono" title={git?.latest_commit_message ?? undefined}>{commitLabel}</dd></div>
                 <div className="flex justify-between gap-2"><dt className="text-muted">未提交变更</dt>
-                  <dd className="m-0 text-brand">{cleanWorktree ? '工作区干净' : changes ? `${changes} 项改动` : '待首次封存'}</dd></div>
+                  <dd className="m-0 text-brand">{cleanWorktree || viewedBranchArchived ? '工作区干净' : changes ? `${changes} 项改动` : '待首次提交'}</dd></div>
                 {workbench?.branch_conversations && <div className="flex justify-between gap-2"><dt className="text-muted">分支会话</dt>
                   <dd className="m-0">{workbench.branch_conversations.active} 活跃 / {workbench.branch_conversations.history} 历史</dd></div>}
               </dl>
               <div className="mt-3 grid gap-2 border-t border-line pt-3">
                 <div className="flex flex-wrap gap-2">
-                  <Link to="?tab=commits" className="button button-secondary button-compact flex-1 text-xs">查看工作区变更</Link>
-                  {cleanWorktree ? <Button compact className="flex-1" disabled>封存快照</Button>
-                    : <Link to="?tab=commits&action=save" className="button button-compact flex-1 text-xs">封存快照</Link>}
+                  <Link to={`?tab=commits${branchParamSuffix}`} className="button button-secondary button-compact flex-1 text-xs">查看工作区变更</Link>
+                  {cleanWorktree || isReadonly ? <Button compact className="flex-1" disabled>提交当前变更</Button>
+                    : <Link to={`?tab=commits&action=save${branchParamSuffix}`} className="button button-compact flex-1 text-xs">提交当前变更</Link>}
                 </div>
-                <ResearchZipLink task={task.id} branch={task.write_branch_id ?? task.main_branch_id}>导出当前分支 Markdown (.zip)</ResearchZipLink>
+                <ResearchZipLink task={task.id} branch={viewedBranchId}>导出当前分支 Markdown (.zip)</ResearchZipLink>
                 <p className="m-0 break-words text-[11.5px] text-muted">只读打包 RESEARCH_RULES.md、HANDOFF.md、BRIEF.md、MAP.md、材料索引、研发成果和实验回执。</p>
               </div>
             </WorkbenchPanel>
@@ -618,18 +919,20 @@ function CurrentResearch({
       )}
 
       {/* Tab 2: 研究地图 */}
-      {activeTab === 'map' && <EmbeddedResearchMap taskId={task.id} workbenchQuery={params} onWorkbenchQuery={(next) =>
-        setParams({ tab: 'map', ...next }, { replace: true, state: location.state })} onChanged={onRefresh} />}
+      {activeTab === 'map' && <EmbeddedResearchMap taskId={task.id} branchId={viewedBranchId}
+        activeConversationId={activeBranchConvId ?? undefined} workbenchQuery={params} onWorkbenchQuery={(next) =>
+        setParams({ tab: 'map', ...(params.get('branch') ? { branch: viewedBranchId } : {}), ...next }, { replace: true, state: location.state })} onChanged={onRefresh} />}
 
       {/* Tab 3: 独立实验 */}
-      {activeTab === 'experiments' && <EmbeddedResearchExperiments taskId={task.id} />}
+      {activeTab === 'experiments' && <EmbeddedResearchExperiments taskId={task.id} branchId={viewedBranchId} />}
 
       {/* Tab 4: 分支与提交 */}
       {activeTab === 'commits' && (
         <ResearchCommits
-          key={task.id + (params.get('action') ?? '')}
+          key={`${task.id}:${viewedBranchId}:${params.get('action') ?? ''}`}
           task={task}
-          initialBranch={params.get('branch') ?? undefined}
+          initialBranch={viewedBranchId}
+          onSelectBranch={selectBranch}
           startSave={params.get('action') === 'save'}
           onRefresh={onRefresh}
           onChanged={(next) => {
@@ -642,8 +945,10 @@ function CurrentResearch({
       {/* Tab 5: 研发成果 */}
       {activeTab === 'deliveries' && (
         <EmbeddedResearchDeliveries
-          key={task.id}
+          key={`${task.id}:${viewedBranchId}`}
           task={task}
+          branchId={viewedBranchId}
+          onSelectBranch={selectBranch}
           onRefresh={onRefresh}
           onChanged={(next) => {
             remember(next);
@@ -655,6 +960,7 @@ function CurrentResearch({
       {adjusting && (
         <ResearchFocus
           task={{ ...task, workbench }}
+          branchId={viewedBranchId}
           initialPhase={adjusting}
           onClose={() => setAdjusting(null)}
           onRefresh={() => {
@@ -666,6 +972,14 @@ function CurrentResearch({
             setAdjusting(null);
             onRefresh();
           }}
+        />
+      )}
+      {renamingBranch && (
+        <RenameBranchDialog
+          taskId={task.id}
+          branch={renamingBranch}
+          onClose={() => setRenamingBranch(null)}
+          onRenamed={onRefresh}
         />
       )}
     </div>
@@ -710,12 +1024,14 @@ function FixedRevision({
 
 export function ResearchPage({ defaultTab = 'brief' }: { defaultTab?: ResearchTab } = {}) {
   const { taskId, branchId, revisionId } = useParams();
+  const [params] = useSearchParams();
   const [reload, setReload] = useState(0);
   const refresh = useCallback(() => setReload((value) => value + 1), []);
-  const task = useResource<ResearchTask>(
-    taskId && !revisionId ? researchApi(taskId) : null,
-    reload,
-  );
+  const selectedBranch = params.get('branch');
+  const taskUrl = taskId && !revisionId
+    ? researchApi(taskId) + (selectedBranch ? `?branch_id=${encodeURIComponent(selectedBranch)}` : '')
+    : null;
+  const task = useResource<ResearchTask>(taskUrl, reload);
   const permitStatus = task.data?.workbench?.autonomy?.status;
   useEffect(() => {
     if (permitStatus !== 'active') return;

@@ -104,7 +104,7 @@ it('shows eligible reader links and preserves pending replace, merge, undo and r
   render(<MemoryRouter><PreferencesPage /></MemoryRouter>);
   const card = (text: string) => within(screen.getByText(text).closest('article')!);
   await screen.findByText('全球用户纠偏');
-  expect(screen.getByRole('link', { name: /读者角色画像/ })).toHaveAttribute('href', '/learning-profiles');
+  expect(screen.getByRole('link', { name: /学习风格与偏好/ })).toHaveAttribute('href', '/learning-profiles');
   expect(card('全球用户纠偏').getByRole('link', { name: /自动注入读者画像/ })).toHaveAttribute('href', '/learning-profiles');
   expect(card('数据库用户纠偏').getByRole('link', { name: /按主题注入读者画像/ })).toBeVisible();
   for (const text of ['系统纠偏', '用户目标', '待确认纠偏']) {
@@ -211,7 +211,7 @@ it('preserves the current form and displays a conflicting revision error', async
   const input = screen.getByRole('textbox', { name: '记忆正文 m2' });
   await userEvent.clear(input);
   await userEvent.type(input, '我现在做产品开发');
-  for (const name of ['停用', '固定 Pin', '锁定 Lock', '删除记忆']) {
+  for (const name of ['停用', '固定 Pin', '锁定 Lock', '移入回收站']) {
     expect(screen.getByRole('button', { name })).toBeDisabled();
   }
   await userEvent.click(screen.getByRole('button', { name: '保存修改' }));
@@ -250,7 +250,7 @@ it('keeps a collapsed dirty card recoverable when another card opens', async () 
   await userEvent.click(a.getByRole('button', { name: '放弃本地修改并重新加载' }));
   expect(await a.findByText(first.content)).toBeVisible();
   expect(a.queryByRole('button', { name: '继续编辑' })).not.toBeInTheDocument();
-  for (const name of ['停用', '固定 Pin', '锁定 Lock', '删除记忆']) {
+  for (const name of ['停用', '固定 Pin', '锁定 Lock', '移入回收站']) {
     expect(a.getByRole('button', { name })).toBeEnabled();
   }
   expect(a.getByRole('checkbox', { name: '选择合并 a' })).toBeEnabled();
@@ -496,7 +496,7 @@ it('filters the two slots, shows capacity and applies protection against display
   expect(screen.queryByText('先给示例')).not.toBeInTheDocument();
   expect(screen.getByText('测试使用隔离库')).toBeVisible();
   expect(screen.getByRole('button', { name: '编辑' })).toBeDisabled();
-  expect(screen.getByRole('button', { name: '删除记忆' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: '移入回收站' })).toBeDisabled();
   expect(screen.getByText(/请先解锁/)).toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: '解锁记忆' }));
   await waitFor(() => expect(screen.getByRole('button', { name: '编辑' })).toBeEnabled());
@@ -527,11 +527,11 @@ it('keeps settings input on a conflict and sends the optimistic revision', async
   );
   expect(await screen.findByText(/剩余 18 次/)).toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: '自进化设置' }));
-  const toggle = screen.getByRole('checkbox', { name: '自动后台复盘' });
+  const toggle = screen.getByRole('switch', { name: '自动后台复盘' });
   await userEvent.click(toggle);
   await userEvent.click(screen.getByRole('button', { name: '保存自进化设置' }));
   expect(await screen.findByText(/自进化设置已变化/)).toBeInTheDocument();
-  expect(toggle).not.toBeChecked();
+  expect(toggle).toHaveAttribute('aria-checked', 'false');
   expect(writes).toEqual([
     {
       expected_revision: 2,

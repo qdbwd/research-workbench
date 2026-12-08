@@ -196,6 +196,35 @@ def unarchive(sessions, task_id, branch_id, body):
         return _save_receipt(session, key, request_hash, _branch_view(session, branch))
 
 
+def rename(sessions, task_id, branch_id, body):
+    """重命名非 main 未归档分支；不递增 control_version，避免误杀同任务在途 Run。"""
+    key = "research:rename-branch:" + fingerprint([task_id, branch_id, body.operation_id])
+    request_hash = fingerprint(body.name)
+    with sessions.begin() as session:
+        lock_control(session)
+        prior = _read_receipt(session, key, request_hash)
+        if prior is not None:
+            return prior
+        task = _task(session, task_id)
+        branch = _branch(session, task, branch_id)
+        if task.status != "open":
+            raise ResearchConflict("task_unavailable", "当前任务状态不允许重命名分支。", task=task, branch=branch)
+        if branch.id == task.main_branch_id:
+            raise ResearchConflict("main_branch_rename_forbidden", "主分支 main 不允许重命名。", task=task, branch=branch)
+        if branch.archived_at is not None:
+            raise ResearchConflict("branch_archived", "已归档分支不允许重命名。", task=task, branch=branch)
+        conflict = session.scalar(select(ResearchBranch.id).where(
+            ResearchBranch.task_id == task.id,
+            ResearchBranch.id != branch.id,
+            ResearchBranch.name == body.name,
+        ))
+        if conflict is not None:
+            raise ResearchConflict("branch_name_conflict", "同任务下已存在同名分支。", task=task, branch=branch)
+        branch.name = body.name
+        session.flush()
+        return _save_receipt(session, key, request_hash, _branch_view(session, branch))
+
+
 def restart(sessions, task_id, branch_id, body):
     key = "research:restart-branch:" + fingerprint([task_id, branch_id, body.operation_id])
     request_hash = fingerprint(body.expected_control_version)
@@ -296,22 +325,56 @@ def _preview(session, task, branch):
     return last, parent, revision, assets, digest
 
 
+def _preview_with_handoff(session, task, branch):
+    """计算提交预览，满足守卫且存在非 HANDOFF 真实变更（或首次提交）时纳入最新 HANDOFF.md。"""
+    from knowledgeops_agent.research.docs import can_auto_sync_handoff, sync_handoff_md
+
+    last, parent, revision, assets, digest = _preview(session, task, branch)
+    snapshot = _snapshot_view(session, revision, assets)
+    _, difference = _working_difference(session, branch, revision, snapshot, last)
+    has_non_handoff = (
+        last is None
+        or bool(difference["map"]["changes"])
+        or bool(difference["assets"])
+        or any(item["field"] != "handoff_md" for item in difference["brief_diff"])
+    )
+    synced_handoff = None
+    if has_non_handoff and can_auto_sync_handoff(session, task, branch, revision):
+        candidate = sync_handoff_md(session, task, branch, revision.state)
+        if candidate != (revision.state.get("handoff_md") or ""):
+            synced_handoff = candidate
+    if synced_handoff is not None:
+        projected_snapshot = {
+            **snapshot,
+            "revision": {
+                **snapshot["revision"],
+                "state": {**revision.state, "handoff_md": synced_handoff},
+            },
+        }
+        _, difference = _working_difference(session, branch, revision, projected_snapshot, last)
+        snapshot = projected_snapshot
+        preview_hash = fingerprint([digest, task.control_version, synced_handoff])
+    else:
+        preview_hash = fingerprint([digest, task.control_version])
+    return last, parent, revision, assets, digest, snapshot, difference, preview_hash, synced_handoff
+
+
 def preview(sessions, task_id, branch_id):
     with sessions.begin() as session:
         lock_control(session)
         task = _task(session, task_id)
         branch = _branch(session, task, branch_id)
         require_writable_branch(branch)
-        last, parent, revision, assets, digest = _preview(session, task, branch)
-        snapshot = _snapshot_view(session, revision, assets)
-        _, difference = _working_difference(session, branch, revision, snapshot, last)
+        last, parent, _, _, _, snapshot, difference, preview_hash, _ = _preview_with_handoff(session, task, branch)
         has_changes = last is None or _has_changes(difference)
-        return {"parent_commit_id": parent, "preview_hash": fingerprint([digest, task.control_version]),
+        return {"parent_commit_id": parent, "preview_hash": preview_hash,
                 "snapshot": snapshot, "difference": difference, "has_changes": has_changes,
                 "auto_message": _auto_message(difference) if has_changes else ""}
 
 
 def save(sessions, task_id, branch_id, body):
+    from knowledgeops_agent.research.docs import append_metadata
+
     key = "research:commit:" + fingerprint([task_id, branch_id, body.operation_id])
     request_hash = fingerprint(body.model_dump(exclude={"operation_id"}))
     with sessions.begin() as session:
@@ -322,14 +385,23 @@ def save(sessions, task_id, branch_id, body):
         task = _task(session, task_id)
         branch = _branch(session, task, branch_id)
         require_writable_branch(branch)
-        last, parent, revision, assets, digest = _preview(session, task, branch)
-        if body.preview_hash != fingerprint([digest, task.control_version]):
-            raise ResearchConflict("commit_conflict", "研究进展或资产已变化，请重新预览。", task=task, branch=branch)
-        _, difference = _working_difference(
-            session, branch, revision, _snapshot_view(session, revision, assets), last,
+        last, parent, revision, assets, digest, _, difference, preview_hash, synced_handoff = _preview_with_handoff(
+            session, task, branch,
         )
+        if body.preview_hash != preview_hash:
+            raise ResearchConflict("commit_conflict", "研究进展或资产已变化，请重新预览。", task=task, branch=branch)
         if last is not None and not _has_changes(difference):
-            raise ResearchConflict("nothing_to_commit", "工作区与最新快照一致，没有可提交的新变更。")
+            raise ResearchConflict("nothing_to_commit", "工作区与最新提交一致，没有可提交的新变更。")
+        if synced_handoff is not None:
+            revision = append_metadata(
+                session, task, branch, revision, {"handoff_md": synced_handoff},
+                reason="提交前自动同步 HANDOFF.md 受管区", origin="handoff_sync", actor="system",
+            )
+            from knowledgeops_agent.research.service import notify_revision
+
+            notify_revision(session, task, branch, revision)
+            assets = _asset_snapshot(session, task, branch, revision)
+            digest = fingerprint([branch.id, revision.content_hash, assets, parent])
         row = _save_snapshot(session, branch, last, parent, revision, assets, digest,
                              body.message or _auto_message(difference))
         return _save_receipt(session, key, request_hash, _view(session, row))
@@ -344,8 +416,8 @@ def _save_snapshot(session, branch, last, parent, revision, assets, digest, mess
     return row
 
 
-def ensure_acceptance_commit(session, task, branch, delivery):
-    """调用者持控制锁，先落定验收状态，再读取不可变提交所需的资产。"""
+def ensure_acceptance_commit(session, task, branch, delivery, *, message=None):
+    """调用者持控制锁，先落定验收状态，再读取不可变提交所需的资产；绝不改写 handoff_md。"""
     session.flush()
     last, parent, revision, assets, digest = _preview(session, task, branch)
     if last and last.revision_id == delivery.source_revision_id:
@@ -362,7 +434,7 @@ def ensure_acceptance_commit(session, task, branch, delivery):
             return last
     return _save_snapshot(
         session, branch, last, parent, revision, assets, digest,
-        f"验收里程碑：{delivery.content['title']}",
+        message or f"验收里程碑：{delivery.content['title']}",
     )
 
 
