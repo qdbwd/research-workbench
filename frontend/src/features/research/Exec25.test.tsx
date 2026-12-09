@@ -509,6 +509,40 @@ describe('EXEC-25 F5–F6: 记忆回收站、复盘清理、Toggle 弹窗、学�
     await dialog.findByText(/本次预计清理/);
     await user.click(dialog.getByRole('button', { name: '确认清理' }));
     expect(calls.some((c) => c.url === '/api/evolution/changes/cleanup' && (c.body as { dry_run: boolean }).dry_run === false)).toBe(true);
+
+    // 原会话已删除的已生效变更：即使传入非空 conversation_id/run_id，前端门禁亦须隐藏死链并展示「原会话已删除」与回滚入口
+    cleanup();
+    const deletedConvChange: Change = {
+      id: 'chg-del-conv',
+      job_id: 'job-1',
+      job_type: 'memory_review',
+      run_id: 'run-deleted-conv',
+      target_kind: 'memory',
+      target_id: 'm-alive',
+      target_available: true,
+      conversation_id: 'conv-deleted-stale',
+      conversation_deleted: true,
+      action: 'create',
+      review_state: 'applied',
+      applied_revision: 1,
+      diff_summary: { reason: '保留的结构化改动说明' },
+      created_at: '2026-12-08T10:00:00Z',
+    };
+    render(
+      <MemoryRouter>
+        <LearningJourneyList
+          version="1"
+          refreshed={() => {}}
+          poll={() => {}}
+          records={{ items: [deletedConvChange], pendingCount: 0, loading: false, error: '' }}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText('原会话已删除')).toBeVisible();
+    expect(screen.getByText('保留的结构化改动说明')).toBeVisible();
+    expect(screen.queryByRole('link', { name: /来源会话/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /所属复盘任务/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '单项回滚' })).toBeEnabled();
   });
 
   it('F6: LearningProfilesPage renames page, packs low-frequency actions into 更多操作 menu, and CapabilitySelector guide defaults collapsed', async () => {

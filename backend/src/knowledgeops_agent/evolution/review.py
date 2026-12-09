@@ -445,7 +445,7 @@ def resolve_change(services, change_id, decision):
         change = session.get(EvolutionChange, change_id, with_for_update=True)
         if change is None:
             raise KeyError("记忆变更不存在")
-        if change.conversation_id:
+        if decision != "rollback" and change.conversation_id:
             require_conversation(session, change.conversation_id)
         resolved = {"approve": "approved", "reject": "rejected", "rollback": "rolled_back"}[
             decision

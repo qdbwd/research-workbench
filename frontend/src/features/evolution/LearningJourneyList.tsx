@@ -33,6 +33,7 @@ export type Change = {
   target_id?: string | null;
   target_available?: boolean;
   conversation_id: string | null;
+  conversation_deleted?: boolean;
   action: string;
   review_state: string;
   base_revision?: number | null;
@@ -177,9 +178,10 @@ export function ChangeCard({ change, refreshed, jobRunId, compactDiff = false, h
         <StatusPill tone={statusTone}>{states[change.review_state] ?? change.review_state}</StatusPill>
         <time className="text-xs text-muted" dateTime={change.created_at}>{new Date(change.created_at).toLocaleString('zh-CN')}</time>
       </div>
-      <div className="flex flex-wrap gap-2">
-        {!curator && change.conversation_id && <Link className={rowButton} to={'/chat/' + change.conversation_id}>来源会话 <span aria-hidden="true">↗</span></Link>}
-        {!hideRunLink && runId && <Link className={rowButton} to={'/runs/' + runId}>{curator ? '所属整理任务' : '所属复盘任务'} <span aria-hidden="true">↗</span></Link>}
+      <div className="flex flex-wrap items-center gap-2">
+        {!curator && change.conversation_deleted && <StatusPill tone="neutral">原会话已删除</StatusPill>}
+        {!curator && !change.conversation_deleted && change.conversation_id && <Link className={rowButton} to={'/chat/' + change.conversation_id}>来源会话 <span aria-hidden="true">↗</span></Link>}
+        {!hideRunLink && !change.conversation_deleted && runId && <Link className={rowButton} to={'/runs/' + runId}>{curator ? '所属整理任务' : '所属复盘任务'} <span aria-hidden="true">↗</span></Link>}
       </div>
     </header>
     <div className="grid gap-[11px] p-3.5">

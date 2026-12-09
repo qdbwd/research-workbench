@@ -3,7 +3,7 @@
 import hashlib
 import json
 
-from sqlalchemy import case, delete, func, or_, select, update
+from sqlalchemy import delete, func, or_, select, update
 
 from knowledgeops_agent.app.lifecycle.assets import (
     collect_knowledge_version_files,
@@ -395,13 +395,15 @@ class ConversationCleaner:
             session.execute(update(db.EvolutionJob).where(
                 db.EvolutionJob.conversation_id == conversation.id,
             ).values(focus_hint="", cursor_from={}, cursor_to={}))
-            pending = db.EvolutionChange.review_state == "pending_review"
+            # 未生效/无效变更随会话直接物理清除，不留隐形空壳；已生效/已回滚变更仅擦除原话隐私，保留 diff_summary 供列表可见与回滚。
+            session.execute(delete(db.EvolutionChange).where(
+                db.EvolutionChange.conversation_id == conversation.id,
+                db.EvolutionChange.review_state.in_(("pending_review", "rejected", "skipped_conflict", "superseded")),
+            ))
             session.execute(update(db.EvolutionChange).where(
                 db.EvolutionChange.conversation_id == conversation.id,
             ).values(
-                proposal_payload={}, evidence_refs={}, diff_summary={},
-                review_state=case((pending, "superseded"), else_=db.EvolutionChange.review_state),
-                resolved_at=case((pending, self.now()), else_=db.EvolutionChange.resolved_at),
+                proposal_payload={}, evidence_refs={},
             ))
             conversation.title, conversation.runtime_settings = "已删除会话", {}
             conversation.deletion_state, conversation.deleted_at = "deleted", self.now()

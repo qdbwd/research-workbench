@@ -938,3 +938,186 @@ def test_b8_research_duties_prompt_clarification_and_first_turn_pacing():
     assert "update_research_docs" in RESEARCH_DUTIES
     assert "HANDOFF.md" in RESEARCH_DUTIES
     assert "首轮" in RESEARCH_DUTIES
+
+
+def test_deleted_conversation_removes_non_applied_and_exposes_applied_changes(client, services):
+    """方案 A：删会话直接物理清除未生效/无效变更，已生效变更仅擦除原话隐私且在全局列表保持可见可回滚。"""
+    from knowledgeops_agent.persistence.models import (
+        Conversation,
+        EvolutionChange,
+        EvolutionJob,
+        Run,
+        utcnow,
+    )
+
+    mem = client.post("/api/memories", json={"content": "回答附真实基准数据", "scope": "global"}).json()
+    chat = client.post("/api/conversations", json={"title": "待删除复盘来源会话"}).json()
+    now = utcnow()
+    with services.sessions.begin() as session:
+        run = Run(
+            id="evo-del-conv-run",
+            root_id="evo-del-conv-run",
+            checkpoint_id="evo-del-conv-run",
+            conversation_id=chat["id"],
+            kind="evolution_review",
+            origin="system",
+            status="completed",
+            task="复盘",
+            budgets={},
+            created_at=now,
+            finished_at=now,
+        )
+        session.add(run)
+        session.flush()
+        job = EvolutionJob(
+            id="evo-del-conv-job",
+            run_id=run.id,
+            conversation_id=chat["id"],
+            job_type="memory_review",
+            trigger_kind="manual",
+            status="completed",
+            created_at=now,
+            updated_at=now,
+            finished_at=now,
+        )
+        session.add(job)
+        session.flush()
+        session.add_all([
+            EvolutionChange(
+                id="ch-del-app",
+                job_id=job.id,
+                conversation_id=chat["id"],
+                target_kind="memory",
+                target_id=mem["id"],
+                action="create",
+                review_state="applied",
+                applied_revision=mem["revision"],
+                diff_summary={"reason_code": "automatic_write", "reason": "保留的结构化改动说明"},
+                evidence_refs={"quote": "绝不可泄露的私密聊天原话"},
+                proposal_payload={"content": "敏感草稿"},
+                idempotency_key="del-conv-k1",
+            ),
+            EvolutionChange(
+                id="ch-del-pend",
+                job_id=job.id,
+                conversation_id=chat["id"],
+                target_kind="memory",
+                target_id=mem["id"],
+                action="update",
+                review_state="pending_review",
+                idempotency_key="del-conv-k2",
+            ),
+            EvolutionChange(
+                id="ch-del-rej",
+                job_id=job.id,
+                conversation_id=chat["id"],
+                target_kind="memory",
+                target_id=mem["id"],
+                action="update",
+                review_state="rejected",
+                idempotency_key="del-conv-k3",
+            ),
+            EvolutionChange(
+                id="ch-del-skip",
+                job_id=job.id,
+                conversation_id=chat["id"],
+                target_kind="memory",
+                target_id=mem["id"],
+                action="update",
+                review_state="skipped_conflict",
+                idempotency_key="del-conv-k4",
+            ),
+            EvolutionChange(
+                id="ch-del-sup",
+                job_id=job.id,
+                conversation_id=chat["id"],
+                target_kind="memory",
+                target_id=mem["id"],
+                action="update",
+                review_state="superseded",
+                idempotency_key="del-conv-k5",
+            ),
+        ])
+
+    # 1) 删除会话（进入 deleting 窗口）：尚未执行 step() 前读侧即须兜底隐匿原话隐私并隐藏幽灵待审项
+    preview = client.get(f"/api/conversations/{chat['id']}/deletion-preview").json()
+    deleted = client.request(
+        "DELETE",
+        f"/api/conversations/{chat['id']}",
+        json={"expected_version": preview["version"]},
+    )
+    assert deleted.status_code == 202, deleted.text
+    deleting_listed = client.get("/api/evolution/changes").json()
+    assert not any(item["id"] == "ch-del-pend" for item in deleting_listed)
+    deleting_app = next(item for item in deleting_listed if item["id"] == "ch-del-app")
+    assert deleting_app["conversation_deleted"] is True
+    assert deleting_app["conversation_id"] is None and deleting_app["run_id"] is None
+    assert deleting_app["evidence_refs"] == {}
+    assert client.post("/api/evolution/changes/ch-del-pend/approve").status_code == 404
+    assert client.post("/api/evolution/changes/ch-del-pend/reject").status_code == 404
+    assert client.get(f"/api/evolution/changes?conversation_id={chat['id']}").status_code == 404
+
+    cleanup_job_id = deleted.json()["id"]
+    for _ in range(60):
+        step_res = services.lifecycle.conversations.step(identity=cleanup_job_id)
+        if step_res is not None:
+            assert step_res["status"] != "failed", step_res
+            if step_res["status"] == "completed":
+                break
+    else:
+        raise AssertionError(client.get(f"/api/conversations/{chat['id']}/deletion").json())
+
+    # 2) 验证非生效变更全部随会话物理删除，已生效变更保留 diff_summary 且清空 evidence_refs/proposal_payload
+    with services.sessions() as session:
+        assert session.get(Conversation, chat["id"]).deletion_state == "deleted"
+        assert session.get(EvolutionChange, "ch-del-pend") is None
+        assert session.get(EvolutionChange, "ch-del-rej") is None
+        assert session.get(EvolutionChange, "ch-del-skip") is None
+        assert session.get(EvolutionChange, "ch-del-sup") is None
+        kept = session.get(EvolutionChange, "ch-del-app")
+        assert kept is not None
+        assert kept.diff_summary == {"reason_code": "automatic_write", "reason": "保留的结构化改动说明"}
+        assert kept.evidence_refs == {}
+        assert kept.proposal_payload == {}
+
+    # 3) 全局列表展示该已生效变更（无隐形记录）、脱敏 conversation_id/run_id、不泄露原话且可正常回滚并幂等
+    listed = client.get("/api/evolution/changes").json()
+    app_row = next(item for item in listed if item["id"] == "ch-del-app")
+    assert app_row["conversation_id"] is None
+    assert app_row["run_id"] is None
+    assert app_row["conversation_deleted"] is True
+    assert app_row["diff_summary"]["reason"] == "保留的结构化改动说明"
+    assert app_row["evidence_refs"] == {}
+    rolled = client.post("/api/evolution/changes/ch-del-app/rollback")
+    assert rolled.status_code == 200, rolled.text
+    rolled_body = rolled.json()
+    assert rolled_body["review_state"] == "rolled_back"
+    assert rolled_body["conversation_id"] is None and rolled_body["run_id"] is None
+    assert rolled_body["conversation_deleted"] is True
+    assert rolled_body["evidence_refs"] == {}
+    assert client.post("/api/evolution/changes/ch-del-app/rollback").json() == rolled_body
+
+    # 4) 历史存量已删会话的无效记录同样在列表可见，列表条数与 cleanup matched 严格相等
+    with services.sessions.begin() as session:
+        session.add(
+            EvolutionChange(
+                id="ch-legacy-del-rej",
+                job_id=job.id,
+                conversation_id=chat["id"],
+                target_kind="skill",
+                target_id="deep-research",
+                action="patch",
+                review_state="rejected",
+                idempotency_key="del-conv-legacy-rej",
+            )
+        )
+    listed_with_legacy = client.get("/api/evolution/changes").json()
+    legacy_non_applied = [
+        item for item in listed_with_legacy
+        if item["review_state"] in {"rejected", "skipped_conflict", "superseded"}
+    ]
+    assert any(item["id"] == "ch-legacy-del-rej" and item["conversation_deleted"] is True for item in legacy_non_applied)
+    dry = client.post("/api/evolution/changes/cleanup", json={"scope": "non_applied", "dry_run": True}).json()
+    assert dry["matched"] == len(legacy_non_applied) == 1
+    cleaned = client.post("/api/evolution/changes/cleanup", json={"scope": "non_applied", "dry_run": False}).json()
+    assert cleaned == {"matched": 1, "deleted": 1}

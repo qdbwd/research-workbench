@@ -106,7 +106,7 @@ def job_view(row):
 CURATOR_RECEIPT_PREFIX = "curator:"
 
 
-def change_view(row, *, job_type=None, run_id=None, target_available=None):
+def change_view(row, *, job_type=None, run_id=None, target_available=None, conversation_deleted=None):
     fields = (
         "id",
         "job_id",
@@ -132,6 +132,18 @@ def change_view(row, *, job_type=None, run_id=None, target_available=None):
             job_type, run_id = job.job_type, job.run_id
     if row.job_id is None and row.idempotency_key.startswith(CURATOR_RECEIPT_PREFIX):
         job_type = "curator"
+    if conversation_deleted is None:
+        if row.conversation_id is not None and session is not None:
+            conv = session.get(Conversation, row.conversation_id)
+            conversation_deleted = bool(conv is not None and conv.deletion_state != "active")
+        else:
+            conversation_deleted = False
+    if conversation_deleted:
+        # 原会话已删除或正在删除：隐藏失效会话与运行跳转链接，读侧兜底置空聊天原话证据，仍保留变更摘要供查看与回滚。
+        value["conversation_id"] = None
+        if job_type != "curator":
+            run_id = None
+            value["evidence_refs"] = {}
     if target_available is None:
         if row.target_kind == "memory" and row.target_id and session is not None:
             ids = [part for part in row.target_id.split("/") if part]
@@ -139,7 +151,12 @@ def change_view(row, *, job_type=None, run_id=None, target_available=None):
             target_available = all(part in existing for part in ids)
         else:
             target_available = True
-    value.update(job_type=job_type, run_id=run_id, target_available=target_available)
+    value.update(
+        job_type=job_type,
+        run_id=run_id,
+        target_available=target_available,
+        conversation_deleted=bool(conversation_deleted),
+    )
     if row.diff_artifact_path:
         from knowledgeops_agent.evolution.skill_review import read_diff
 
@@ -547,11 +564,18 @@ class EvolutionService:
             if conversation_id:
                 require_conversation(session, conversation_id)
             change = EvolutionChange
+            # 全局变更列表展示全部真实记录（取消已删会话隐形过滤），仅排除已封闭删除中（deleting）会话尚未收敛清除的幽灵待审项。
             query = (
-                select(change, EvolutionJob.job_type, EvolutionJob.run_id)
+                select(change, EvolutionJob.job_type, EvolutionJob.run_id, Conversation.deletion_state)
                 .outerjoin(EvolutionJob, EvolutionJob.id == change.job_id)
                 .outerjoin(Conversation, Conversation.id == change.conversation_id)
-                .where(change.conversation_id.is_(None) | (Conversation.deletion_state == "active"))
+                .where(
+                    ~(
+                        (change.review_state == "pending_review")
+                        & Conversation.deletion_state.is_not(None)
+                        & (Conversation.deletion_state != "active")
+                    )
+                )
             )
             for column, value in (
                 (change.conversation_id, conversation_id), (change.target_kind, target_kind),
@@ -577,7 +601,7 @@ class EvolutionService:
             ).all()
             memory_ids = {
                 part
-                for row, _, _ in rows
+                for row, _, _, _ in rows
                 if row.target_kind == "memory" and row.target_id
                 for part in row.target_id.split("/")
                 if part
@@ -592,11 +616,14 @@ class EvolutionService:
                     row,
                     job_type=kind,
                     run_id=run_id,
+                    conversation_deleted=bool(
+                        row.conversation_id is not None and conv_state is not None and conv_state != "active"
+                    ),
                     target_available=(
                         all(part in existing_memories for part in row.target_id.split("/") if part)
                         if row.target_kind == "memory" and row.target_id
                         else True
                     ),
                 )
-                for row, kind, run_id in rows
+                for row, kind, run_id, conv_state in rows
             ]
