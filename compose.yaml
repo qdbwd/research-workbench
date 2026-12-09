@@ -114,5 +114,6 @@ volumes:
   redis-data:
   source-data:
   uv-cache:
+  python-venv:
   node-modules:
   browser-cache:

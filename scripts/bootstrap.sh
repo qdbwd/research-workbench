@@ -3,7 +3,7 @@
 set -eu
 cd "${0%/*}/.."
 if [ "${1:-production}" = "development" ]; then
-    uv sync --locked --group dev
+    uv sync --locked --group dev --compile-bytecode
     (cd frontend && npm ci)
     (cd infra/playwright-mcp && npm ci --omit=dev --ignore-scripts)
 fi
