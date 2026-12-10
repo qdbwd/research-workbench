@@ -62,3 +62,11 @@ Tailwind 通过官方 `@tailwindcss/vite` 插件参与开发与生产构建，�
 - 任务卡片的暂停、恢复、停止和回到对话在顶栏右上角横排，空间不足时换行。左侧展示一个当前状态徽标。
 - 聊天中已完成的助手消息尾部用一行呈现复制、分支、任务详情和完成时间。异常、取消和中断保留状态和停止原因。
 - 交互选择和折叠使用共享组件。禁止原生 `<select>`、`<details>` 和彩色 emoji，图标沿用单色细线样式。
+
+### 高频前端防坑红线（实战沉淀）
+
+- **严禁使用 `sm:` 断点**：`styles/theme.css` 已清空 Tailwind 默认断点，仅保留 `md`（760px）与 `lg`（1100px）；写 `sm:` 会静默失效导致宽屏布局退化（`DEV-149`、`DEV-155`）。
+- **Tailwind v4 同属性色系类互斥**：不要在静态基础类名上再叠加同属性颜色/背景工具类（如已有 `bg-*` 再拼条件 `bg-*`），改用三元互斥选定单一完整类名（`DEV-136`）。
+- **不以易变 Query 拼外层 React `key`**：外层容器 `key` 仅绑稳定实体 ID（如 `taskId`/`conversationId`），避免切 `?branch=`/`?tab=` 时整树卸载丢失状态；切换实体时须同步重置本地 `useState` 并用 `AbortController` 取消在途请求（`DEV-134`、`DEV-150`）。
+- **中文输入法与焦点守卫**：所有 `Enter`/`Escape` 快捷键处理必须带 `e.nativeEvent.isComposing || e.keyCode === 229` 守卫；弹窗关闭回收焦点不得抢占无关输入控件（`DEV-135`、`DEV-142`）。
+- **外部 Schema 安全降级**：渲染工具/表单外部 JSON Schema 时，对 Pydantic v2 `anyOf`、非对象结构按 `unknown` 优雅降级，严禁假设字段结构写死崩溃（`DEV-132`）。
