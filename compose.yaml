@@ -33,6 +33,7 @@ services:
     environment:
       <<: *backend-environment
       MODEL_CALLS_ENABLED: "false"
+      WEB_SEARCH_EXTERNAL_ENABLED: "false"
     volumes:
       - source-data:/data/sources:ro
       - ${AGENT_WORKSPACE_HOST:-./data/agent-workspace}:/data/agent-workspace

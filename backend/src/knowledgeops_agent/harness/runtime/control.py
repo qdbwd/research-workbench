@@ -52,6 +52,8 @@ _SUMMARY_KEYS = {
                      "propose_research_experiment"), ("focus", "node_id", "title", "summary")),
     "execute": ("command",),
     "read_web": ("url",),
+    "batch_search_web": ("focus",),
+    "submit_search_plan": ("focus",),
     "task": ("description", "task"),
     "start_async_task": ("description", "task"),
 }
@@ -120,6 +122,10 @@ def _summarize_tool_args(tool_name: str, args: object, redact, *, resolved_title
             labels.append(f"{start}–{end}")
     elif keys == ("changeset_id",) and not target and isinstance(args.get("operations"), list):
         labels.append(f"{len(args['operations'])} 项操作")
+    elif tool_name == "batch_search_web" and isinstance(args.get("queries"), list):
+        labels.append(f"{len(args['queries'])} 条并发查询")
+    elif tool_name == "submit_search_plan" and isinstance(args.get("dimensions"), list):
+        labels.append(f"{len(args['dimensions'])} 个维度")
     elif tool_name in {"task", "start_async_task"}:
         labels.insert(0, clean(args.get("subagent_type"), 48) or clean(args.get("role"), 48))
     summary = " · ".join(filter(None, labels))
@@ -228,10 +234,66 @@ class RuntimeControlMiddleware(AgentMiddleware):
             if context.resources is not None:
                 check_tool_call(context, call["name"])
             current = context.jobs.get_run(context.run_id)
-            if current["authority_epoch"] != current["applied_authority_epoch"] or (
-                request.state.get("decision_authority_epoch", 0) != current["authority_epoch"]
+            tool_name = call["name"]
+            tool_args = call.get("args") if isinstance(call.get("args"), dict) else {}
+            # 深度搜索计划在 waiting_input 被用户 steer 微调唤醒或已作答后重入原 submit_search_plan 工具节点时，
+            # 放行该原 tool_call_id 正常消费 LangGraph resume 并返回已批准/降级回执，避免被 SteeringPending 截断成错误。
+            resuming_search_plan = False
+            if tool_name == "submit_search_plan" and call.get("id"):
+                from knowledgeops_agent.app.runs.questions import RunQuestions
+
+                prior_plan_q = RunQuestions(context.jobs).find_by_tool_call(context.run_id, call["id"])
+                if prior_plan_q is not None and prior_plan_q["kind"] == "search_plan" and prior_plan_q["status"] != "pending":
+                    resuming_search_plan = True
+            if not resuming_search_plan and (
+                current["authority_epoch"] != current["applied_authority_epoch"]
+                or request.state.get("decision_authority_epoch", 0) != current["authority_epoch"]
             ):
                 raise SteeringPending("未执行：追加要求已改变任务，先重新判断下一步。")
+            # 深度搜索程序化计划门控（严格由冻结配置与 DB 权威状态控制，严禁模型绕过）。
+            is_deep_search_delegate = (
+                tool_name in {"task", "start_async_task"}
+                and (
+                    tool_args.get("subagent_type") == "deep-search-worker"
+                    or tool_args.get("role") == "deep-search-worker"
+                )
+            )
+            if tool_name in {"submit_search_plan", "batch_search_web"} or is_deep_search_delegate:
+                from knowledgeops_agent.sources.deep_search import (
+                    get_deep_search_state,
+                    is_plan_unlocked,
+                )
+                from knowledgeops_agent.sources.search_config import WebSearchConfig
+
+                root_info = context.jobs.get_run(context.root_id)
+                search_cfg = WebSearchConfig.from_snapshot((context.resources or {}).get("web_search"))
+                with context.jobs.sessions() as ds_session:
+                    ds_state = get_deep_search_state(ds_session, context.root_id, root_info["input"], search_cfg)
+                if tool_name == "submit_search_plan":
+                    if not ds_state["allowed"]:
+                        raise PermissionError(
+                            "当前会话未启用深度搜索（普通聊天仅用户手动开启开关后可用，或研发已关闭自主深搜）。"
+                        )
+                    if not resuming_search_plan and ds_state["state"] == "downgraded_light":
+                        raise PermissionError(
+                            "用户已选择改为普通轻搜索，禁止再次提交深度搜索计划或复活深度搜索。"
+                        )
+                elif not ds_state["allowed"] or not is_plan_unlocked(ds_state["state"]):
+                    if is_deep_search_delegate:
+                        raise PermissionError(
+                            "深度搜索计划尚未确认批准，禁止委派只读搜索子 Agent（deep-search-worker）。"
+                        )
+                    raise PermissionError(
+                        "深度搜索计划尚未确认批准，禁止直接调用 batch_search_web；请先输出检索计划并调用 submit_search_plan。"
+                    )
+            batch_search_cost = 1
+            if tool_name == "batch_search_web":
+                queries_arg = tool_args.get("queries")
+                if not isinstance(queries_arg, list) or not 2 <= len(queries_arg) <= 5 or any(
+                    not isinstance(q, str) or not q.strip() or len(q) > 500 for q in queries_arg
+                ):
+                    raise ValueError("batch_search_web 必须传入 2–5 条非空子查询（每条 1–500 字符）。")
+                batch_search_cost = len(queries_arg)
             ExecutionApprovals(context).before_tool(request)
             if call["name"] == "execute":
                 workspace, cwd = workspace_paths(context)
@@ -268,15 +330,25 @@ class RuntimeControlMiddleware(AgentMiddleware):
                     context.jobs.append_event(context.run_id, "tool_started", event)
                 else:
                     with context.jobs.sessions.begin() as session:
-                        _, executing = context.jobs.execution_guard(session, context.run_id, context.worker_id)
-                        if request.state.get("decision_authority_epoch", 0) != executing.authority_epoch:
-                            raise SteeringPending("旧工具提议未执行，先处理新的用户引导。")
+                        if resuming_search_plan:
+                            executing = context.jobs._active_root_guard(session, context.root_id, context.worker_id)
+                        else:
+                            _, executing = context.jobs.execution_guard(session, context.run_id, context.worker_id)
+                            if request.state.get("decision_authority_epoch", 0) != executing.authority_epoch:
+                                raise SteeringPending("旧工具提议未执行，先处理新的用户引导。")
                         if call["name"] not in BROWSER_NAMES and not any(
                             item["name"] == call["name"] and item["source"] == "mcp"
                             for item in context.tool_catalog or []
                         ):
-                            context.jobs._reserve_tool(session, context.run_id, call["name"],
-                                                       is_search=call["name"] == "search_web", call_key=call["id"])
+                            is_search_tool = call["name"] in {"search_web", "batch_search_web"}
+                            context.jobs._reserve_tool(
+                                session,
+                                context.run_id,
+                                call["name"],
+                                is_search=is_search_tool,
+                                search_cost=batch_search_cost if call["name"] == "batch_search_web" else 1,
+                                call_key=call["id"],
+                            )
                         context.jobs._event(session, executing, "tool_started", event)
                 started_monotonic = time.monotonic()
                 if call["name"] == "execute":
@@ -593,6 +665,24 @@ class RuntimeControlMiddleware(AgentMiddleware):
             }
         if root["input"].get("trial_case"):
             controls["trial_scope"] = "本会话使用运维试点模拟资料的独立副本。资料问答优先联合检索，并引用实际读到的固定版本。研究结论写入所属研发任务。"
+        from knowledgeops_agent.sources.deep_search import get_deep_search_state
+        from knowledgeops_agent.sources.search_config import WebSearchConfig
+
+        search_cfg = WebSearchConfig.from_snapshot((context.resources or {}).get("web_search"))
+        with context.jobs.sessions() as ds_session:
+            ds_state = get_deep_search_state(ds_session, context.root_id, root["input"], search_cfg)
+        if ds_state["allowed"]:
+            controls["deep_search"] = {
+                "enabled": True,
+                "manual_requested": bool(root["input"].get("deep_search", False)),
+                "plan_state": ds_state["state"],
+                "plan_confirmation_mode": search_cfg.plan_confirmation_mode,
+                "focus": root["input"].get("search_focus") or search_cfg.default_focus,
+                "read_pages": ds_state.get("read_pages", 0),
+                "max_read_pages": search_cfg.max_read_pages,
+                "max_reflection_rounds": search_cfg.max_reflection_rounds,
+                "subagent_fanout_enabled": search_cfg.subagent_fanout_enabled,
+            }
         system = request.system_message.text if request.system_message else ""
         # 上游DurableContextMiddleware把历史资料与系统权威分开。本项目沿用
         # 该边界，复用已有业务真相，不让模型笔记/历史材料取得系统指令地位。

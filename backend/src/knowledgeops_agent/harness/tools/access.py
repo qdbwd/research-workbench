@@ -42,7 +42,7 @@ def allowed_local_ids(context, *, is_root: bool | None = None) -> set[str]:
         allowed &= {
             item["id"] for item in tool_options()
             if item["effect"] in {"read", "delegate"} or item["condition"] == "research" or item["name"] in {
-                "update_plan", "task_note", "ask_clarification",
+                "update_plan", "task_note", "ask_clarification", "submit_search_plan",
             }
         }
         if "feature_packs" not in resources:
@@ -60,7 +60,11 @@ def unavailable_tools(context, *, visible_packs_only: bool = False) -> dict[str,
     allowed = allowed_local_ids(context)
     frozen_tools = (context.resources or {}).get("feature_tool_ids")
     # 缺少功能包清单的历史请求不能看到此后只随新研发功能包装配的工具。
-    legacy_only_hidden = {"builtin:update_research_docs"} if frozen_tools is None else set()
+    legacy_only_hidden = (
+        {"builtin:update_research_docs", "builtin:batch_search_web", "builtin:submit_search_plan"}
+        if frozen_tools is None
+        else set()
+    )
     denied = {
         item["name"]: "工具已关闭、未被角色选择或本运行的许可已撤回"
         for item in tool_options()

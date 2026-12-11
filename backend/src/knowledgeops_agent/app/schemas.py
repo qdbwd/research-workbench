@@ -168,6 +168,8 @@ class MessageInput(InputModel):
     )
     budgets: Budgets = Field(default_factory=Budgets)
     learning_task_id: str | None = Field(default=None, min_length=1, max_length=36)
+    deep_search: bool = False
+    search_focus: Literal["general", "docs", "academic", "code"] | None = None
     replace_paused_run_id: str | None = Field(default=None, min_length=1, max_length=36)
     replace_paused_generation: int | None = Field(default=None, strict=True, ge=1)
 
@@ -175,6 +177,8 @@ class MessageInput(InputModel):
     def normalize_rag_scope(self):
         if (self.replace_paused_run_id is None) != (self.replace_paused_generation is None):
             raise ValueError("替换暂停运行需要同时指定运行和代次")
+        if self.deep_search and self.knowledge_only:
+            raise ValueError("仅使用知识库模式下禁止开启深度搜索")
         if self.rag_scope == "auto" and self.collection_ids:
             self.rag_scope = "collections"
         if self.rag_scope == "collections" and not self.collection_ids:
@@ -263,3 +267,97 @@ class DocumentActionInput(InputModel):
     request_key: str = Field(min_length=1, max_length=160)
     base_version_id: str
     restore_version_id: str | None = None
+
+
+class RunViewResponse(BaseModel):
+    """POST /api/conversations/{id}/messages 响应契约。"""
+
+    model_config = ConfigDict(extra="forbid")
+    id: str
+    root_id: str
+    parent_id: str | None
+    conversation_id: str | None
+    learning_task_id: str | None
+    learning_unit_id: str | None
+    origin: str
+    checkpoint_id: str
+    generation: int
+    format_version: int
+    conversation_sequence: int | None
+    execution_sequence: int | None
+    continuation_snapshot_id: str | None
+    authority_epoch: int
+    applied_authority_epoch: int
+    kind: str
+    task: str
+    input: dict
+    budgets: dict
+    status: str
+    lifecycle_state: str
+    user_deleted_at: str | None
+    details_available: bool
+    details_expires_at: str | None
+    details_summary: dict
+    resumable: bool
+    outcome: dict
+    stop_reason: str | None
+    cancel_requested: bool
+    pause_requested: bool
+    question_count: int
+    child_count: int
+    tool_calls: int
+    searches: int
+    active_ms: int
+    created_at: str
+    finished_at: str | None
+    last_event: int
+
+
+class LastRunPreferencesResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    rag_scope: Literal["auto", "all", "collections"]
+    collection_ids: list[str]
+    stale_collection_ids: list[str]
+    knowledge_mode: bool
+    publication_mode: Literal["ask", "preview", "direct"]
+    knowledge_only: bool
+    delegation: bool
+    browser_mode: Literal["launch", "attach"] | None
+    search_focus: Literal["general", "docs", "academic", "code"] | None
+
+
+class ThreadSnapshotResponse(BaseModel):
+    """GET /api/conversations/{id}/snapshot 响应契约。"""
+
+    model_config = ConfigDict(extra="forbid")
+    conversation: dict
+    last_run_preferences: LastRunPreferencesResponse | None
+    event_cursor: int
+    active_turn_id: str | None
+    waiting_turn_ids: list[str]
+    turns: list[dict]
+    older_cursor: str | None
+    newer_cursor: str | None
+    queue: dict
+    active_question: dict | None
+    active_approval: dict | None
+
+
+class RunSummaryResponse(BaseModel):
+    """GET /api/runs/{run_id}/summary 响应契约。"""
+
+    model_config = ConfigDict(extra="forbid")
+    run_id: str
+    details_available: bool
+    tools: list[dict]
+    tools_truncated: bool
+    drafts: list[dict]
+    drafts_truncated: bool
+    deliveries: list[dict]
+    deliveries_truncated: bool
+    captured_sources: list[dict]
+    web_snapshots: list[dict]
+    screenshots: list[dict]
+    published_documents: list[dict]
+    evolution_review: dict | None
+    research_changes: dict | None

@@ -140,17 +140,18 @@ def reserve_model(session, jobs, root, run_id, reservation):
     session.add(OperationReceipt(operation_key=key, request_hash=digest, result={"permit_id": permit.id}))
 
 
-def reserve_tool(session, jobs, root, is_search):
+def reserve_tool(session, jobs, root, is_search, *, search_cost: int = 1):
     permit = active_permit(session, root, jobs._active_ms(root))
     if permit is None:
         return
     usage = permit.usage
     if usage["tool_calls"] >= permit.budgets["tool_calls"]:
         raise RunStopped("research tool budget exhausted")
-    if is_search and usage["searches"] >= permit.budgets["searches"]:
+    cost = max(1, int(search_cost)) if is_search else 0
+    if is_search and usage["searches"] + cost > permit.budgets["searches"]:
         raise RunStopped("research search budget exhausted")
     permit.usage = {
-        **usage, "tool_calls": usage["tool_calls"] + 1, "searches": usage["searches"] + int(is_search),
+        **usage, "tool_calls": usage["tool_calls"] + 1, "searches": usage["searches"] + cost,
     }
 
 

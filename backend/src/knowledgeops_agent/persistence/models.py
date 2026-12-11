@@ -2016,3 +2016,99 @@ class SourceChunkEmbedding(Base):
         ),
         Index("ix_source_chunk_embeddings_profile_segment", "profile_id", "segment_id"),
     )
+
+
+class WebSearchSettings(Base):
+    """单行在线搜索与深度搜索全局配置（对称 browser_settings / rag_settings）。
+
+    所有外部搜索引擎 API Key 与部署端点仅由 .env 注入，绝不落入本表。
+    """
+
+    __tablename__ = "web_search_settings"
+    __table_args__ = (
+        CheckConstraint("id = 'default'", name="ck_web_search_settings_singleton"),
+        CheckConstraint("revision >= 1", name="ck_web_search_settings_revision"),
+        CheckConstraint("safesearch IN ('on', 'moderate', 'off')", name="ck_web_search_settings_safesearch"),
+        CheckConstraint("default_focus IN ('general', 'docs', 'academic', 'code')", name="ck_web_search_settings_focus"),
+        CheckConstraint("plan_confirmation_mode IN ('confirm', 'skip')", name="ck_web_search_settings_plan_mode"),
+        CheckConstraint("pdf_max_bytes BETWEEN 262144 AND 20971520", name="ck_web_search_settings_pdf_max_bytes"),
+        CheckConstraint("pdf_max_pages BETWEEN 1 AND 200", name="ck_web_search_settings_pdf_max_pages"),
+        CheckConstraint("dynamic_fallback_max_pages BETWEEN 0 AND 10", name="ck_web_search_settings_fallback_pages"),
+        CheckConstraint("max_read_pages BETWEEN 4 AND 30", name="ck_web_search_settings_max_read_pages"),
+        CheckConstraint("max_reflection_rounds BETWEEN 0 AND 3", name="ck_web_search_settings_reflection"),
+        CheckConstraint("snapshot_ttl_hours BETWEEN 6 AND 72", name="ck_web_search_settings_ttl_hours"),
+        CheckConstraint("max_results BETWEEN 1 AND 10", name="ck_web_search_settings_max_results"),
+        CheckConstraint("timeout_seconds BETWEEN 5 AND 30", name="ck_web_search_settings_timeout"),
+    )
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default="default", server_default="default")
+    revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    ddgs_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    ddgs_backends: Mapped[list] = mapped_column(JSONB, default=lambda: ["brave", "duckduckgo", "startpage", "yahoo"])
+    region: Mapped[str] = mapped_column(String(16), default="auto", server_default="auto")
+    safesearch: Mapped[str] = mapped_column(String(16), default="moderate", server_default="moderate")
+    arxiv_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    openalex_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    github_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    searxng_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    tavily_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    brave_api_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    provider_priority: Mapped[list] = mapped_column(
+        JSONB, default=lambda: ["tavily", "brave_api", "searxng", "ddgs"]
+    )
+    default_focus: Mapped[str] = mapped_column(String(16), default="general", server_default="general")
+    preferred_domains: Mapped[list] = mapped_column(JSONB, default=list)
+    blocked_domains: Mapped[list] = mapped_column(JSONB, default=list)
+    pdf_read_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    pdf_max_bytes: Mapped[int] = mapped_column(Integer, default=5242880, server_default="5242880")
+    pdf_max_pages: Mapped[int] = mapped_column(Integer, default=40, server_default="40")
+    dynamic_fallback_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    dynamic_fallback_max_pages: Mapped[int] = mapped_column(Integer, default=3, server_default="3")
+    plan_confirmation_mode: Mapped[str] = mapped_column(String(16), default="confirm", server_default="confirm")
+    allow_business_auto_deep_search: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    max_read_pages: Mapped[int] = mapped_column(Integer, default=12, server_default="12")
+    max_reflection_rounds: Mapped[int] = mapped_column(Integer, default=2, server_default="2")
+    subagent_fanout_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    snapshot_ttl_hours: Mapped[int] = mapped_column(Integer, default=24, server_default="24")
+    max_results: Mapped[int] = mapped_column(Integer, default=6, server_default="6")
+    timeout_seconds: Mapped[int] = mapped_column(Integer, default=15, server_default="15")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, server_default=text("now()"))
+
+
+class WebSearchSnapshot(Base):
+    """L3 临时网页快照（24h TTL 自动清空正文，绝不污染 L1 材料库）。"""
+
+    __tablename__ = "web_search_snapshots"
+    __table_args__ = (
+        CheckConstraint("authority_tier IN ('primary', 'secondary', 'community')", name="ck_web_search_snapshots_tier"),
+        CheckConstraint("content_kind IN ('html', 'pdf', 'browser')", name="ck_web_search_snapshots_kind"),
+        CheckConstraint("status IN ('active', 'promoted', 'expired')", name="ck_web_search_snapshots_status"),
+        Index("ix_web_search_snapshots_conv_canonical", "conversation_id", "canonical_url_sha256"),
+        Index("ix_web_search_snapshots_status_expires", "status", "expires_at"),
+    )
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=new_id)
+    conversation_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    root_run_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    run_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    canonical_url: Mapped[str] = mapped_column(Text)
+    canonical_url_sha256: Mapped[str] = mapped_column(String(64))
+    url: Mapped[str] = mapped_column(Text)
+    title: Mapped[str] = mapped_column(String(500))
+    domain: Mapped[str] = mapped_column(String(255))
+    authority_tier: Mapped[str] = mapped_column(String(16))
+    content_kind: Mapped[str] = mapped_column(String(16))
+    excerpt: Mapped[str] = mapped_column(Text, default="", server_default="")
+    content_text: Mapped[str] = mapped_column(Text, default="", server_default="")
+    char_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    content_sha256: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(16), default="active", server_default="active")
+    promoted_source_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("sources.id", ondelete="SET NULL"), nullable=True
+    )
+    promoted_version_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("source_versions.id", ondelete="SET NULL"), nullable=True
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, server_default=text("now()"))
+    expired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -107,12 +107,14 @@ from knowledgeops_agent.research.tools import (
 )
 from knowledgeops_agent.retrieval.tools import search_references
 from knowledgeops_agent.sources.tools import (
+    batch_search_web,
     inspect_material,
     list_evidence,
     list_materials,
     read_source,
     read_web,
     search_web,
+    submit_search_plan,
 )
 
 # 固定行为指令也需要参考成熟Agent设计，而不只是复用模板占位符。
@@ -181,6 +183,8 @@ LOCAL_TOOLS = {
         reject_changeset,
         delegate_research,
         search_web,
+        batch_search_web,
+        submit_search_plan,
         read_web,
         import_file,
         present_files,

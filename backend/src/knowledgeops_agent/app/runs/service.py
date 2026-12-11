@@ -366,6 +366,10 @@ class RunService:
                         inputs["browser_mode"] = body["browser_mode"]
                     if body.get("rag_scope", "auto") != "auto":
                         inputs.update(rag_scope=body["rag_scope"], collection_ids=body["collection_ids"])
+                    if body.get("deep_search"):
+                        inputs["deep_search"] = True
+                    if body.get("search_focus") is not None:
+                        inputs["search_focus"] = body["search_focus"]
                     old_inputs = normalized_inputs(prior.input_data)
                     requested = prior.details_summary.get("requested_reasoning", "default") if prior.input_fingerprint else old_inputs["reasoning"]
                     inputs["reasoning"] = body.get("reasoning_effort") or requested
@@ -456,6 +460,9 @@ class RunService:
         browser_mode: Literal["launch", "attach"] | None = None,
         rag_scope: Literal["auto", "all", "collections"] = "auto",
         collection_ids: list[str] | None = None,
+        deep_search: bool = False,
+        search_focus: Literal["general", "docs", "academic", "code"] | None = None,
+        explicit_searches_budget: bool | None = None,
         replace_paused_run_id: str | None = None,
         replace_paused_generation: int | None = None,
         session=None,
@@ -466,9 +473,20 @@ class RunService:
             raise ValueError("nonempty task and valid request key are required")
         if publication_mode not in {"ask", "preview", "direct"}:
             raise ValueError("invalid publication mode")
+        if deep_search and knowledge_only:
+            raise ValueError("仅使用知识库模式下禁止开启深度搜索")
+        if search_focus is not None and search_focus not in {"general", "docs", "academic", "code"}:
+            raise ValueError("无效的搜索来源偏好（search_focus）")
         if (replace_paused_run_id is None) != (replace_paused_generation is None):
             raise ValueError("替换暂停运行需要同时指定运行和代次")
         limits = Budgets.model_validate(budgets or {}).model_dump()
+        # 深度搜索模式自动将默认搜索配额从 20 提升至 40（不覆盖更高自定义值，也不覆盖用户显式指定值）。
+        should_raise_default = (
+            explicit_searches_budget is False
+            or (explicit_searches_budget is None and (budgets is None or "searches" not in budgets))
+        )
+        if deep_search and should_raise_default:
+            limits["searches"] = max(limits["searches"], 40)
         inputs: dict = {
             "publication_mode": publication_mode,
             "knowledge_only": knowledge_only,
@@ -478,6 +496,10 @@ class RunService:
         collection_ids = list(dict.fromkeys(collection_ids or []))
         if knowledge_mode:
             inputs["knowledge_mode"] = True
+        if deep_search:
+            inputs["deep_search"] = True
+        if search_focus is not None:
+            inputs["search_focus"] = search_focus
         if rag_scope == "auto" and collection_ids:
             rag_scope = "collections"
         if rag_scope not in {"auto", "all", "collections"} or len(collection_ids) > 10:
@@ -1093,11 +1115,25 @@ class RunService:
             from knowledgeops_agent.app.runs.control import lock_control
 
             lock_control(session)
-            runs = list(
+            from knowledgeops_agent.persistence.models import RunQuestion
+
+            pending_search_plan_runs = set(
                 session.scalars(
-                    select(Run).where(Run.status.in_(["running", "queued", "waiting_children", "waiting_input"])).with_for_update()
+                    select(RunQuestion.run_id).where(
+                        RunQuestion.kind == "search_plan",
+                        RunQuestion.status == "pending",
+                    )
                 )
             )
+            runs = [
+                run
+                for run in session.scalars(
+                    select(Run)
+                    .where(Run.status.in_(["running", "queued", "waiting_children", "waiting_input"]))
+                    .with_for_update()
+                )
+                if not (run.status == "waiting_input" and run.id in pending_search_plan_runs)
+            ]
             for run in runs:
                 self._pause_clock(run, until=run.heartbeat_at)
                 self.adapters.learning.settle_time(session, run)
@@ -1281,12 +1317,25 @@ class RunService:
         return run
 
     def reserve_tool(
-        self, run_id: str, tool_name: str, *, is_search: bool = False, call_key: str | None = None
+        self,
+        run_id: str,
+        tool_name: str,
+        *,
+        is_search: bool = False,
+        search_cost: int = 1,
+        call_key: str | None = None,
     ) -> None:
         """先计数再执行；失败也消耗次数，子任务共享根计数，不能各领一套额度。"""
         self._assert_live()
         with self.sessions.begin() as session:
-            self._reserve_tool(session, run_id, tool_name, is_search=is_search, call_key=call_key)
+            self._reserve_tool(
+                session,
+                run_id,
+                tool_name,
+                is_search=is_search,
+                search_cost=search_cost,
+                call_key=call_key,
+            )
 
     def _reserve_tool(
         self,
@@ -1295,6 +1344,7 @@ class RunService:
         tool_name: str,
         *,
         is_search: bool = False,
+        search_cost: int = 1,
         call_key: str | None = None,
     ) -> None:
         """调用方事务内扣额，可与命令 running 回执原子提交，消除崩溃重复扣额窗口。"""
@@ -1313,23 +1363,24 @@ class RunService:
                 if previous.tool_name != tool_name:
                     raise ValueError("同一调用身份不能用于其他工具")
                 return
+        cost = max(1, int(search_cost)) if is_search else 0
         if root.tool_calls >= root.budgets["tool_calls"]:
             raise RunStopped("tool budget exhausted")
-        if is_search and root.searches >= root.budgets["searches"]:
+        if is_search and root.searches + cost > root.budgets["searches"]:
             raise RunStopped("search budget exhausted")
-        self.adapters.research.reserve_tool(session, self, root, is_search)
+        self.adapters.research.reserve_tool(session, self, root, is_search, search_cost=cost or 1)
         unit = self.adapters.learning.active_unit(session, root, self._active_ms(root), lock=True)
         if unit is not None:
             if unit.status == "waiting":
                 raise RunStopped("知识单元正在等待真人决定，不能继续执行工具")
             if unit.tool_calls >= unit.budgets["tool_calls"]:
                 raise RunStopped("learning unit tool budget exhausted")
-            if is_search and unit.searches >= unit.budgets["searches"]:
+            if is_search and unit.searches + cost > unit.budgets["searches"]:
                 raise RunStopped("learning unit search budget exhausted")
             unit.tool_calls += 1
-            unit.searches += int(is_search)
+            unit.searches += cost
         root.tool_calls += 1
-        root.searches += int(is_search)
+        root.searches += cost
         if call_key:
             session.add(
                 ToolBudgetReservation(run_id=run_id, call_key=call_key, tool_name=tool_name)

@@ -32,6 +32,7 @@ from knowledgeops_agent.app.schemas import (
     PromoteArtifactInput,
     QueuedMessageInput,
     ResumeInput,
+    RunSummaryResponse,
     SteerInput,
 )
 from knowledgeops_agent.harness.mcp.calls import MCPCalls
@@ -156,7 +157,7 @@ def run_records(run_id: str, request: Request, after: Annotated[int, Query(ge=0)
     }
 
 
-@router.get("/api/runs/{run_id}/summary")
+@router.get("/api/runs/{run_id}/summary", response_model=RunSummaryResponse)
 def run_summary(run_id: str, request: Request):
     return task_details(svc(request).sessions, run_id)
 

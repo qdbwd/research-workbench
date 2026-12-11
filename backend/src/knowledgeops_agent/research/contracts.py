@@ -197,6 +197,9 @@ class DeliveryContent(Input):
     limitations: BriefText = ""
     source_version_ids: list[Identity] = Field(default_factory=list, max_length=30)
     evidence_ids: list[Identity] = Field(default_factory=list, max_length=30)
+    web_snapshot_ids: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(
+        default_factory=list, max_length=30
+    )
 
 
 class ReviewDelivery(ResearchCommand):

@@ -207,6 +207,7 @@ def _last_run_preferences(session, conversation):
         "knowledge_only": inputs.get("knowledge_only", False),
         "delegation": inputs.get("delegation", True),
         "browser_mode": inputs.get("browser_mode_requested"),
+        "search_focus": inputs.get("search_focus"),
     }
 
 

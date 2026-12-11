@@ -16,10 +16,11 @@ from knowledgeops_agent.persistence.models import (
     Source,
     SourceUse,
     SourceVersion,
+    WebSearchSnapshot,
 )
 
 _KEYS = (
-    "drafts", "deliveries", "captured_sources", "research_map_updates",
+    "drafts", "deliveries", "captured_sources", "web_snapshots", "research_map_updates",
     "research_focus_updates", "research_deliveries", "research_experiments", "screenshots", "published_documents",
 )
 
@@ -65,6 +66,12 @@ def output_counts(session, runs):
         ).where(DeliveredFile.deleted_at.is_(None)),
         select(sources.c.run_id, literal("captured_sources"), sources.c.source_id)
         .join(Source, Source.id == sources.c.source_id).where(Source.deleted_at.is_(None)),
+        select(page.c.id, literal("web_snapshots"), WebSearchSnapshot.id).select_from(page)
+        .join(
+            WebSearchSnapshot,
+            ((page.c.parent_id.is_(None)) & (WebSearchSnapshot.root_run_id == page.c.id))
+            | ((page.c.parent_id.is_not(None)) & (WebSearchSnapshot.run_id == page.c.id)),
+        ),
         select(page.c.id, literal("screenshots"), RunArtifact.id).select_from(page)
         .join(RunArtifact, RunArtifact.run_id == page.c.id)
         .where(RunArtifact.kind == "browser_screenshot", RunArtifact.expired_at.is_(None)),

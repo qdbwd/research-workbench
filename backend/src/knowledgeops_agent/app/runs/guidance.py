@@ -41,9 +41,21 @@ def view(delivery: MessageDelivery) -> dict:
 
 def _route(jobs, session, target, message, *, source=None, request_key=None) -> dict:
     from knowledgeops_agent.app.runs.questions import invalidate_inputs
-    from knowledgeops_agent.persistence.models import ExecutionAction
+    from knowledgeops_agent.persistence.models import ExecutionAction, RunQuestion
+    from knowledgeops_agent.sources.deep_search import mark_plan_revised_by_steer
 
     target.authority_epoch += 1
+    pending_search_plan = session.scalar(
+        select(RunQuestion.id)
+        .where(
+            RunQuestion.root_id == target.id,
+            RunQuestion.status == "pending",
+            RunQuestion.kind == "search_plan",
+        )
+        .limit(1)
+    )
+    if pending_search_plan is not None:
+        mark_plan_revised_by_steer(session, target.id, message.content)
     invalidate_inputs(session, root_id=target.id)
     for action in session.scalars(select(ExecutionAction).where(
         ExecutionAction.root_id == target.id,

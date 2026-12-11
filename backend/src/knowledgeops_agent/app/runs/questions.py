@@ -33,6 +33,21 @@ class QuestionInput(BaseModel):
     context: str = Field(default="", max_length=2000)
 
 
+class SearchPlanQuestionInput(BaseModel):
+    """深度搜索极简确认条载荷：完整计划正文在主聊天区，这里只存结构化元数据与固定动作。"""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    question: str = Field(min_length=1, max_length=4000)
+    options: list[str] = Field(default_factory=lambda: ["approve", "fallback_light"], max_length=4)
+    context: str = Field(default="", max_length=2000)
+    plan_id: str = Field(min_length=1, max_length=64)
+    dimensions: list[str] = Field(min_length=1, max_length=6)
+    focus: Literal["general", "docs", "academic", "code"] = "general"
+    time_range: Literal["day", "week", "month", "year"] | None = None
+    max_read_pages: int = Field(ge=4, le=30)
+    ttl_hours: int = Field(ge=6, le=72)
+
+
 class QuestionAnswer(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     expected_revision: int = Field(ge=1)
@@ -122,9 +137,24 @@ class RunQuestions:
                 RunQuestion.root_id == root_id,
             ).order_by(RunQuestion.created_at, RunQuestion.id))]
 
+    def find_by_tool_call(self, run_id: str, tool_call_id: str) -> dict | None:
+        """查询同一工具调用身份（round=0）对应的既有问题，用于区分中断恢复重入与重复新提。"""
+        with self.jobs.sessions() as session:
+            row = session.scalar(
+                select(RunQuestion).where(
+                    RunQuestion.run_id == run_id,
+                    RunQuestion.tool_call_id == tool_call_id,
+                    RunQuestion.round == 0,
+                )
+            )
+            return question_view(row) if row is not None else None
+
     def ensure(self, context, tool_call_id: str, request: dict, *, kind: str = "clarification") -> dict:
         """同一工具提议重入时复用问题，参数不允许在原身份下漂移。"""
-        body = QuestionInput.model_validate(request).model_dump()
+        if kind == "search_plan":
+            body = SearchPlanQuestionInput.model_validate(request).model_dump()
+        else:
+            body = QuestionInput.model_validate(request).model_dump()
         if any(not item.strip() or len(item) > 500 for item in body["options"]):
             raise ValueError("选项须为非空且不超过500字符的文字")
         if len(set(body["options"])) != len(body["options"]):
@@ -136,6 +166,13 @@ class RunQuestions:
                 RunQuestion.round == 0,
             ))
             if row:
+                if kind == "search_plan":
+                    # 重入时忽略每次生成的临时 plan_id 差异，校验其余实质内容一致
+                    existing_cmp = {k: v for k, v in (row.request or {}).items() if k != "plan_id"}
+                    incoming_cmp = {k: v for k, v in body.items() if k != "plan_id"}
+                    if existing_cmp != incoming_cmp or row.kind != kind:
+                        raise ValueError("原问题身份不能替换为另一份内容")
+                    return question_view(row)
                 if row.request != body or row.kind != kind:
                     raise ValueError("原问题身份不能替换为另一份内容")
                 return question_view(row)
@@ -187,10 +224,46 @@ class RunQuestions:
             if not row or row.root_id != root_id:
                 raise ValueError("问题不属于当前任务")
             executor = session.get(Run, row.run_id)
+            if row.kind == "search_plan":
+                control = session.get(RunControl, root_id)
+                ds = (control.wait_spec or {}).get("deep_search") if control else None
+                ds_state = ds.get("state") if isinstance(ds, dict) else None
+                if row.status == "stale" and ds_state == "approved_with_revision":
+                    return {
+                        "status": "approved_with_revision",
+                        "answer": {"kind": "steer", "value": ds.get("revision_message", "")},
+                        "question_id": row.id,
+                        "origin": "human",
+                        "instruction": (
+                            "用户已在聊天区发送微调意见并批准开搜；多源并发搜索与只读搜索子 Agent 已解锁，"
+                            "请严格按最新用户微调意见执行深度搜索。"
+                        ),
+                    }
+                if ds_state == "downgraded_light":
+                    return {
+                        "status": "answered",
+                        "answer": row.answer or {"kind": "option", "value": "fallback_light"},
+                        "question_id": row.id,
+                        "origin": "human",
+                        "instruction": "用户选择改为普通轻搜索，深搜高并发工具保持锁定，请直接用普通轻搜索完成作答。",
+                    }
             if row.authority_epoch != executor.authority_epoch or row.status in {"stale", "cancelled"}:
                 return {"status": "stale", "answer": None, "instruction": "原问题已失效，请结合最新要求重新判断。"}
             if row.status == "pending":
                 raise InputWaiting("问题尚未回答")
+            if row.kind == "search_plan":
+                selected = (row.answer or {}).get("value") if isinstance(row.answer, dict) else ""
+                if row.status == "answered" and selected == "approve":
+                    note = "用户已确认深度搜索计划，多源并发搜索与只读搜索子 Agent 现已解锁。"
+                else:
+                    note = "用户选择改为普通轻搜索，深搜高并发工具保持锁定，请直接用普通轻搜索完成作答。"
+                return {
+                    "status": row.status,
+                    "answer": row.answer,
+                    "question_id": row.id,
+                    "origin": "human",
+                    "instruction": note,
+                }
             return {"status": row.status, "answer": row.answer, "question_id": row.id,
                     "origin": "human", "instruction": "这是信息回答，不是执行或知识发布授权。"}
 
@@ -217,6 +290,20 @@ class RunQuestions:
                     from knowledgeops_agent.harness.mcp.input import validate_answer
 
                     validate_answer(row.request, answer.kind, answer.value)
+                elif row.kind == "search_plan":
+                    from knowledgeops_agent.sources.deep_search import (
+                        apply_plan_answer,
+                        normalize_search_plan_action,
+                    )
+
+                    if answer.kind == "decline":
+                        normalized_action = "fallback_light"
+                    elif answer.kind == "option" and isinstance(answer.value, str):
+                        normalized_action = normalize_search_plan_action(answer.value)
+                        wanted = {"kind": "option", "value": normalized_action}
+                    else:
+                        raise ValueError("深度搜索计划确认只接受选项（approve / fallback_light）或明确拒绝；如需微调请直接发送聊天消息。")
+                    apply_plan_answer(session, root.id, normalized_action)
                 else:
                     if answer.kind == "mcp" or not isinstance(answer.value, str):
                         raise ValueError("普通问题只接受文字、选项或明确拒绝")

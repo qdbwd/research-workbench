@@ -210,13 +210,14 @@ def submit_research_delivery(
     runtime: ToolRuntime[Any],
     source_version_ids: Annotated[list[str] | None, Field(max_length=30)] = None,
     evidence_ids: Annotated[list[Identity] | None, Field(max_length=30)] = None,
+    web_snapshot_ids: Annotated[list[str] | None, Field(max_length=30)] = None,
 ) -> dict:
     """固定提交本轮研发成果，请用户验收。必须单独调用。
 
-    直接传平铺参数（title、diagnosis、recommendations、limitations、source_version_ids、evidence_ids），
+    直接传平铺参数（title、diagnosis、recommendations、limitations、source_version_ids、evidence_ids、web_snapshot_ids），
     切勿外包一层 delivery 嵌套对象。diagnosis 与 recommendations 保持精炼结构化（建议各在千字内），
-    详细推导留在研究地图中，并列出已核对过的证据 ID 与关联材料版本。交付触发收尾并停止自主推进；
-    只在约定成果准备好时使用，不适用于阶段性进展或普通答复。
+    详细推导留在研究地图中，并列出已核对过的证据 ID 与关联材料版本。交付正文引用的临时网页快照会自动固化为 L1 资料并锚定分支。
+    交付触发收尾并停止自主推进；只在约定成果准备好时使用，不适用于阶段性进展或普通答复。
     """
     from knowledgeops_agent.research.deliveries import submit
 
@@ -224,8 +225,13 @@ def submit_research_delivery(
     if context.run_id != context.root_id or not runtime.tool_call_id:
         raise PermissionError("只有研发主运行可以提交固定成果。")
     content = DeliveryContent(
-        title=title, diagnosis=diagnosis, recommendations=recommendations,
-        limitations=limitations, source_version_ids=source_version_ids or [], evidence_ids=evidence_ids or [],
+        title=title,
+        diagnosis=diagnosis,
+        recommendations=recommendations,
+        limitations=limitations,
+        source_version_ids=source_version_ids or [],
+        evidence_ids=evidence_ids or [],
+        web_snapshot_ids=web_snapshot_ids or [],
     ).model_dump()
     return submit(context.jobs, context.run_id, context.worker_id, runtime.tool_call_id, content)
 

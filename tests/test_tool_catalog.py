@@ -38,6 +38,7 @@ def test_role_options_describe_shared_groups_without_adding_write_tools():
         "read_tool_result",
         "update_plan",
         "search_web",
+        "batch_search_web",
         "read_web",
         "history_search",
         "history_read",
@@ -95,7 +96,7 @@ def test_effective_catalog_covers_actual_graph_including_middleware(
         "task",
     }
     if not knowledge_only:
-        expected |= {"search_web", "read_web"}
+        expected |= {"search_web", "batch_search_web", "submit_search_plan", "read_web"}
     assert set(described) == set(actual) == expected
     assert described["read_file"]["id"] == "middleware:read_file"
     assert described["task"]["source"] == "middleware"

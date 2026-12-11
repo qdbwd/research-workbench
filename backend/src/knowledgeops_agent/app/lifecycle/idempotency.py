@@ -13,6 +13,10 @@ def normalized_inputs(value: dict) -> dict:
     result.pop("browser_mode", None)
     if (requested := result.pop("browser_mode_requested", None)) is not None:
         result["browser_mode"] = requested
+    if not result.get("deep_search"):
+        result.pop("deep_search", None)
+    if result.get("search_focus") is None:
+        result.pop("search_focus", None)
     result["reasoning"] = result.get("reasoning", {}).get("requested", "default")
     return result
 

@@ -14,7 +14,7 @@ from langgraph.types import interrupt
 from knowledgeops_agent.app.runs.questions import RunQuestions
 from knowledgeops_agent.vendor.deerflow.tool_call_metadata import clone_ai_message_with_tool_calls
 
-QUESTION_TOOLS = {"ask_clarification", "wait_learning_input"}
+QUESTION_TOOLS = {"ask_clarification", "wait_learning_input", "submit_search_plan"}
 
 
 def await_answer(runtime, request: dict, *, kind: str = "clarification") -> dict:

@@ -10,6 +10,7 @@ from knowledgeops_agent.app.runs.outputs import research_changes
 from knowledgeops_agent.harness.tools.catalog import tool_options
 from knowledgeops_agent.persistence.models import (
     ChangeSet,
+    Conversation,
     DeliveredFile,
     KnowledgeVersion,
     Run,
@@ -18,8 +19,10 @@ from knowledgeops_agent.persistence.models import (
     Source,
     SourceUse,
     SourceVersion,
+    WebSearchSnapshot,
 )
 from knowledgeops_agent.sources.deliveries import file_view
+from knowledgeops_agent.sources.snapshots import snapshot_meta_view
 
 _MAX_PROCESS_EVENTS = 6000
 _MAX_REASONING_CHARS = 80_000
@@ -203,6 +206,21 @@ def task_details(sessions, run_id: str, *, adapters=None) -> dict:
             DeliveredFile.deleted_at.is_(None),
         ).order_by(DeliveredFile.created_at.desc(), DeliveredFile.id).limit(51))]
         captured_sources = _captured_sources(session, run)
+        conv = session.get(Conversation, run.conversation_id) if run.conversation_id else None
+        can_retain = bool(conv is not None and conv.deletion_state == "active" and conv.trial_case is None)
+        web_snapshots = [
+            snapshot_meta_view(row, can_retain=can_retain)
+            for row in session.scalars(
+                select(WebSearchSnapshot)
+                .where(
+                    WebSearchSnapshot.root_run_id == run.id
+                    if run.parent_id is None
+                    else WebSearchSnapshot.run_id == run.id
+                )
+                .order_by(WebSearchSnapshot.created_at.asc(), WebSearchSnapshot.id.asc())
+                .limit(50)
+            )
+        ]
         publications = session.execute(select(
             KnowledgeVersion.document_id.label("id"), KnowledgeVersion.id.label("version_id"), KnowledgeVersion.title,
         ).where(KnowledgeVersion.root_id == run.id)
@@ -218,6 +236,7 @@ def task_details(sessions, run_id: str, *, adapters=None) -> dict:
             "drafts": [dict(row) for row in draft_rows[:50]], "drafts_truncated": len(draft_rows) > 50,
             "deliveries": deliveries[:50], "deliveries_truncated": len(deliveries) > 50,
             "captured_sources": captured_sources,
+            "web_snapshots": web_snapshots,
             "screenshots": screenshots,
             "published_documents": [dict(row) for row in publications],
             "evolution_review": evolution_review,

@@ -40,6 +40,7 @@ class LifecycleMaintenance:
         self.enabled, self.interval, self.job_retention = enabled, scan_interval_seconds, job_retention_days
         self.evolution_scan_after = None
         self.memory_trash_scan_after = None
+        self.web_snapshots_scan_after = None
         self.skill_manager = skill_manager
         self.mcp_manager = mcp_manager
         store = self.sessions.kw.get("info", {}).get("file_store")
@@ -84,6 +85,7 @@ class LifecycleMaintenance:
             result["jobs_expired"] = self.jobs.prune_completed(retention_days=self.job_retention, limit=self.details.batch_size)
             result["evolution_jobs"] = self._expire_evolution_jobs()
             result["memory_trash"] = self._expire_memory_trash()
+            result["web_snapshots"] = self._expire_web_snapshots()
         if self.skill_manager is not None:
             try:
                 result["skills"] = self.skill_manager.maintain(expire=self.enabled, retention_days=self.job_retention)
@@ -130,6 +132,25 @@ class LifecycleMaintenance:
             result = {"error": type(error).__name__}
             interval = self.jobs.retry_seconds
         self.memory_trash_scan_after = stamp + timedelta(seconds=interval)
+        return result
+
+    def _expire_web_snapshots(self):
+        """独立 24h TTL 扫描清理到期未保留的 L3 临时网页快照，跳过在途活跃 Run，失败故障隔离。"""
+        stamp = self.now()
+        if self.web_snapshots_scan_after is not None and stamp < self.web_snapshots_scan_after:
+            return None
+        try:
+            from knowledgeops_agent.sources.snapshots import WebSnapshotService
+
+            result = WebSnapshotService(self.sessions, now=self.now).expire_due(
+                limit=self.details.batch_size
+            )
+            # 满批立即继续排空；否则按 15 分钟节流巡检（不绑 30 天冷 Run 周期）。
+            interval = 0 if result["expired"] == self.details.batch_size else min(900, self.interval)
+        except Exception as error:
+            result = {"error": type(error).__name__}
+            interval = self.jobs.retry_seconds
+        self.web_snapshots_scan_after = stamp + timedelta(seconds=interval)
         return result
 
     def advance(self, identity: str | None = None):

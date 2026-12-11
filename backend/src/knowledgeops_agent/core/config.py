@@ -8,7 +8,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -83,6 +83,12 @@ class Settings(BaseSettings):
     browser_max_concurrent_sessions: int = Field(default=2, ge=1, le=8)
     browser_max_capture_chars: int = Field(default=120000, ge=1000, le=500000)
     browser_max_screenshot_bytes: int = Field(default=4 * 1024 * 1024, ge=65536, le=20 * 1024 * 1024)
+    # 在线搜索与深度搜索可选外部凭据与离线总闸；所有密钥仅由 .env 注入，绝不落库或明文回显。
+    web_search_external_enabled: bool = True
+    github_token: SecretStr = SecretStr("")
+    searxng_base_url: str = Field(default="", repr=False)
+    tavily_api_key: SecretStr = SecretStr("")
+    brave_search_api_key: SecretStr = SecretStr("")
     model_calls_enabled: bool = False
     openai_api_key: SecretStr = SecretStr("")
     openai_base_url: str = Field(default="", repr=False)
@@ -133,6 +139,27 @@ class Settings(BaseSettings):
         if value and not re.fullmatch(r"(?:[a-zA-Z0-9.-]+|\[[0-9a-fA-F:]+\])(?::[0-9]{1,5})?", value):
             raise ValueError("BROWSER_LOCAL_CDP_HOST_HEADER must contain a host and optional port")
         return value
+
+    @field_validator("searxng_base_url")
+    @classmethod
+    def validate_searxng_base_url(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            return ""
+        try:
+            parsed = urlsplit(cleaned)
+            if (
+                re.search(r"[\x00-\x20\x7f\\]", cleaned)
+                or parsed.scheme not in {"http", "https"}
+                or not parsed.hostname
+                or parsed.port == 0
+                or parsed.query
+                or parsed.fragment
+            ):
+                raise ValueError
+        except ValueError:
+            raise ValueError("SEARXNG_BASE_URL must be a valid HTTP(S) URL") from None
+        return cleaned.rstrip("/")
 
     @field_validator("api_allowed_hosts")
     @classmethod
@@ -208,11 +235,26 @@ def create_gateway(settings: Settings):
     client = None
     if settings.model_calls_enabled:
         client = create_chat_client(settings)
+    sensitive = [
+        settings.openai_api_key.get_secret_value(),
+        settings.github_token.get_secret_value(),
+        settings.tavily_api_key.get_secret_value(),
+        settings.brave_search_api_key.get_secret_value(),
+    ]
+    if settings.searxng_base_url:
+        parsed_searxng = urlsplit(settings.searxng_base_url)
+        if parsed_searxng.password:
+            sensitive.append(parsed_searxng.password)
+            decoded_pw = unquote(parsed_searxng.password)
+            if decoded_pw != parsed_searxng.password:
+                sensitive.append(decoded_pw)
+        if parsed_searxng.username or parsed_searxng.password:
+            sensitive.append(settings.searxng_base_url)
     return ModelGateway(
         ModelLedger(engine),
         enabled=settings.model_calls_enabled,
         client=client,
-        sensitive_values=[settings.openai_api_key.get_secret_value()],
+        sensitive_values=[value for value in sensitive if value],
         capacity=load_model_capacity(settings.agent_model, settings.openai_base_url)
         if settings.model_calls_enabled
         else None,

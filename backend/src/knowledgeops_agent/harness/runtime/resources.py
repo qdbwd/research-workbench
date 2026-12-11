@@ -38,7 +38,12 @@ from knowledgeops_agent.persistence.models import (
     RunSkillUse,
     SkillPackageState,
 )
-from knowledgeops_agent.sources.search_config import load_web_search_config
+from knowledgeops_agent.sources.search_config import (
+    freeze_web_search_config,
+    load_web_search_config,
+)
+
+_DEFAULT_WEB_SEARCH_LOADER = load_web_search_config
 
 SKILLS_PATH = managed_resource_root("skills")
 FORMAT_VERSION = 2
@@ -137,7 +142,10 @@ class ResourceService:
                 from knowledgeops_agent.harness.context.management import SUMMARY_PROMPT
                 from knowledgeops_agent.harness.mcp.registry import active_connections
                 from knowledgeops_agent.harness.runtime.agent import SYSTEM_PROMPT
-                from knowledgeops_agent.harness.subagents.registry import active_definitions
+                from knowledgeops_agent.harness.subagents.registry import (
+                    active_definitions,
+                    deep_search_builtin_definition,
+                )
                 from knowledgeops_agent.harness.tools.catalog import feature_tool_ids
                 from knowledgeops_agent.harness.tools.configuration import lock_configuration
                 from knowledgeops_agent.harness.tools.policy import read_policy
@@ -145,6 +153,7 @@ class ResourceService:
                 from knowledgeops_agent.learning.tasks import task_view
                 from knowledgeops_agent.memory.retrieval import freeze as freeze_memory
                 from knowledgeops_agent.persistence.models import LearningTask
+                from knowledgeops_agent.sources.deep_search import resolve_deep_search_eligibility
 
                 learning_task = (
                     session.get(LearningTask, root.learning_task_id)
@@ -208,6 +217,19 @@ class ResourceService:
                     | archived_skill_names(session),
                     feature_packs=pack_names,
                 )
+                if load_web_search_config is _DEFAULT_WEB_SEARCH_LOADER:
+                    frozen_web_search = freeze_web_search_config(session)
+                else:
+                    frozen_web_search = load_web_search_config()
+                subagents = active_definitions(session)
+                deep_allowed, _ = resolve_deep_search_eligibility(root.input_data, frozen_web_search)
+                if (
+                    deep_allowed
+                    and frozen_web_search.subagent_fanout_enabled
+                    and not trial
+                    and not any(item["name"] == "deep-search-worker" for item in subagents)
+                ):
+                    subagents = [*subagents, deep_search_builtin_definition()]
                 manifest: dict = {
                     "format_version": FORMAT_VERSION,
                     "feature_packs": pack_names,
@@ -231,10 +253,10 @@ class ResourceService:
                     "mcp": [] if trial else active_connections(session),
                     # 仅新根任务开放角色只读继承，旧冻结清单不得因升级扩大能力。
                     "child_mcp": 1,
-                    "subagents": active_definitions(session),
+                    "subagents": subagents,
                     "tool_policy": tool_policy,
                     "browser": frozen_browser(session, context.jobs.browser_config, root.input_data),
-                    "web_search": load_web_search_config().model_dump(mode="json"),
+                    "web_search": frozen_web_search.model_dump(mode="json"),
                 }
                 diagnostics = [
                     row for row in skill_catalog_rows

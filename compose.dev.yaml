@@ -23,6 +23,7 @@ services:
     environment:
       <<: *test-environment
       MODEL_CALLS_ENABLED: "false"
+      WEB_SEARCH_EXTERNAL_ENABLED: "false"
   dev:
     <<: *development
     # 日常开发与 VS Code 启动仅拉起 postgres/redis/dev 三容器，不每次重跑 init（uv sync / npm ci / 自动迁移）。

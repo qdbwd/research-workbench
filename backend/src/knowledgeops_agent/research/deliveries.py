@@ -1,6 +1,7 @@
 """提交固定成果，再由运行控制确认收尾，最终由用户验收。"""
 
 import re
+from pathlib import Path
 
 from sqlalchemy import or_, select
 
@@ -18,6 +19,7 @@ from knowledgeops_agent.persistence.models import (
     MCPCall,
     OperationReceipt,
     ResearchBranch,
+    ResearchBranchConversation,
     ResearchCommit,
     ResearchDelivery,
     ResearchRevision,
@@ -26,6 +28,7 @@ from knowledgeops_agent.persistence.models import (
     Source,
     SourceSegment,
     SourceVersion,
+    WebSearchSnapshot,
     new_id,
 )
 from knowledgeops_agent.research import autonomy, evidence
@@ -43,6 +46,7 @@ _CHAT_DELIVERY_LIMIT = 1200
 _CHAT_CITATION = re.compile(f"{EVIDENCE_LINK.pattern}|{MARKER.pattern}|{EVIDENCE_URL.pattern}", re.IGNORECASE)
 _MARKDOWN_LINK = re.compile(r"\[[^\]\n]*\]\([^\s)]+\)")
 _MARKDOWN_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})([^\n]*)", re.MULTILINE)
+_WEB_SNAPSHOT_URL = re.compile(r"/api/web-snapshots/([A-Za-z0-9_-]+)")
 
 
 def summary(session, row):
@@ -59,6 +63,7 @@ def summary(session, row):
         "id": row.id, "title": row.content["title"], "status": row.status,
         "source_revision_id": row.source_revision_id, "acceptance_commit_id": milestone,
         "knowledge_draft_id": draft.result["draft_id"] if draft else None,
+        "auto_promoted_web_sources": row.content.get("auto_promoted_web_sources", []),
     }
 
 
@@ -167,13 +172,108 @@ def _materials(session, head, branch, evidence_ids, requested_ids):
     return [materials[identifier] for identifier in dict.fromkeys(requested_ids)]
 
 
+def _collect_delivery_snapshot_ids(content: dict) -> list[str]:
+    """合并显式传入的 web_snapshot_ids 与交付正文里引用的 /api/web-snapshots/{id} 链接。"""
+    found: list[str] = list(content.get("web_snapshot_ids") or [])
+    for field in ("diagnosis", "recommendations", "limitations"):
+        text = content.get(field) or ""
+        if isinstance(text, str) and "/api/web-snapshots/" in text:
+            found.extend(_WEB_SNAPSHOT_URL.findall(text))
+    return list(dict.fromkeys(item.strip() for item in found if isinstance(item, str) and item.strip()))
+
+
+def _rewrite_snapshot_links(text: str, rewrite_map: dict[str, str]) -> str:
+    """将正文里已被 2A 固化的 /api/web-snapshots/{id} 确定性改写为永久 L1 材料内容链接。"""
+    if not text or not rewrite_map or "/api/web-snapshots/" not in text:
+        return text
+    return _WEB_SNAPSHOT_URL.sub(lambda match: rewrite_map.get(match.group(1), match.group(0)), text)
+
+
+def _auto_promote_delivery_snapshots(
+    session, source_service, root, branch, head, snapshot_ids: list[str]
+):
+    """2A 自动固化：在交付控制事务内幂等将引用的临时网页快照升格为 L1 并锚定当前分支。"""
+    if not snapshot_ids:
+        return [], list(head.state.get("material_refs", [])), []
+    from knowledgeops_agent.sources.snapshots import (
+        WebSnapshotExpired,
+        promote_snapshot_in_session,
+        snapshot_is_expired,
+    )
+
+    # 严格限定仅允许当前分支关联会话与当前运行会话的临时快照，禁止多分支研发跨分支串用。
+    allowed_conversations = {
+        cid
+        for cid in (
+            root.conversation_id,
+            *session.scalars(
+                select(ResearchBranchConversation.conversation_id).where(
+                    ResearchBranchConversation.branch_id == branch.id
+                )
+            ),
+        )
+        if cid
+    }
+
+    material_refs = list(head.state.get("material_refs", []))
+    seen_versions = {item.get("source_version_id") for item in material_refs}
+    promoted_records: list[dict] = []
+    extra_version_ids: list[str] = []
+
+    for sid in snapshot_ids:
+        snap = session.get(WebSearchSnapshot, sid, with_for_update=True)
+        if snap is None or snap.conversation_id not in allowed_conversations:
+            raise ValueError(f"交付引用的临时网页快照不可用或不属于当前研发分支：{sid}")
+        if snapshot_is_expired(session, snap):
+            raise ValueError(f"交付引用的临时网页快照已过期清理：{sid}（{snap.url}）")
+        try:
+            source_id, version_id, already = promote_snapshot_in_session(
+                session,
+                snap,
+                sources=source_service,
+                root_id=root.id,
+                record_run_capture=True,
+            )
+        except WebSnapshotExpired:
+            raise ValueError(f"交付引用的临时网页快照已过期清理：{sid}（{snap.url}）") from None
+        if version_id not in seen_versions:
+            material_refs.append(
+                {"source_id": source_id, "source_version_id": version_id, "title": snap.title}
+            )
+            seen_versions.add(version_id)
+        extra_version_ids.append(version_id)
+        promoted_records.append(
+            {
+                "snapshot_id": snap.id,
+                "source_id": source_id,
+                "source_version_id": version_id,
+                "permanent_url": f"/api/source-versions/{version_id}/content",
+                "title": snap.title,
+                "url": snap.url,
+                "already_promoted": already,
+            }
+        )
+    return promoted_records, material_refs, extra_version_ids
+
+
 def submit(jobs, run_id, worker_id, call_id, content):
     from knowledgeops_agent.research.execution import active_binding
     from knowledgeops_agent.research.experiments import cancel_branch
+    from knowledgeops_agent.sources.service import SourceService
 
-    content = {**content, "source_version_ids": content.get("source_version_ids") or []}
+    normalized_content = {**content, "source_version_ids": content.get("source_version_ids") or []}
+    fingerprint_payload = dict(normalized_content)
+    if not fingerprint_payload.get("web_snapshot_ids"):
+        fingerprint_payload.pop("web_snapshot_ids", None)
     key = "research:delivery:" + fingerprint([run_id, call_id])
-    request_hash = fingerprint(content)
+    request_hash = fingerprint(fingerprint_payload)
+    # 在进入 lock_control 写事务之前初始化 SourceService，避免持锁期间执行目录 mkdir。
+    snapshot_ids = _collect_delivery_snapshot_ids(normalized_content)
+    source_service = None
+    if snapshot_ids:
+        store = jobs.sessions.kw.get("info", {}).get("source_store")
+        storage_root = store.root if store is not None else Path("/tmp/knowledgeops-sources")
+        source_service = SourceService(jobs.sessions, storage_root)
     with jobs.sessions.begin() as session:
         lock_control(session)
         prior = _read_receipt(session, key, request_hash)
@@ -185,21 +285,43 @@ def submit(jobs, run_id, worker_id, call_id, content):
             raise PermissionError("只有当前研发主运行可以提交成果。")
         branch = active_binding(session, binding)
         head = session.get(ResearchRevision, branch.head_revision_id)
+        task = session.get(ResearchTask, branch.task_id)
+        auto_promoted, updated_material_refs, promoted_version_ids = _auto_promote_delivery_snapshots(
+            session, source_service, root, branch, head, snapshot_ids
+        )
+        rewrite_map = {
+            item["snapshot_id"]: item["permanent_url"]
+            for item in auto_promoted
+        }
+        rewritten_content = {
+            **normalized_content,
+            "diagnosis": _rewrite_snapshot_links(normalized_content.get("diagnosis") or "", rewrite_map),
+            "recommendations": _rewrite_snapshot_links(
+                normalized_content.get("recommendations") or "", rewrite_map
+            ),
+            "limitations": _rewrite_snapshot_links(normalized_content.get("limitations") or "", rewrite_map),
+        }
+        combined_source_version_ids = list(
+            dict.fromkeys([*normalized_content["source_version_ids"], *promoted_version_ids])
+        )
         previous_refs = head.state.get("provenance_refs", [])
         pinned = {ref.get("evidence_id") or ref.get("artifact_id") for ref in previous_refs}
-        identifiers = list(dict.fromkeys(content["evidence_ids"]))
+        identifiers = list(dict.fromkeys(normalized_content["evidence_ids"]))
         for identifier in identifiers:
             evidence.scope_checked(session, identifier, branch, pinned)
-        materials = _materials(session, head, branch, identifiers, content["source_version_ids"])
-        if not identifiers and not content["limitations"]:
+        temp_state = {**head.state, "material_refs": updated_material_refs}
+        head_for_check = ResearchRevision(
+            id=head.id, branch_id=head.branch_id, number=head.number, state=temp_state
+        )
+        materials = _materials(session, head_for_check, branch, identifiers, combined_source_version_ids)
+        if not identifiers and not auto_promoted and not normalized_content["limitations"]:
             raise ValueError("缺少固定依据时请具体说明依据不足的限制。")
         delivery_id = new_id()
         from knowledgeops_agent.research.docs import sync_handoff_md
 
-        task = session.get(ResearchTask, branch.task_id)
-        synced_handoff = sync_handoff_md(session, task, branch, head.state)
+        synced_handoff = sync_handoff_md(session, task, branch, temp_state)
         head = _append(session, branch, {
-            **head.state,
+            **temp_state,
             "handoff_md": synced_handoff,
             "deliveries": [*head.state.get("deliveries", []), delivery_id],
             "provenance_refs": [
@@ -212,8 +334,17 @@ def submit(jobs, run_id, worker_id, call_id, content):
             **root.input_data, "research": {**binding, "research_revision_id": head.id},
         }
         row = ResearchDelivery(
-            id=delivery_id, branch_id=branch.id, source_revision_id=head.id, submit_run_id=root.id,
-            content={**content, "materials": materials, "evidence_ids": identifiers},
+            id=delivery_id,
+            branch_id=branch.id,
+            source_revision_id=head.id,
+            submit_run_id=root.id,
+            content={
+                **rewritten_content,
+                "source_version_ids": combined_source_version_ids,
+                "materials": materials,
+                "evidence_ids": identifiers,
+                "auto_promoted_web_sources": auto_promoted,
+            },
         )
         session.add(row)
         session.flush()
@@ -229,7 +360,10 @@ def submit(jobs, run_id, worker_id, call_id, content):
             jobs.cancel(queued.id, session=session)
         jobs._event(session, root, "research_delivery_finalizing", {"delivery_id": row.id})
         return _save_receipt(session, key, request_hash, {
-            "delivery_id": row.id, "source_revision_id": head.id, "status": "finalizing",
+            "delivery_id": row.id,
+            "source_revision_id": head.id,
+            "status": "finalizing",
+            **({"auto_promoted_web_sources": auto_promoted} if auto_promoted else {}),
         })
 
 
@@ -477,12 +611,36 @@ def knowledge_draft(knowledge, task_id, delivery_id, body):
                 lambda _, replacement=link: replacement, markdown, flags=re.IGNORECASE,
             )
         markdown = EVIDENCE_URL.sub(lambda match: excerpt_urls.get(match[1], match[0]), markdown)
+        auto_promoted_web = [
+            item for item in (content.get("auto_promoted_web_sources") or []) if isinstance(item, dict)
+        ]
+        web_rewrite_map = {
+            item["snapshot_id"]: item.get("permanent_url")
+            or f"/api/source-versions/{item['source_version_id']}/content"
+            for item in auto_promoted_web
+            if item.get("snapshot_id") and item.get("source_version_id")
+        }
+        markdown = _rewrite_snapshot_links(markdown, web_rewrite_map)
         if set(evidence_ids(markdown)) - verified:
             raise ResearchConflict("unlisted_evidence", "正文包含未在该成果固定的证据，请复核成果的引用。")
         if citations:
             markdown += "\n\n## 引用证据\n\n" + "\n".join(citations)
         if excerpts:
             markdown += "\n\n## 参考摘录\n\n" + "\n".join(f"- {link}" for link in excerpts.values())
+        if auto_promoted_web:
+            promoted_lines = []
+            for item in auto_promoted_web:
+                ver_id = item.get("source_version_id")
+                if not ver_id:
+                    continue
+                perm_url = item.get("permanent_url") or f"/api/source-versions/{ver_id}/content"
+                raw_title = " ".join((item.get("title") or "").splitlines()).strip() or "外部参考资料"
+                safe_label = re.sub(r"([\\\[\]])", r"\\\1", raw_title)
+                origin_url = (item.get("url") or "").strip()
+                suffix = f"（原链接：{origin_url}）" if origin_url else ""
+                promoted_lines.append(f"- [{safe_label}]({perm_url}){suffix}")
+            if promoted_lines:
+                markdown += "\n\n## 外部参考资料（已固化）\n\n" + "\n".join(promoted_lines)
         draft = knowledge.create_draft(
             root_id=row.submit_run_id, operations=[{
                 "action": "create", "title": body.title or content["title"], "body": markdown,

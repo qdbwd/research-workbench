@@ -31,6 +31,8 @@ from knowledgeops_agent.harness.tools.groups import (
 from knowledgeops_agent.persistence.models import SubagentDefinition, SubagentDefinitionRevision
 
 BUILTIN_ID = "builtin-researcher"
+DEEP_SEARCH_BUILTIN_ID = "builtin-deep-search-worker"
+DEEP_SEARCH_BUILTIN_NAME = "deep-search-worker"
 MAX_CUSTOM_DEFINITIONS = 20
 
 
@@ -178,10 +180,48 @@ _BUILTIN_REVISIONS: dict[int, dict] = {
 }
 
 
+_DEEP_SEARCH_BUILTIN_REVISIONS: dict[int, dict] = {
+    1: {
+        "id": DEEP_SEARCH_BUILTIN_ID,
+        "name": DEEP_SEARCH_BUILTIN_NAME,
+        "display_name": "深度搜索子助手",
+        "description": "按分配的独立检索维度并行执行多源搜索、精读一手原文/在线 PDF，并返回带临时快照引用的压缩证据清单。",
+        "system_prompt": (
+            "你是程序内置的只读深度搜索子 Agent，仅负责完成委派给你的单个搜索维度。\n"
+            "工作原则：\n"
+            "1. 优先用 search_web / batch_search_web 获取一级一手来源（官方文档、RFC/规范、arXiv/OpenAlex 论文、GitHub 仓库）；\n"
+            "2. 严禁仅凭搜索摘要下结论，必须调用 read_web（配合 query 参数精准定位核心片段）精读关键页面与在线 PDF；\n"
+            "3. 所有量化数据与关键结论均须附带 read_web 返回的完整 Markdown 引用链接（/api/web-snapshots/{id}）及来源权威等级；\n"
+            "4. 发现来源矛盾、数据缺失或页面不可读时如实标注，绝不臆测；\n"
+            "5. 输出精炼结构化的证据清单，便于主助手汇总与反思补查。"
+        ),
+        "tools": [
+            "search_web",
+            "batch_search_web",
+            "read_web",
+            "task_note",
+        ],
+        "tool_groups": [],
+        "skills": [],
+        "enabled": True,
+        "deleted": False,
+        "revision": 1,
+        "authorization_epoch": 0,
+        "builtin": True,
+    },
+}
+
+
 def builtin_definition(revision: int | None = None) -> dict:
     """仅服务历史读取/恢复；新任务不再自动安装内置角色。"""
     selected = max(_BUILTIN_REVISIONS) if revision is None else revision
     return deepcopy(_BUILTIN_REVISIONS[selected])
+
+
+def deep_search_builtin_definition(revision: int | None = None) -> dict:
+    """程序内置只读深度搜索子 Agent 冻结模板；不写用户 subagent_definitions 表。"""
+    selected = max(_DEEP_SEARCH_BUILTIN_REVISIONS) if revision is None else revision
+    return deepcopy(_DEEP_SEARCH_BUILTIN_REVISIONS[selected])
 
 
 def definition_view(row: SubagentDefinition) -> dict:
@@ -269,6 +309,8 @@ class SubagentRegistry:
     def get(self, identifier: str) -> dict:
         if identifier == BUILTIN_ID:
             return builtin_definition()
+        if identifier == DEEP_SEARCH_BUILTIN_ID:
+            return deep_search_builtin_definition()
         with self.sessions() as session:
             row = session.get(SubagentDefinition, identifier)
             if row is None or row.deleted:
@@ -277,6 +319,8 @@ class SubagentRegistry:
 
     def create(self, **fields) -> dict:
         data = SubagentCreate.model_validate(fields).model_dump()
+        if data["name"] == DEEP_SEARCH_BUILTIN_NAME:
+            raise ValueError(f"{DEEP_SEARCH_BUILTIN_NAME} 为系统内置搜索子助手保留名称，不能重复创建。")
         with self.sessions.begin() as session:
             lock_configuration(session)
             data["resolved_tools"] = _resolve_tools(data["tools"], data["tool_groups"], session)
@@ -301,6 +345,8 @@ class SubagentRegistry:
     def update(self, identifier: str, *, expected_revision: int, **fields) -> dict:
         if identifier == BUILTIN_ID:
             raise PermissionError("旧researcher定义仅用于历史恢复；请用模板创建可管理的角色")
+        if identifier == DEEP_SEARCH_BUILTIN_ID:
+            raise PermissionError("内置深度搜索子Agent模板由系统受控管理，不可手动修改")
         data = SubagentUpdate.model_validate(
             {"expected_revision": expected_revision, **fields}
         ).model_dump(exclude_unset=True)
@@ -347,6 +393,8 @@ class SubagentRegistry:
     def history(self, identifier: str) -> builtins.list[dict]:
         if identifier == BUILTIN_ID:
             return [builtin_definition(revision) for revision in sorted(_BUILTIN_REVISIONS)]
+        if identifier == DEEP_SEARCH_BUILTIN_ID:
+            return [deep_search_builtin_definition(revision) for revision in sorted(_DEEP_SEARCH_BUILTIN_REVISIONS)]
         with self.sessions() as session:
             if session.get(SubagentDefinition, identifier) is None:
                 raise KeyError("子Agent角色不存在")
@@ -376,6 +424,14 @@ class SubagentRegistry:
                 raise PermissionError("内置子Agent冻结修订不存在") from None
             if content_hash(binding) != content_hash(template):
                 raise PermissionError("内置子Agent冻结定义不兼容")
+            return binding
+        if binding["id"] == DEEP_SEARCH_BUILTIN_ID:
+            try:
+                template = deep_search_builtin_definition(binding["revision"])
+            except KeyError:
+                raise PermissionError("内置深度搜索子Agent冻结修订不存在") from None
+            if content_hash(binding) != content_hash(template):
+                raise PermissionError("内置深度搜索子Agent冻结定义不兼容")
             return binding
         with self.sessions() as session:
             current = session.get(SubagentDefinition, binding["id"])

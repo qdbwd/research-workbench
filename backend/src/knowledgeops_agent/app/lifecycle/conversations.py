@@ -149,7 +149,14 @@ class ConversationCleaner:
             )
         counts = {
             "unpublished_drafts": 0,
-            "exclusive_temp_sources": 0,
+            "exclusive_temp_sources": session.scalar(
+                select(func.count())
+                .select_from(db.WebSearchSnapshot)
+                .where(
+                    db.WebSearchSnapshot.conversation_id == conversation_id,
+                    db.WebSearchSnapshot.status == "active",
+                )
+            ),
             "messages": session.scalar(select(func.count()).select_from(db.ChatMessage).where(db.ChatMessage.conversation_id == conversation_id)),
             "runs": session.scalar(select(func.count()).select_from(db.Run).where(db.Run.id.in_(self._runs(conversation_id)))),
             "snapshots": session.scalar(select(func.count()).select_from(db.ContinuationSnapshot).where(db.ContinuationSnapshot.conversation_id == conversation_id)),
@@ -385,6 +392,10 @@ class ConversationCleaner:
         more = len(rows) > self.batch_size
         if not more:
             session.execute(delete(db.ExecutionRule).where(db.ExecutionRule.conversation_id == conversation.id))
+            # 清理本会话全部 L3 临时网页快照；已保留升格的 L1 Source 独立保留绝不误删。
+            session.execute(delete(db.WebSearchSnapshot).where(
+                db.WebSearchSnapshot.conversation_id == conversation.id,
+            ))
             # 会话墓碑只保留复盘执行事实。持久记忆的正文与修订仍有独立生命周期。
             session.execute(delete(db.ConversationMemorySnapshot).where(
                 db.ConversationMemorySnapshot.conversation_id == conversation.id,

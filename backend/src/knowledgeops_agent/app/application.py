@@ -263,8 +263,10 @@ def create_app(*, services: Services | None = None, publish_jobs: bool = True) -
                        "data_conflict", "刷新后重试")
 
     from knowledgeops_agent.app.routes.browser import router as browser_router
+    from knowledgeops_agent.app.routes.web_search import router as web_search_router
 
     app.include_router(browser_router)
+    app.include_router(web_search_router)
     app.include_router(system_router)
     app.include_router(retrieval_router)
     app.include_router(activity_router)

@@ -19,12 +19,14 @@ from knowledgeops_agent.app.schemas import (
     ConversationUpdateInput,
     InputModel,
     MessageInput,
+    RunViewResponse,
+    ThreadSnapshotResponse,
 )
 
 router = APIRouter()
 
 
-@router.get("/api/conversations/{conversation_id}/snapshot")
+@router.get("/api/conversations/{conversation_id}/snapshot", response_model=ThreadSnapshotResponse)
 def conversation_snapshot(conversation_id: str, request: Request,
                           cursor: str | None = Query(default=None, max_length=1024),
                           message_id: str | None = Query(default=None, max_length=36),
@@ -280,7 +282,7 @@ def conversation_context_usage(conversation_id: str, request: Request):
     return context_usage(dependencies.sessions, dependencies.gateway, conversation_id)
 
 
-@router.post("/api/conversations/{conversation_id}/messages", status_code=202)
+@router.post("/api/conversations/{conversation_id}/messages", status_code=202, response_model=RunViewResponse)
 def send_message(conversation_id: str, body: MessageInput, request: Request):
     dependencies = svc(request)
     excluded = {"browser_mode"} if body.browser_mode is None else set()
@@ -288,6 +290,10 @@ def send_message(conversation_id: str, body: MessageInput, request: Request):
         excluded.update(("rag_scope", "collection_ids"))
     if not body.knowledge_mode:
         excluded.add("knowledge_mode")
+    if not body.deep_search:
+        excluded.add("deep_search")
+    if body.search_focus is None:
+        excluded.add("search_focus")
     if body.replace_paused_run_id is None:
         # 保持已有提交回执摘要兼容，只有实际使用替换时才加入新字段。
         excluded.update(("replace_paused_run_id", "replace_paused_generation"))
@@ -317,6 +323,9 @@ def send_message(conversation_id: str, body: MessageInput, request: Request):
         source_ids=body.source_ids,
         rag_scope=body.rag_scope,
         collection_ids=body.collection_ids,
+        deep_search=body.deep_search,
+        search_focus=body.search_focus,
+        explicit_searches_budget="searches" in body.budgets.model_fields_set,
         budgets=body.budgets.model_dump(),
         learning_task_id=body.learning_task_id,
         submission_fingerprint=fingerprint([conversation_id, payload]),

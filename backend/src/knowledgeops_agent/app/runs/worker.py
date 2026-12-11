@@ -121,7 +121,15 @@ def execute_material(services: Services, run: dict, owner: str) -> dict:
             progress=lambda data: services.jobs.append_event(run["id"], "page_parsed", data),
         )
     elif run["input"]["type"] == "web":
-        source, cached = WebResearchService(services.sources).import_url(
+        from knowledgeops_agent.sources.search_config import freeze_web_search_config
+
+        with services.sessions() as session:
+            ws_cfg = freeze_web_search_config(session)
+        source, cached = WebResearchService(
+            services.sources,
+            search_config=ws_cfg,
+            settings=services.settings,
+        ).import_url(
             run["input"]["url"], refresh=run["input"].get("refresh", False),
             conversation_id=run["input"].get("conversation_id"),
         )
