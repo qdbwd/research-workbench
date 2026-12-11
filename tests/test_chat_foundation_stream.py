@@ -44,7 +44,7 @@ def test_snapshot_restores_last_human_preferences_and_discards_deleted_collectio
     assert snapshot["last_run_preferences"] == {
         "rag_scope": "auto", "collection_ids": [], "stale_collection_ids": ["missing"],
         "knowledge_mode": True, "publication_mode": "ask", "knowledge_only": False,
-        "delegation": False, "browser_mode": None,
+        "delegation": False, "browser_mode": None, "search_focus": None,
     }
     with services.sessions.begin() as session:
         session.add(RagCollection(id="restored", name="可用知识集"))

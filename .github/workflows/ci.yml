@@ -13,6 +13,7 @@ concurrency:
 
 env:
   MODEL_CALLS_ENABLED: "false"
+  WEB_SEARCH_EXTERNAL_ENABLED: "false"
   APP_ENV: "test"
 
 jobs:

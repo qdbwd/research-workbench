@@ -661,9 +661,49 @@ def test_legacy_v0_unbound_next_step_matches_7bef6bb_byte_for_byte(
     norm_packet = _replace_json(request_packet_only, replacements)
     norm_wire = _replace_json(wire_payloads[0], replacements)
 
-    assert _sha256_json(norm_step) == baseline["digests"]["model_step_request_snapshot_sha256"]
-    assert _sha256_json(norm_packet) == baseline["digests"]["ledger_request_packet_sha256"]
-    assert _sha256_json(norm_wire) == baseline["digests"]["wire_provider_payload_sha256"]
+    baseline_snap = baseline["normalized_model_step_request_snapshot"]
+    evolved_tools = {"search_web", "read_web"}
+
+    def _restore_evolved_web_tools(payload: dict) -> dict:
+        """核验仅 search_web/read_web 演进并还原为 7bef6bb 基线工具定义，以便继续三重摘要对账。"""
+        baseline_tools = baseline_snap["tools"]
+        actual_tools = payload["tools"]
+        baseline_names = [tool["function"]["name"] for tool in baseline_tools]
+        actual_names = [tool["function"]["name"] for tool in actual_tools]
+        assert actual_names == baseline_names
+        assert len(actual_names) == 19
+        assert "batch_search_web" not in actual_names
+        assert "submit_search_plan" not in actual_names
+        restored_tools = []
+        for actual_tool, baseline_tool in zip(actual_tools, baseline_tools, strict=True):
+            name = actual_tool["function"]["name"]
+            if name in evolved_tools:
+                props = actual_tool["function"]["parameters"]["properties"]
+                if name == "search_web":
+                    assert "focus" in props
+                elif name == "read_web":
+                    assert {"query", "start", "length"} <= set(props)
+                restored_tools.append(baseline_tool)
+            else:
+                assert actual_tool == baseline_tool
+                restored_tools.append(actual_tool)
+        return {**payload, "tools": restored_tools}
+
+    assert norm_step["messages"] == baseline_snap["messages"]
+    assert norm_step["parameters"] == baseline_snap["parameters"]
+
+    assert (
+        _sha256_json(_restore_evolved_web_tools(norm_step))
+        == baseline["digests"]["model_step_request_snapshot_sha256"]
+    )
+    assert (
+        _sha256_json(_restore_evolved_web_tools(norm_packet))
+        == baseline["digests"]["ledger_request_packet_sha256"]
+    )
+    assert (
+        _sha256_json(_restore_evolved_web_tools(norm_wire))
+        == baseline["digests"]["wire_provider_payload_sha256"]
+    )
 
 
 def test_legacy_v0_bound_step_with_7bef6bb_receipt_reuses_original_call_id(
