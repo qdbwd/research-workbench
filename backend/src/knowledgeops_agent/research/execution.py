@@ -196,6 +196,9 @@ def apply_control(session, jobs, task, action):
     """在研究状态和回执的事务内使用原 Run 控制，避免跨事务留下半暂停。"""
     from knowledgeops_agent.research.autonomy import apply_control as control_permit
 
+    if action == "reopen":
+        # 重开只恢复任务可写性，不进入许可或历史运行的恢复路径。
+        return
     if action == "resume":
         return resume_paused_runs(session, jobs, task, paused_runs_for_resume(session, task))
     control_permit(session, task, action)

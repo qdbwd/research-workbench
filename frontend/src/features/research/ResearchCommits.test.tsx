@@ -52,6 +52,7 @@ function scenario(dirty: boolean, initial = task) {
   const previous = new URLSearchParams();
   const fetch = vi.fn(async (url: string, options?: RequestInit) => {
     if (options?.method === 'POST') {
+      if (url.endsWith('/alt/delete')) return Response.json({ id: 'alt', task_id: task.id, deleted: true });
       if (url.endsWith('/conversation/bind')) return Response.json(
         { task: initial, conversation: { id: 'new', title: '新会话' } },
       );
@@ -200,4 +201,42 @@ it('keeps a changed HEAD node header free of empty adoption controls', () => {
   render(<MemoryRouter><SplitDiff groups={groups} onlyChanges /></MemoryRouter>);
   const header = screen.getByText('议题：固定议题').parentElement!;
   expect(header.children).toHaveLength(1);
+});
+
+it('protects main and returns to it after confirming deletion of an unused branch', async () => {
+  const { user, fetch, onRefresh } = scenario(false);
+  await screen.findByText('✓ 工作区干净');
+  expect(screen.queryByText('删除分支')).toBeNull();
+  await viewBranch(user, '备选');
+  await user.click(screen.getByText('删除分支'));
+  expect(screen.getByRole('dialog')).toHaveTextContent('关联的聊天记录、材料与知识库文档会保留');
+  expect(onRefresh).not.toHaveBeenCalled();
+  await user.click(screen.getByText('确认删除分支'));
+  await screen.findByText('已删除分支「备选」。');
+  expect(screen.queryByText('删除分支')).toBeNull();
+  expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/alt\/delete$/),
+    expect.objectContaining({ body: expect.stringContaining('"expected_revision_id":"rev"') }));
+  expect(onRefresh).toHaveBeenCalled();
+});
+
+it('shows cancel and danger actions on branch delete and refreshes immediately on 409 branch_in_use', async () => {
+  const { user, fetch, onRefresh } = scenario(false);
+  await screen.findByText('✓ 工作区干净');
+  await viewBranch(user, '备选');
+  await user.click(screen.getByText('删除分支'));
+  const dialog = within(screen.getByRole('dialog', { name: '删除分支？' }));
+  expect(dialog.getByRole('button', { name: '取消' })).toHaveClass('button-secondary');
+  const confirm = dialog.getByRole('button', { name: '确认删除分支' });
+  expect(confirm).toHaveClass('border-danger', 'bg-danger', 'text-white');
+  fetch.mockResolvedValueOnce(Response.json(
+    { code: 'branch_in_use', detail: '当前写入分支不允许删除，请先切换写入分支。' },
+    { status: 409 },
+  ));
+  await user.click(confirm);
+  expect(await dialog.findByText('当前写入分支不允许删除，请先切换写入分支。')).toBeVisible();
+  expect(onRefresh).toHaveBeenCalledTimes(1);
+  const refreshBtn = dialog.getByRole('button', { name: '刷新后再确认' });
+  expect(refreshBtn).not.toHaveClass('bg-danger');
+  await user.click(dialog.getByRole('button', { name: '取消' }));
+  expect(screen.queryByRole('dialog', { name: '删除分支？' })).not.toBeInTheDocument();
 });

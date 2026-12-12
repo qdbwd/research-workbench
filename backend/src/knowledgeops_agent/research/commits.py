@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 
-from sqlalchemy import and_, literal, or_, select
+from sqlalchemy import and_, delete, literal, or_, select, update
 from sqlalchemy.orm import aliased, defer
 
 from knowledgeops_agent.app.conversations import fingerprint
@@ -16,6 +16,7 @@ from knowledgeops_agent.persistence.models import (
     ResearchCommit,
     ResearchDelivery,
     ResearchExperiment,
+    ResearchPermit,
     ResearchRevision,
     ResearchTask,
     Run,
@@ -151,6 +152,61 @@ def require_fresh_fork(session, task, branch, head):
     if (not branch.fork_commit_id or branch.id == task.writing_branch_id or head.origin != "fork"
             or session.scalar(_branch_runs(task.id, branch.id).limit(1))):
         raise ResearchConflict("branch_not_new", "请从要继承的固定提交创建一个新分支。")
+
+
+def delete_branch(sessions, task_id, branch_id, body):
+    """先核验回执与完整依赖，再在同一控制事务内拆除分支私有记录。"""
+    key = "research:delete-branch:" + fingerprint([task_id, branch_id, body.operation_id])
+    request_hash = fingerprint(body.expected_revision_id)
+    with sessions.begin() as session:
+        lock_control(session)
+        prior = _read_receipt(session, key, request_hash)
+        if prior is not None:
+            return prior
+        task = _task(session, task_id)
+        branch = _branch(session, task, branch_id)
+        if branch_id == task.main_branch_id:
+            raise ResearchConflict("main_branch_delete_forbidden", "主分支 main 不允许删除。")
+        if branch_id == task.writing_branch_id:
+            raise ResearchConflict("branch_in_use", "当前写入分支不允许删除，请先切换写入分支。")
+        commits = select(ResearchCommit.id).where(ResearchCommit.branch_id == branch_id)
+        child = select(ResearchBranch.id).where(
+            ResearchBranch.id != branch_id, ResearchBranch.fork_commit_id.in_(commits))
+        downstream = select(ResearchCommit.id).where(
+            ResearchCommit.branch_id != branch_id, ResearchCommit.parent_commit_id.in_(commits))
+        if session.scalar(child) or session.scalar(downstream):
+            raise ResearchConflict("branch_has_children", "该分支存在下游分叉子分支，请先删除子分支。")
+        if (branch.pending_delivery_id or _unsettled(session, task_id, branch_id)
+                or experiment_service.blockers(session, branch_id, include_approved=True)
+                or session.scalar(select(ResearchDelivery.id).where(
+                    ResearchDelivery.branch_id == branch_id,
+                    ResearchDelivery.status.in_(("finalizing", "blocked", "submitted")),
+                ))):
+            raise ResearchConflict("branch_busy", "该分支仍有运行、已批准或在途实验，或未终结成果，请处理后再删除。")
+        if session.scalar(select(ResearchDelivery.id).where(
+                ResearchDelivery.branch_id == branch_id, ResearchDelivery.status == "accepted")):
+            raise ResearchConflict("branch_has_accepted_delivery", "该分支包含已验收的研发成果，不允许删除。")
+        if branch.head_revision_id != body.expected_revision_id:
+            raise ResearchConflict("branch_conflict", "该分支进展已变化，请刷新确认后再删除。", task=task, branch=branch)
+
+        session.execute(delete(ResearchPermit).where(ResearchPermit.branch_id == branch_id))
+        experiments = select(ResearchExperiment.id).where(ResearchExperiment.branch_id == branch_id)
+        session.execute(update(ResearchExperiment).where(
+            ResearchExperiment.reproduced_from.in_(experiments)).values(reproduced_from=None))
+        session.execute(delete(ResearchExperiment).where(ResearchExperiment.branch_id == branch_id))
+        branch.pending_delivery_id = branch.fork_commit_id = None
+        session.flush()
+        session.execute(delete(ResearchDelivery).where(ResearchDelivery.branch_id == branch_id))
+        session.execute(update(ResearchCommit).where(ResearchCommit.branch_id == branch_id).values(parent_commit_id=None))
+        session.flush()
+        session.execute(delete(ResearchCommit).where(ResearchCommit.branch_id == branch_id))
+        # ck_research_revision_parent 禁止后续修订清空父指针。父子受同分支复合外键约束，
+        # 一条 DELETE 整链移除，语句结束时无悬挂父引用。head 外键在提交时检查。
+        # 分支级联仅移除会话关联，保留聊天与共享资产。
+        session.execute(delete(ResearchRevision).where(ResearchRevision.branch_id == branch_id))
+        session.delete(branch)
+        session.flush()
+        return _save_receipt(session, key, request_hash, {"id": branch_id, "deleted": True, "task_id": task.id})
 
 
 def archive(sessions, task_id, branch_id, body):

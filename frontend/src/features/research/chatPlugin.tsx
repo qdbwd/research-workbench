@@ -118,7 +118,9 @@ export function useResearchChat({
   const workingElsewhere = researchTask && activeResearch?.task_id === researchTask.id
     && activeResearch.branch_id !== conversationBranchId;
 
-  const topBannerSlot = researchTask && !readOnly && <ResearchDockLip ref={strip} key={researchTask.id} task={researchTask}
+  const topBannerSlot = researchTask && readOnly && conversationId && !archived
+    ? <ResearchReadOnlyBanner key={conversationId} task={researchTask} conversationId={conversationId} onChanged={researchChanged} onRefresh={refreshResearch} />
+    : researchTask && !readOnly && <ResearchDockLip ref={strip} key={researchTask.id} task={researchTask}
     isRunning={active?.status === 'running'}
     workingElsewhereBranch={workingElsewhere ? (activeResearch?.branch_name ?? '原分支') : null}
     onOpenPanel={() => selectResearchTab(true)} onOpenTopic={(id) => {
@@ -174,8 +176,6 @@ export function useResearchChat({
         <div className={`min-h-0 min-w-0 flex-1 flex-col ${showResearch ? 'hidden' : 'flex'}`}
           role={hasResearchTab ? 'tabpanel' : undefined} id={`${tabId}-chat-panel`}
           aria-labelledby={hasResearchTab ? `${tabId}-chat` : undefined} inert={Boolean(showResearch)}>
-          {readOnly && researchTask && conversationId && !archived && <ResearchReadOnlyBanner
-            key={conversationId} task={researchTask} conversationId={conversationId} onChanged={researchChanged} />}
           {transcript}
         </div>
     {hasResearchTab && researchTask && <div role="tabpanel" id={`${tabId}-research-panel`} aria-labelledby={`${tabId}-research`}

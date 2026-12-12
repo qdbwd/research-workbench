@@ -25,6 +25,8 @@ from knowledgeops_agent.research.contracts import (
     CommitAdoptionPreview,
     ControlAutonomy,
     ControlResearch,
+    DeleteResearchBranch,
+    DeleteResearchBranchResponse,
     DeliveryToKnowledgeDraft,
     EditResearchMap,
     ExperimentAction,
@@ -307,6 +309,12 @@ def export_research_branch(
 @router.patch("/api/research-tasks/{task_id}/branches/{branch_id}")
 def rename_research_branch(task_id: str, branch_id: str, body: RenameResearchBranch, request: Request):
     return commits.rename(svc(request).sessions, task_id, branch_id, body)
+
+
+@router.post("/api/research-tasks/{task_id}/branches/{branch_id}/delete",
+             response_model=DeleteResearchBranchResponse)
+def delete_research_branch(task_id: str, branch_id: str, body: DeleteResearchBranch, request: Request):
+    return commits.delete_branch(svc(request).sessions, task_id, branch_id, body)
 
 
 @router.post("/api/research-tasks/{task_id}/branches/{branch_id}/archive")

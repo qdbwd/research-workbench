@@ -618,3 +618,236 @@ def test_restore_accepts_other_branch_snapshot_only_within_same_task(client, ser
     assert restored['parent_revision_id'] == task['head']['id']
     assert restored['state']['brief']['scope'] == '使用备用环境'
     assert client.get(f"{fork}/commits/{source['id']}").json() == source
+
+
+def test_reopen_closed_only_with_fresh_control_and_no_revival(client, services):
+    from knowledgeops_agent.persistence import models as db
+
+    route, task, base, _ = _start_snapshot_task(client)
+
+    def control(action, version):
+        return client.post(base + "/control", json={
+            "operation_id": f"{action}-{version}", "action": action, "expected_control_version": version,
+        })
+
+    with services.sessions.begin() as session:
+        session.add(db.ResearchPermit(id="old", task_id=task["id"], branch_id=task["main_branch_id"],
+                                      scope_revision_id=task["head"]["id"], status="active", budgets={}, usage={}))
+    run = client.post(route + "/messages", json={"request_key": "run", "content": "继续"}).json()
+    stopped = control("cancel", 1).json()
+    assert stopped["status"] == "closed"
+    stale = control("reopen", 1)
+    assert stale.status_code == 409 and stale.json()["code"] == "control_conflict"
+    opened = control("reopen", 2)
+    assert opened.status_code == 200 and opened.json()["control_version"] == 3
+    assert set(opened.json()) == {
+        "id", "title", "status", "created_at", "home_conversation_id", "main_branch_id",
+        "write_branch_id", "write_branch_name", "viewed_branch_id", "viewed_branch_name",
+        "viewed_branch_archived", "write_version", "control_version", "initial_goal", "current_topic", "head",
+    }
+    assert opened.json()["status"] == "open" and control("reopen", 2).json() == opened.json()
+    assert services.jobs.get_run(run["id"])["status"] == "cancelled"
+    with services.sessions() as session:
+        assert session.get(db.ResearchPermit, "old").status == "revoked"
+    for status in ("open", "paused", "completed"):
+        with services.sessions.begin() as session:
+            session.get(db.ResearchTask, task["id"]).status = status
+        refused = control("reopen", 3)
+        assert refused.status_code == 409 and refused.json()["code"] == "task_unavailable"
+
+
+def test_delete_branch_guards_cleanup_and_receipt(client, services):
+    from sqlalchemy import select
+    from test_knowledge_service import publish_article
+
+    from knowledgeops_agent.persistence import models as db
+
+    source, _, doc = publish_article(services.knowledge, services.sources)
+    _, task, base, main = _start_snapshot_task(client)
+    fixed = _save_snapshot(client, main, "root")
+    branches = base + "/branches"
+
+    def fork(commit, name, mode="none"):
+        result = client.post(branches, json={"operation_id": name, "source_commit_id": commit["id"],
+                                             "name": name, "conversation_mode": mode})
+        assert result.status_code == 201, result.text
+        return result.json()
+
+    def remove(branch, code=None, revision=None):
+        identity = branch["id"]
+        response = client.post(f"{branches}/{identity}/delete", json={
+            "operation_id": "remove-" + identity, "expected_revision_id": revision or branch["head"]["id"],
+        })
+        if code:
+            assert response.status_code == 409 and response.json()["code"] == code, response.text
+            with services.sessions() as session:
+                assert session.get(db.ResearchBranch, identity).head_revision_id == branch["head"]["id"]
+        else:
+            assert response.status_code == 200, response.text
+            assert response.json() == {"id": identity, "task_id": task["id"], "deleted": True}
+
+    remove({"id": task["main_branch_id"], "head": task["head"]}, "main_branch_delete_forbidden")
+    for archived in (False, True):
+        branch = fork(fixed, f"alt-{archived}", "clean")
+        bid = branch["id"]
+        url = f"{branches}/{bid}"
+        remove(branch, "branch_in_use")
+        changed = append_legacy_brief(services, task, {"scope": "扩展范围"}, branch_id=bid)
+        commit = _save_snapshot(client, url, "save-" + bid)
+        # 提交可自动同步 HANDOFF.md 并推进 head。
+        branch["head"] = {"id": commit["revision_id"]}
+        switched = client.post(base + "/write-branch", json={
+            "operation_id": "return-" + bid, "expected_write_version": changed["write_version"],
+            "branch_id": task["main_branch_id"],
+        })
+        assert switched.status_code == 200, switched.text
+        remove(branch, "branch_conflict", "stale")
+        child = fork(commit, "child-" + bid)
+        remove(branch, "branch_has_children")
+        remove(child)
+        head = branch["head"]["id"]
+        # 模拟历史写入分支仍有未完成的根运行。正常切换入口会提前阻断此状态。
+        pending = services.jobs.enqueue(task["home_conversation_id"], "在途任务", request_key=bid)
+        with services.sessions.begin() as session:
+            row = session.get(db.Run, pending["id"])
+            row.input_data = {**row.input_data, "research": {**row.input_data["research"], "branch_id": bid}}
+        remove(branch, "branch_busy")
+        services.jobs.cancel(pending["id"])
+        with services.sessions.begin() as session:
+            session.add(db.ResearchPermit(id=bid, task_id=task["id"], branch_id=bid, scope_revision_id=head,
+                                          status="revoked", budgets={}, usage={}))
+            session.add(db.ResearchExperiment(id=bid, branch_id=bid, source_revision_id=head,
+                        source_control_version=1, propose_run_id="run", specification={}, status="running"))
+        remove(branch, "branch_busy")
+        with services.sessions.begin() as session:
+            session.get(db.ResearchExperiment, bid).status = "completed"
+            session.add(db.ResearchDelivery(id=bid, branch_id=bid, source_revision_id=head,
+                                          submit_run_id="run", content={}, status="finalizing"))
+            session.flush()
+            session.get(db.ResearchBranch, bid).pending_delivery_id = bid
+        remove(branch, "branch_busy")
+        with services.sessions.begin() as session:
+            session.get(db.ResearchBranch, bid).pending_delivery_id = None
+            session.get(db.ResearchDelivery, bid).status = "accepted"
+        remove(branch, "branch_has_accepted_delivery")
+        with services.sessions.begin() as session:
+            session.get(db.ResearchDelivery, bid).status = "superseded"
+            session.add(db.ResearchExperiment(id=commit["id"], branch_id=task["main_branch_id"],
+                        source_revision_id=task["head"]["id"], reproduced_from=bid,
+                        source_control_version=1, propose_run_id="run", specification={}, status="completed"))
+        if archived:
+            assert client.post(url + "/archive", json={"operation_id": "archive", "expected_revision_id": head}).status_code == 200
+        remove(branch)
+        remove(branch)
+        with services.sessions() as session:
+            assert session.get(db.ResearchBranch, bid) is None
+            for model in (db.ResearchBranchConversation, db.ResearchRevision, db.ResearchCommit,
+                          db.ResearchExperiment, db.ResearchDelivery, db.ResearchPermit):
+                assert session.scalar(select(model).where(model.branch_id == bid)) is None
+            assert session.get(db.ResearchExperiment, commit["id"]).reproduced_from is None
+            assert session.get(db.Conversation, branch["conversation"]["id"]).deletion_state == "active"
+            assert session.get(db.Source, source["id"])
+        assert services.knowledge.get_document(doc["id"]) == doc
+
+
+def test_delete_branch_rejects_submitted_and_unsettled_deliveries(client, services):
+    """P0-1：非写入分支存在 submitted/finalizing/blocked 未终结交付单（即使 pending_delivery_id 为空）时必须拦截删除。"""
+    from knowledgeops_agent.persistence import models as db
+
+    _, task, base, main = _start_snapshot_task(client)
+    fixed = _save_snapshot(client, main, "root")
+    forked = client.post(base + "/branches", json={
+        "operation_id": "fork-delivery", "source_commit_id": fixed["id"], "name": "alt-delivery",
+    })
+    assert forked.status_code == 201, forked.text
+    branch = forked.json()
+    bid = branch["id"]
+    head = branch["head"]["id"]
+    delivery_id = db.new_id()
+    with services.sessions.begin() as session:
+        session.get(db.ResearchTask, task["id"]).status = "awaiting_acceptance"
+        session.get(db.ResearchBranch, bid).pending_delivery_id = None
+        session.add(db.ResearchDelivery(
+            id=delivery_id, branch_id=bid, source_revision_id=head,
+            submit_run_id="run", content={"title": "待验收成果"}, status="submitted",
+        ))
+    for status in ("submitted", "finalizing", "blocked"):
+        with services.sessions.begin() as session:
+            session.get(db.ResearchDelivery, delivery_id).status = status
+        blocked = client.post(f"{base}/branches/{bid}/delete", json={
+            "operation_id": f"del-{status}", "expected_revision_id": head,
+        })
+        assert blocked.status_code == 409 and blocked.json()["code"] == "branch_busy", blocked.text
+        with services.sessions() as session:
+            assert session.get(db.ResearchBranch, bid) is not None
+            assert session.get(db.ResearchDelivery, delivery_id) is not None
+
+
+def test_delete_branch_rejects_approved_experiment(client, services):
+    """P1-1：非写入分支存在已批准（approved）实验时必须拦截删除，避免 tick() 竞态崩坏。"""
+    from knowledgeops_agent.persistence import models as db
+
+    _, task, base, main = _start_snapshot_task(client)
+    fixed = _save_snapshot(client, main, "root")
+    forked = client.post(base + "/branches", json={
+        "operation_id": "fork-approved-exp", "source_commit_id": fixed["id"], "name": "alt-approved",
+    })
+    assert forked.status_code == 201, forked.text
+    branch = forked.json()
+    bid = branch["id"]
+    head = branch["head"]["id"]
+    experiment_id = db.new_id()
+    with services.sessions.begin() as session:
+        session.add(db.ResearchExperiment(
+            id=experiment_id, branch_id=bid, source_revision_id=head,
+            source_control_version=task["control_version"], propose_run_id="run",
+            specification={}, status="approved",
+        ))
+    blocked = client.post(f"{base}/branches/{bid}/delete", json={
+        "operation_id": "del-approved-exp", "expected_revision_id": head,
+    })
+    assert blocked.status_code == 409 and blocked.json()["code"] == "branch_busy", blocked.text
+    with services.sessions() as session:
+        assert session.get(db.ResearchBranch, bid) is not None
+        assert session.get(db.ResearchExperiment, experiment_id) is not None
+
+
+def test_reopen_rejects_unsettled_run_or_experiment(client, services):
+    """B3 逆向：已取消任务仍有未收尾运行或实验时，reopen 必须返回 409 task_busy。"""
+    from knowledgeops_agent.persistence import models as db
+
+    route, task, base, _ = _start_snapshot_task(client)
+    stopped = client.post(base + "/control", json={
+        "operation_id": "cancel-before-reopen", "action": "cancel",
+        "expected_control_version": task["control_version"],
+    })
+    assert stopped.status_code == 200 and stopped.json()["status"] == "closed"
+    version = stopped.json()["control_version"]
+
+    exp_id = db.new_id()
+    with services.sessions.begin() as session:
+        session.add(db.ResearchExperiment(
+            id=exp_id, branch_id=task["main_branch_id"], source_revision_id=task["head"]["id"],
+            source_control_version=version, propose_run_id="run", specification={}, status="running",
+        ))
+    busy_exp = client.post(base + "/control", json={
+        "operation_id": "reopen-busy-exp", "action": "reopen", "expected_control_version": version,
+    })
+    assert busy_exp.status_code == 409 and busy_exp.json()["code"] == "task_busy", busy_exp.text
+
+    with services.sessions.begin() as session:
+        session.get(db.ResearchExperiment, exp_id).status = "completed"
+    pending = services.jobs.enqueue(task["home_conversation_id"], "仍在收尾的运行", request_key="reopen-busy-run")
+    with services.sessions.begin() as session:
+        row = session.get(db.Run, pending["id"])
+        row.input_data = {**row.input_data, "research": {"task_id": task["id"], "branch_id": task["main_branch_id"]}}
+    busy_run = client.post(base + "/control", json={
+        "operation_id": "reopen-busy-run", "action": "reopen", "expected_control_version": version,
+    })
+    assert busy_run.status_code == 409 and busy_run.json()["code"] == "task_busy", busy_run.text
+    services.jobs.cancel(pending["id"])
+
+    reopened = client.post(base + "/control", json={
+        "operation_id": "reopen-ok", "action": "reopen", "expected_control_version": version,
+    })
+    assert reopened.status_code == 200 and reopened.json()["status"] == "open"

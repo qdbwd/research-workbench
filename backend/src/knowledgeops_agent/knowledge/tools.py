@@ -75,7 +75,7 @@ def read_knowledge(
     """读取固定知识版本并登记证据。返回 next_start 时必须继续读取才能修改全文。
 
     archived属于所读版本；is_current_version说明它是否仍为文章当前版本。
-    citation_ids是该版本已保存的引用，修订此基础版本时可保留；新建其他文章
+    首次提及重要文档可用 object_link，精确定位用 citation。citation_ids是该版本已保存的引用，修订此基础版本时可保留；新建其他文章
     仍需实际读取相应来源。原文更新、归档或旧规则被取代不会使固定证据链接
     自动失效。返回引用ID不等于已核对其正文，也不保证旧内容仍适用于当前问题。
     """
@@ -101,7 +101,7 @@ def prepare_changes(
 
     每项 action 为 create/update/archive/restore。create/update 必须有 title、body，
     其余必须有 document_id、base_version_id；restore 另需 restore_version_id。
-    可附 summary、category、tags、relations。正文用已读取证据的 citation；
+    可附 summary、category、tags、relations。重要对象和关键数值就近引用已读 object_link，文末参考资料去重；
     修改前完整读取基础版本。合并/拆分放在同一 operations，原子确认和发布。
     proactive 表示用户未请求的主动维护建议，此类建议总须审核。
     """

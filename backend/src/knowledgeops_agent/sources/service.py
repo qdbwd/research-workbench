@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from contextlib import nullcontext
 from datetime import timedelta
 from pathlib import Path
@@ -642,7 +643,12 @@ class SourceService:
                         "workspace_path": workspace_path,
                     }
                 )
-            label = result["title"].replace("[", "（").replace("]", "）")
+            fallback = "资料" if evidence.source_segment_id else "知识文档"
+            label = re.sub(r"[\r\n]+", " ", result["title"] or "").replace("[", "（").replace("]", "）")
+            label = re.sub(r"[\s\\]+$", "", label).strip() or fallback
+            path = (f"/sources/{source.id}?version={version.id}" if evidence.source_segment_id
+                    else f"/knowledge/{version.document_id}")
+            result["object_link"] = f"[{label}]({path})"
             result["citation"] = f"[{label}](/api/evidence/{evidence.id})"
             return result
 

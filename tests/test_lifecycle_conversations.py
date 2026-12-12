@@ -5,6 +5,8 @@ import json
 import pytest
 from langchain_core.messages import HumanMessage
 from sqlalchemy import select
+from test_api_worker import client as _edit_client
+from test_api_worker import services as _edit_services
 from test_lifecycle_details import checkpoint_case as _checkpoint_case
 from test_lifecycle_details import detail_case as _detail_case
 from test_lifecycle_details import ledger as _ledger
@@ -18,6 +20,7 @@ from knowledgeops_agent.persistence import models as db
 from knowledgeops_agent.persistence.files import FileStore
 from knowledgeops_agent.sources.service import SourceService
 
+edit_client, services = _edit_client, _edit_services
 detail_case, ledger, checkpoint_case, redis_case = _detail_case, _ledger, _checkpoint_case, _redis_case
 
 
@@ -242,3 +245,51 @@ def test_published_body_draft_profile_and_search_survive_deletion(conversation_c
     assert knowledge.search("独立知识资产")
     assert sources.get_evidence(evidence["id"]) == evidence_before
     assert files and all(hashlib.sha256((store.root / key).read_bytes()).hexdigest() == value for key, value in files.items())
+
+
+def test_edit_after_conversation_and_evidence_cleanup(conversation_case, edit_client, services):
+    from sqlalchemy import delete
+    from test_knowledge_service import publish_article
+
+    cleaner, _, run, chat, _ = conversation_case
+    knowledge = services.knowledge
+    _, evidence, doc = publish_article(knowledge, services.sources, run["id"])
+    preview = cleaner.preview(chat["id"])
+    job = cleaner.admit(chat["id"], expected_version=preview["version"])
+    assert drain_conversation(cleaner, job["id"])["status"] == "completed"
+    # 聊天清理保留独立资产，另模拟历史来源被回收后证据缺行。
+    with cleaner.sessions.begin() as session:
+        session.execute(delete(db.Citation).where(db.Citation.evidence_id == evidence["id"]))
+        session.execute(delete(db.Evidence).where(db.Evidence.id == evidence["id"]))
+
+    def edit(extra):
+        return edit_client.post(f"/api/knowledge/{doc['id']}/edits", json={
+            "request_key": db.new_id(), "title": doc["title"],
+            "base_version_id": doc["version_id"], "body": doc["body"] + extra,
+        })
+
+    original = doc
+    response = edit("\n补充")
+    assert response.status_code == 200, response.text
+    doc = knowledge.get_document(doc["id"])
+    assert doc["body"].endswith(evidence["citation"] + "\n补充")
+    assert doc["citation_ids"] == []
+    assert edit(f"\n/api/evidence/{db.new_id()}").status_code == 422
+    assert edit(f"\n[citation:{evidence['id']}]").status_code == 422
+    unread = knowledge.read_document(doc["id"], root_id="unrelated")
+    assert edit(unread["citation"]).status_code == 422
+    draft = knowledge.create_draft("new", [{"action": "create", "title": "新建", "body": "初稿"}])
+    for link in (unread["citation"], evidence["citation"], f"/api/evidence/{db.new_id()}"):
+        rejected = edit_client.put(f"/api/changesets/{draft['id']}", json={
+            "expected_revision": draft["revision"],
+            "operations": [{"action": "create", "title": "新建", "body": link}],
+        })
+        assert rejected.status_code == 422 and "evidence must be read" in rejected.text
+    restore = knowledge.create_draft("restore", [{
+        "action": "restore", "document_id": doc["id"], "base_version_id": doc["version_id"],
+        "restore_version_id": original["version_id"],
+    }])
+    knowledge.publish(restore["id"], idempotency_key="restore", user_approval=True,
+                      expected_revision=restore["revision"])
+    restored = knowledge.get_document(doc["id"])
+    assert restored["body"] == original["body"] and restored["citation_ids"] == []

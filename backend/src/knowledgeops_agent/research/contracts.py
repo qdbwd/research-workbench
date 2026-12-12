@@ -70,7 +70,18 @@ class ResearchCommand(Input):
 
 
 class ControlResearch(ResearchCommand):
-    action: Literal["pause", "resume", "cancel"]
+    action: Literal["pause", "resume", "cancel", "reopen"]
+
+
+class DeleteResearchBranch(Input):
+    operation_id: OperationId
+    expected_revision_id: Identity
+
+
+class DeleteResearchBranchResponse(BaseModel):
+    id: str
+    deleted: bool
+    task_id: str
 
 
 class SaveResearchCommit(Input):

@@ -22,7 +22,7 @@ def search_references(
     及可选重排，可直接用自然语言问句、同义改写或跨语言表述查询。定位相关内容时应优先调用
     本工具，再按需补读上下文，避免先逐篇通读全部材料。用户限定只查知识或只查原始材料时
     分别用 scope=knowledge 或 material。当前会话选定的材料范围和本次授权由程序核验。
-    回答时紧邻具体论断使用返回的完整 citation；evidence 为空时可换表述/关键词重试或说明资料不足。
+    首次提及重要资料或关键数值时自然嵌入 object_link，文末参考资料去重，精确定位用 citation。evidence 为空时可换表述/关键词重试或说明资料不足。
     """
     context = runtime.context
     root = context.jobs.guard(context.run_id, worker_id=context.worker_id)
@@ -74,7 +74,7 @@ def search_references(
             continue
         evidence.append({
             "kind": hit["kind"], "asset_id": hit["asset_id"], "version_id": hit["version_id"],
-            **{key: row[key] for key in ("evidence_id", "title", "start", "end", "text", "citation")},
+            **{key: row[key] for key in ("evidence_id", "title", "start", "end", "text", "citation", "object_link")},
         })
         if len(evidence) == _READ_LIMIT:
             break

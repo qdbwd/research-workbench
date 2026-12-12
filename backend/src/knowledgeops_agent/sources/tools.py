@@ -82,7 +82,7 @@ def inspect_material(source_id: str, runtime: ToolRuntime[RunContext]) -> dict:
 
 @tool
 def read_source(segment_id: str, runtime: ToolRuntime[RunContext]) -> dict:
-    """实际读取来源片段，返回正文、固定版本、页码及可直接使用的 citation 链接。"""
+    """实际读取来源片段，返回正文、固定版本、页码及持久 object_link，精确定位用 citation。"""
     context = runtime.context
     allowed = _mounted_source_ids(context)
     if allowed is not None:

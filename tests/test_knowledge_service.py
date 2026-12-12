@@ -25,6 +25,55 @@ def services(tmp_path, business_sessions):
     )
 
 
+def test_policy_v6_and_persistent_links(services):
+    from knowledgeops_agent.knowledge.policy import load_knowledge_policy
+
+    policy = load_knowledge_policy()
+    assert policy.version == "knowledgeops-domain-v6"
+    assert "object_link" in policy.content and "## 参考资料" in policy.content
+    _, sources, knowledge, _ = services
+    source, evidence, doc = publish_article(knowledge, sources)
+    assert evidence["object_link"].endswith(f"](/sources/{source['id']}?version={evidence['source_version_id']})")
+    read = knowledge.read_document(doc["id"], root_id="reader")
+    assert read["object_link"].endswith(f"](/knowledge/{doc['id']})")
+    for row in (read, evidence):
+        assert row["citation"].endswith(f"](/api/evidence/{row['evidence_id']})")
+
+
+def test_object_link_and_citation_sanitize_newlines_and_trailing_backslash(services):
+    _, sources, knowledge, _ = services
+    raw_source_title = "第一行\r\n第二行 [草稿] \\\n"
+    source = sources.import_text(raw_source_title, "来源正文内容。")
+    evidence = sources.read_segment(source["segments"][0]["id"], root_id="sanitize-root")
+    assert evidence["object_link"] == f"[第一行 第二行 （草稿）](/sources/{source['id']}?version={evidence['source_version_id']})"
+    assert evidence["citation"] == f"[第一行 第二行 （草稿）](/api/evidence/{evidence['evidence_id']})"
+
+    knowledge.grant_direct("sanitize-root")
+    draft = knowledge.create_draft(
+        "sanitize-root",
+        [
+            {
+                "action": "create",
+                "title": "知识标题\n附注 [v2] \\\\",
+                "body": f"正文内容。{evidence['citation']}",
+            }
+        ],
+    )
+    doc_id = knowledge.publish(draft["id"], idempotency_key="sanitize-doc")["document_ids"][0]
+    read = knowledge.read_document(doc_id, root_id="sanitize-reader")
+    assert read["object_link"] == f"[知识标题 附注 （v2）](/knowledge/{doc_id})"
+    assert read["citation"] == f"[知识标题 附注 （v2）](/api/evidence/{read['evidence_id']})"
+    ev_from_sources = sources.get_evidence(read["evidence_id"])
+    assert ev_from_sources["object_link"] == read["object_link"]
+    assert ev_from_sources["citation"] == read["citation"]
+
+    # 纯反斜杠标题清理后为空时回退默认文案
+    slash_source = sources.import_text("\\", "仅反斜杠标题。")
+    slash_ev = sources.read_segment(slash_source["segments"][0]["id"], root_id="sanitize-slash")
+    assert slash_ev["object_link"] == f"[资料](/sources/{slash_source['id']}?version={slash_ev['source_version_id']})"
+    assert slash_ev["citation"] == f"[资料](/api/evidence/{slash_ev['evidence_id']})"
+
+
 def evidence_for(sources, root="root", body="版本检查防止并发写入覆盖。"):
     source = sources.import_text("并发控制材料", body)
     evidence = sources.read_segment(source["segments"][0]["id"], root_id=root)

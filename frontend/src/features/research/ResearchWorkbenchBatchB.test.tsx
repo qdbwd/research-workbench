@@ -3,6 +3,9 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
+import { ComposerSession } from '../chat/drafts/session';
+import { useResearchChat } from './chatPlugin';
+import { ResearchControls } from './ResearchControls';
 import { ResearchFocus } from './ResearchFocus';
 import { ResearchChatPane } from './ResearchChatPane';
 import { ResearchConversationControl, ResearchConversationDialog } from './ResearchConversation';
@@ -340,4 +343,105 @@ it('uses five underline tabs in the full workbench and retains the pending deliv
   expect(pending).toHaveClass('border-transparent');
   expect(pending).not.toHaveClass('border', 'border-line');
   expect(within(pending).getByText('1 待验收')).toHaveClass('bg-[#b45309]');
+});
+
+it('activates a history row without following its link', async () => {
+  const user = userEvent.setup();
+  const changed = vi.fn();
+  const refresh = vi.fn();
+  const updated = { ...task, home_conversation_id: 'old', control_version: 2 };
+  const fetch = vi.fn(async (url: string) => Response.json(url.endsWith('/activate')
+    ? { task: updated, conversation: { id: 'old' } }
+    : { items: [{ id: 'branch', history_conversations: [{ id: 'old', title: '旧记录' }] }] }));
+  vi.stubGlobal('fetch', fetch);
+  render(<MemoryRouter><ResearchConversationControl task={task} onChanged={changed} onRefresh={refresh} /></MemoryRouter>);
+  await user.click(screen.getByRole('button', { name: '分支会话' }));
+  await user.click(await screen.findByRole('menuitem', { name: '设为活跃' }));
+  await waitFor(() => expect(changed).toHaveBeenCalledWith(updated));
+  expect(refresh).toHaveBeenCalled();
+  expect(screen.getByRole('menu')).toBeVisible();
+  expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/conversation\/activate$/),
+    expect.objectContaining({ body: expect.stringContaining('"conversation_id":"old"') }));
+});
+
+it('mounts the historical conversation action in the composer slot and unlocks on activation', async () => {
+  const session = new ComposerSession('old');
+  const user = userEvent.setup();
+  const historical = { ...task, conversation_role: 'history', conversation_branch_id: 'branch' };
+  const activated = { ...task, conversation_role: 'active', home_conversation_id: 'old', control_version: 2 };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url.endsWith('/activate')
+    ? { task: activated, conversation: { id: 'old' } } : historical)));
+  function Probe() {
+    const chat = useResearchChat({ conversationId: 'old', composerSession: session, composerState: session.snapshot(),
+      archived: false, checkingArchive: false, domainRevision: '1' });
+    return <div data-testid="tray" data-readonly={chat.submission.readOnly}>{chat.topBannerSlot}</div>;
+  }
+  render(<MemoryRouter><Probe /></MemoryRouter>);
+  const tray = screen.getByTestId('tray');
+  const activate = await within(tray).findByRole('button', { name: '重新设为本分支活跃会话' });
+  expect(tray).toHaveAttribute('data-readonly', 'true');
+  await user.click(activate);
+  await waitFor(() => expect(tray).toHaveAttribute('data-readonly', 'false'));
+});
+
+it.each(['detail', 'dock'])('requires explicit confirmation to reopen from %s', async (entry) => {
+  const user = userEvent.setup();
+  const changed = vi.fn();
+  const closed = { ...task, status: 'closed' as const };
+  const fetch = vi.fn(async () => Response.json(task));
+  vi.stubGlobal('fetch', fetch);
+  render(<MemoryRouter>{entry === 'dock'
+    ? <ResearchDockLip task={closed} onOpenPanel={vi.fn()} onChanged={changed} />
+    : <ResearchControls task={closed} onChanged={changed} />}</MemoryRouter>);
+  if (entry === 'dock') await user.click(screen.getByRole('button', { name: '更多研发操作' }));
+  await user.click(screen.getByText('重新打开任务'));
+  expect(screen.getByRole('dialog')).toHaveTextContent('自主授权不会自动恢复');
+  expect(changed).not.toHaveBeenCalled();
+  await user.click(screen.getByText('确认重新打开'));
+  await waitFor(() => expect(changed).toHaveBeenCalledWith(task));
+  expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/control$/),
+    expect.objectContaining({ body: expect.stringContaining('"action":"reopen"') }));
+});
+
+it('refreshes the task snapshot on 409 in the read-only banner and clears branch menu activation errors on reopen', async () => {
+  const user = userEvent.setup();
+  const session = new ComposerSession('old');
+  const historical = { ...task, conversation_role: 'history', conversation_branch_id: 'branch' };
+  let taskFetches = 0;
+  const fetch = vi.fn(async (url: string) => {
+    if (url.endsWith('/activate')) return Response.json({ code: 'control_conflict', detail: '任务状态已变更' }, { status: 409 });
+    if (url.endsWith('/research-task')) {
+      taskFetches += 1;
+      return Response.json(historical);
+    }
+    return Response.json({ items: [{ id: 'branch', history_conversations: [{ id: 'old', title: '旧记录' }] }] });
+  });
+  vi.stubGlobal('fetch', fetch);
+
+  function Probe() {
+    const chat = useResearchChat({ conversationId: 'old', composerSession: session, composerState: session.snapshot(),
+      archived: false, checkingArchive: false, domainRevision: '1' });
+    return <div>{chat.topBannerSlot}</div>;
+  }
+
+  const first = render(<MemoryRouter><Probe /></MemoryRouter>);
+  const bannerBtn = await screen.findByRole('button', { name: '重新设为本分支活跃会话' });
+  const before = taskFetches;
+  await user.click(bannerBtn);
+  expect(await screen.findByText('任务状态已变更')).toBeVisible();
+  await waitFor(() => expect(taskFetches).toBeGreaterThan(before));
+  first.unmount();
+
+  const onRefresh = vi.fn();
+  render(<MemoryRouter><ResearchConversationControl task={task} onChanged={vi.fn()} onRefresh={onRefresh} /></MemoryRouter>);
+  await user.click(screen.getByRole('button', { name: '分支会话' }));
+  const activateBtn = await screen.findByRole('menuitem', { name: '设为活跃' });
+  expect(activateBtn).toHaveClass('cursor-pointer', 'hover:bg-[#eef5f2]', 'focus-visible:bg-[#eef5f2]');
+  await user.click(activateBtn);
+  expect(await screen.findByText('任务状态已变更')).toBeVisible();
+  expect(onRefresh).toHaveBeenCalledTimes(1);
+  await user.click(screen.getByRole('button', { name: '分支会话' }));
+  await user.click(screen.getByRole('button', { name: '分支会话' }));
+  await screen.findByRole('menuitem', { name: '设为活跃' });
+  expect(screen.queryByText('任务状态已变更')).not.toBeInTheDocument();
 });

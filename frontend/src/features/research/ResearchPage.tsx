@@ -421,10 +421,12 @@ function RenameBranchDialog({
 function CurrentResearch({
   loaded,
   defaultTab = 'brief',
+  onDeleted,
   onRefresh,
 }: {
   loaded: ResearchTask;
   defaultTab?: ResearchTab;
+  onDeleted: (name: string) => void;
   onRefresh: () => void;
 }) {
   const [params, setParams] = useSearchParams();
@@ -770,11 +772,12 @@ function CurrentResearch({
             )}
             <ResearchZipLink task={task.id} branch={viewedBranchId}>导出 Markdown (.zip)</ResearchZipLink>
             <ResearchConversationControl
+              key={viewedBranchId}
               task={task}
               branchId={viewedBranchId}
               readonly={isReadonly}
               onRefresh={onRefresh}
-              onChanged={(snapshot) => { remember(snapshot); onRefresh(); }}
+              onChanged={remember}
             />
             <Button
               className="button-secondary button-compact text-xs text-brand"
@@ -932,6 +935,7 @@ function CurrentResearch({
           key={`${task.id}:${viewedBranchId}:${params.get('action') ?? ''}`}
           task={task}
           initialBranch={viewedBranchId}
+          onDeleted={onDeleted}
           onSelectBranch={selectBranch}
           startSave={params.get('action') === 'save'}
           onRefresh={onRefresh}
@@ -1027,6 +1031,12 @@ export function ResearchPage({ defaultTab = 'brief' }: { defaultTab?: ResearchTa
   const [params] = useSearchParams();
   const [reload, setReload] = useState(0);
   const refresh = useCallback(() => setReload((value) => value + 1), []);
+  const [deleted, setDeleted] = useState<{ taskId: string; name: string }>();
+  useEffect(() => {
+    if (!deleted) return;
+    const timer = window.setTimeout(() => setDeleted(undefined), 4000);
+    return () => window.clearTimeout(timer);
+  }, [deleted]);
   const selectedBranch = params.get('branch');
   const taskUrl = taskId && !revisionId
     ? researchApi(taskId) + (selectedBranch ? `?branch_id=${encodeURIComponent(selectedBranch)}` : '')
@@ -1045,8 +1055,10 @@ export function ResearchPage({ defaultTab = 'brief' }: { defaultTab?: ResearchTa
   }
   return (
     <>
+      {deleted && deleted.taskId === taskId && <p role="status" className="fixed bottom-5 left-1/2 z-50 m-0 max-w-[90vw] -translate-x-1/2 break-words rounded-xl border border-line bg-white px-4 py-2 text-sm text-brand shadow-sm">已删除分支「{deleted.name}」。</p>}
       {task.data && (
         <CurrentResearch
+          onDeleted={(name) => setDeleted({ taskId: taskId!, name })}
           key={task.data.id}
           loaded={task.data}
           defaultTab={defaultTab}

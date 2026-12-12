@@ -394,6 +394,8 @@ def tick(jobs):
         with jobs.sessions.begin() as session:
             lock_control(session)
             row = session.get(ResearchExperiment, identifier)
+            if row is None:
+                continue
             if row.status == "approved":
                 branch = session.get(ResearchBranch, row.branch_id)
                 task = session.get(ResearchTask, branch.task_id)
@@ -404,7 +406,7 @@ def tick(jobs):
         with jobs.sessions.begin() as session:
             lock_control(session)
             row = session.get(ResearchExperiment, identifier)
-            if row.status not in IN_FLIGHT:
+            if row is None or row.status not in IN_FLIGHT:
                 continue
             try:
                 with session.begin_nested():

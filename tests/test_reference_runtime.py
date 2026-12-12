@@ -37,6 +37,11 @@ class JointAnswerProvider:
         assert [row["kind"] for row in rows] == (
             ["knowledge"] if self.withdrawn else ["knowledge", "material"]
         )
+        for row in rows:
+            path = (f"/knowledge/{row['asset_id']}" if row["kind"] == "knowledge"
+                    else f"/sources/{row['asset_id']}?version={row['version_id']}")
+            assert row["object_link"].endswith(f"]({path})")
+            assert row["citation"].endswith(f"](/api/evidence/{row['evidence_id']})")
         assert "当班负责人事前批准" in rows[0]["text"]
         if not self.withdrawn:
             assert "记录回滚点" in rows[1]["text"]

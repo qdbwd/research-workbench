@@ -34,19 +34,26 @@ export function ConversationChoice({ name, value, checked, disabled, onChange, t
   </label>;
 }
 
-export function BranchConversationLinks({ branch, onNavigate, className = menuRow }: {
+export function BranchConversationLinks({ branch, onNavigate, className = menuRow, onActivate, activating }: {
   branch?: ResearchBranch; onNavigate: () => void; className?: string;
+  onActivate?: (id: string) => void; activating?: string;
 }) {
   return <>
     {branch?.active_conversation && <Link role="menuitem" to={chatPath(branch.active_conversation.id)} onClick={onNavigate} className={className}>
       <MessageSquare size={14} className="shrink-0" aria-hidden="true" />
       <span className="min-w-0 break-words">{branch.active_conversation.title}<span className="block text-[11px] text-brand">当前活跃</span></span>
     </Link>}
-    {branch?.history_conversations?.map((conversation) => <Link key={conversation.id} role="menuitem"
-      to={chatPath(conversation.id)} onClick={onNavigate} className={className}>
-      <MessageSquare size={14} className="shrink-0" aria-hidden="true" />
-      <span className="min-w-0 break-words">{conversation.title}<span className="block text-[11px] text-muted">历史 · 只读</span></span>
-    </Link>)}
+    {branch?.history_conversations?.map((conversation) => <div key={conversation.id} className="flex min-w-0 items-center">
+      <Link role="menuitem" to={chatPath(conversation.id)} onClick={onNavigate} className={className + ' min-w-0'}>
+        <MessageSquare size={14} className="shrink-0" aria-hidden="true" />
+        <span className="min-w-0 break-words">{conversation.title}<span className="block text-[11px] text-muted">历史 · 只读</span></span>
+      </Link>
+      {onActivate && <button type="button" role="menuitem" disabled={Boolean(activating)}
+        className="shrink-0 cursor-pointer rounded-lg px-2 py-1.5 text-xs text-brand hover:bg-[#eef5f2] focus-visible:bg-[#eef5f2] disabled:opacity-50"
+        onClick={() => onActivate(conversation.id)}>
+        {activating === conversation.id ? '切换中…' : '设为活跃'}
+      </button>}
+    </div>)}
   </>;
 }
 
@@ -155,8 +162,8 @@ export function WriteBranchDialog({ task, branch, onClose, onChanged, onRefresh 
   </Dialog>;
 }
 
-export function ResearchReadOnlyBanner({ task, conversationId, onChanged }: {
-  task: ResearchTask; conversationId: string; onChanged: (task: ResearchTask) => void;
+export function ResearchReadOnlyBanner({ task, conversationId, onChanged, onRefresh }: {
+  task: ResearchTask; conversationId: string; onChanged: (task: ResearchTask) => void; onRefresh?: () => void;
 }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -169,12 +176,15 @@ export function ResearchReadOnlyBanner({ task, conversationId, onChanged }: {
     setError('');
     try {
       const result = await activateResearchConversation(task, operation.current.id, task.conversation_branch_id, conversationId);
+      notifyConversationDirectory({ conversationId });
       onChanged({ ...result.task, conversation_role: 'active', conversation_branch_id: task.conversation_branch_id,
         conversation_branch_name: task.conversation_branch_name, active_conversation: result.conversation });
-    } catch (failure) { setError(messageOf(failure)); }
-    finally { setSaving(false); }
+    } catch (failure) {
+      setError(messageOf(failure));
+      if (failure instanceof ApiError && failure.status === 409) onRefresh?.();
+    } finally { setSaving(false); }
   }
-  return <aside aria-label="研发会话归属" className="mx-auto mt-3 grid w-[min(780px,calc(100%-24px))] min-w-0 gap-2 rounded-xl border border-[#eed7ab] bg-[#fef8ec] px-3 py-2.5 text-xs text-[#80551d]">
+  return <aside aria-label="研发会话归属" className="flex w-full min-w-0 flex-wrap items-center justify-between gap-1.5 rounded-[16px] border border-[#eed7ab] bg-[#fef8ec] px-3 py-2.5 text-xs text-[#80551d]">
     <div className="flex min-w-0 items-start gap-2"><LockKeyhole size={16} className="shrink-0" aria-hidden="true" />
       <p className="m-0 min-w-0 break-words"><strong>{historical ? '分支历史研发会话' : '当前分支会话只读'}</strong> · {task.conversation_branch_name} · 只读</p>
     </div>
@@ -195,23 +205,48 @@ export function ResearchConversationControl({ task, branchId, readonly = false, 
 }) {
   const [open, setOpen] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [activating, setActivating] = useState('');
+  const [activationError, setActivationError] = useState('');
+  const operation = useRef<{ key: string; id: string } | null>(null);
   const wrapper = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const targetBranchId = branchId ?? task.viewed_branch_id ?? task.head.branch_id ?? task.write_branch_id ?? task.main_branch_id;
   const branches = useResource<{ items: ResearchBranch[] }>(open ? researchApi(task.id) + '/branches' : null, task.control_version);
   const branch = branches.data?.items?.find((item) => item.id === targetBranchId);
 
+  function setMenuOpen(next: boolean) {
+    setActivationError('');
+    setOpen(next);
+  }
+
   useEffect(() => {
     if (!open) return;
-    const dismiss = (event: PointerEvent) => { if (!wrapper.current?.contains(event.target as Node)) setOpen(false); };
+    const dismiss = (event: PointerEvent) => { if (!wrapper.current?.contains(event.target as Node)) setMenuOpen(false); };
     document.addEventListener('pointerdown', dismiss);
     return () => document.removeEventListener('pointerdown', dismiss);
   }, [open]);
 
+  async function activate(id: string) {
+    if (activating || readonly || !branch || branch.archived_at || task.status !== 'open') return;
+    const key = JSON.stringify([task.id, task.control_version, targetBranchId, id]);
+    if (operation.current?.key !== key) operation.current = { key, id: crypto.randomUUID() };
+    setActivating(id);
+    setActivationError('');
+    try {
+      const result = await activateResearchConversation(task, operation.current.id, targetBranchId, id);
+      onChanged(result.task);
+      onRefresh();
+      notifyConversationDirectory({ conversationId: result.conversation.id });
+    } catch (failure) {
+      setActivationError(messageOf(failure));
+      if (failure instanceof ApiError && failure.status === 409) onRefresh();
+    } finally { setActivating(''); }
+  }
+
   function menuKeys(event: KeyboardEvent<HTMLDivElement>) {
-    if (!open) return;
+    if (!open || event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === 'Escape') {
-      event.stopPropagation(); setOpen(false); trigger.current?.focus();
+      event.stopPropagation(); setMenuOpen(false); trigger.current?.focus();
     }
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
     const items = Array.from(wrapper.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])') ?? []);
@@ -225,18 +260,20 @@ export function ResearchConversationControl({ task, branchId, readonly = false, 
   return <div ref={wrapper} className="min-w-0 md:relative" onKeyDown={menuKeys}>
     <button ref={trigger} type="button" aria-haspopup="menu" aria-expanded={open}
       className="button button-secondary button-compact inline-flex max-w-full items-center gap-1.5 rounded-lg border-[#cde0d8] bg-[#eef5f2] text-xs text-brand"
-      onClick={() => setOpen(!open)}>
+      onClick={() => setMenuOpen(!open)}>
       <MessageSquare size={14} className="shrink-0" aria-hidden="true" /> 分支会话
       <ChevronDown size={13} className="shrink-0" aria-hidden="true" />
     </button>
     {open && <div role="menu" aria-label="分支会话" className="absolute left-0 top-[calc(100%+6px)] z-30 grid max-h-[45dvh] w-[min(250px,calc(100vw-52px))] gap-0.5 overflow-auto rounded-xl border border-line bg-white p-1.5 shadow-[0_10px_30px_rgba(15,23,42,0.1)] md:left-auto md:right-0">
       {branches.loading && <p role="status" className="m-0 px-2 py-1 text-xs text-muted">正在读取分支会话…</p>}
       <ErrorBox message={branches.error} />
-      <BranchConversationLinks branch={branch} onNavigate={() => setOpen(false)} />
+      <ErrorBox message={activationError} />
+      <BranchConversationLinks branch={branch} onNavigate={() => setMenuOpen(false)} activating={activating}
+        onActivate={readonly || branch?.archived_at || task.status !== 'open' ? undefined : activate} />
       {!branch && task.home_conversation_id && !branches.loading && <Link role="menuitem" className={menuRow} to={chatPath(task.home_conversation_id)}>
         <ArrowUpRight size={14} aria-hidden="true" /> 前往当前活跃会话
       </Link>}
-      <button type="button" role="menuitem" disabled={readonly} className={`${menuRow} disabled:opacity-50`} onClick={() => { setOpen(false); setAdding(true); }}>
+      <button type="button" role="menuitem" disabled={readonly || Boolean(activating)} className={`${menuRow} disabled:opacity-50`} onClick={() => { setMenuOpen(false); setAdding(true); }}>
         <MessageSquarePlus size={14} className="shrink-0" aria-hidden="true" /> {readonly ? '放弃并新开干净会话（只读禁用）' : '放弃并新开干净会话'}
       </button>
     </div>}

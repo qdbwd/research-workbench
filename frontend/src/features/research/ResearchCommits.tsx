@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { ArrowLeftRight, ArrowUpRight, GitBranch, GitCommitHorizontal, LockKeyhole, RotateCcw } from 'lucide-react';
 import { ApiError, api, messageOf, send, useResource } from '../../shared/api/api';
 import { notifyConversationDirectory } from '../../shared/state/workspace';
@@ -230,8 +230,9 @@ function CompareCommits({ base, branches, branch, initial, refresh, onAdopt }: {
     </>}
   </div>;
 }
-function BranchLifecycleDialog({ action, task, branch, onClose, onChanged, onRefresh }: {
-  action: 'archive' | 'unarchive' | 'restart'; task: ResearchTask; branch: ResearchBranch;
+function BranchLifecycleDialog({ action, task, branch, onClose, onChanged, onRefresh, onDeleted }: {
+  onDeleted: () => void;
+  action: 'archive' | 'unarchive' | 'restart' | 'delete'; task: ResearchTask; branch: ResearchBranch;
   onClose: () => void; onChanged: (task: ResearchTask) => void; onRefresh: () => void;
 }) {
   const [version] = useState(task.control_version);
@@ -239,6 +240,7 @@ function BranchLifecycleDialog({ action, task, branch, onClose, onChanged, onRef
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [stale, setStale] = useState(false);
+  const removing = action === 'delete';
   const archive = action === 'archive';
   const unarchive = action === 'unarchive';
   const base = researchApi(task.id);
@@ -251,6 +253,14 @@ function BranchLifecycleDialog({ action, task, branch, onClose, onChanged, onRef
     try {
       if (stale) {
         onChanged(await api<ResearchTask>(base));
+      } else if (removing) {
+        const receipt = await send<{ id: string; deleted: boolean; task_id: string }>(`${branchPath(base, branch.id)}/delete`, {
+          operation_id: operation.current, expected_revision_id: branch.head.id,
+        });
+        if (!receipt.deleted || receipt.id !== branch.id || receipt.task_id !== task.id) throw new Error('删除回执与当前分支不一致，请刷新确认。');
+        onDeleted();
+        onClose();
+        return;
       } else if (archive || unarchive) {
         await send(`${branchPath(base, branch.id)}/${archive ? 'archive' : 'unarchive'}`, {
           operation_id: operation.current, expected_revision_id: branch.head.id,
@@ -266,21 +276,29 @@ function BranchLifecycleDialog({ action, task, branch, onClose, onChanged, onRef
       onClose();
     } catch (failure) {
       setError(messageOf(failure));
-      if (failure instanceof ApiError && ['branch_conflict', 'control_conflict'].includes(failure.code ?? '')) setStale(true);
+      if (failure instanceof ApiError && ['branch_conflict', 'control_conflict', 'branch_in_use'].includes(failure.code ?? '')) {
+        setStale(true);
+        if (failure.code === 'branch_in_use') onRefresh();
+      }
     } finally {
       setBusy(false);
     }
   }
 
-  const title = archive ? '归档研发分支' : unarchive ? '恢复已归档分支' : '从固定提交开始新一轮';
-  const confirmLabel = stale ? '刷新后再确认' : archive ? '确认归档' : unarchive ? '确认恢复为活跃分支' : '确认开始新一轮';
+  const title = removing ? '删除分支？' : archive ? '归档研发分支' : unarchive ? '恢复已归档分支' : '从固定提交开始新一轮';
+  const confirmLabel = stale ? '刷新后再确认' : removing ? '确认删除分支' : archive ? '确认归档' : unarchive ? '确认恢复为活跃分支' : '确认开始新一轮';
 
   return <Dialog title={title} onClose={onClose} busy={busy}
-    footer={<Button type="button" disabled={busy} onClick={() => void submit()}>
-      {confirmLabel}
-    </Button>}>
+    footer={<>
+      <Button type="button" variant="secondary" disabled={busy} onClick={onClose}>取消</Button>
+      <Button type="button" disabled={busy} className={removing && !stale ? 'border-danger bg-danger text-white' : undefined} onClick={() => void submit()}>
+        {confirmLabel}
+      </Button>
+    </>}>
     <p className="m-0 text-sm">
-      <strong>{branch.name}</strong>{archive
+      {removing && '将永久删除分支 '}<strong>{branch.name}</strong>{removing
+        ? ' 及其提交和修订记录。关联的聊天记录、材料与知识库文档会保留。含子分支或已验收成果的分支不可删除。'
+        : archive
         ? ' 将变为只读。历史提交和资料仍可查看。'
         : unarchive
           ? ' 将恢复为活跃分支，可重新切换为写入分支；不会自动改变当前会话写入分支，也不会复活已结束的旧授权或实验。'
@@ -291,26 +309,20 @@ function BranchLifecycleDialog({ action, task, branch, onClose, onChanged, onRef
 }
 
 
-export function ResearchCommits({ task, onChanged, onRefresh, onSelectBranch, startSave = false, initialBranch }: {
+export function ResearchCommits({ task, onChanged, onRefresh, onSelectBranch, onDeleted, startSave = false, initialBranch }: {
   task: ResearchTask; onChanged: (task: ResearchTask) => void; onRefresh?: () => void; onSelectBranch?: (branchId: string) => void;
-  startSave?: boolean; initialBranch?: string;
+  startSave?: boolean; initialBranch?: string; onDeleted?: (name: string) => void;
 }) {
   const navigate = useNavigate();
   const base = researchApi(task.id);
   const [refresh, setRefresh] = useState(0);
+  // 详情页按分支 key 重建。路由切换期间不可用旧 initialBranch 覆盖已选的 main。
   const [viewBranch, setViewBranch] = useState(initialBranch || task.viewed_branch_id || task.write_branch_id || task.main_branch_id);
-  useEffect(() => {
-    if (initialBranch && initialBranch !== viewBranch) {
-      setViewBranch(initialBranch);
-      setSelected('');
-      setMode('work');
-    }
-  }, [initialBranch, viewBranch]);
   const [selected, setSelected] = useState('');
   const [mode, setMode] = useState<'work' | 'snapshot' | 'compare'>('work');
   const [action, setAction] = useState<'save' | 'fork' | null>(startSave ? 'save' : null);
   const [writeTarget, setWriteTarget] = useState<ResearchBranch | null>(null);
-  const [lifecycle, setLifecycle] = useState<{ action: 'archive' | 'unarchive' | 'restart'; branch: ResearchBranch } | null>(null);
+  const [lifecycle, setLifecycle] = useState<{ action: 'archive' | 'unarchive' | 'restart' | 'delete'; branch: ResearchBranch } | null>(null);
   const [adoption, setAdoption] = useState<CommitAdoptionSource | null>(null);
   const [restore, setRestore] = useState<{ branch: ResearchBranch; commit: ResearchCommit | null }>();
   const [creatingConversation, setCreatingConversation] = useState(false);
@@ -409,6 +421,9 @@ export function ResearchCommits({ task, onChanged, onRefresh, onSelectBranch, st
           <Button type="button" variant="secondary" className={compact} onClick={() => setLifecycle({ action: 'archive', branch: viewed })}>归档此分支</Button>}
         {viewed.archived_at &&
           <Button type="button" variant="secondary" className={compact} onClick={() => setLifecycle({ action: 'unarchive', branch: viewed })}>恢复为活跃分支</Button>}
+        {viewed.id !== task.main_branch_id && viewed.id !== writingId &&
+          <Button type="button" variant="secondary" className={compact + ' text-danger'}
+            onClick={() => setLifecycle({ action: 'delete', branch: viewed })}>删除分支</Button>}
       </div>
     </div>}
 
@@ -520,6 +535,17 @@ export function ResearchCommits({ task, onChanged, onRefresh, onSelectBranch, st
       }} />}
     {writeTarget && <WriteBranchDialog task={task} branch={writeTarget} onClose={() => setWriteTarget(null)} onChanged={onChanged} onRefresh={onRefresh} />}
     {lifecycle && <BranchLifecycleDialog task={task} {...lifecycle} onChanged={onChanged}
+      onDeleted={() => {
+        switchBranch(task.main_branch_id);
+        notifyConversationDirectory();
+        onDeleted?.(lifecycle.branch.name);
+        // 详情页切换 URL 后自动重新读取任务与分支，不能刷新已删除的旧地址。
+        if (!onSelectBranch) {
+          refreshView();
+          onRefresh?.();
+          setNotice('已删除分支「' + lifecycle.branch.name + '」。');
+        }
+      }}
       onRefresh={() => { refreshView(); onRefresh?.(); }} onClose={() => setLifecycle(null)} />}
     {restore && <RestoreDialog task={task} {...restore} onClose={() => setRestore(undefined)} onSaved={restored} />}
     {creatingConversation && canBindConversation && <ResearchConversationDialog task={task}

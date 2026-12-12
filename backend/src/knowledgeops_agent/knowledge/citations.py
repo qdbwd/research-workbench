@@ -10,6 +10,10 @@ MARKER = re.compile(r"\[citation\b([^\]\n]*)(?:\]|(?=\n|$))", re.IGNORECASE)
 EVIDENCE_LINK = re.compile(r"\[[^\]\n]*\]\(/api/evidence/([^\s)]+)\)")
 
 
+class InvalidCitation(ValueError):
+    """正文含未经过验证的证据链接或占位符。"""
+
+
 def _prose(text: str) -> str:
     """仅为占位符/可点击检查遮蔽代码，保留位置以便无损替换正文。"""
     lines, fence = [], None
@@ -62,7 +66,7 @@ def render_citation_markers(text: str, verified_ids: Collection[str]) -> str:
     for match in reversed(markers):
         evidence_id = _marker_id(match)
         if not match[0].endswith("]") or evidence_id not in verified_ids:
-            raise ValueError(
+            raise InvalidCitation(
                 "unresolved citation placeholder: use a verified evidence citation link"
             )
         text = text[: match.start()] + f"[来源](/api/evidence/{evidence_id})" + text[match.end() :]

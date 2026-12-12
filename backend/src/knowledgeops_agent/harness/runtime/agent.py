@@ -260,6 +260,35 @@ def build_agent(context: RunContext, *, checkpointer):
         )
         if f"builtin:{name}" in allowed
     ]
+    if "feature_packs" not in manifest:
+        # 旧快照未保存工具描述，重建模型请求时须保持原始字节与账本哈希。
+        frozen_descriptions = {
+            "read_knowledge": """读取固定知识版本并登记证据。返回 next_start 时必须继续读取才能修改全文。
+
+    archived属于所读版本；is_current_version说明它是否仍为文章当前版本。
+    citation_ids是该版本已保存的引用，修订此基础版本时可保留；新建其他文章
+    仍需实际读取相应来源。原文更新、归档或旧规则被取代不会使固定证据链接
+    自动失效。返回引用ID不等于已核对其正文，也不保证旧内容仍适用于当前问题。""",
+            "read_source": """实际读取来源片段，返回正文、固定版本、页码及可直接使用的 citation 链接。""",
+            "search_references": """资料问答的首选入口。默认联合检索已发布知识和已导入材料，返回已读证据。
+
+    后台支持关键词（BM25）与语义向量（pgvector，启用并构建索引时自动生效）的 RRF 混合检索
+    及可选重排，可直接用自然语言问句、同义改写或跨语言表述查询。定位相关内容时应优先调用
+    本工具，再按需补读上下文，避免先逐篇通读全部材料。用户限定只查知识或只查原始材料时
+    分别用 scope=knowledge 或 material。当前会话选定的材料范围和本次授权由程序核验。
+    回答时紧邻具体论断使用返回的完整 citation；evidence 为空时可换表述/关键词重试或说明资料不足。""",
+            "prepare_changes": """保存可审阅的完整草稿，不自动发布。
+
+    每项 action 为 create/update/archive/restore。create/update 必须有 title、body，
+    其余必须有 document_id、base_version_id；restore 另需 restore_version_id。
+    可附 summary、category、tags、relations。正文用已读取证据的 citation；
+    修改前完整读取基础版本。合并/拆分放在同一 operations，原子确认和发布。
+    proactive 表示用户未请求的主动维护建议，此类建议总须审核。""",
+        }
+        tools = [
+            tool.model_copy(update={"description": frozen_descriptions[tool.name]})
+            if tool.name in frozen_descriptions else tool for tool in tools
+        ]
     tools = bind_role_catalog(context, tools)
     # 主子图复用同一连接与回执服务；角色、只读上限与旧快照兼容由 MCP 层收窄。
     external = [] if root_input.get("research") else mcp_tools(context)

@@ -6,7 +6,19 @@ import { ErrorBox } from '../../shared/ui/components';
 import { researchApi } from './api';
 import type { ResearchTask } from './api';
 
-type Action = 'pause' | 'resume' | 'cancel';
+type Action = 'pause' | 'resume' | 'cancel' | 'reopen';
+
+export function ReopenDialog({ busy, error, onClose, onConfirm }: {
+  busy: boolean; error: string; onClose: () => void; onConfirm: () => void;
+}) {
+  return <Dialog title="重新打开任务？" busy={busy} onClose={onClose} footer={<>
+    <Button type="button" variant="secondary" disabled={busy} onClick={onClose}>返回</Button>
+    <Button type="button" disabled={busy} onClick={onConfirm}>{busy ? '正在打开…' : '确认重新打开'}</Button>
+  </>}>
+    <p>任务将恢复为「进行中」，可继续在活跃分支对话与提交。已撤销的自主授权不会自动恢复，需要时请重新开启。</p>
+    <ErrorBox message={error} />
+  </Dialog>;
+}
 type ControlRequest = {
   action: Action;
   expected_control_version: number;
@@ -17,6 +29,7 @@ export function ResearchControls({ task, onChanged }: {
   task: ResearchTask;
   onChanged: (task: ResearchTask) => void;
 }) {
+  const [reopening, setReopening] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -32,12 +45,14 @@ export function ResearchControls({ task, onChanged }: {
     try {
       const next = await send<ResearchTask>(`${researchApi(task.id)}/control`, pending.current);
       pending.current = null;
+      setReopening(false);
       setConfirming(false);
       onChanged(next);
     } catch (failure) {
       setError(messageOf(failure));
       if (failure instanceof ApiError && failure.status === 409) {
         pending.current = null;
+        setReopening(false);
         setConfirming(false);
         try {
           onChanged(await api<ResearchTask>(researchApi(task.id)));
@@ -59,10 +74,14 @@ export function ResearchControls({ task, onChanged }: {
             <Button type="button" className="button-secondary text-xs" disabled={busy}
               onClick={() => void control(open ? 'pause' : 'resume')}>{open ? '暂停' : '继续'}</Button>
           )}
+          {task.status === 'closed' && <Button type="button" variant="secondary" className="text-xs text-brand"
+            disabled={busy} onClick={() => { setError(''); setReopening(true); }}>重新打开任务</Button>}
           {canCancel && <Button type="button" className="button-secondary text-xs text-danger" disabled={busy}
             onClick={() => { setError(''); setConfirming(true); }}>取消任务</Button>}
       </div>
-      {!confirming && error && <div className="w-full"><ErrorBox message={error} /></div>}
+      {reopening && task.status === 'closed' && <ReopenDialog busy={busy} error={error}
+        onClose={() => setReopening(false)} onConfirm={() => void control('reopen')} />}
+      {!confirming && !reopening && error && <div className="w-full"><ErrorBox message={error} /></div>}
       {confirming && <Dialog title="取消研发任务？" busy={busy} onClose={() => setConfirming(false)}
         footer={<>
           <Button type="button" className="button-secondary" disabled={busy} onClick={() => setConfirming(false)}>返回</Button>

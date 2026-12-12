@@ -9,6 +9,7 @@ from __future__ import annotations
 import difflib
 import hashlib
 import json
+import re
 from collections.abc import Callable
 from contextlib import nullcontext
 from typing import Literal
@@ -19,7 +20,12 @@ from sqlalchemy import delete, func, select, text
 from sqlalchemy.dialects.postgresql import insert
 
 from knowledgeops_agent.core.pagination import page_rows
-from knowledgeops_agent.knowledge.citations import evidence_ids, render_citation_markers
+from knowledgeops_agent.knowledge.citations import (
+    EVIDENCE_URL,
+    InvalidCitation,
+    evidence_ids,
+    render_citation_markers,
+)
 from knowledgeops_agent.persistence.models import (
     ChangeSet,
     ChangeSetRevision,
@@ -101,18 +107,27 @@ class KnowledgeService:
                 .on_conflict_do_update(index_elements=["root_id"], set_={"mode": "direct"})
             )
 
-    def _citation_ids(self, session, body: str, root_id: str, inherited: set[str]) -> list[str]:
-        ids = evidence_ids(body)
-        for evidence_id in ids:
+    def _citation_ids(self, session, body: str, root_id: str, inherited: set[str],
+                      base: KnowledgeVersion | None) -> list[str]:
+        ids = []
+        legacy_base_ids = None
+        for evidence_id in evidence_ids(body):
             try:
                 UUID(evidence_id)
             except ValueError:
-                raise ValueError("invalid evidence reference") from None
+                raise InvalidCitation("invalid evidence reference") from None
             evidence = session.get(Evidence, evidence_id)
+            if evidence is None and base is not None:
+                # 仅允许保留基础正文里的旧 URL，不授予渲染占位符或写外键的权限。
+                if legacy_base_ids is None:
+                    legacy_base_ids = set(EVIDENCE_URL.findall(base.body))
+                if evidence_id in legacy_base_ids:
+                    continue
             if evidence is None or (evidence.root_id != root_id and evidence_id not in inherited):
-                raise ValueError(
+                raise InvalidCitation(
                     "evidence must be read by this task or inherited from its base version"
                 )
+            ids.append(evidence_id)
         render_citation_markers(body, ids)
         return sorted(ids)
 
@@ -170,7 +185,8 @@ class KnowledgeService:
         changes: list[DocumentChange],
         require_read: bool = False,
         extra_evidence: set[str] | None = None,
-    ) -> None:
+    ) -> list[str]:
+        verified = set()
         for item in changes:
             base = self._base(session, item)
             if base and item.action == "update":
@@ -200,9 +216,11 @@ class KnowledgeService:
             )
             if item.action in {"create", "update"}:
                 verified_ids = self._citation_ids(
-                    session, item.body, root_id, inherited | (extra_evidence or set())
+                    session, item.body, root_id, inherited | (extra_evidence or set()), base
                 )
+                verified.update(verified_ids)
                 item.body = render_citation_markers(item.body, verified_ids)
+        return sorted(verified)
 
     def create_draft(
         self,
@@ -268,7 +286,7 @@ class KnowledgeService:
                     if existing.request_fingerprint != expected:
                         raise ValueError("idempotency key belongs to another draft request")
                     return self._draft_view(session, existing)
-            self._validate_changes(session, root_id, changes, require_prior_read, extra_evidence)
+            verified = self._validate_changes(session, root_id, changes, require_prior_read, extra_evidence)
             run = session.get(Run, root_id)
             draft = ChangeSet(
                 root_id=root_id,
@@ -276,9 +294,7 @@ class KnowledgeService:
                 learning_unit_id=run.learning_unit_id if run else None,
                 publication_root_id=root_id,
                 operations=[item.model_dump() for item in changes],
-                validated_evidence_ids=sorted(
-                    {identifier for item in changes for identifier in evidence_ids(item.body)}
-                ),
+                validated_evidence_ids=verified,
                 operation_format=2,
                 proactive=proactive,
                 operation_key=operation_key,
@@ -529,7 +545,7 @@ class KnowledgeService:
                 for item in draft.operations
                 for identifier in evidence_ids(item.get("body", ""))
             }
-            self._validate_changes(
+            verified = self._validate_changes(
                 session,
                 actor_run_id or draft.root_id,
                 changes,
@@ -541,9 +557,7 @@ class KnowledgeService:
             )
             draft.operations = [item.model_dump() for item in changes]
             draft.publication_root_id = actor_run_id
-            draft.validated_evidence_ids = sorted(
-                {identifier for item in changes for identifier in evidence_ids(item.body)}
-            )
+            draft.validated_evidence_ids = verified
             draft.operation_format = 2
             if workspace_paths is not None:
                 draft.workspace_paths = workspace_paths
@@ -846,7 +860,7 @@ class KnowledgeService:
                     )
                     relations = item.relations
                 citation_ids = self._citation_ids(
-                    session, body, draft.root_id, inherited | set(draft.validated_evidence_ids)
+                    session, body, draft.root_id, inherited | set(draft.validated_evidence_ids), body_from
                 )
                 body = render_citation_markers(body, citation_ids)
                 version = KnowledgeVersion(
@@ -1051,7 +1065,8 @@ class KnowledgeService:
             )
             session.add(evidence)
             session.flush()
-            title = version.title.replace("[", "（").replace("]", "）")
+            title = re.sub(r"[\r\n]+", " ", version.title or "").replace("[", "（").replace("]", "）")
+            title = re.sub(r"[\s\\]+$", "", title).strip() or "知识文档"
             return {
                 "id": evidence.id,
                 "evidence_id": evidence.id,
@@ -1080,6 +1095,7 @@ class KnowledgeService:
                 "end": end,
                 "total_length": len(version.body),
                 "next_start": end if end < len(version.body) else None,
+                "object_link": f"[{title}](/knowledge/{doc.id})",
                 "citation": f"[{title}](/api/evidence/{evidence.id})",
             }
 

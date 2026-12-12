@@ -36,6 +36,7 @@ from knowledgeops_agent.sources.ownership import claim_source, scope_predicate
 _CONTROL_TRANSITIONS = {
     "pause": ({"open"}, "paused"),
     "resume": ({"paused"}, "open"),
+    "reopen": ({"closed"}, "open"),
     "cancel": ({"open", "paused", "awaiting_acceptance"}, "closed"),
 }
 
@@ -519,6 +520,8 @@ class ResearchService:
             previous, target = _CONTROL_TRANSITIONS[body.action]
             if task.status not in previous:
                 raise ResearchConflict("task_unavailable", "当前状态不支持这个操作。", task=task, branch=branch)
+            if body.action == "reopen":
+                _require_idle_research(session, task)
             task.status = target
             task.control_version += 1
             from knowledgeops_agent.research.execution import apply_control

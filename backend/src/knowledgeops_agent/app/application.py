@@ -236,6 +236,12 @@ def create_app(*, services: Services | None = None, publish_jobs: bool = True) -
         return failure(request, 410, str(exc), "details_expired",
                        "打开独立交付或重新生成结果")
 
+    from knowledgeops_agent.knowledge.citations import InvalidCitation
+
+    @app.exception_handler(InvalidCitation)
+    async def invalid_citation(request: Request, exc: InvalidCitation):
+        return failure(request, 422, str(exc), "invalid_request", "请核对正文中的证据链接")
+
     @app.exception_handler(ValueError)
     async def conflict(request: Request, exc: ValueError):
         return failure(request, 409, str(exc), "conflict", "刷新后核对最新版本")
