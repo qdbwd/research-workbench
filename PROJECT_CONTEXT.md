@@ -24,8 +24,8 @@
 - **`EXEC-15`（已完成摘取归档）**：原未完成的 `EXEC-15` Round 2 工作区本地备份分支 `backup/exec15-wip`（`cb309d5`，不推远端）中的纯研发暂停恢复防误杀与 `current_topic` 投影已精准摘取合入 Phase 3，旧 `brief_proposals.py` 与旧 `ChatPage` 补丁已正式舍弃。
 - **`EXEC-14`（`05bf9ad`）**、**`EXEC-12/13`（`52c6a32`）**、**`EXEC-11`（`09178a9`）**、**`EXEC-10`（`3bc992b`）**：均 0 迁移、独立审查 PASS 并已合入 `origin/main`，详见 [progress.md](docs/progress.md)。
 - **最新主干与正式库基线（2026-12-12）**：
-  - 主干基线 `f518bf8`（升级包 A1 全栈已闭环：`EXEC-26` 后端 `ef76bc5`/`76f89de`、`EXEC-27` 前端 `f518bf8`）；本次 **`EXEC-28`（清退旧 `trial_case` 试用隔离壳 + 开放 `core` Pack 4 个纯 Markdown 只读知识库工具，可逆迁移 `0071`）** 已通过首轮双路独立审查 `PASS`，待随已确认的 `AGENTS.md` 复审缓存优化同笔封板推送，并按三步 SOP 备份后将正式库 `knowledgeops` 由 **`0070`** 无损升级至 **`0071`**；测试库 `knowledgeops_test` 非系统 schema 仅 `['paradedb', 'pdb']`，Redis DB 15 为 0。
-  - 下一步顺序（按 2026-12-12 用户拍板调整后的主线）：① 封板推送 `EXEC-28` 并按三步 SOP 将正式库升级至 `0071`；② **优先修复 GitHub 8 个 Dependabot 依赖安全漏洞**（1 critical / 4 high / 2 moderate / 1 low）；③ **升级包 A2**（研发实验引擎升级：原 Sprint 2B + `autoresearch`/`AI Scientist-v2` 精华，`0072+`，先走 `docs/product/README.md` 产品设计门禁）；④ **冲刺包 3**（JWT 鉴权 + `owner_id` IDOR 隔离 + Redis 限流 + 网关重试/Fallback）；⑤ **真机全链路实证报告（SOP V3）** + `[联调]` 清理 + **冲刺包 4 封箱**（重写 `README.md`、`docs/architecture.md`、`SHOWCASE.md` 并归档 `plan-01`）。
+  - 主干基线 `28ece80`（升级包 A1 全栈已闭环：`EXEC-26` `ef76bc5`/`76f89de`、`EXEC-27` `f518bf8`；`EXEC-28` 清退 `trial_case` + `core` Pack 4 读工具已推 `28ece80` 且正式业务库 `knowledgeops` 已备份 `knowledgeops-pre-0071-20261212.sql` 并无损升级至 **`0071`**）；本次已完成 GitHub 8 个 Dependabot 依赖安全漏洞修复（仅升 2 个锁文件：`cross-spawn` `7.0.6→7.1.2`、`react-router`/`react-router-dom` `7.18.4→7.18.7`、`minimatch` `11.0.9→11.0.12`、`lxml-html-clean` `0.4.5→0.4.7`，`npm audit` 0 漏洞，全量 Vitest 329/329 + 定向 Playwright 8/8 + 定向 Pytest 85/85 全绿）；测试库 `knowledgeops_test` 非系统 schema 仅 `['paradedb', 'pdb']`，Redis DB 15 为 0。
+  - 下一步顺序（按 2026-12-12 用户拍板调整后的主线）：① **升级包 A2**（研发实验引擎升级：原 Sprint 2B + `autoresearch`/`AI Scientist-v2` 精华，`0072+`，先走 `docs/product/README.md` 产品设计门禁）；② **冲刺包 3**（JWT 鉴权 + `owner_id` IDOR 隔离 + Redis 限流 + 网关重试/Fallback）；③ **真机全链路实证报告（SOP V3）** + `[联调]` 清理 + **冲刺包 4 封箱**（重写 `README.md`、`docs/architecture.md`、`SHOWCASE.md` 并归档 `plan-01`）。
   - **近期连续封板成果（`03ebe29` → `fd4a5d8` → `7bef6bb` → `66b25f2` → `0e4a862` → `cc52b3e`，均已推送 `origin/main`）**：
     - `cc52b3e`（`EXEC-09` 批次 A，0 迁移）：沉淀 `shared/ui` 统一组件库（`Select` / 四档边框按钮 / `ScrollPanel` / `FeatureGuide` / `UsageGuideDrawer` / `HistoryCleanupDialog` / `StatusPill`），生产源码原生 `<details>` 与 `<select>` 归零；1:1 翻新自进化/深度诊断/浏览器取证/MCP/有效工具/命令执行规则/运行记录；新增复盘单删批清定期维护、运行键集分页批清及检索引擎覆盖率口径对齐；确立 `AGENTS.md` 二.2 前端先预览后实现红线。[EXEC-09 验收](artifacts/verification/exec09/summary.md) · [CMD-07 审查](artifacts/verification/exec09/cmd07-review.md)
     - `EXEC-08`（0 迁移）：提示词前缀稳定化（`prompt_layout_version=1`，固定前缀 + 只追加历史 + 末尾动态块）、继承目录回退可裁剪背景（8/8 有界预览 + `context_background` 哈希复用补读 + 跨 root 权限隔离）、动态尾部精简（运行期撤回过滤 `unavailable_tools`、精简 `publication_choice`、当前活跃轮 `evidence_catalog` 去重与连续分页游标修复、透传可信 `task_origin`）、`7bef6bb` 真实基线布局 0 三重 SHA-256 逐字节兼容与旧 `call_id` 回执复用；同条件 DeepSeek 付费实测（8 请求/6 读取/6 校验码）主 Agent 加权缓存命中率 **`71.37% → 84.82%`**（末步 `76.65% → 89.70%`，全价未命中 token `-54.15%`）；修复 Playwright 活动夹具跨 spec 浮窗/占槽污染及两类过时断言（四份 spec 单 worker 串跑 20/20）。[EXEC-08 验收](artifacts/verification/exec08/summary.md) · [CMD-07 复审与对照](artifacts/verification/exec08/cmd07-patch-review.md)
@@ -47,10 +47,9 @@
     - 已完成 Stage 0 实测（`712ac409`）、全部前端体验统一/白底改造/研发工作台同页 5-Tab 重构与浏览器捕获修复，并全绿合入 `origin/main`；Stages 1–6 由用户亲自试用，指挥跟进试用反馈。三份报告按下述顺序定版。
     - 中长期架构演进池已沉淀至 [research-and-concurrency-backlog.md](docs/plans/research-and-concurrency-backlog.md)（其中冲刺包 2B 与 2A 已前移至 Sprint 2 最终实证报告之前，当前按用户指令**暂缓启动 2B**）。
 - **下一步接续重点（按 [plan-01-2026-11-closeout.md](docs/plans/plan-01-2026-11-closeout.md) 优先级）**：
-  1. **修复 GitHub 8 个 Dependabot 依赖安全漏洞**（1 critical / 4 high / 2 moderate / 1 low）。
-  2. **升级包 A2（`0072+`）**：研发实验引擎升级（子树并发与祖先前提软写锁 + 通用实验信封 + 可改实验区/只读裁判分离 + 指标榜单与有界多轮推进）。
-  3. **Sprint 3**：最小 JWT 鉴权 + `owner_id` IDOR 隔离 + Redis 限流 + `ModelGateway` 429/5xx 重试与 Fallback。
-  4. **真机全链路实证报告（SOP V3）+ Sprint 4 封箱**：全能力跑完后统一产出真实账本实证报告、清理 `[联调]` 演示数据，重写 `README.md` / `docs/architecture.md` / `SHOWCASE.md` 并归档 `plan-01`。
+  1. **升级包 A2（`0072+`）**：研发实验引擎升级（子树并发与祖先前提软写锁 + 通用实验信封 + 可改实验区/只读裁判分离 + 指标榜单与有界多轮推进）。
+  2. **Sprint 3**：最小 JWT 鉴权 + `owner_id` IDOR 隔离 + Redis 限流 + `ModelGateway` 429/5xx 重试与 Fallback。
+  3. **真机全链路实证报告（SOP V3）+ Sprint 4 封箱**：全能力跑完后统一产出真实账本实证报告、清理 `[联调]` 演示数据，重写 `README.md` / `docs/architecture.md` / `SHOWCASE.md` 并归档 `plan-01`。
 - **既有未闭环工程项**：2026-10-31 APP-02～APP-05 独立验收仍有未通过项，记录在 [复核报告](docs/delivery/app02-app05-acceptance-20261031.md) 与 `docs/development-issues.md`（`DEV-121`），APP-01/06/07 继续暂缓。
 
 ## 二、当前技术栈与运行基线
