@@ -8,7 +8,6 @@ from sqlalchemy import delete, func, or_, select, update
 from knowledgeops_agent.app.lifecycle.assets import (
     collect_knowledge_version_files,
     collect_source_files,
-    collect_trial_assets,
     detach_conversation_assets,
 )
 from knowledgeops_agent.app.lifecycle.jobs import job_view
@@ -140,13 +139,6 @@ class ConversationCleaner:
                 db.ResearchExperiment.status.in_({"unknown", "running", "dispatched", "cancel_requested"}),
             )
         ))
-        if row.trial_case:
-            from knowledgeops_agent.research.trial import trial_shared_research_tasks
-
-            blockers.extend(
-                f"trial_assets_shared_by_research_task:{task_id}"
-                for task_id in trial_shared_research_tasks(session, conversation_id)
-            )
         counts = {
             "unpublished_drafts": 0,
             "exclusive_temp_sources": session.scalar(
@@ -352,30 +344,7 @@ class ConversationCleaner:
                           cursor={"after": cursor["root"]} if child["status"] == "completed" else cursor)
 
     def _assets(self, session, conversation, job):
-        """普通会话仅解绑材料关联视图，绝不删非试用材料与草稿；试用会话清理专属试用材料与知识。"""
-        if conversation.trial_case:
-            from knowledgeops_agent.research.trial import trial_shared_research_tasks
-
-            if trial_shared_research_tasks(session, conversation.id):
-                raise ValueError("该试用会话仍为研发任务其他存活分支会话提供共享试用资产，暂不能清理。")
-            result = collect_trial_assets(session, conversation.id, limit=self.batch_size)
-            has_files = bool(result["originals"] or result["knowledge_files"])
-            if has_files:
-                self.jobs.advance_in(
-                    job,
-                    phase="conversation_asset_files",
-                    cursor={
-                        "originals": result["originals"],
-                        "knowledge_files": result["knowledge_files"],
-                        "more": result["more"],
-                    },
-                )
-            else:
-                self.jobs.advance_in(
-                    job,
-                    phase="conversation_assets" if result["more"] else "conversation_finalize",
-                )
-            return
+        """会话删除只解绑材料，保留独立资产与草稿。"""
         detach_conversation_assets(session, conversation.id)
         self.jobs.advance_in(job, phase="conversation_finalize")
 

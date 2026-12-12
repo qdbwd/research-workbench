@@ -131,11 +131,11 @@ it('pages in the viewer and replaces expired content with its external link', as
   expect(screen.queryByText(/首段/)).toBeNull();
 });
 
-it('shows trial restriction copy in snapshots section and retry button on non-410 preview errors', async () => {
+it('shows unavailable retention copy in snapshots section and retry button on non-410 preview errors', async () => {
   let previewAttempt = 0;
   vi.stubGlobal('fetch', async (path: string) => {
     if (path.endsWith('web-snapshots')) {
-      return Response.json({ items: [item], total: 1, run_id: 'r' });
+      return Response.json({ items: [{ ...item, can_retain: false }], total: 1, run_id: 'r' });
     }
     previewAttempt++;
     if (previewAttempt === 1) {
@@ -155,11 +155,11 @@ it('shows trial restriction copy in snapshots section and retry button on non-41
   render(
     <MemoryRouter>
       <WorkspaceContext.Provider value={{ refresh: vi.fn(), version: 0 }}>
-        <WebSnapshotsSection runId="r" trial />
+        <WebSnapshotsSection runId="r" />
       </WorkspaceContext.Provider>
     </MemoryRouter>,
   );
-  expect(await screen.findByText('当前会话不允许保留临时网页')).toBeVisible();
+  expect(await screen.findByText('没有可保留的临时网页')).toBeVisible();
   expect(screen.getByRole('button', { name: '精选保留到材料库…' })).toBeDisabled();
 
   const tab = snapshotPreview('retry-id', '资料');

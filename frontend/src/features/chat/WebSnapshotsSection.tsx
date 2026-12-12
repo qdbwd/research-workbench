@@ -88,9 +88,7 @@ export function WebSnapshotsSection({
   runId,
   branch,
   open,
-  trial,
 }: {
-  trial?: boolean;
   runId: string;
   branch?: SnapshotBranch;
   open?: OpenPreview;
@@ -103,7 +101,7 @@ export function WebSnapshotsSection({
   }>('/api/runs/' + encodeURIComponent(runId) + '/web-snapshots', version);
   const [show, setShow] = useState(false);
   if (!data) return <ErrorBox message={error || (loading ? '' : '未找到参考网页')} />;
-  const available = !trial && data.items.some((s) => s.can_retain || s.status === 'promoted');
+  const available = data.items.some((s) => s.can_retain || s.status === 'promoted');
   return (
     <section className="grid min-w-0 gap-2 text-xs [overflow-wrap:anywhere]" aria-label="参考网页">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -116,7 +114,7 @@ export function WebSnapshotsSection({
       </div>
       {!available && (
         <span className="text-muted">
-          {trial ? '当前会话不允许保留临时网页' : '没有可保留的临时网页'}
+          没有可保留的临时网页
         </span>
       )}
       <ErrorBox message={error} />

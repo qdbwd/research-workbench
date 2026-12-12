@@ -83,7 +83,7 @@ export function chatActivity(snapshot?: ThreadSnapshot | null) {
 }
 
 export function ChatShell({
-  conversationId, thread, composer, model, modelEnabled, submission, trialTitle, isTrial,
+  conversationId, thread, composer, model, modelEnabled, submission,
   topBannerSlot, composerAddonSlot, workspaceViewSlot, turnFooterSlot, composerContextSlot, previewSlot,
 }: ChatSlots & {
   conversationId?: string;
@@ -92,8 +92,6 @@ export function ChatShell({
   model?: string;
   modelEnabled?: boolean;
   submission?: Submission;
-  trialTitle?: string;
-  isTrial: boolean;
 }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const anchor = searchParams.get('message');
@@ -208,7 +206,7 @@ export function ChatShell({
   const projectDirectory = useResource<{ items: ConversationProject[] }>(!conversationId ? conversationProjectsPath : null, version);
   const [createdProject, setCreatedProject] = useState<{ value: ConversationProject; observed: typeof projectDirectory.data }>();
   const projects = projectDirectory.data?.items ?? [];
-  const { content, selected, mode, knowledgeOnly, delegation, reasoning, permission, trialCase, browserMode, deepSearch, searchFocus } = composerState.data;
+  const { content, selected, mode, knowledgeOnly, delegation, reasoning, permission, browserMode, deepSearch, searchFocus } = composerState.data;
   const projectId = (conversationId ? currentConversation?.project_id : composerState.record?.projectId) ?? null;
   const projectOptions = createdProject && createdProject.observed === projectDirectory.data
     && !projects.some((item) => item.id === createdProject.value.id) ? [...projects, createdProject.value] : projects;
@@ -370,7 +368,7 @@ export function ChatShell({
           await branchDraft.start();
           if (!branchDraft.snapshot().ready) throw new Error('无法保存分支草稿，请重试。');
           if (!branchDraft.snapshot().record?.revision) {
-            branchDraft.edit({ ...branchPreferences(composerState.data, isTrial),
+            branchDraft.edit({ ...branchPreferences(composerState.data),
               ...(text === undefined ? {} : { content: text, reasoning: chosenReasoning, permission: chosenPermission }) });
             await branchDraft.flush();
           }
@@ -392,16 +390,12 @@ export function ChatShell({
 
   async function manageMaterials() {
     if (busy || settingBusy || archived || checkingArchive) return;
-    if (!conversationId && trialCase) {
-      setError('发送试用问题后可追加材料，也可以先退出试用。');
-      return;
-    }
     setBusy(true);
     setError('');
     try {
       if (conversationId) {
         await composerSession.flush();
-        navigate(isTrial ? `/sources?conversation_id=${encodeURIComponent(conversationId)}` : '/sources', { state: { openImport: true } });
+        navigate('/sources', { state: { openImport: true } });
       } else await composerSession.submit('materials');
     } catch (failure) {
       setError(messageOf(failure));
@@ -670,12 +664,6 @@ export function ChatShell({
         {!checkingArchive && !waitingPrompt && !recoveringReceipt && !composerState.busy &&
           <ComposerRecovery state={composerState} session={composerSession} />}
         {composerContextSlot}
-        {conversationId && trialTitle && <p className="my-2 text-xs text-control" role="status">试用资料 · {trialTitle}</p>}
-        {!conversationId && trialCase && <div className="flex items-center gap-2 text-xs text-control">
-          <span>当前草稿仍关联试用资料</span>
-          <Button type="button" className="button-quiet text-xs" disabled={busy || Boolean(composerState.record?.pending)}
-            onClick={() => edit('trialCase', undefined)}>退出试用</Button>
-        </div>}
         {waitingPrompt ? snapshot?.active_question ? <DockQuestion
           key={snapshot.active_question.id + ':' + snapshot.active_question.revision} question={snapshot.active_question}
           generation={snapshot.turns.find(turn => turn.id === (snapshot.active_question?.root_id ?? snapshot.active_question?.run_id))?.generation}
@@ -724,11 +712,10 @@ export function ChatShell({
                   : running ? 'Enter 加入排队；点右侧「插话」立即引导…'
                   : resumable ? '输入新要求，或点击右下角继续任务…'
                   : submission?.placeholder ?? '提出问题，或描述你想研究的目标…'}
-                beforeInput={!checkingArchive && (composerAddonSlot?.beforeInput || isTrial || knowledgeOnly || deepSearch || browserMode ||
+                beforeInput={!checkingArchive && (composerAddonSlot?.beforeInput || knowledgeOnly || deepSearch || browserMode ||
                   !delegation || composerState.data.staleCollectionIds?.length) ? <>
-                  {isTrial && <span className="capability-chip border-[#eed7ab] bg-[#fef8ec] text-[#8a5a18]">试用隔离会话</span>}
                   {composerAddonSlot?.beforeInput}
-                  {!!composerState.data.staleCollectionIds?.length && !isTrial && <span className="capability-chip border-[#f3c8c4] bg-[#fdf2f2] text-danger">
+                  {!!composerState.data.staleCollectionIds?.length && <span className="capability-chip border-[#f3c8c4] bg-[#fdf2f2] text-danger">
                     {composerState.data.ragScope === 'collections' ? '已移除失效向量知识库' : '向量知识库已失效，已降级为按需检索'}
                     <button type="button" aria-label="清除失效提示" onClick={() => edit('staleCollectionIds', undefined)}><X size={13} /></button>
                   </span>}
@@ -737,7 +724,7 @@ export function ChatShell({
                   </span>}
                   {deepSearch && !knowledgeOnly && <SearchChip key={conversationId} focus={searchFocus ?? 'general'} pendingStart={submission?.intent === 'research'}
                     change={value => edit('searchFocus', value)} close={() => edit('deepSearch', false)} />}
-                  {browserMode && !knowledgeOnly && !isTrial && <span className="capability-chip border-line bg-canvas text-control">
+                  {browserMode && !knowledgeOnly && <span className="capability-chip border-line bg-canvas text-control">
                     网页取证：{browserMode === 'attach' ? '本机浏览器' : '无头浏览器'}
                     <button type="button" aria-label="关闭网页取证" onClick={() => edit('browserMode', undefined)}><X size={13} /></button>
                   </span>}
@@ -755,7 +742,6 @@ export function ChatShell({
                 controls={checkingArchive || submission?.readOnly ? undefined : {
                   conversationId,
                   snapshotEligible: Boolean(displayedTurns.length),
-                  trial: isTrial,
                   addons: composerAddonSlot?.menu?.map(({ activate, ...addon }) => ({
                     ...addon, activate: () => { activate(); messageInput.current?.focus(); },
                   })),

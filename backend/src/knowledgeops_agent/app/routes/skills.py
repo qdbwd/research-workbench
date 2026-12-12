@@ -5,9 +5,11 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
+from starlette.routing import Match
 
 from knowledgeops_agent.app.dependencies import svc
 from knowledgeops_agent.core.resources import managed_resource_root, resource_path
@@ -19,9 +21,19 @@ from knowledgeops_agent.harness.skills.packages import (
     MAX_FILE_BYTES,
     SkillPackageError,
 )
-from knowledgeops_agent.research import method_proposals
 
-router = APIRouter()
+
+class SkillRoute(APIRoute):
+    """技能名只匹配已声明的操作，裸 POST 不能被详情或删除路由误认成已注册的动作。"""
+
+    def matches(self, scope):
+        match, child = super().matches(scope)
+        if match == Match.PARTIAL and scope.get("method") == "POST" and self.path.endswith("/{name}"):
+            return Match.NONE, {}
+        return match, child
+
+
+router = APIRouter(route_class=SkillRoute)
 
 
 def manager(request: Request) -> SkillManagement:
@@ -41,17 +53,6 @@ class SkillRead(BaseModel):
     model_config = ConfigDict(extra="forbid")
     path: str = Field(default="SKILL.md", max_length=512)
     offset: int = Field(default=0, ge=0)
-
-
-class MethodProposalSource(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    report_id: str = Field(min_length=1, max_length=36)
-
-
-class MethodProposalReview(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    action: Literal["publish", "reject"]
-    review_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 @router.post("/api/skills/imports", status_code=201)
@@ -126,21 +127,6 @@ def commit_import(identity: str, request: Request):
 @router.delete("/api/skills/imports/{identity}")
 def discard_import(identity: str, request: Request):
     return manager(request).discard(identity)
-
-
-@router.get("/api/skills/proposals")
-def list_method_proposals(request: Request):
-    return method_proposals.list_proposals(manager(request))
-
-
-@router.post("/api/skills/proposals", status_code=201)
-def prepare_method_proposal(body: MethodProposalSource, request: Request):
-    return method_proposals.prepare(manager(request), body.report_id)
-
-
-@router.post("/api/skills/proposals/{identity}/review")
-def review_method_proposal(identity: str, body: MethodProposalReview, request: Request):
-    return method_proposals.review(manager(request), identity, body.action, body.review_hash)
 
 
 @router.get("/api/skills")

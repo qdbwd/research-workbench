@@ -37,7 +37,7 @@ def live_asset_query(kind: AssetKind, *, library_only: bool = True):
         )
         if library_only:
             statement = statement.where(library_predicate())
-    return statement.where(asset.deleted_at.is_(None), asset.trial_conversation_id.is_(None))
+    return statement.where(asset.deleted_at.is_(None))
 
 
 def live_asset(session, kind: AssetKind, identity: str, *, library_only: bool = True, lock: bool = False):

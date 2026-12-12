@@ -425,7 +425,6 @@ def test_foreground_trigger_budget_and_nonrecursive_job(client, services, trigge
     assert job["trigger_kind"] == ("high_signal" if trigger != "auto_threshold" else trigger)
     service.on_foreground_run_finished({**second, "kind": "evolution_review"})
     service.on_foreground_run_finished({**second, "id": "child", "parent_id": second["id"]})
-    service.on_foreground_run_finished({**second, "id": "trial", "input": {"trial_case": "demo"}})
     with services.sessions() as session:
         cursor = session.get(EvolutionCursor, conversation)
         assert cursor.pending_human_turns == 2

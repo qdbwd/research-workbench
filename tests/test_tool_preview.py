@@ -55,6 +55,14 @@ def test_global_disable_explains_skill_dependency_and_role_selection(client, ser
     assert result["policy_revision"] == 1
 
 
+def test_default_preview_matches_core_graph(client, services):
+    module, ctx, _ = setup_run((services.jobs, services.knowledge, services.sources, services.gateway.ledger), mode="ask")
+    graph = module.build_agent(ctx, checkpointer=InMemorySaver())
+    names = {row["name"] for row in preview(client)["tools"] if row["available"]}
+    assert names == set(graph.nodes["tools"].bound.tools_by_name)
+    assert "search_knowledge" in names and "search_references" not in names
+
+
 @pytest.mark.parametrize(
     "knowledge_only,delegation", [(False, True), (True, False)]
 )

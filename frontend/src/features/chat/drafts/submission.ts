@@ -146,7 +146,7 @@ export async function dispatchSubmission(store: SubmissionStore, scope: string, 
     const rejected = !pending?.uncertain && failure instanceof ApiError
       && ([400, 403, 404, 422].includes(failure.status)
         || (pending?.intent === 'research' && ['conversation_bound', 'conversation_archived', 'conversation_unavailable',
-          'trial_knowledge_mount', 'runtime_revision_conflict', 'conflict'].includes(failure.code ?? ''))
+          'runtime_revision_conflict', 'conflict'].includes(failure.code ?? ''))
         || (pending?.intent === 'guidance' && [409, 410].includes(failure.status)));
     return store.updatePending(scope, id, { state: rejected ? 'rejected' : 'unknown', uncertain: !rejected,
       error: rejected ? messageOf(failure) : `提交结果尚未确认，请核对原请求：${messageOf(failure)}` });

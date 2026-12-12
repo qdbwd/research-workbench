@@ -1,4 +1,4 @@
-"""L1 资产非级联外键清理与 L2 会话资产解绑；三层隔离下普通会话删除绝不删非试用材料与草稿。"""
+"""L1 资产非级联外键清理与 L2 会话资产解绑；三层隔离下普通会话删除绝不删材料与草稿。"""
 
 from sqlalchemy import delete, or_, select, update
 
@@ -123,80 +123,9 @@ def collect_knowledge_version_files(session, files) -> None:
 
 
 def detach_conversation_assets(session, conversation_id) -> None:
-    """仅解除会话及其运行对材料的关联视图行；绝不删除任何非试用 L1 材料或草稿。"""
+    """仅解除会话及其运行对材料的关联视图行；绝不删除任何 L1 材料或草稿。"""
     session.execute(delete(db.SourceUse).where(or_(
         (db.SourceUse.owner_kind == "conversation") & (db.SourceUse.owner_id == conversation_id),
         (db.SourceUse.owner_kind == "run") & db.SourceUse.owner_id.in_(select(db.Run.id).where(
             db.Run.conversation_id == conversation_id)),
     )))
-
-
-def collect_trial_assets(session, conversation_id: str, *, limit: int) -> dict:
-    """仅用于试用会话（trial_case IS NOT NULL）删除时清理其专属试用材料与试用知识。"""
-    originals: list[list[str]] = []
-    trial_versions = list(
-        session.scalars(
-            select(db.SourceVersion)
-            .join(db.Source, db.Source.id == db.SourceVersion.source_id)
-            .where(db.Source.trial_conversation_id == conversation_id)
-            .order_by(db.SourceVersion.id)
-            .limit(limit + 1)
-        )
-    )
-    for version in trial_versions[:limit]:
-        if original := _remove_version(session, version):
-            originals.append(original)
-    if trial_versions:
-        return {"more": True, "originals": originals, "knowledge_files": []}
-
-    # 兜底清理无版本的空试用来源
-    empty_sources = list(
-        session.scalars(
-            select(db.Source)
-            .where(db.Source.trial_conversation_id == conversation_id)
-            .order_by(db.Source.id)
-            .limit(limit + 1)
-        )
-    )
-    for source in empty_sources[:limit]:
-        session.execute(delete(db.SourceUse).where(db.SourceUse.source_id == source.id))
-        session.delete(source)
-    if empty_sources:
-        return {"more": True, "originals": [], "knowledge_files": []}
-
-    knowledge_files: list[dict] = []
-    trial_k_versions = list(
-        session.scalars(
-            select(db.KnowledgeVersion)
-            .join(db.KnowledgeDocument, db.KnowledgeDocument.id == db.KnowledgeVersion.document_id)
-            .where(db.KnowledgeDocument.trial_conversation_id == conversation_id)
-            .order_by(db.KnowledgeVersion.id)
-            .limit(limit + 1)
-        )
-    )
-    for row in trial_k_versions[:limit]:
-        doc = session.get(db.KnowledgeDocument, row.document_id)
-        if entry := remove_knowledge_version(session, doc, row):
-            knowledge_files.append(entry)
-    if trial_k_versions:
-        return {"more": True, "originals": [], "knowledge_files": knowledge_files}
-
-    trial_docs = list(
-        session.scalars(
-            select(db.KnowledgeDocument)
-            .where(db.KnowledgeDocument.trial_conversation_id == conversation_id)
-            .order_by(db.KnowledgeDocument.id)
-            .limit(limit + 1)
-        )
-    )
-    for doc in trial_docs[:limit]:
-        doc.current_version_id = None
-        session.flush()
-        session.execute(delete(db.KnowledgeRelation).where(db.KnowledgeRelation.target_id == doc.id))
-        session.execute(delete(db.SearchEntry).where(db.SearchEntry.document_id == doc.id))
-        session.delete(doc)
-    if trial_docs:
-        return {"more": len(trial_docs) > limit, "originals": [], "knowledge_files": []}
-
-    detach_conversation_assets(session, conversation_id)
-    return {"more": False, "originals": [], "knowledge_files": []}

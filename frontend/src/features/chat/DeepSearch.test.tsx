@@ -25,8 +25,8 @@ it('one accepted message resets search and preserves browser and focus', async (
     searchFocus: 'docs',
     browserMode: 'launch',
   });
-  expect(branchPreferences(row.data, false).searchFocus).toBe('docs');
-  expect(branchPreferences(row.data, false).deepSearch).toBeFalsy();
+  expect(branchPreferences(row.data).searchFocus).toBe('docs');
+  expect(branchPreferences(row.data).deepSearch).toBeFalsy();
   row = await store.prepare(row.scope, row.revision, 'send');
   expect(row.pending?.body).toMatchObject({
     deep_search: true,
@@ -50,7 +50,6 @@ it('one accepted message resets search and preserves browser and focus', async (
           browser_mode: null,
         },
       }),
-      false,
     ).searchFocus,
   ).toBe('academic');
   const session = new ComposerSession();

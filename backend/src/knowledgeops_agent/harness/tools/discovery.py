@@ -15,7 +15,7 @@ from knowledgeops_agent.vendor.deerflow.deferred_tools import (
 )
 
 APPLICATION_CAPABILITIES = {
-    "knowledge": "知识库整理、固定版本读取与草稿审阅。挂载知识集或从输入框选择整理。",
+    "knowledge": "普通对话可查阅已发布知识库。维护、草稿与审阅发布请开启「知识与学习」或挂载向量知识库。",
     "research": "研发简报、分支与成果验收。由用户在输入框开启研发模式。",
     "learning": "主题学习、复习与沉淀。由用户选择学习任务。",
     "memory": "可用长期记忆按需查询。记忆不授予操作权限。",

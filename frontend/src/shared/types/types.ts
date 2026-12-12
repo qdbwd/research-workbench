@@ -1,7 +1,7 @@
 // 与 HTTP 合同对应的业务类型；运行状态与业务结果分别表示，避免“结束=成功”。
 export type Conversation = { id: string; title: string; selected_learning_task_id?: string | null;
   project_id?: string | null; project_revision?: number; pinned?: boolean; archived_at?: string | null;
-  manual_unread?: boolean; trial_case?: string | null;
+  manual_unread?: boolean;
   forked_from_conversation_id?: string | null; forked_from_message_id?: string | null };
 export type ConversationProject = { id: string; name: string; pinned: boolean };
 export type Message = {
@@ -54,7 +54,6 @@ export type Run = {
   user_deleted_at?: string | null;
   resumable?: boolean;
   input: {
-    trial_case?: string;
     publication_mode: 'ask' | 'preview' | 'direct';
     knowledge_only: boolean;
     delegation: boolean;

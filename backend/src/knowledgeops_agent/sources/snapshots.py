@@ -44,10 +44,6 @@ class WebSnapshotExpired(Exception):
         self.meta = meta
 
 
-class TrialSnapshotForbidden(ValueError):
-    """试用会话的外部临时网页快照严禁保留进入正式材料库或知识集（对应 HTTP 400）。"""
-
-
 def _canonical_url_hash(canonical_url: str) -> str:
     return hashlib.sha256(canonical_url.encode("utf-8")).hexdigest()
 
@@ -351,7 +347,7 @@ class WebSnapshotService:
                 owner_run = session.get(Run, row.root_run_id)
                 if owner_run is not None and owner_run.lifecycle_state == "deleted":
                     raise KeyError("run not found or deleted")
-            can_retain = bool(conv.deletion_state == "active" and conv.trial_case is None)
+            can_retain = bool(conv.deletion_state == "active")
 
             # 已保留：仅当 L1 Source 存在且未软删时返回 200（正文走 L1），否则一律 410 Gone
             if row.status == "promoted":
@@ -411,7 +407,7 @@ class WebSnapshotService:
         with self.sessions() as session:
             run = require_readable_run(session, session.get(Run, run_id))
             conv = session.get(Conversation, run.conversation_id) if run.conversation_id else None
-            can_retain = bool(conv is not None and conv.deletion_state == "active" and conv.trial_case is None)
+            can_retain = bool(conv is not None and conv.deletion_state == "active")
             rows = list(
                 session.scalars(
                     select(WebSearchSnapshot)
@@ -449,7 +445,7 @@ class WebSnapshotService:
         with self.sessions.begin() as session:
             lock_control(session)
 
-            # 1. 先检查试用隔离、会话活跃态、目标知识集与研发分支全部写锁
+            # 1. 先检查会话活跃态、目标知识集与研发分支全部写锁
             snaps_by_id: dict[str, WebSearchSnapshot] = {}
             inactive_conv_ids: set[str] = set()
             for sid in unique_ids:
@@ -457,8 +453,6 @@ class WebSnapshotService:
                 if row is not None:
                     snaps_by_id[sid] = row
                     conv = session.get(Conversation, row.conversation_id)
-                    if conv is not None and conv.trial_case is not None:
-                        raise TrialSnapshotForbidden("试用会话的临时网页快照不能保留进入正式材料库或知识集。")
                     if conv is None or conv.deletion_state != "active":
                         inactive_conv_ids.add(sid)
 
@@ -477,13 +471,10 @@ class WebSnapshotService:
                     ResearchConflict,
                     require_writable_branch,
                 )
-                from knowledgeops_agent.research.trial import trial_owner_for_task
 
                 target_task = session.get(ResearchTask, research_task_id, with_for_update=True)
                 if target_task is None or target_task.deleted_at is not None:
                     raise KeyError("没有找到该研发任务。")
-                if trial_owner_for_task(session, target_task) is not None:
-                    raise TrialSnapshotForbidden("试用研发任务禁止通过正式保留接口锚定外部材料。")
                 if target_task.status != "open":
                     raise ResearchConflict(
                         "task_not_open", "当前研发任务非开放可写状态，不能锚定新材料。", task=target_task

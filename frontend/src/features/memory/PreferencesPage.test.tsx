@@ -635,7 +635,7 @@ it('starts a manual review for the selected conversation and opens its activity'
     'fetch',
     vi.fn(async (url: string, options?: RequestInit) => {
       if (url === '/api/evolution/settings') return Response.json(evolutionSettings);
-      if (url === '/api/conversations?include_trials=false')
+      if (url === '/api/conversations')
         return Response.json([{ id: 'c1', title: '已有会话' }]);
       if (url === '/api/evolution/reviews') {
         writes.push(JSON.parse(String(options?.body)));

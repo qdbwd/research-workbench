@@ -719,7 +719,7 @@ def test_b5_sidebar_visibility_preference_inheritance_and_deletion_guard(client,
     assert prefs["stale_collection_ids"] == [col_stale["id"]]
     assert prefs["knowledge_mode"] is True
 
-    # 2b) 普通分叉会话（forked_from_conversation_id）也继承偏好，且 trial_case 隔离绝不跨界继承
+    # 2b) 普通分叉会话也继承偏好
     forked_conv = client.post(
         f"/api/conversations/{chat['id']}/fork",
         json={"request_key": "b5-fork-conv", "title": "普通分叉会话"},
@@ -727,14 +727,6 @@ def test_b5_sidebar_visibility_preference_inheritance_and_deletion_guard(client,
     assert forked_conv.status_code == 201, forked_conv.text
     snap_fork = client.get(f"/api/conversations/{forked_conv.json()['id']}/snapshot").json()
     assert snap_fork["last_run_preferences"]["collection_ids"] == [col_valid["id"]]
-    # 模拟 trial_case 不一致的伪来源：不得继承正式会话偏好
-    with services.sessions.begin() as session:
-        from knowledgeops_agent.persistence.models import new_id
-        trial_c = Conversation(id=new_id(), title="隔离试用", trial_case="operations-pilot-v1", forked_from_conversation_id=chat["id"])
-        session.add(trial_c)
-        session.flush()
-        trial_cid = trial_c.id
-    assert client.get(f"/api/conversations/{trial_cid}/snapshot").json()["last_run_preferences"] is None
 
     # 3) 切回 main，在非主分支「干净分支」登记在途实验，删除 clean_conv_id 必须被硬阻断且计入 research_tasks
     assert client.post(

@@ -2,7 +2,7 @@
 
 设计红线：
 1. 向量表仅为可随时清空重建的派生投影，绝不作为正文真相源，也不改变原文字符偏移。
-2. 向量检索 SQL 严格复用知识与材料的版本/删除/归档/会话/试用隔离过滤条件。
+2. 向量检索 SQL 严格复用知识与材料的版本/删除/归档/会话隔离过滤条件。
 3. 嵌入或重排服务未配置、超时或异常时自动平滑降级为纯 BM25 / 原 RRF 顺序，不中断业务。
 """
 
@@ -748,8 +748,7 @@ class VectorRetrievalService:
         min_similarity: float | None = None,
         limit: int = 10,
     ) -> list[dict]:
-        """按与 KnowledgeService.search 相同的版本/归档/试用过滤查询 pgvector 候选。"""
-        from knowledgeops_agent.research.trial import run_trial_owner
+        """按与 KnowledgeService.search 相同的版本/归档过滤查询 pgvector 候选。"""
 
         if document_ids == []:
             return []
@@ -762,7 +761,6 @@ class VectorRetrievalService:
         )
 
         with self.sessions() as session:
-            trial_owner = run_trial_owner(session, root_id)
             candidates = (
                 select(
                     chunk.version_id,
@@ -791,7 +789,6 @@ class VectorRetrievalService:
                     True if min_similarity is None else distance <= 1 - min_similarity,
                     KnowledgeDocument.current_version_id == chunk.version_id,
                     KnowledgeDocument.deleted_at.is_(None),
-                    KnowledgeDocument.trial_conversation_id == trial_owner,
                     KnowledgeVersion.archived.is_(False),
                 )
                 .subquery()

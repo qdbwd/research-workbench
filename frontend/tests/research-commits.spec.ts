@@ -11,24 +11,32 @@ async function openVersionsFromChat(page: Page) {
 }
 
 async function viewBranch(page: Page, name: RegExp) {
-  const branch = page.getByRole('combobox', { name: '选择查看分支' });
+  const branch = page.getByRole('button', { name: '切换查看分支' });
   await branch.click();
-  await page.getByRole('option', { name }).click();
+  await page.getByRole('menuitemradio', { name }).click();
   await expect(branch).toHaveText(name);
 }
 
-test('reviews a fixed trial commit and forks it into a separate conversation', async ({ page }) => {
+async function importManual(page: Page) {
+  const response = await page.request.post('/api/sources/text', {
+    data: { title: '值班操作手册', content: '现行值班规程要求交接前核对服务探针。' },
+  });
+  expect(response.ok()).toBeTruthy();
+  return [(await response.json()).id];
+}
+
+test('reviews a fixed commit and forks it into a separate conversation', async ({ page }) => {
   const chat = await (await page.request.post('/api/conversations', {
-    data: { trial_case: 'operations-pilot-v1' },
+    data: {},
   })).json();
   const started = await page.request.post(`/api/conversations/${chat.id}/research-task`, {
-    data: { auto_run: false, operation_id: 'compare-trial', goal: '核对运维问答助手的内部试点材料' },
+    data: { auto_run: false, source_ids: await importManual(page), operation_id: 'compare-manual', goal: '核对运维问答助手的内部试点材料' },
   });
   expect(started.status()).toBe(201);
   const task = await started.json();
   const mapPath = `/api/research-tasks/${task.id}/map`;
   const added = await page.request.post(mapPath, { data: {
-    operation_id: 'commit-trial-node',
+    operation_id: 'commit-manual-node',
     expected_revision_id: task.head.id,
     expected_control_version: task.control_version,
     reason: '建立试点的证据检查项',
@@ -45,14 +53,14 @@ test('reviews a fixed trial commit and forks it into a separate conversation', a
   await composer.fill('稍后核对故障复盘');
   await openVersionsFromChat(page);
   await expect(page.getByText('此分支还没有正式提交。')).toBeVisible();
-  await page.getByRole('button', { name: '封存快照', exact: true }).click();
-  const preview = page.getByRole('dialog', { name: '封存全量研发快照' });
+  await page.getByRole('button', { name: '提交当前变更', exact: true }).click();
+  const preview = page.getByRole('dialog', { name: '提交当前变更（Commit）' });
   await expect(preview.getByText('值班操作手册', { exact: true })).toBeVisible();
-  await preview.getByRole('textbox', { name: '快照说明' }).fill('固定试点基线');
+  await preview.getByRole('textbox', { name: '提交说明' }).fill('固定试点基线');
   const current = await (await page.request.get(`/api/research-tasks/${task.id}`)).json();
   const map = await (await page.request.get(mapPath)).json();
   const changed = await page.request.post(mapPath, { data: {
-    operation_id: 'commit-trial-child',
+    operation_id: 'commit-manual-child',
     expected_revision_id: current.head.id,
     expected_control_version: current.control_version,
     reason: '预览期间新增适用范围的检查',
@@ -61,15 +69,15 @@ test('reviews a fixed trial commit and forks it into a separate conversation', a
     } },
   } });
   expect(changed.ok()).toBeTruthy();
-  await preview.getByRole('button', { name: '确认封存快照' }).click();
-  await expect(preview.getByRole('button', { name: '确认封存快照' })).toBeDisabled();
+  await preview.getByRole('button', { name: '确认提交' }).click();
+  await expect(preview.getByRole('button', { name: '确认提交' })).toBeDisabled();
   await preview.getByRole('button', { name: '重新预览' }).click();
-  await expect(preview.getByRole('textbox', { name: '快照说明' })).toHaveValue('固定试点基线');
+  await expect(preview.getByRole('textbox', { name: '提交说明' })).toHaveValue('固定试点基线');
   await expect(preview.getByRole('button', { name: '跨班组交接是否适用？' })).toBeVisible();
-  await preview.getByRole('button', { name: '确认封存快照' }).click();
+  await preview.getByRole('button', { name: '确认提交' }).click();
 
   await expect(page.getByRole('heading', { name: '固定试点基线', exact: true })).toBeVisible();
-  await expect(page.getByText(/快照详情 · 只读/)).toBeVisible();
+  await expect(page.getByText(/提交详情 · 只读/)).toBeVisible();
   await expect(page.getByRole('link', { name: '值班操作手册', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '先核对哪个版本的手册？', exact: true }).press('Enter');
   const conclusions = page.getByText('以现行值班操作手册为依据。', { exact: true });
@@ -79,7 +87,7 @@ test('reviews a fixed trial commit and forks it into a separate conversation', a
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: `${screenshots}/snapshot-390.png`, fullPage: true });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByRole('button', { name: '从此快照分叉' }).click();
+  await page.getByRole('button', { name: '从此提交创建分支' }).click();
   const fork = page.getByRole('dialog', { name: '从提交创建分支' });
   await fork.getByRole('textbox', { name: '研发分支名称' }).fill('分支：复核检索排序');
   await fork.getByRole('button', { name: '创建分支', exact: true }).click();
@@ -89,10 +97,12 @@ test('reviews a fixed trial commit and forks it into a separate conversation', a
   expect(branches.items).toHaveLength(2);
   expect(branches.items[0].active_conversation.id).toBe(chat.id);
   await openVersionsFromChat(page);
-  await expect(page.getByRole('combobox', { name: '选择查看分支' })).toHaveText(/分支：复核检索排序.*当前写入/);
-  await page.getByRole('button', { name: '封存快照', exact: true }).click();
-  await preview.getByRole('textbox', { name: '快照说明' }).fill('继承试点基线');
-  await preview.getByRole('button', { name: '确认封存快照' }).click();
+  await expect(page.getByRole('button', { name: '切换查看分支' })).toHaveText(/分支：复核检索排序/);
+  const currentBranch = await (await page.request.get(`/api/research-tasks/${task.id}`)).json();
+  expect(currentBranch.write_branch_name).toBe('分支：复核检索排序');
+  await page.getByRole('button', { name: '提交当前变更', exact: true }).click();
+  await preview.getByRole('textbox', { name: '提交说明' }).fill('继承试点基线');
+  await preview.getByRole('button', { name: '确认提交' }).click();
   await expect(page.getByRole('heading', { name: '继承试点基线' })).toBeVisible();
   await page.getByRole('button', { name: '全分支 A/B 对比' }).click();
   await expect(page.getByText(/共同起点/)).toContainText('#' + branches.items[0].commits[0].short_hash);
@@ -110,7 +120,9 @@ test('reviews a fixed trial commit and forks it into a separate conversation', a
   await page.screenshot({ path: `${screenshots}/split-clean-390.png`, fullPage: true });
   await page.goto(`/chat/${chat.id}`);
   await expect(composer).toHaveValue('稍后核对故障复盘');
-  await expect(composer).toBeDisabled();
+  // 两条未归档分支各自可写，原会话仍绑定 main。
+  await expect(composer).toBeEnabled();
+  expect((await (await page.request.get(`/api/conversations/${chat.id}/research-task`)).json()).conversation_branch_name).toBe('main');
   await page.goto(`/research/${task.id}`);
   await page.getByRole('tab', { name: /^分支与提交/ }).click();
   await viewBranch(page, /^main/);
@@ -118,12 +130,12 @@ test('reviews a fixed trial commit and forks it into a separate conversation', a
   await expect(page.getByRole('heading', { name: '固定试点基线', exact: true })).toBeVisible();
 });
 
-test('a cancelled trial can start a new round and archive the original branch', async ({ page }) => {
+test('a cancelled task can start a new round and archive the original branch', async ({ page }) => {
   const chat = await (await page.request.post('/api/conversations', {
-    data: { trial_case: 'operations-pilot-v1' },
+    data: {},
   })).json();
   const task = await (await page.request.post(`/api/conversations/${chat.id}/research-task`, {
-    data: { auto_run: false, operation_id: 'begin', goal: '评估运维问答助手能否进入试点' },
+    data: { auto_run: false, source_ids: await importManual(page), operation_id: 'begin', goal: '评估运维问答助手能否进入试点' },
   })).json();
   const base = `/api/research-tasks/${task.id}`;
   const main = `${base}/branches/${task.main_branch_id}`;
@@ -141,18 +153,21 @@ test('a cancelled trial can start a new round and archive the original branch', 
   await expect(page.getByRole('region', { name: '当前研发任务' })).toContainText('已取消');
   await openVersionsFromChat(page);
   await page.getByRole('button', { name: /冻结试点资料/ }).click();
-  await page.getByRole('button', { name: '从此快照分叉' }).click();
+  await page.getByRole('button', { name: '从此提交创建分支' }).click();
   const fork = page.getByRole('dialog', { name: '从提交创建分支' });
   await fork.getByRole('textbox', { name: '研发分支名称' }).fill('复核适用范围');
   await fork.getByRole('button', { name: '创建分支', exact: true }).click();
   await expect(page.getByText(/已自动加载本分支的 RESEARCH_RULES.md/)).toBeVisible();
   await openVersionsFromChat(page);
-  await expect(page.getByRole('combobox', { name: '选择查看分支' })).toHaveText(/复核适用范围.*当前写入/);
+  await expect(page.getByRole('button', { name: '切换查看分支' })).toHaveText(/复核适用范围/);
+  const currentBranch = await (await page.request.get(`/api/research-tasks/${task.id}`)).json();
+  expect(currentBranch.write_branch_name).toBe('复核适用范围');
   await viewBranch(page, /^main/);
   await page.getByRole('button', { name: '归档此分支' }).click();
   await page.getByRole('dialog', { name: '归档研发分支' }).getByRole('button', { name: '确认归档' }).click();
-  await expect(page.getByRole('combobox', { name: '选择查看分支' })).toHaveText(/^main.*只读/);
-  await expect(page.getByRole('button', { name: '封存快照', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '切换查看分支' })).toContainText('main');
+  await expect(page.locator('header').getByText('已归档分支（严格只读）')).toBeVisible();
+  await expect(page.getByRole('button', { name: '提交当前变更', exact: true })).toBeDisabled();
   await page.getByRole('button', { name: /冻结试点资料/ }).click();
   await expect(page.getByRole('link', { name: '值班操作手册', exact: true })).toBeVisible();
   await page.goto(`/chat/${chat.id}`);
@@ -162,10 +177,10 @@ test('a cancelled trial can start a new round and archive the original branch', 
 
 test('adopts one node from a fixed comparison into another branch', async ({ page }) => {
   const chat = await (await page.request.post('/api/conversations', {
-    data: { trial_case: 'operations-pilot-v1' },
+    data: {},
   })).json();
   const task = await (await page.request.post(`/api/conversations/${chat.id}/research-task`, {
-    data: { auto_run: false, operation_id: 'begin', goal: '评估内部试点的检索失败' },
+    data: { auto_run: false, source_ids: await importManual(page), operation_id: 'begin', goal: '评估内部试点的检索失败' },
   })).json();
   const base = `/api/research-tasks/${task.id}`;
   const main = `${base}/branches/${task.main_branch_id}`;
@@ -229,7 +244,7 @@ test('adopts one node from a fixed comparison into another branch', async ({ pag
   await expect(dialog).toHaveCount(0);
   await expect(page.getByText('已写入「对照路线」的当前进展。')).toBeVisible();
   await viewBranch(page, /^对照路线/);
-  await expect(page.getByText(/会话当前写入：main/)).toBeVisible();
+  await expect(page.getByText(/默认主入口：main/)).toBeVisible();
   await expect(page.getByRole('heading', { name: /当前工作区相对.*未提交变更/ })).toBeVisible();
   await expect(page.getByRole('region', { name: /研究地图议题/ }).getByText('待复核', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: '丢弃未提交改动' }).click();

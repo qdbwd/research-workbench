@@ -1,5 +1,6 @@
 """RAG 工作台使用真实隔离 PostgreSQL 与确定性供应商替身。"""
 
+from fixtures.legacy_source import conversation_only
 from test_pgvector_retrieval import FakeEmbeddingProvider, _publish_doc
 from test_pgvector_retrieval import client as _client
 from test_pgvector_retrieval import services as _services
@@ -14,7 +15,7 @@ def test_workbench_permissions_chunk_toggle_and_hit_test(client, services, busin
     from sqlalchemy import func, select
     from test_pgvector_retrieval import FakeRerankerProvider
 
-    from knowledgeops_agent.persistence.models import Conversation, Evidence, Run
+    from knowledgeops_agent.persistence.models import Evidence, Run
 
     with business_sessions() as session:
         counts = (session.scalar(select(func.count(Evidence.id))), session.scalar(select(func.count(Run.id))))
@@ -23,9 +24,8 @@ def test_workbench_permissions_chunk_toggle_and_hit_test(client, services, busin
     vector.update_settings(expected_revision=0, hybrid_enabled=True)
     article = _publish_doc(services, title="回滚审核", body="回滚审核需要值班负责人批准。")
     chat = services.jobs.create_conversation()
-    with business_sessions.begin() as session:
-        session.get(Conversation, chat["id"]).trial_case = "operations-pilot-v1"
     private = services.sources.import_text("回滚私密材料", "回滚私密资料。", conversation_id=chat["id"])
+    conversation_only(business_sessions, private, chat["id"])
     assert provider.document_calls == []
 
     base = "/api/retrieval"
@@ -315,7 +315,7 @@ def test_worker_lease_generation_retry_and_restart(client, services, business_se
 def test_message_mount_contract_and_evidence_recheck(client, services, business_sessions):
     from sqlalchemy import select
 
-    from knowledgeops_agent.persistence.models import Conversation, Evidence, Run
+    from knowledgeops_agent.persistence.models import Evidence, Run
     from knowledgeops_agent.retrieval.collections import collection_scope
     from knowledgeops_agent.retrieval.references import search_references
     from knowledgeops_agent.retrieval.request_evidence import _current_reference
@@ -355,13 +355,11 @@ def test_message_mount_contract_and_evidence_recheck(client, services, business_
         assert not _current_reference(session, row, {**second_read, "kind": "knowledge"}, verify_text=True)
         assert len(list(session.scalars(select(Evidence.id).where(Evidence.root_id == root)))) == 2
 
-    with business_sessions.begin() as session:
-        session.get(Conversation, chat["id"]).trial_case = "operations-pilot-v1"
-    trial_source = services.sources.import_text("试用材料", "固定的试用回滚操作", conversation_id=chat["id"])
+    private = services.sources.import_text("历史材料", "固定的历史回滚操作", conversation_id=chat["id"])
+    conversation_only(business_sessions, private, chat["id"])
     assert client.put(memberships, json={"expected_revision": 2, "items": [
-        {"asset_kind": "source", "asset_id": trial_source["id"]},
+        {"asset_kind": "source", "asset_id": private["id"]},
     ]}).status_code == 403
-    assert client.post(url, json={**base, "request_key": "trial", "rag_scope": "all"}).status_code == 409
 
 
 def test_mounted_collection_reaches_real_search_tool(runtime_services):

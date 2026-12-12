@@ -78,7 +78,7 @@ it('refreshes the conversation memory snapshot from task settings', async () => 
   ]);
 });
 
-it.each([{ snapshotEligible: false }, { trial: true }])(
+it.each([{ snapshotEligible: false }])(
   'disables refresh when %j',
   async (overrides) => {
     const fetch = vi.fn();
@@ -95,7 +95,7 @@ it.each([{ snapshotEligible: false }, { trial: true }])(
 );
 
 
-it('mounts the library or selected collections and disables mounting for a trial', async () => {
+it('mounts the library or selected collections and disables mounting when disabled', async () => {
   const onChange = vi.fn();
   const group = { id: 'ops', name: '运维规范', description: '', revision: 1, asset_count: 2,
     knowledge_count: 1, source_count: 1, chunks_total: 8, chunks_embedded: 8, updated_at: '' };
@@ -123,7 +123,7 @@ it('mounts the library or selected collections and disables mounting for a trial
   expect(onChange).toHaveBeenLastCalledWith('all', []);
   await userEvent.click(screen.getByRole('button', { name: '应用所选向量知识库' }));
   expect(onChange).toHaveBeenLastCalledWith('collections', ['ops']);
-  rerender(<MemoryRouter><ComposerControls {...props} toolbarAddon={<KnowledgeMount {...mount} trial />} /></MemoryRouter>);
+  rerender(<MemoryRouter><ComposerControls {...props} toolbarAddon={<KnowledgeMount {...mount} disabled />} /></MemoryRouter>);
   expect(screen.getByRole('button', { name: '挂载知识库' })).toBeDisabled();
 });
 

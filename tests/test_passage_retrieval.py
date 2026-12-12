@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 
 import pytest
+from fixtures.legacy_source import conversation_only
 from langchain_core.messages import AIMessage, HumanMessage
 from sqlalchemy import select
 from test_knowledge_service import evidence_for
@@ -48,7 +49,7 @@ def test_material_search_finds_unseen_passage_with_fixed_version_and_offsets(ser
 def test_material_search_uses_current_readable_versions_and_explicit_scope(services):
     db, sources, _, sessions = services
     with sessions.begin() as session:
-        session.add(db.Conversation(id="private-materials", title="试验会话", trial_case="operations-pilot-v1"))
+        session.add(db.Conversation(id="private-materials", title="试验会话"))
     options = {"origin": "demo:incident-handbook", "kind": "file"}
     old = sources.import_text("故障手册.md", "紧急变更允许事后报备。", **options)
     current = sources.import_text("故障手册.md", "紧急变更需要事前审批。", **options)
@@ -56,7 +57,7 @@ def test_material_search_uses_current_readable_versions_and_explicit_scope(servi
         "值班记录.md", "紧急变更的例外条件。", kind="file",
         conversation_id="private-materials",
     )
-
+    conversation_only(sessions, private, "private-materials")
     assert {hit["version_id"] for hit in sources.search("紧急变更")} == {current["version_id"]}
     assert not sources.search("紧急变更", source_ids=[private["id"]])
     assert not sources.search("紧急变更", source_ids=[])

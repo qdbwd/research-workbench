@@ -106,10 +106,57 @@ def test_plain_chat_freezes_only_core_pack(runtime_services):
     build_agent(context, checkpointer=InMemorySaver())
     available = {row["name"] for row in context.tool_catalog}
     assert {"list_materials", "inspect_material", "read_source", "list_evidence", "tool_search"} <= available
-    assert not {"search_knowledge", "search_references", "prepare_changes"} & available
+    assert {"list_knowledge", "search_knowledge", "read_knowledge", "knowledge_history"} <= available
+    denied = {"search_references", "prepare_changes", "publish_changes", "capture_conversation",
+              "list_changesets", "read_changeset", "revise_changeset", "reject_changeset", "sync_knowledge_files"}
+    assert not denied & available
+    for name in denied:
+        with pytest.raises(PermissionError, match=name):
+            check_tool_call(context, name)
     assert "知识维护与发布边界" not in manifest["prompts"]["system"]
+
+
+def test_core_reads_published_markdown_and_records_evidence(runtime_services, monkeypatch):
+    from langchain.tools import ToolRuntime
+
+    from knowledgeops_agent.persistence.models import Evidence
+
+    module, ctx, _ = setup_run(runtime_services, mode="ask")
+    draft = ctx.knowledge.create_draft("seed", [{"action": "create", "title": "缓存策略", "body": "缓存过期时间为十秒。"}])
+    ctx.knowledge.approve(draft["id"])
+    ctx.knowledge.publish(draft["id"], idempotency_key="seed")
+    monkeypatch.setattr(type(ctx.jobs.adapters.knowledge), "middleware", lambda *_: pytest.fail("挂载了同步中间件"))
+    graph = build_agent(ctx, checkpointer=InMemorySaver())
+    tools = graph.nodes["tools"].bound.tools_by_name
+    rt = ToolRuntime(state={}, context=ctx, config={}, stream_writer=lambda _: None, tool_call_id="read", store=None)
+    [doc] = tools["list_knowledge"].func(rt)
+    [hit] = tools["search_knowledge"].func("缓存", rt)
+    [version] = tools["knowledge_history"].func(doc["id"], rt)
+    assert hit["document_id"] == doc["id"]
+    assert version["version_id"] == hit["version_id"] == doc["version_id"]
+    read = tools["read_knowledge"].func(doc["id"], rt, version_id=hit["version_id"])
+    with ctx.jobs.sessions() as session:
+        evidence = session.get(Evidence, read["id"])
+        assert evidence.root_id == ctx.root_id and evidence.knowledge_version_id == hit["version_id"]
+        assert evidence.quote == "缓存过期时间为十秒。"
+
+
+def test_restore_real_f518bf8_core_snapshot_without_new_tools(runtime_services):
+    import json
+
+    from knowledgeops_agent.persistence.models import RunResourceSnapshot
+
+    _, ctx, _ = setup_run(runtime_services, mode="ask")
+    frozen = json.loads((Path(__file__).parent / "fixtures/core_f518bf8.json").read_text(encoding="utf8"))
+    assert frozen["content"]["feature_packs"] == ["core"]
+    assert "builtin:search_knowledge" not in frozen["content"]["feature_tool_ids"]
+    with ctx.jobs.sessions.begin() as session:
+        session.add(RunResourceSnapshot(root_id=ctx.root_id, **frozen))
+    assert ResourceService(ctx.jobs.sessions).ensure(ctx) == frozen["content"]
+    graph = build_agent(ctx, checkpointer=InMemorySaver())
+    assert "search_knowledge" not in graph.nodes["tools"].bound.tools_by_name
     with pytest.raises(PermissionError, match="search_knowledge"):
-        check_tool_call(context, "search_knowledge")
+        check_tool_call(ctx, "search_knowledge")
 
 
 @pytest.mark.parametrize(("knowledge_mode", "learning", "research", "expected"), [

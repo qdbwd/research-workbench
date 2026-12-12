@@ -1,7 +1,6 @@
 """用户任务详情的有界投影；支持单步工具按需展开及运行关联来源/截图直达。"""
 
 import json
-from urllib.parse import quote
 
 from sqlalchemy import case, func, select
 
@@ -108,7 +107,6 @@ def _captured_sources(session, run: Run) -> list[dict]:
         if sid not in by_id:
             continue
         src, version_id = by_id[sid]
-        suffix = f"?conversation_id={quote(src.trial_conversation_id)}" if src.trial_conversation_id else ""
         items.append({
             "id": src.id,
             "version_id": versions[sid] or version_id,
@@ -116,7 +114,7 @@ def _captured_sources(session, run: Run) -> list[dict]:
             "kind": src.kind,
             "origin": src.origin,
             "independently_saved": sid in library_ids or not src.ownership_known,
-            "view_url": f"/sources/{src.id}{suffix}",
+            "view_url": f"/sources/{src.id}",
         })
     return items[:20]
 
@@ -207,7 +205,7 @@ def task_details(sessions, run_id: str, *, adapters=None) -> dict:
         ).order_by(DeliveredFile.created_at.desc(), DeliveredFile.id).limit(51))]
         captured_sources = _captured_sources(session, run)
         conv = session.get(Conversation, run.conversation_id) if run.conversation_id else None
-        can_retain = bool(conv is not None and conv.deletion_state == "active" and conv.trial_case is None)
+        can_retain = bool(conv is not None and conv.deletion_state == "active")
         web_snapshots = [
             snapshot_meta_view(row, can_retain=can_retain)
             for row in session.scalars(

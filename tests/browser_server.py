@@ -217,23 +217,6 @@ def main():
             async_provider = None
             input_providers = {}
 
-            @app.post("/api/__offline/research-trial/run/{run_id}")
-            def execute_trial_question(run_id: str):
-                from fixtures.research_trial_provider import ResearchTrialProvider
-
-                from knowledgeops_agent.research.trial import run_trial_owner
-
-                with sessions() as session:
-                    if not run_trial_owner(session, run_id):
-                        raise ValueError("offline trial requires a trial conversation")
-                run = jobs.get_run(run_id)
-                services.gateway.client, services.gateway.enabled = ResearchTrialProvider(), True
-                try:
-                    return execute_run(run_id, run["generation"], services=services,
-                                       checkpointer=offline_saver, worker_id="browser-research-trial")
-                finally:
-                    services.gateway.enabled = False
-
             @app.post("/api/__offline/research-experiment/tick")
             def tick_research_experiments():
                 from knowledgeops_agent.research.experiments import tick
@@ -250,8 +233,7 @@ def main():
                 run = jobs.get_run(run_id)
                 if not run["input"].get("research"):
                     raise ValueError("offline experiment requires a research run")
-                provider = ResearchExperimentProvider(sources.get_source(source_id), attempt=attempt,
-                                                      pilot=run["input"].get("trial_case") == "operations-pilot-v1")
+                provider = ResearchExperimentProvider(sources.get_source(source_id), attempt=attempt)
                 services.gateway.client, services.gateway.enabled = provider, True
                 try:
                     result = execute_run(run_id, run["generation"], services=services,

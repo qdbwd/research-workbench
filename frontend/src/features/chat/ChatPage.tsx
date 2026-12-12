@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
-import { useResource } from '../../shared/api/api';
 import { useWorkspace } from '../../shared/state/workspace';
 import { useKnowledgeChat } from '../knowledge/chatPlugin';
 import { useLearningChat } from '../learning/chatPlugin';
@@ -24,16 +23,12 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
   const projectId = params.get('project');
   const composer = useComposerDraft(conversationId, params.get('draft') ?? undefined,
     !conversationId && projectId && /^[0-9a-f-]{36}$/.test(projectId) ? projectId : undefined);
-  const trial = useResource<{ title: string } | null>(conversationId
-    ? '/api/conversations/' + encodeURIComponent(conversationId) + '/trial' : null);
-  const trialTitle = trial.data?.title;
-  const isTrial = Boolean(conversationId ? thread.snapshot?.conversation.trial_case || trialTitle : composer.state.data.trialCase);
   const { record, ready, saving } = composer.state;
   useEffect(() => {
     const current = thread.snapshot;
     if (!current || !ready || saving || !record || record.revision || record.pending || record.deleted) return;
-    composer.session.hydratePreferences(conversationPreferences(current, isTrial));
-  }, [thread.snapshot, ready, saving, record, isTrial, composer.session]);
+    composer.session.hydratePreferences(conversationPreferences(current));
+  }, [thread.snapshot, ready, saving, record, composer.session]);
   const research = useResearchChat({
     conversationId, archived: Boolean(thread.snapshot?.conversation.archived_at),
     checkingArchive: Boolean(conversationId && !thread.snapshot?.conversation), domainRevision, active,
@@ -41,7 +36,7 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
     composerState: composer.state, composerSession: composer.session,
   });
   const learning = useLearningChat(conversationId, domainRevision, composer.state, composer.session);
-  const knowledge = useKnowledgeChat(conversationId, domainRevision, version, isTrial, composer.state, composer.session);
+  const knowledge = useKnowledgeChat(conversationId, domainRevision, version, composer.state, composer.session);
   const topBanner = research.topBannerSlot
     ? <div className="flex w-full min-w-0 flex-col gap-1.5">
         {research.topBannerSlot}
@@ -49,7 +44,7 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
       </div>
     : learning.topBannerSlot;
   return <ChatShell conversationId={conversationId} thread={thread} composer={composer}
-    model={model} modelEnabled={modelEnabled} trialTitle={trialTitle} isTrial={isTrial}
+    model={model} modelEnabled={modelEnabled}
     topBannerSlot={topBanner}
     composerAddonSlot={{
       menu: [learning.menu, ...research.menu],
@@ -59,7 +54,7 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
     workspaceViewSlot={research.workspaceViewSlot}
     previewSlot={renderDomainPreview}
     turnFooterSlot={(turn, openPreview) => <>
-      {turn.output_counts && <RunOutputSummaryCard runId={turn.id} branch={research.snapshotBranch} trial={isTrial} counts={turn.output_counts} showDetails={false} onOpenPreview={openPreview} />}
+      {turn.output_counts && <RunOutputSummaryCard runId={turn.id} branch={research.snapshotBranch} counts={turn.output_counts} showDetails={false} onOpenPreview={openPreview} />}
       {knowledge.footer(turn.id)}
     </>}
     composerContextSlot={research.composerContextSlot}

@@ -21,7 +21,6 @@ from knowledgeops_agent.sources.search_config import (
     WebSearchSettingsValidationError,
 )
 from knowledgeops_agent.sources.snapshots import (
-    TrialSnapshotForbidden,
     WebSnapshotExpired,
     WebSnapshotService,
 )
@@ -210,13 +209,10 @@ def list_run_web_snapshots(run_id: str, request: Request):
 @router.post("/api/web-snapshots/retain", response_model=WebSnapshotRetainResponse)
 def retain_web_snapshots(body: WebSnapshotRetainRequest, request: Request):
     dependencies = svc(request)
-    try:
-        return WebSnapshotService(dependencies.sessions).retain_batch(
-            body.snapshot_ids,
-            sources=dependencies.sources,
-            collection_ids=body.collection_ids,
-            research_task_id=body.research_task_id,
-            branch_id=body.branch_id,
-        )
-    except TrialSnapshotForbidden as exc:
-        raise HTTPException(400, str(exc)) from None
+    return WebSnapshotService(dependencies.sessions).retain_batch(
+        body.snapshot_ids,
+        sources=dependencies.sources,
+        collection_ids=body.collection_ids,
+        research_task_id=body.research_task_id,
+        branch_id=body.branch_id,
+    )

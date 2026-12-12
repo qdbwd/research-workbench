@@ -24,7 +24,7 @@ from knowledgeops_agent.research.docs import document_view, materials_view
 def project(session, task, head, branch):
     commit, base, _ = maps.baseline(session, branch, head)
     nodes = maps.load(session, head)
-    assets = commits._asset_snapshot(session, task, branch, head)
+    assets = commits._asset_snapshot(session, branch, head)
     initial_assets = {"material_refs": base.state.get("material_refs", []), "knowledge_refs": [],
                       "experiments": [], "deliveries": []}
     before = {"revision": {"state": base.state}, "map": {"nodes": list(maps.load(session, base).values())},

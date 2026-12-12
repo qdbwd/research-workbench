@@ -25,7 +25,6 @@ from knowledgeops_agent.harness.browser.capture import PNG, SCREENSHOT_KIND, art
 from knowledgeops_agent.harness.runtime.tools import read_tool_result
 from knowledgeops_agent.persistence import models as db
 from knowledgeops_agent.persistence.files import FileStore
-from knowledgeops_agent.research.trial import CASE as TRIAL_CASE
 from knowledgeops_agent.sources.deliveries import DeliveryService
 
 client, services = _client, _services
@@ -103,51 +102,6 @@ def test_l1_chat_imports_enter_library_and_survive_conversation_deletion(service
         uses = list(session.scalars(select(db.SourceUse).where(db.SourceUse.owner_id == chat_a["id"])))
         assert uses == []
     assert client.get(f"/api/sources/{pasted['id']}").status_code == 200
-
-
-def test_trial_conversation_isolation_never_leaks_to_library_or_rag_and_cleans_on_delete(services, client, tmp_path):
-    store = FileStore(tmp_path / "workspace")
-    services.sessions.configure(info={**services.sessions.kw.get("info", {}), "file_store": store})
-    trial = services.jobs.create_conversation("试用验证", trial_case=TRIAL_CASE, sources=services.sources)
-    with services.sessions() as session:
-        trial_sources = list(session.scalars(
-            select(db.Source).where(db.Source.trial_conversation_id == trial["id"])
-        ))
-        trial_docs = list(session.scalars(
-            select(db.KnowledgeDocument).where(db.KnowledgeDocument.trial_conversation_id == trial["id"])
-        ))
-        assert trial_sources and trial_docs
-        trial_source_ids = [s.id for s in trial_sources]
-        trial_doc_ids = [d.id for d in trial_docs]
-        # 严禁写入 library 或主库 RAG 外盒
-        lib_uses = list(session.scalars(select(db.SourceUse).where(
-            db.SourceUse.source_id.in_(trial_source_ids), db.SourceUse.owner_kind == "library",
-        )))
-        assert lib_uses == []
-        rag_jobs = list(session.scalars(select(db.RagIndexJob).where(
-            db.RagIndexJob.asset_id.in_(trial_source_ids + trial_doc_ids),
-        )))
-        assert rag_jobs == []
-
-    # 禁止把试用材料保存到主库
-    assert client.post(f"/api/sources/{trial_source_ids[0]}/save").status_code in {400, 409}
-    assert services.sources.list_sources() == []
-
-    # 删除试用会话后，其专属试用材料与试用知识被彻底清理
-    preview = client.get(f"/api/conversations/{trial['id']}/deletion-preview").json()
-    assert preview["eligible"] is True
-    job_id = client.request(
-        "DELETE", f"/api/conversations/{trial['id']}", json={"expected_version": preview["version"]},
-    ).json()["id"]
-    for _ in range(120):
-        st = services.lifecycle.conversations.jobs.get(job_id)
-        if st["status"] in {"completed", "failed"}:
-            break
-        services.lifecycle.advance(identity=job_id)
-    assert services.lifecycle.conversations.jobs.get(job_id)["status"] == "completed"
-    with services.sessions() as session:
-        assert list(session.scalars(select(db.Source).where(db.Source.id.in_(trial_source_ids)))) == []
-        assert list(session.scalars(select(db.KnowledgeDocument).where(db.KnowledgeDocument.id.in_(trial_doc_ids)))) == []
 
 
 def test_l1_explicit_delete_fk_order_shared_storage_key_and_404(services, client, tmp_path):
@@ -392,58 +346,6 @@ def test_l3_maintenance_six_phases_and_legacy_phase_self_healing(detail_case):
     retained = RunRetentionCleaner(details)
     after_skip = retained.step(identity=job["id"])
     assert after_skip["phase"] == "retained_artifacts" and after_skip["status"] != "failed"
-
-
-def test_be_p1_1_trial_run_artifacts_cannot_be_promoted_to_library_or_workspace(services, client, tmp_path):
-    """BE-P1-1：试用会话的运行产物不得暴露保存能力，调用 promote(library/workspace) 均返 400 且零泄露。"""
-    store = FileStore(tmp_path / "workspace")
-    services.sessions.configure(info={**services.sessions.kw.get("info", {}), "file_store": store})
-    services.settings.workspace_root = store.root
-
-    trial_conv = services.jobs.create_conversation("试用产物隔离验证")
-    with services.sessions.begin() as session:
-        session.get(db.Conversation, trial_conv["id"]).trial_case = TRIAL_CASE
-    run = services.jobs.enqueue(trial_conv["id"], "试用压测日志分析", request_key=db.new_id())
-    services.jobs.claim("trial-worker", run_id=run["id"], generation=run["generation"])
-    text_art_id = services.jobs.save_artifact(run["id"], "tool_result", "试用会话机密压测输出")
-
-    png_bytes = PNG + b"\x00\x00\x00\rIHDRtrial"
-    png_sha = hashlib.sha256(png_bytes).hexdigest()
-    png_key = artifact_key(run["id"], png_sha)
-    meta = json.dumps({
-        "storage_key": png_key, "sha256": png_sha, "bytes": len(png_bytes),
-        "mime_type": "image/png", "url": "https://example.org/trial", "title": "试用截图",
-    }, ensure_ascii=False, sort_keys=True)
-    with services.sessions.begin() as session:
-        store.put_bytes(png_key, png_bytes, session=session, purpose=SCREENSHOT_KIND)
-        shot = db.RunArtifact(
-            run_id=run["id"], kind=SCREENSHOT_KIND,
-            content_hash=hashlib.sha256(meta.encode()).hexdigest(),
-            content_storage_key=png_key, _content=meta,
-        )
-        session.add(shot)
-        session.flush()
-        shot_id = shot.id
-
-    g_text = client.get(f"/api/runs/{run['id']}/artifacts/{text_art_id}")
-    assert g_text.status_code == 200
-    assert g_text.json()["can_promote_library"] is False
-    assert g_text.json()["can_save_workspace"] is False
-
-    g_shot = client.get(f"/api/runs/{run['id']}/artifacts/{shot_id}")
-    assert g_shot.status_code == 200
-    assert g_shot.json()["can_promote_library"] is False
-    assert g_shot.json()["can_save_workspace"] is False
-
-    for art_id, target in ((text_art_id, "library"), (text_art_id, "workspace"), (shot_id, "workspace")):
-        resp = client.post(f"/api/runs/{run['id']}/artifacts/{art_id}/promote", json={"target": target})
-        assert resp.status_code == 400, (art_id, target, resp.status_code, resp.text)
-
-    with services.sessions() as session:
-        assert session.scalars(select(db.Source).where(db.Source.trial_conversation_id.is_(None))).all() == []
-        assert session.scalars(select(db.RagIndexJob)).all() == []
-    saved_dir = store.root / "outputs" / "saved-artifacts"
-    assert not saved_dir.exists() or list(saved_dir.iterdir()) == []
 
 
 def test_be_p1_2_workspace_promote_blocks_symlink_dir_and_symlink_file_with_400(services, client, tmp_path):

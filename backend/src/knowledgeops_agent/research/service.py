@@ -209,13 +209,6 @@ def _conversation(session, identity):
     return conversation
 
 
-def trial_conversation_id(session, task):
-    """分支会话保持试用隔离，任务的固定材料与知识仍以初始试用宿主会话为准。"""
-    from knowledgeops_agent.research.trial import trial_owner_for_task
-
-    return trial_owner_for_task(session, task)
-
-
 def _conversation_busy(session, conversation_id):
     from knowledgeops_agent.research.commits import unsettled_run
 
@@ -356,8 +349,6 @@ class ResearchService:
                 return prior
             if conversation.archived_at is not None:
                 raise ResearchConflict("conversation_archived", "会话已归档，请先恢复后再开始研发。")
-            if body.auto_run and conversation.trial_case and (body.rag_scope != "auto" or body.collection_ids):
-                raise ResearchConflict("trial_knowledge_mount", "试用会话不能挂载全库或知识集。")
             if body.auto_run and body.expected_runtime_revision not in (None, conversation.runtime_revision):
                 raise ResearchConflict("runtime_revision_conflict", "会话运行设置已变化，请刷新后重试。")
             if relation := sessions_by_branch.link_for(session, conversation_id):
@@ -368,10 +359,6 @@ class ResearchService:
             materials = []
             visible = scope_predicate(session, conversation_id=conversation_id)
             selected = list(dict.fromkeys(body.source_ids))
-            if not selected and conversation.trial_case:
-                selected = list(session.scalars(select(Source.id).where(
-                    Source.deleted_at.is_(None), visible,
-                ).order_by(Source.created_at, Source.id)))
             for source_id in selected:
                 source = session.scalar(select(Source).where(Source.id == source_id, Source.deleted_at.is_(None), visible))
                 if source is None:
@@ -491,8 +478,6 @@ class ResearchService:
             new_clean = (body.conversation_mode == "new_clean" if switching
                          else action == "conversation-bind" and body.mode == "new")
             if new_clean:
-                if not task.home_conversation_id and trial_conversation_id(session, task):
-                    raise ResearchConflict("trial_task", "试用研发任务无法转移到普通会话。")
                 from knowledgeops_agent.research.docs import (
                     append_metadata,
                     can_auto_sync_handoff,

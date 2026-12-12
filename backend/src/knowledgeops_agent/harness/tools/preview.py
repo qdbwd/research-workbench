@@ -25,7 +25,6 @@ REASONS = {
     "main_only": "只提供给主Agent，子角色不能写入或递归委派",
     "legacy_only": "仅用于恢复历史任务，新任务使用task委派",
     "browser_disabled": "部署未启用受控动态浏览器取证",
-    "trial_case": "试用案例使用固定材料",
     "knowledge_only": "仅知识库模式不允许联网或外部MCP",
     "research_mode_required": "仅用于已绑定研发任务的主运行",
     "research_autonomy_required": "需要已确认的自主研发授权",

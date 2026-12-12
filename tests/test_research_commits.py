@@ -8,11 +8,17 @@ client = api_client
 services = api_services
 
 
+def _manuals(client):
+    titles = ["值班操作手册", "服务探针说明", "试点前故障复盘", "试点问答失败记录"]
+    return [client.post("/api/sources/text", json={"title": title, "content": f"{title}：核对现行值班规程。"}).json()["id"]
+            for title in titles]
+
+
 def test_cancel_fork_restart_and_archive_retains_history(client, services):
-    chat = client.post('/api/conversations', json={'trial_case': 'operations-pilot-v1'}).json()
+    chat = client.post('/api/conversations', json={}).json()
     conversation = f"/api/conversations/{chat['id']}"
     task = client.post(conversation + '/research-task', json={
-        "auto_run": False,
+        "auto_run": False, "source_ids": _manuals(client),
         'operation_id': 'begin', 'goal': '验证内部试点的恢复路径',
     }).json()
     base = f"/api/research-tasks/{task['id']}"
@@ -71,7 +77,7 @@ def test_cancel_fork_restart_and_archive_retains_history(client, services):
     assert pinned
     resumed_conversation = f"/api/conversations/{started.json()['home_conversation_id']}"
     assert resumed_conversation != conversation
-    assert client.get(resumed_conversation + '/trial').json()
+    assert client.get(resumed_conversation + '/research-task').json()['id'] == task['id']
     sent = client.post(resumed_conversation + '/messages', json={
         'request_key': 'new-run', 'content': '从固定的试点范围重新核对。',
     }).json()
@@ -83,10 +89,10 @@ def test_write_branch_switch_waits_for_admitted_run_and_routes_next_message(clie
     from knowledgeops_agent.persistence.models import Run
     from knowledgeops_agent.research.execution import active_binding
 
-    chat = client.post('/api/conversations', json={'trial_case': 'operations-pilot-v1'}).json()
+    chat = client.post('/api/conversations', json={}).json()
     conversation = f"/api/conversations/{chat['id']}"
     task = client.post(conversation + '/research-task', json={
-        "auto_run": False,
+        "auto_run": False, "source_ids": _manuals(client),
         'operation_id': 'begin', 'goal': '验证内部试点的两条研究路线',
     }).json()
     base = f"/api/research-tasks/{task['id']}"
@@ -158,9 +164,9 @@ def test_write_branch_switch_waits_for_admitted_run_and_routes_next_message(clie
 
 
 def test_commit_preview_blocks_stale_progress_and_can_fork_frozen_case(client, services):
-    chat = client.post('/api/conversations', json={'trial_case': 'operations-pilot-v1'}).json()
+    chat = client.post('/api/conversations', json={}).json()
     task = client.post(f"/api/conversations/{chat['id']}/research-task", json={
-        "auto_run": False,
+        "auto_run": False, "source_ids": _manuals(client),
         'operation_id': 'begin', 'goal': '研发运维问答助手能否进入内部试点',
     }).json()
     base = f"/api/research-tasks/{task['id']}"
@@ -204,9 +210,9 @@ def test_unarchive_branch_restores_active_without_reviving_permits_or_switching_
     """解除归档仅清空 archived_at：不复活旧 revoked 授权，不抢占当前 writing_branch_id，且支持幂等与并发校验。"""
     from knowledgeops_agent.persistence.models import ResearchPermit
 
-    chat = client.post('/api/conversations', json={'trial_case': 'operations-pilot-v1'}).json()
+    chat = client.post('/api/conversations', json={}).json()
     task = client.post(f"/api/conversations/{chat['id']}/research-task", json={
-        "auto_run": False,
+        "auto_run": False, "source_ids": _manuals(client),
         'operation_id': 'begin-unarchive', 'goal': '验证分支归档恢复边界',
     }).json()
     base = f"/api/research-tasks/{task['id']}"
@@ -460,7 +466,7 @@ def test_unbind_preserves_chat_history_and_new_conversation_uses_selected_branch
     assert client.get(new_chat + '/research-task').json()['id'] == task['id']
 
 
-def test_conversation_binding_rejects_busy_trial_archived_and_owned_targets(client, services):
+def test_conversation_binding_rejects_busy_archived_and_owned_targets(client, services):
     from knowledgeops_agent.persistence.models import Conversation, utcnow
 
     chat, task, base, branch = _start_snapshot_task(client)
@@ -476,7 +482,6 @@ def test_conversation_binding_rejects_busy_trial_archived_and_owned_targets(clie
     assert restore.status_code == 409 and restore.json()['code'] == 'branch_busy'
     services.jobs.cancel(queued['id'])
 
-    trial = client.post('/api/conversations', json={'trial_case': 'operations-pilot-v1'}).json()['id']
     archived = client.post('/api/conversations', json={'title': '已归档会话'}).json()['id']
     with services.sessions.begin() as session:
         session.get(Conversation, archived).archived_at = utcnow()
@@ -490,7 +495,7 @@ def test_conversation_binding_rejects_busy_trial_archived_and_owned_targets(clie
     assert busy.status_code == 409 and busy.json()['code'] == 'conversation_not_in_branch'
     assert client.get(chat + '/research-task').json()['id'] == task['id']
     services.jobs.cancel(target_run['id'])
-    for conversation_id in [trial, archived, occupied_route.split('/')[-1], target]:
+    for conversation_id in [archived, occupied_route.split('/')[-1], target]:
         response = client.post(bind, json={
             **command, 'operation_id': conversation_id, 'mode': 'existing', 'conversation_id': conversation_id,
         })
@@ -525,14 +530,14 @@ def test_binding_reopens_closed_task_into_unused_fork(client):
     assert bound.json()['task']['write_branch_id'] == forked['id']
 
 
-def test_detached_trial_task_cannot_bind_to_ordinary_conversation(client):
-    chat = client.post('/api/conversations', json={'trial_case': 'operations-pilot-v1'}).json()['id']
+def test_detached_task_can_bind_to_ordinary_conversation(client):
+    chat = client.post('/api/conversations', json={}).json()['id']
     task = client.post(f'/api/conversations/{chat}/research-task', json={
-        "auto_run": False,
-        'operation_id': 'start', 'goal': '隔离试用内容',
+        "auto_run": False, "source_ids": _manuals(client),
+        'operation_id': 'start', 'goal': '保留固定材料',
     }).json()
     base = f"/api/research-tasks/{task['id']}"
-    commit = _save_snapshot(client, f"{base}/branches/{task['main_branch_id']}", 'trial-origin', message='试用起点')
+    commit = _save_snapshot(client, f"{base}/branches/{task['main_branch_id']}", 'origin', message='材料起点')
     route = base + '/conversation'
     detached = client.post(route + '/unbind', json={
         'operation_id': 'detach', 'expected_control_version': task['control_version'],
@@ -546,7 +551,8 @@ def test_detached_trial_task_cannot_bind_to_ordinary_conversation(client):
         'operation_id': 'ordinary-new', 'mode': 'new',
         'expected_control_version': detached.json()['control_version'],
     })
-    assert result.status_code == 409 and result.json()['code'] == 'trial_task'
+    assert result.status_code == 200, result.text
+    assert client.get(branches + '/commit-preview').json()['snapshot']['material_refs'] == commit['snapshot']['material_refs']
 
 
 def test_restore_and_unbind_reject_unsettled_research_assets(client, services):

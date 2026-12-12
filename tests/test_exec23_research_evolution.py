@@ -503,15 +503,12 @@ def test_switch_and_fork_transcript_keep_original_branch_conversations(client, s
     assert [row["id"] for row in branches[fork["id"]]["history_conversations"]] == [fresh_id]
 
 
-def test_trial_research_branch_conversations_share_host_assets_and_protect_deletion(client, services):
+def test_research_branch_conversations_share_library_assets_after_deletion(client, services):
     from knowledgeops_agent.persistence.models import (
         KnowledgeDocument,
         KnowledgeVersion,
         Source,
     )
-    from knowledgeops_agent.research.trial import CASE
-
-    # 先写入正式库知识与材料，核验试用分支会话仍与正式库严格隔离。
     formal_source = client.post("/api/sources/text", json={"title": "正式库材料", "content": "正式库绝密内容"}).json()
     with services.sessions.begin() as session:
         session.add(KnowledgeDocument(id="formal-doc-p1"))
@@ -522,9 +519,9 @@ def test_trial_research_branch_conversations_share_host_assets_and_protect_delet
         ))
         session.get(KnowledgeDocument, "formal-doc-p1").current_version_id = "formal-ver-p1"
 
-    host = client.post("/api/conversations", json={"title": "试用宿主", "trial_case": CASE}).json()
+    host = client.post("/api/conversations", json={"title": "初始会话"}).json()
     host_sources = services.sources.list_sources(conversation_id=host["id"])
-    assert host_sources and formal_source["id"] not in {row["id"] for row in host_sources}
+    assert host_sources and formal_source["id"] in {row["id"] for row in host_sources}
     sample_source = services.sources.get_source(host_sources[0]["id"])
     sample_segment_id = sample_source["segments"][0]["id"]
 
@@ -532,11 +529,11 @@ def test_trial_research_branch_conversations_share_host_assets_and_protect_delet
     main = f"{base}/branches/{task['main_branch_id']}"
     host_run = submit(client, host["id"], key="host-run")
     host_docs = services.knowledge.list_documents(root_id=host_run["id"])
-    assert host_docs and "formal-doc-p1" not in {row["id"] for row in host_docs}
+    assert host_docs and "formal-doc-p1" in {row["id"] for row in host_docs}
     sample_doc_id = host_docs[0]["id"]
     services.jobs.cancel(host_run["id"])
 
-    def assert_trial_isolated(conversation_id: str, label: str):
+    def assert_library_visible(conversation_id: str, label: str):
         run = submit(client, conversation_id, key=f"run-{label}")
         try:
             listed_sources = services.sources.list_sources(conversation_id=conversation_id)
@@ -545,66 +542,53 @@ def test_trial_research_branch_conversations_share_host_assets_and_protect_delet
             assert {row["id"] for row in run_sources} == {row["id"] for row in host_sources}
             assert services.sources.get_source(sample_source["id"], root_id=run["id"])["id"] == sample_source["id"]
             assert services.sources.read_segment(sample_segment_id, root_id=run["id"])["source_id"] == sample_source["id"]
-            with pytest.raises(KeyError):
-                services.sources.get_source(formal_source["id"], root_id=run["id"])
             listed_docs = services.knowledge.list_documents(root_id=run["id"])
             assert {row["id"] for row in listed_docs} == {row["id"] for row in host_docs}
             assert services.knowledge.read_document(sample_doc_id, root_id=run["id"])["document_id"] == sample_doc_id
-            with pytest.raises(KeyError):
-                services.knowledge.read_document("formal-doc-p1", root_id=run["id"])
         finally:
             services.jobs.cancel(run["id"])
 
     # 1) bind(mode="new") 新开干净会话
     bound = client.post(base + "/conversation/bind", json={
-        "operation_id": "trial-bind-new", "expected_control_version": task["control_version"], "mode": "new",
+        "operation_id": "library-bind-new", "expected_control_version": task["control_version"], "mode": "new",
     })
     assert bound.status_code == 200, bound.text
     c_bind = bound.json()["conversation"]["id"]
-    assert_trial_isolated(c_bind, "bind-new")
+    assert_library_visible(c_bind, "bind-new")
 
     # 保存固定提交，依次测试 fork(clean) 与 fork(fork_current)
-    commit = _save(client, main, "试用起点")
+    commit = _save(client, main, "普通起点")
     fork_clean = client.post(f"{base}/commits/{commit['id']}/fork", json={
-        "operation_id": "trial-fork-clean", "name": "试用干净分支", "conversation_mode": "clean",
+        "operation_id": "library-fork-clean", "name": "普通干净分支", "conversation_mode": "clean",
     })
     assert fork_clean.status_code == 201, fork_clean.text
     c_clean = fork_clean.json()["conversation"]["id"]
-    assert_trial_isolated(c_clean, "fork-clean")
+    assert_library_visible(c_clean, "fork-clean")
 
     fork_copy = client.post(f"{base}/commits/{commit['id']}/fork", json={
-        "operation_id": "trial-fork-copy", "name": "试用继承分支", "conversation_mode": "fork_current",
+        "operation_id": "library-fork-copy", "name": "普通继承分支", "conversation_mode": "fork_current",
     })
     assert fork_copy.status_code == 201, fork_copy.text
     c_copy = fork_copy.json()["conversation"]["id"]
-    assert_trial_isolated(c_copy, "fork-copy")
+    assert_library_visible(c_copy, "fork-copy")
 
     # 4) restart 重开分支新会话
     restart_branch = client.post(f"{base}/commits/{commit['id']}/fork", json={
-        "operation_id": "trial-fork-restart", "name": "试用重开分支", "conversation_mode": "none",
+        "operation_id": "library-fork-restart", "name": "普通重开分支", "conversation_mode": "none",
     })
     assert restart_branch.status_code == 201, restart_branch.text
     current = _current(client, base)
     closed = client.post(base + "/control", json={
-        "operation_id": "trial-close", "expected_control_version": current["control_version"], "action": "cancel",
+        "operation_id": "library-close", "expected_control_version": current["control_version"], "action": "cancel",
     }).json()
     restarted = client.post(f"{base}/branches/{restart_branch.json()['id']}/restart", json={
-        "operation_id": "trial-restart", "expected_control_version": closed["control_version"],
+        "operation_id": "library-restart", "expected_control_version": closed["control_version"],
     })
     assert restarted.status_code == 200, restarted.text
     c_restart = restarted.json()["home_conversation_id"]
     assert c_restart not in {host["id"], c_bind, c_clean, c_copy}
-    assert_trial_isolated(c_restart, "restart")
+    assert_library_visible(c_restart, "restart")
 
-    # 存在存活分支会话时，删除初始试用宿主 C1 必须被硬阻断（409）
-    preview_blocked = client.get(f"/api/conversations/{host['id']}/deletion-preview").json()
-    assert preview_blocked["eligible"] is False
-    assert preview_blocked["has_hard_blockers"] is True
-    assert any(item.startswith("trial_assets_shared_by_research_task:") for item in preview_blocked["blockers"])
-    rejected = client.request("DELETE", f"/api/conversations/{host['id']}", json={"expected_version": preview_blocked["version"]})
-    assert rejected.status_code == 409, rejected.text
-
-    # 删除全部非宿主分支会话 C2 后，原试用资产仍完整保留，随后允许删除 C1 并彻底回收试用资产
     def drain_conversation_deletion(conversation_id: str):
         preview = client.get(f"/api/conversations/{conversation_id}/deletion-preview").json()
         assert preview["eligible"] is True, preview
@@ -622,14 +606,8 @@ def test_trial_research_branch_conversations_share_host_assets_and_protect_delet
     for child_id in (c_bind, c_clean, c_copy, c_restart):
         drain_conversation_deletion(child_id)
 
-    with services.sessions() as session:
-        assert list(session.scalars(select(Source.id).where(Source.trial_conversation_id == host["id"])))
-        assert list(session.scalars(select(KnowledgeDocument.id).where(KnowledgeDocument.trial_conversation_id == host["id"])))
-
     drain_conversation_deletion(host["id"])
     with services.sessions() as session:
-        assert not list(session.scalars(select(Source.id).where(Source.trial_conversation_id == host["id"])))
-        assert not list(session.scalars(select(KnowledgeDocument.id).where(KnowledgeDocument.trial_conversation_id == host["id"])))
         assert session.get(Source, formal_source["id"]) is not None
         assert session.get(KnowledgeDocument, "formal-doc-p1") is not None
 

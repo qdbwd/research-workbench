@@ -40,7 +40,7 @@ def test_snapshot_restores_last_human_preferences_and_discards_deleted_collectio
         session.get(Run, second["id"]).outcome = {"kind": "withdrawn"}
         session.get(Run, third["id"]).origin = "automatic"
     snapshot = client.get(f"/api/conversations/{cid}/snapshot").json()
-    assert snapshot["conversation"]["trial_case"] is None
+    assert "trial_case" not in snapshot["conversation"]
     assert snapshot["last_run_preferences"] == {
         "rag_scope": "auto", "collection_ids": [], "stale_collection_ids": ["missing"],
         "knowledge_mode": True, "publication_mode": "ask", "knowledge_only": False,

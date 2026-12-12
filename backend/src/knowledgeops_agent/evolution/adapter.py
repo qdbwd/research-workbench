@@ -74,7 +74,7 @@ class EvolutionAdapter:
     def refresh_context_memory(self, session, run):
         from knowledgeops_agent.evolution.snapshots import refresh_conversation_memory_snapshot
 
-        if run.kind == "context_compaction" and not run.input_data.get("trial_case"):
+        if run.kind == "context_compaction":
             refresh_conversation_memory_snapshot(session, run.conversation_id)
 
     def failure_reason(self, context, exc):

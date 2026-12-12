@@ -46,28 +46,28 @@ export function KnowledgeChangeSetCard({ draft, onPublished }: { draft: ChangeSe
 }
 
 export function useKnowledgeChat(
-  conversationId: string | undefined, revision: string, version: number, isTrial: boolean,
+  conversationId: string | undefined, revision: string, version: number,
   state: ComposerState, session: ComposerSession,
 ) {
   const [published, setPublished] = useState<Set<string>>(new Set());
   const [refresh, setRefresh] = useState(0);
-  const groups = useResource<Collection[]>(isTrial ? null : retrievalPath + '/collections', version);
+  const groups = useResource<Collection[]>(retrievalPath + '/collections', version);
   const { collectionIds, ragScope, staleCollectionIds } = state.data;
   useEffect(() => {
-    if (isTrial || !state.ready || state.record?.deleted || state.record?.pending || state.saving
+    if (!state.ready || state.record?.deleted || state.record?.pending || state.saving
       || groups.loading || groups.error || !Array.isArray(groups.data) || ragScope !== 'collections' || !collectionIds?.length) return;
     const available = new Set(groups.data.map((group) => group.id));
     const remaining = collectionIds.filter((id) => available.has(id));
     if (remaining.length === collectionIds.length) return;
     session.edit({ ragScope: remaining.length ? 'collections' : undefined, collectionIds: remaining.length ? remaining : undefined,
       staleCollectionIds: [...new Set([...(staleCollectionIds ?? []), ...collectionIds.filter((id) => !available.has(id))])] });
-  }, [collectionIds, groups.data, groups.error, groups.loading, isTrial, ragScope, session,
+  }, [collectionIds, groups.data, groups.error, groups.loading, ragScope, session,
     staleCollectionIds, state.ready, state.record, state.saving]);
   const drafts = useResource<{ items: ChangeSet[] }>(conversationId
     ? '/api/changesets/page?conversation_id=' + encodeURIComponent(conversationId) : null, revision + ':' + refresh);
   const mount: MountProps = {
     scope: state.data.ragScope ?? 'auto', ids: state.data.collectionIds ?? [], groups: groups.data ?? [],
-    loading: groups.loading, error: groups.error, trial: isTrial,
+    loading: groups.loading, error: groups.error,
     disabled: !state.ready || Boolean(state.record?.deleted || state.record?.pending),
     onChange: (scope, ids) => session.edit({
       ragScope: scope === 'auto' ? undefined : scope,
@@ -77,7 +77,7 @@ export function useKnowledgeChat(
   };
   return {
     toolbar: <KnowledgeMount {...mount} />,
-    beforeInput: mount.scope !== 'auto' && !isTrial ? <MountedKnowledgeChips {...mount} /> : null,
+    beforeInput: mount.scope !== 'auto' ? <MountedKnowledgeChips {...mount} /> : null,
     footer: (runId: string) => drafts.data?.items?.filter((draft) =>
       draft.root_id === runId && !draft.content_removed && !published.has(draft.id)
       && ['draft', 'approved'].includes(draft.status)).map((draft) => (

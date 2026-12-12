@@ -181,8 +181,8 @@ def retry_deletion(conversation_id: str, request: Request):
 
 
 @router.get("/api/conversations")
-def conversations(request: Request, include_trials: bool = True, include_archived: bool = False):
-    return svc(request).jobs.conversations(include_trials=include_trials, include_archived=include_archived)
+def conversations(request: Request, include_archived: bool = False):
+    return svc(request).jobs.conversations(include_archived=include_archived)
 
 
 @router.get("/api/conversations/page")
@@ -211,37 +211,7 @@ def client_state(request: Request):
 def create_conversation(body: ConversationInput, request: Request):
     dependencies = svc(request)
     return dependencies.jobs.create_conversation(body.title, request_key=body.request_key,
-                                                 trial_case=body.trial_case, sources=dependencies.sources,
                                                  project_id=body.project_id)
-
-
-@router.get("/api/research-trial")
-def research_trial_catalog():
-    from knowledgeops_agent.research.trial import trial_catalog
-
-    return trial_catalog()
-
-
-@router.get("/api/research-trial/completed")
-def research_trial_completed():
-    from knowledgeops_agent.research.trial import completed_trial
-
-    case = completed_trial()
-    if case is None:
-        raise HTTPException(404, "已完成案例暂不可用。")
-    return case
-
-
-@router.get("/api/conversations/{conversation_id}/trial")
-def conversation_trial(conversation_id: str, request: Request):
-    from knowledgeops_agent.persistence.models import Conversation
-    from knowledgeops_agent.research.trial import trial_catalog
-
-    with svc(request).sessions() as session:
-        row = session.get(Conversation, conversation_id)
-        if row is None or row.deletion_state != "active":
-            raise KeyError("conversation not found")
-        return trial_catalog(row.trial_case) if row.trial_case else None
 
 
 @router.get("/api/conversations/{conversation_id}/messages")

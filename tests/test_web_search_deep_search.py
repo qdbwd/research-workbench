@@ -7,7 +7,7 @@
 4. 在线纯文本 PDF 零 OCR 与扫描件提示 / 魔数 / 体积 / SSRF 校验 + 动态页原子无头降级隔离 + 中英双语片段定位；
 5. 程序化计划门控（未批拦截、confirm 批准 / steer 微调 / fallback_light 降级、skip 零中断、普通聊天禁擅自升级、研发自动开关、重启不误杀）；
 6. 内置只读搜索子 Agent（不写用户表、白名单不含写/浏览器工具、单根 2 并发硬上限、共享根预算）；
-7. L3 临时网页快照零污染 L1、批量幂等保留 + 知识集入队 + 研发锚定 + 试用 400、24h 清理与活跃 Run 保护、410 带外链、删会话不删 L1、研发交付自动固化防 24h 断链。
+7. L3 临时网页快照零污染 L1、批量幂等保留 + 知识集入队 + 研发锚定、24h 清理与活跃 Run 保护、410 带外链、删会话不删 L1、研发交付自动固化防 24h 断链。
 """
 
 from __future__ import annotations
@@ -811,7 +811,7 @@ def test_online_pdf_text_only_scanned_hint_and_ssrf_guards(business_sessions, tm
 
 
 def test_dynamic_page_atomic_fallback_isolation_and_limits(services):
-    """验证动态页原子无头降级：强制 launch、不碰 BrowserSessionManager._entries、单根超 3 次停降、试用禁用。"""
+    """验证动态页原子无头降级：强制 launch、不碰 BrowserSessionManager._entries、单根超 3 次停降、仅知识模式禁用。"""
     conv = services.jobs.create_conversation("动态降级测试")
     short_html = b"<html><head><title>SPA App</title></head><body><div id='root'>Loading...</div></body></html>"
     reader = PublicWebReader(
@@ -908,7 +908,7 @@ def test_dynamic_page_atomic_fallback_isolation_and_limits(services):
         )
     assert fallback_count == 3
 
-    # browser_enabled=False 或 trial_case -> _dynamic_fallback_allowed 返回 False
+    # browser_enabled=False 或 knowledge_only -> _dynamic_fallback_allowed 返回 False
     from knowledgeops_agent.harness.runtime.state import RunContext
     from knowledgeops_agent.sources.tools import _dynamic_fallback_allowed
 
@@ -925,7 +925,7 @@ def test_dynamic_page_atomic_fallback_isolation_and_limits(services):
     services.jobs.browser_config = Settings(_env_file=None, browser_enabled=False)
     assert _dynamic_fallback_allowed(ctx_dummy, {}, WebSearchConfigV2()) is False
     services.jobs.browser_config = Settings(_env_file=None, browser_enabled=True)
-    assert _dynamic_fallback_allowed(ctx_dummy, {"trial_case": "pilot-1"}, WebSearchConfigV2()) is False
+    assert _dynamic_fallback_allowed(ctx_dummy, {"knowledge_only": True}, WebSearchConfigV2()) is False
 
 
 def test_bilingual_passage_locator_outline_and_offsets():
@@ -1386,7 +1386,7 @@ def test_builtin_deep_search_worker_manifest_limits_and_budget(services):
 
 
 def test_l3_snapshot_lifecycle_retain_expire_and_conversation_deletion(client, services):
-    """完整闭环：1A 零污染 L1 -> 批量幂等保留+知识集+研发锚定 -> 试用 400 -> 24h 清理与活跃保护 -> 410 -> 删会话保 L1。"""
+    """完整闭环：1A 零污染 L1 -> 批量幂等保留+知识集+研发锚定 -> 24h 清理与活跃保护 -> 410 -> 删会话保 L1。"""
     now_box = [utcnow()]
     snap_svc = WebSnapshotService(services.sessions, now=lambda: now_box[0])
 
@@ -1504,21 +1504,6 @@ def test_l3_snapshot_lifecycle_retain_expire_and_conversation_deletion(client, s
     assert retain_again.status_code == 200
     assert len(retain_again.json()["already_retained"]) == 1
     assert len(services.sources.list_sources()) == 1
-
-    # 试用会话快照调用 retain -> 硬拒 400
-    trial_conv = services.jobs.create_conversation(
-        "试用会话", trial_case="operations-pilot-v1", sources=services.sources
-    )["id"]
-    s_trial = snap_svc.save_snapshot(
-        conversation_id=trial_conv,
-        url="https://docs.python.org/3/",
-        title="Trial Web Page",
-        content_text="Trial content should never enter production library. " * 5,
-        authority_tier="primary",
-        content_kind="html",
-    )
-    trial_retain = client.post("/api/web-snapshots/retain", json={"snapshot_ids": [s_trial["id"]]})
-    assert trial_retain.status_code == 400
 
     # 推进时间超过 24 小时，执行 LifecycleMaintenance._expire_web_snapshots()
     now_box[0] = now_box[0] + timedelta(hours=25)
@@ -1692,15 +1677,13 @@ def test_research_delivery_auto_promotes_referenced_web_snapshots_2a(client, ser
 # ---------------------------------------------------------------------------
 
 
-def test_r1_p0_1_delivery_2a_rewrite_cross_branch_expired_and_trial(client, services):
-    """P0-1：2A 交付改写为永久 L1 链接、删原会话不 404、禁跨分支串用、拒过期快照、试用任务严走试用隔离。"""
+def test_r1_p0_1_delivery_2a_rewrite_cross_branch_expired(client, services):
+    """P0-1：2A 交付改写为永久 L1 链接、删原会话不 404、禁跨分支串用、拒过期快照。"""
     from knowledgeops_agent.persistence.models import (
         ChangeSet,
         Conversation,
-        RagIndexJob,
         ResearchBranchConversation,
         ResearchTask,
-        SourceUse,
     )
 
     now_box = [utcnow()]
@@ -1891,53 +1874,6 @@ def test_r1_p0_1_delivery_2a_rewrite_cross_branch_expired_and_trial(client, serv
     assert perm_res.status_code == 200
     assert "Write-Ahead Logging" in perm_res.json()["text"]
 
-    # 5. 试用研发任务（trial_case）2A 交付严格走试用隔离，不污染正式 library/RAG
-    trial_conv = services.jobs.create_conversation(
-        "试用研发会话", trial_case="operations-pilot-v1", sources=services.sources
-    )["id"]
-    trial_task_res = client.post(
-        f"/api/conversations/{trial_conv}/research-task",
-        json={"auto_run": False, "operation_id": "start-trial-p0-1", "goal": "试用研发隔离验证"},
-    )
-    assert trial_task_res.status_code == 201, trial_task_res.text
-    trial_run = services.jobs.enqueue(trial_conv, "试用研发交付", request_key="r1-p0-1-trial-run")
-    trial_claimed = services.jobs.claim("w-p0-1-t", run_id=trial_run["id"], generation=trial_run["generation"])
-    trial_snap = snap_svc.save_snapshot(
-        conversation_id=trial_conv,
-        url="https://docs.python.org/3/tutorial/index.html",
-        title="Trial Python Doc",
-        content_text="Trial research external snapshot should stay isolated from production library. " * 5,
-        authority_tier="primary",
-        content_kind="html",
-        ttl_hours=24,
-        root_run_id=trial_claimed["id"],
-        run_id=trial_claimed["id"],
-    )
-    trial_submit = research_deliveries.submit(
-        services.jobs,
-        trial_claimed["id"],
-        "w-p0-1-t",
-        "call-p0-1-trial",
-        {
-            "title": "试用研发报告",
-            "diagnosis": f"参考 [Trial Python Doc](/api/web-snapshots/{trial_snap['id']})",
-            "recommendations": "仅限试用范围",
-            "limitations": "",
-            "source_version_ids": [],
-            "evidence_ids": [],
-        },
-    )
-    trial_promoted_id = trial_submit["auto_promoted_web_sources"][0]["source_id"]
-    with services.sessions() as session:
-        src = session.get(Source, trial_promoted_id)
-        assert src is not None and src.trial_conversation_id == trial_conv
-        lib_use = session.scalar(
-            select(SourceUse).where(SourceUse.source_id == trial_promoted_id, SourceUse.owner_kind == "library")
-        )
-        assert lib_use is None
-        rag_jobs = list(session.scalars(select(RagIndexJob).where(RagIndexJob.asset_id == trial_promoted_id)))
-        assert rag_jobs == []
-
 
 def test_r1_p0_2_plan_gating_steer_reentry_double_submit_and_fallback_bypass(client, services, monkeypatch):
     """P0-2：steer 唤醒重入不得被 SteeringPending 截断、已批准重提不二次 interrupt、fallback_light 后禁复活与防 steer 绕过。"""
@@ -2125,8 +2061,8 @@ def test_r1_p0_2_plan_gating_steer_reentry_double_submit_and_fallback_bypass(cli
     assert fake_web.batch_search.call_count == 0
 
 
-def test_r1_p1_1_retain_research_locks_trial_orphan_branch_and_dedup(client, services):
-    """P1-1：retain 孤立 branch_id 422、pending_delivery/submitted/在途运行 409、试用任务 400、同批双快照去重。"""
+def test_r1_p1_1_retain_research_locks_orphan_branch_and_dedup(client, services):
+    """P1-1：retain 孤立 branch_id 422、pending_delivery/submitted/在途运行 409、同批双快照去重。"""
     from knowledgeops_agent.persistence.models import ResearchTask
 
     snap_svc = WebSnapshotService(services.sessions)
@@ -2152,22 +2088,6 @@ def test_r1_p1_1_retain_research_locks_trial_orphan_branch_and_dedup(client, ser
     # 1. 仅传 branch_id 不传 research_task_id -> 422
     r_orphan = client.post("/api/web-snapshots/retain", json={"snapshot_ids": [s1["id"]], "branch_id": "some-branch"})
     assert r_orphan.status_code == 422
-
-    # 2. 试用研发任务 -> 400
-    trial_conv = services.jobs.create_conversation(
-        "试用研发", trial_case="operations-pilot-v1", sources=services.sources
-    )["id"]
-    trial_task_res = client.post(
-        f"/api/conversations/{trial_conv}/research-task",
-        json={"auto_run": False, "operation_id": "start-trial-p1-1", "goal": "试用研发保留隔离"},
-    )
-    assert trial_task_res.status_code == 201, trial_task_res.text
-    trial_task_id = trial_task_res.json()["id"]
-    r_trial_task = client.post(
-        "/api/web-snapshots/retain",
-        json={"snapshot_ids": [s1["id"]], "research_task_id": trial_task_id},
-    )
-    assert r_trial_task.status_code == 400
 
     # 创建正常研发任务
     r_conv, task = create_task(client)

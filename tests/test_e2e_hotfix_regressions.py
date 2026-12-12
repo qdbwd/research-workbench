@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 import pytest
+from fixtures.legacy_source import conversation_only
 from fixtures.prompt_layout import fixed_task_info, runtime_background, tool_result
 from langchain_core.messages import AIMessageChunk, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
@@ -839,7 +840,7 @@ def test_run_summary_captured_sources_screenshots_and_tool_call_details(client, 
     cap = body["captured_sources"][0]
     assert cap["version_id"] == src["version_id"]
     assert cap["id"] == src["id"]
-    # 三层存储模型：非试用会话导入材料直接进入材料库。
+    # 三层存储模型：普通会话导入材料直接进入材料库。
     assert cap["independently_saved"] is True
     assert cap["view_url"] == f"/sources/{src['id']}"
     assert [s["id"] for s in body["screenshots"]] == [shot_id]
@@ -867,13 +868,12 @@ def test_run_summary_captured_sources_screenshots_and_tool_call_details(client, 
 
 
 def test_rag_status_index_queue_aligns_with_library_assets_and_separates_ephemeral(client, services):
-    """检索页顶栏队列 KPI 仅统计已入库资产，与下方资产列表一致；试用会话隔离材料失败单列 ephemeral_failed。"""
-    from knowledgeops_agent.persistence.models import Conversation, RagIndexJob
+    """检索页顶栏队列 KPI 仅统计已入库资产，与下方资产列表一致；历史会话独占材料失败单列 ephemeral_failed。"""
+    from knowledgeops_agent.persistence.models import RagIndexJob
 
     conv = services.jobs.create_conversation("队列口径回归")
-    with services.sessions.begin() as session:
-        session.get(Conversation, conv["id"]).trial_case = "operations-pilot-v1"
-    ephemeral = services.sources.import_text("试用隔离材料", "仅挂在试用会话里的隔离正文。", conversation_id=conv["id"])
+    ephemeral = services.sources.import_text("历史材料", "仅挂在旧会话里的正文。", conversation_id=conv["id"])
+    conversation_only(services.sessions, ephemeral, conv["id"])
     saved = services.sources.import_text("已入库正式材料", "已保存到材料库的正文。")
     assert client.post(f"/api/sources/{saved['id']}/save").status_code == 200
 

@@ -18,8 +18,7 @@ class KnowledgeAdapter:
     name = "knowledge"
 
     def assemble_pack(self, session, run):
-        # 试用会话显式装载了专属知识与材料，引用仍走试用范围校验。
-        enabled = knowledge_pack_requested(run.input_data) or run.input_data.get("trial_case") or has_active_learning(session, run)
+        enabled = knowledge_pack_requested(run.input_data) or has_active_learning(session, run)
         if not enabled and run.conversation_id:
             enabled = session.scalar(select(ChangeSet.id).join(Run, Run.id == ChangeSet.root_id).where(
                 Run.conversation_id == run.conversation_id, ChangeSet.status.in_(["draft", "approved"]),

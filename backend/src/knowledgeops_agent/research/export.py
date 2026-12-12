@@ -185,7 +185,7 @@ def branch_zip(sessions, task_id, branch_id, *, revision_id=None, commit_id=None
             assets = commit.snapshot
         else:
             revision = maps._fixed(session, branch, revision_id or branch.head_revision_id)
-            assets = commits._asset_snapshot(session, task, branch, revision)
+            assets = commits._asset_snapshot(session, branch, revision)
             if revision_id:
                 # 指定修订时不混入此修订以后才产生的交付或实验。
                 cutoff = revision.created_at.isoformat()

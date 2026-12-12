@@ -13,14 +13,12 @@ type Snapshot = {
 export function ConversationMemorySnapshot({
   conversationId,
   enabled,
-  trial,
 }: {
   conversationId?: string;
   enabled: boolean;
-  trial?: boolean;
 }) {
   const path =
-    conversationId && enabled && !trial
+    conversationId && enabled
       ? `/api/conversations/${encodeURIComponent(conversationId)}/memory-snapshot`
       : null;
   const [tick, setTick] = useState(0);
@@ -61,7 +59,7 @@ export function ConversationMemorySnapshot({
       )}
       {!path && (
         <p className="my-2 text-xs text-muted">
-          {trial ? '试用会话使用隔离记忆。' : '发送首条消息后可刷新。'}
+          发送首条消息后可刷新。
         </p>
       )}
       <Button

@@ -13,7 +13,6 @@ export type DraftData = {
   reasoning: string;
   permission: string;
   researchMode?: true;
-  trialCase?: string;
   deepSearch?: boolean;
   // 每次手动开启生成新标记，迟到的发送回执只能消费它自己那一次。
   deepSearchKey?: string;
@@ -44,7 +43,7 @@ export type PendingSubmission = {
   intent: 'send' | 'materials' | 'research' | 'guidance';
   revision: number;
   data: DraftData;
-  creation: { title: string; request_key: string; trial_case?: string; project_id?: string };
+  creation: { title: string; request_key: string; project_id?: string };
   body: MessageBody;
   followup?: FollowupAnchor;
   guidance?: GuidanceTarget;
@@ -86,20 +85,17 @@ export function normalizeDraft(raw: unknown): DraftData {
   if (focusKeys.includes(value.searchFocus as SearchFocus)) result.searchFocus = value.searchFocus as SearchFocus;
   if (value.researchMode === true) result.researchMode = true;
   if (value.knowledgeMode === true) result.knowledgeMode = true;
-  if (typeof value.trialCase === 'string' && /^[a-z0-9-]{1,80}$/.test(value.trialCase)) result.trialCase = value.trialCase;
-  if (!result.trialCase) {
-    if (Array.isArray(value.staleCollectionIds)) {
-      const stale = value.staleCollectionIds.filter((id): id is string => typeof id === 'string').slice(0, 10);
-      if (stale.length) result.staleCollectionIds = stale;
-    }
-    const ids = Array.isArray(value.collectionIds) ? [...new Set(value.collectionIds.filter(
-      (id): id is string => typeof id === 'string' && id.length > 0 && id.length <= 36,
-    ))].slice(0, 10) : [];
-    if (value.ragScope === 'all') result.ragScope = 'all';
-    if (value.ragScope === 'collections' && ids.length) {
-      result.ragScope = 'collections';
-      result.collectionIds = ids;
-    }
+  if (Array.isArray(value.staleCollectionIds)) {
+    const stale = value.staleCollectionIds.filter((id): id is string => typeof id === 'string').slice(0, 10);
+    if (stale.length) result.staleCollectionIds = stale;
+  }
+  const ids = Array.isArray(value.collectionIds) ? [...new Set(value.collectionIds.filter(
+    (id): id is string => typeof id === 'string' && id.length > 0 && id.length <= 36,
+  ))].slice(0, 10) : [];
+  if (value.ragScope === 'all') result.ragScope = 'all';
+  if (value.ragScope === 'collections' && ids.length) {
+    result.ragScope = 'collections';
+    result.collectionIds = ids;
   }
   return result;
 }
@@ -284,7 +280,6 @@ export class DraftStore {
       row.pending = { id: crypto.randomUUID(), intent, revision: row.revision, data,
         creation: {
           title: intent !== 'materials' ? data.content.trim().slice(0, 30) : '新对话', request_key: crypto.randomUUID(),
-          ...(intent !== 'materials' && data.trialCase ? { trial_case: data.trialCase } : {}),
           ...(row.projectId ? { project_id: row.projectId } : {}),
         },
         body: { content: intent === 'send' && context ? data.content + '\n\n' + context : data.content,
@@ -297,8 +292,8 @@ export class DraftStore {
           ...(intent === 'send' && guidance ? {
             replace_paused_run_id: guidance.runId, replace_paused_generation: guidance.generation,
           } : {}),
-          ...(!data.knowledgeOnly && !data.trialCase && data.browserMode ? { browser_mode: data.browserMode } : {}),
-          ...(!data.trialCase && data.ragScope && data.ragScope !== 'auto' ? {
+          ...(!data.knowledgeOnly && data.browserMode ? { browser_mode: data.browserMode } : {}),
+          ...(data.ragScope && data.ragScope !== 'auto' ? {
             rag_scope: data.ragScope, collection_ids: data.ragScope === 'collections' ? data.collectionIds ?? [] : [],
           } : {}),
         },
@@ -346,17 +341,12 @@ export class DraftStore {
         row.data = { ...row.data, content: '' };
         row.revision += 1;
       } else if (sent.intent !== 'materials' && row.revision === sent.revision && sameDraft(row.data, sent.data)) {
-        const keepMount = !sent.data.trialCase;
         row.data = {
           ...row.data,
           content: '',
           selected: [],
           ...(sent.intent === 'send' ? { deepSearch: false, deepSearchKey: undefined } : {}),
           researchMode: undefined,
-          trialCase: undefined,
-          browserMode: keepMount ? row.data.browserMode : undefined,
-          ragScope: keepMount ? row.data.ragScope : undefined,
-          collectionIds: keepMount ? row.data.collectionIds : undefined,
         };
         row.revision += 1;
       }

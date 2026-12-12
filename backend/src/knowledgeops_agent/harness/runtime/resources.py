@@ -165,10 +165,7 @@ class ResourceService:
                     if learning_task
                     else root.input_data.get("memory_topic", "")
                 )
-                trial = root.input_data.get("trial_case")
-                if trial:
-                    memory = {"selected": [], "catalog": []}
-                elif root.conversation_id:
+                if root.conversation_id:
                     memory = get_or_freeze_conversation_memory(
                         session, conversation_id=root.conversation_id, query=root.task, topic=topic
                     )
@@ -226,7 +223,6 @@ class ResourceService:
                 if (
                     deep_allowed
                     and frozen_web_search.subagent_fanout_enabled
-                    and not trial
                     and not any(item["name"] == "deep-search-worker" for item in subagents)
                 ):
                     subagents = [*subagents, deep_search_builtin_definition()]
@@ -239,7 +235,7 @@ class ResourceService:
                     "skill_usage_version": 1,
                     "prompts": {
                         "assembly_template": SYSTEM_TEMPLATE,
-                        "retrieval": "用已开放的历史与材料工具核对原文和范围，不将检索候选当成已核实的证据。",
+                        "retrieval": "用已开放的历史、知识库与材料工具核对原文和范围，不将检索候选当成已核实的证据。",
                         "system": "\n\n".join(sections),
                         "summary": SUMMARY_PROMPT,
                     },
@@ -250,7 +246,7 @@ class ResourceService:
                     # 旧快照继续读取原preferences；新快照保存有界背景及只读版本目录。
                     "preferences": memory["selected"],
                     "memory": memory,
-                    "mcp": [] if trial else active_connections(session),
+                    "mcp": active_connections(session),
                     # 仅新根任务开放角色只读继承，旧冻结清单不得因升级扩大能力。
                     "child_mcp": 1,
                     "subagents": subagents,

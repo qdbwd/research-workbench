@@ -73,7 +73,7 @@ def _set_status(sources: SourceService, version_id: str, status: str, error: str
             ).order_by(SourceSegment.page.asc().nulls_first(), SourceSegment.position)))
             version.body_hash = hashlib.sha256(body.encode("utf-8")).hexdigest()
             add_source_chunks(session, version.id)
-            if source and source.trial_conversation_id is None and source.deleted_at is None:
+            if source and source.deleted_at is None:
                 latest = session.scalar(select(func.max(SourceVersion.number)).where(
                     SourceVersion.source_id == source.id,
                 ))

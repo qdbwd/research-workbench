@@ -81,7 +81,6 @@ def create_clean(session, task, branch, title=None):
     conversation = Conversation(
         title=title or f"{task.title} · {branch.name}"[:300],
         project_id=source.project_id if source else None,
-        trial_case=source.trial_case if source else None,
         activity_at=utcnow(),
         runtime_settings=deepcopy(source.runtime_settings) if source and source.runtime_settings else {},
     )

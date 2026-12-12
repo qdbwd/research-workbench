@@ -68,7 +68,7 @@ def attach_available(settings: Settings) -> bool:
 
 
 def task_allowed(inputs: dict) -> bool:
-    return not (inputs.get("knowledge_only") or inputs.get("trial_case")
+    return not (inputs.get("knowledge_only")
                 or (inputs.get("research") or {}).get("review_only"))
 
 

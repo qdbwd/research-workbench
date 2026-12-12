@@ -298,11 +298,11 @@ class RunService:
         }
 
     def create_conversation(self, title: str = "新对话", *, request_key: str | None = None,
-                            trial_case: str | None = None, sources=None, project_id: str | None = None) -> dict:
+                            project_id: str | None = None) -> dict:
         title = title.strip()[:300] or "新对话"
         if request_key is not None and not 1 <= len(request_key) <= 200:
             raise ValueError("invalid conversation creation key")
-        payload = [title, trial_case, project_id] if project_id else ([title, trial_case] if trial_case else title)
+        payload = [title, project_id] if project_id else title
         creation_hash = fingerprint(payload) if request_key else None
         with self.sessions.begin() as session:
             from knowledgeops_agent.app.runs.control import lock_control
@@ -317,12 +317,10 @@ class RunService:
                         raise ValueError("idempotency key belongs to a different creation request")
                     return {"id": prior.id, "title": prior.title}
             row = Conversation(title=title, creation_key=request_key,
-                               creation_fingerprint=creation_hash, trial_case=trial_case, created_at=self.now(),
+                               creation_fingerprint=creation_hash, created_at=self.now(),
                                project_id=project_id if project_id and session.get(ConversationProject, project_id) else None)
             session.add(row)
             session.flush()
-            if trial_case:
-                self.adapters.research.seed_trial(session, row, sources)
             return {"id": row.id, "title": row.title}
 
     def creation_receipt(self, request_key: str) -> dict:
@@ -379,14 +377,12 @@ class RunService:
                     raise ValueError("idempotency key belongs to a different request")
             return self._view(prior)
 
-    def conversations(self, *, include_trials: bool = True, include_archived: bool = False) -> list[dict]:
+    def conversations(self, *, include_archived: bool = False) -> list[dict]:
         with self.sessions() as session:
             query = select(Conversation).where(Conversation.deletion_state == "active")
             # 默认目录隐藏待提交空壳。直达会话时可显式加载管理信息，包括准备中的会话。
             if not include_archived:
                 query = query.where(Conversation.archived_at.is_(None), has_visible_history())
-            if not include_trials:
-                query = query.where(Conversation.trial_case.is_(None))
             rows = session.scalars(query.order_by(*directory_order()))
             return [
                 {**conversation_summary(row),
@@ -550,7 +546,6 @@ class RunService:
                 prior_inputs = {"auxiliary": False, **prior.input_data}
                 comparison_inputs = {"auxiliary": False, **inputs}
                 prior_inputs.pop("runtime_settings", None)
-                prior_inputs.pop("trial_case", None)
                 prior_inputs.pop("research", None)
                 prior_inputs.pop("research_next", None)
                 prior_inputs.pop("browser_mode", None)
@@ -576,8 +571,6 @@ class RunService:
                 and conversation.runtime_revision != expected_runtime_revision
             ):
                 raise ValueError("会话运行设置已变化，请刷新后重试")
-            if rag_scope != "auto" and conversation.trial_case:
-                raise ValueError("试用会话不能挂载全库或知识集")
             if collection_ids:
                 from knowledgeops_agent.persistence.models import RagCollection
 
@@ -602,7 +595,7 @@ class RunService:
 
                 inputs["browser_mode"] = resolve_mode(
                     session, self.browser_config, browser_mode,
-                    inputs={**inputs, "trial_case": conversation.trial_case},
+                    inputs=inputs,
                 )
             if replace_paused_run_id is not None:
                 paused = self._locked(session, replace_paused_run_id)
@@ -652,7 +645,7 @@ class RunService:
             session.add(message)
             session.flush()
             touch_messages(session, conversation_id, activity_at=message.created_at)
-            if publication_mode == "direct" and "research" not in inputs and not conversation.trial_case:
+            if publication_mode == "direct" and "research" not in inputs:
                 session.add(TaskGrant(root_id=run_id, mode="direct", actor="user"))
             self._event(
                 session,

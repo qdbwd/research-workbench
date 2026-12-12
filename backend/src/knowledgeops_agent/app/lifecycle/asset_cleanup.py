@@ -99,7 +99,7 @@ class AssetCleaner:
                 .where(db.SourceVersion.source_id == identity)
                 .order_by(db.SourceVersion.id)
             ))
-            full_delete = conversation_id is None or row.trial_conversation_id == conversation_id
+            full_delete = conversation_id is None
             title = row.title
         else:
             if row.deleted_at is not None:
@@ -170,7 +170,7 @@ class AssetCleaner:
             if kind == "source":
                 from knowledgeops_agent.retrieval.indexing import remove_rag_asset
 
-                full_delete = conversation_id is None or row.trial_conversation_id == conversation_id
+                full_delete = conversation_id is None
                 if full_delete:
                     session.execute(delete(db.SourceUse).where(db.SourceUse.source_id == identity))
                     row.ownership_known = True

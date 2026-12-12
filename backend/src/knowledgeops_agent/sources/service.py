@@ -39,7 +39,6 @@ from knowledgeops_agent.sources.ownership import (
     ownership_view,
     resolve_owner,
     scope_predicate,
-    trial_scope,
 )
 
 
@@ -127,13 +126,10 @@ class SourceService:
         identity = f"{kind}:{origin or (body_hash if kind == 'web' else digest)}"
         with (self.sessions.begin() if session is None else nullcontext(session)) as session:
             lock_control(session)
-            owner = trial_scope(session, *resolve_owner(session, conversation_id=conversation_id, root_id=root_id))
-            if owner:
-                identity = f"trial:{owner}:{identity}"
             session.execute(
                 insert(Source)
                 .values(id=new_id(), identity_key=identity, title=title, kind=kind, origin=origin,
-                        ownership_known=True, trial_conversation_id=owner)
+                        ownership_known=True)
                 .on_conflict_do_nothing(index_elements=["identity_key"])
             )
             source = session.scalar(
@@ -188,8 +184,7 @@ class SourceService:
                     )
                 session.flush()
                 add_source_chunks(session, version.id)
-                if source.trial_conversation_id is None:
-                    maybe_enqueue_asset_index(session, asset_kind="source", asset_id=source.id, version_id=version.id)
+                maybe_enqueue_asset_index(session, asset_kind="source", asset_id=source.id, version_id=version.id)
             return self._version_view(session, source, version)
 
     def register_pdf(self, title: str, data: bytes, *, conversation_id: str | None = None,
@@ -201,13 +196,9 @@ class SourceService:
         identity = f"pdf:{digest}"
         with self.sessions.begin() as session:
             lock_control(session)
-            owner = trial_scope(session, *resolve_owner(session, conversation_id=conversation_id, root_id=root_id))
-            if owner:
-                identity = f"trial:{owner}:{identity}"
             session.execute(
                 insert(Source)
-                .values(id=new_id(), identity_key=identity, title=title[:500], kind="pdf", ownership_known=True,
-                        trial_conversation_id=owner)
+                .values(id=new_id(), identity_key=identity, title=title[:500], kind="pdf", ownership_known=True)
                 .on_conflict_do_nothing(index_elements=["identity_key"])
             )
             source = session.scalar(
@@ -291,7 +282,9 @@ class SourceService:
             source = session.get(Source, source_id)
             if source is None or (source.deleted_at is not None and version_id is None and not allow_removed):
                 raise KeyError("source not found")
-            if root_id and source.trial_conversation_id != trial_scope(session, *resolve_owner(session, root_id=root_id)):
+            if root_id and (source.deleted_at is not None or not session.scalar(
+                select(Source.id).where(Source.id == source.id, scope_predicate(session, root_id=root_id))
+            )):
                 raise KeyError("source not found")
             query = select(SourceVersion).where(SourceVersion.source_id == source_id)
             if version_id:
@@ -420,10 +413,10 @@ class SourceService:
                    root_id: str | None = None) -> dict | None:
         """复用最近一小时的网页版本；显式 refresh 可绕过，旧版本不删除。"""
         with self.sessions() as session:
-            owner = trial_scope(session, *resolve_owner(session, conversation_id=conversation_id, root_id=root_id))
+            resolve_owner(session, conversation_id=conversation_id, root_id=root_id)
             source = session.scalar(
                 select(Source).where(Source.kind == "web", Source.origin == origin,
-                                     Source.deleted_at.is_(None), Source.trial_conversation_id == owner)
+                                     Source.deleted_at.is_(None))
             )
             if source is None:
                 return None

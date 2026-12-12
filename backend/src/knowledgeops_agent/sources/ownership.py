@@ -34,20 +34,15 @@ def resolve_owner(session, *, conversation_id: str | None = None, root_id: str |
 def claim_source(session, source_id: str, *, conversation_id: str | None = None,
                  root_id: str | None = None, allow_removed: bool = False,
                  record_run_capture: bool = False) -> None:
-    """保存非试用材料到 L1，试用保留私有归属，运行产出只登记显式抓拍。"""
+    """材料保存到 L1，仅对显式抓拍另记运行归属。"""
     lock_control(session)
     kind, identity = resolve_owner(session, conversation_id=conversation_id, root_id=root_id)
     source = session.get(db.Source, source_id)
     if source is None:
         raise KeyError("source not found")
-    owner = trial_scope(session, kind, identity)
-    if source.trial_conversation_id != owner:
-        raise ValueError("试用材料仅供所属试用会话使用。")
-    # 试用研发任务的分支会话共享初始宿主会话的试用资产与 SourceUse 归属。
-    use_identity = owner if owner is not None else identity
-    targets = [source_id + (":" + use_identity if kind == "conversation" else "")]
-    if owner is None and kind != "library":
-        targets.append(source_id)
+    targets = [source_id]
+    if kind == "conversation":
+        targets.append(f"{source_id}:{identity}")
     if session.scalar(select(db.CleanupJob.id).where(
         db.CleanupJob.target_kind == "source", db.CleanupJob.target_id.in_(targets),
         db.CleanupJob.status != "completed",
@@ -59,7 +54,7 @@ def claim_source(session, source_id: str, *, conversation_id: str | None = None,
         raise KeyError("source not found")
     if source.deleted_at is not None:
         return
-    uses = [(kind, use_identity)] if owner is not None else [("library", "default")]
+    uses = [("library", "default")]
     if record_run_capture and root_id:
         uses.append(("run", root_id))
     for owner_kind, owner_id in uses:
@@ -72,30 +67,18 @@ def library_predicate():
     saved = select(db.SourceUse.source_id).where(
         db.SourceUse.source_id == db.Source.id, db.SourceUse.owner_kind == "library",
     ).correlate(db.Source).exists()
-    return and_(db.Source.trial_conversation_id.is_(None), or_(~db.Source.ownership_known, saved))
-
-
-def trial_scope(session, kind: str, identity: str) -> str | None:
-    if kind != "conversation":
-        return None
-    from knowledgeops_agent.research.trial import trial_owner_for_conversation
-
-    return trial_owner_for_conversation(session, identity)
+    return or_(~db.Source.ownership_known, saved)
 
 
 def scope_predicate(session, *, conversation_id=None, root_id=None, include_library=True):
     scopes = [library_predicate()] if include_library else []
     if conversation_id or root_id:
         kind, identity = resolve_owner(session, conversation_id=conversation_id, root_id=root_id)
-        owner = trial_scope(session, kind, identity)
-        use_identity = owner if owner is not None else identity
         claimed = select(db.SourceUse.source_id).where(
             db.SourceUse.source_id == db.Source.id,
-            and_(db.SourceUse.owner_kind == kind, db.SourceUse.owner_id == use_identity),
+            and_(db.SourceUse.owner_kind == kind, db.SourceUse.owner_id == identity),
         ).correlate(db.Source).exists()
-        if owner is not None:
-            return claimed & (db.Source.trial_conversation_id == owner)
-        scopes.append(claimed & db.Source.trial_conversation_id.is_(None))
+        scopes.append(claimed)
     return or_(*scopes) if scopes else False
 
 

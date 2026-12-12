@@ -96,7 +96,7 @@ def read_source(segment_id: str, runtime: ToolRuntime[RunContext]) -> dict:
 
 
 def _dynamic_fallback_allowed(context: RunContext, root_input: dict, search_config) -> bool:
-    """判断动态页无头降级全部前提（绝不允许离线总闸关闭、trial_case、knowledge_only 或 review_only）。"""
+    """判断动态页无头降级全部前提（绝不允许离线总闸关闭、knowledge_only 或 review_only）。"""
     if root_input.get("knowledge_only"):
         return False
     research = root_input.get("research") or {}

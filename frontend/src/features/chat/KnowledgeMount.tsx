@@ -11,13 +11,12 @@ export type MountProps = {
   groups: Collection[];
   loading?: boolean;
   error?: string;
-  trial?: boolean;
   disabled?: boolean;
   onChange: (scope: RagScope, ids: string[]) => void;
 };
 
-export function MountedKnowledgeChips({ scope, ids, groups, loading, error, trial, disabled, onChange }: MountProps) {
-  if (scope === 'auto' || trial) return null;
+export function MountedKnowledgeChips({ scope, ids, groups, loading, error, disabled, onChange }: MountProps) {
+  if (scope === 'auto') return null;
   const loaded = !loading && !error;
   const entries = scope === 'all' ? [{ id: '', name: '全库', stale: false }] : ids.map((id) => {
     const matched = groups.find((group) => group.id === id);
@@ -42,14 +41,14 @@ export function MountedKnowledgeChips({ scope, ids, groups, loading, error, tria
   </div>;
 }
 
-export function KnowledgeMount({ scope, ids, groups, loading, error, trial, disabled, onChange }: MountProps) {
+export function KnowledgeMount({ scope, ids, groups, loading, error, disabled, onChange }: MountProps) {
   const [open, setOpen] = useState(false);
   const [selection, setSelection] = useState<string[] | null>(null);
   const [query, setQuery] = useState('');
   const box = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const menuId = useId();
-  const visible = open && !trial && !disabled;
+  const visible = open && !disabled;
   useEffect(() => {
     if (!visible) return;
     function outside(event: PointerEvent) {
@@ -88,13 +87,12 @@ export function KnowledgeMount({ scope, ids, groups, loading, error, trial, disa
 
   return <div ref={box} className="composer-popover-anchor relative min-w-0 shrink-0">
     <button ref={trigger} type="button" aria-label="挂载知识库" aria-expanded={visible} aria-controls={visible ? menuId : undefined}
-      title={trial ? '试用会话使用固定资料，无法挂载知识库。' : undefined} disabled={trial || disabled}
+      disabled={disabled}
       className={`inline-flex h-8 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-full border border-line px-2.5 text-xs font-medium transition-colors max-md:text-[11px] max-[480px]:w-[30px] max-[480px]:p-0
-        ${scope !== 'auto' && !trial ? 'bg-[#eef5f2] text-brand hover:bg-[#e2efe9]' : 'bg-transparent text-control hover:bg-[#f3f4f6] hover:text-ink'} disabled:opacity-50`}
+        ${scope !== 'auto' ? 'bg-[#eef5f2] text-brand hover:bg-[#e2efe9]' : 'bg-transparent text-control hover:bg-[#f3f4f6] hover:text-ink'} disabled:opacity-50`}
       onClick={() => setOpen(!visible)}>
       <BookOpen size={13} className="shrink-0" /><span className="max-[480px]:hidden">向量知识库</span><ChevronDown size={12} className="shrink-0 max-[480px]:hidden" />
     </button>
-    {trial && <span className="sr-only">试用会话使用固定资料，无法挂载知识库。</span>}
     {visible && <div id={menuId} role="region" aria-label="知识库挂载范围"
       className="composer-popover absolute bottom-[calc(100%+10px)] left-0 z-20 grid w-[min(306px,calc(100vw-82px))] gap-0.5 rounded-2xl border border-[#e8eaed] bg-white p-1.5 shadow-[0_12px_34px_rgba(15,23,42,0.11)]">
       {([
@@ -125,7 +123,7 @@ export function KnowledgeMount({ scope, ids, groups, loading, error, trial, disa
         <StatusPill tone={scope === 'collections' ? 'success' : 'neutral'}>已选 {scope === 'collections' ? ids.length : 0}</StatusPill>
       </button>
     </div>}
-    {selection && !trial && !disabled && <Dialog title="按向量知识库多选挂载" size="narrow" neutralBackdrop
+    {selection && !disabled && <Dialog title="按向量知识库多选挂载" size="narrow" neutralBackdrop
       onClose={closePicker} footerStart={`已选 ${selection.length} / 10`}
       footer={<>
         <Button type="button" variant="secondary" compact disabled={!filtered.length || selection.length === 10}

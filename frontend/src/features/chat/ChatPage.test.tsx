@@ -182,11 +182,6 @@ it('keeps the draft while switching, creating and clearing projects and submits 
   const beta = { id: '00000000-0000-4000-8000-000000000002', name: '项目乙', pinned: false };
   const created = { id: '00000000-0000-4000-8000-000000000003', name: '新项目', pinned: false };
   configureFetch(async (url, options) => {
-    if (url === '/api/research-trial') return Response.json({
-      key: 'operations-pilot-v1', title: '运维试点', notice: '模拟资料',
-      prompts: [{ id: 'answer', mode: 'chat', label: '试用带引用的问答', text: '谁需要批准紧急变更？' }],
-      knowledge: ['变更规程'], materials: ['操作手册'],
-    });
     if (options?.method === 'POST') {
       mutations.push({ url, body: JSON.parse(String(options.body)) });
       if (url === '/api/conversation-projects') return Response.json(created);
@@ -203,7 +198,6 @@ it('keeps the draft while switching, creating and clearing projects and submits 
   </Routes></MemoryRouter>);
   const picker = await screen.findByRole('button', { name: '项目归属 · 项目甲' });
   await waitFor(() => expect(picker).toBeEnabled());
-  expect(screen.queryByRole('button', { name: '试用带引用的问答' })).not.toBeInTheDocument();
   const input = screen.getByRole('textbox', { name: '发送给研发助手的消息' });
   await user.type(input, '保留这份草稿');
   await user.click(picker);

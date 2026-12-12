@@ -10,7 +10,6 @@ from knowledgeops_agent.app.runs.children import HUMAN_WAIT, OPEN
 from knowledgeops_agent.app.runs.control import lock_control
 from knowledgeops_agent.persistence.models import (
     Evidence,
-    KnowledgeDocument,
     KnowledgeVersion,
     OperationReceipt,
     ResearchBranch,
@@ -35,7 +34,6 @@ from knowledgeops_agent.research.service import (
     require_writable_branch,
     revision_view,
     task_view,
-    trial_conversation_id,
 )
 
 
@@ -252,7 +250,7 @@ def restart(sessions, task_id, branch_id, body):
         return _save_receipt(session, key, request_hash, task_view(task, head, branch))
 
 
-def _asset_snapshot(session, task, branch, revision):
+def _asset_snapshot(session, branch, revision):
     """把实验及交付的可变状态按确切时点复制，原授权仅保存在原分支。"""
     inherited = session.get(ResearchCommit, branch.fork_commit_id) if branch.fork_commit_id else None
     base = inherited.snapshot if inherited else {}
@@ -279,17 +277,13 @@ def _asset_snapshot(session, task, branch, revision):
         })
     known = {item["knowledge_version_id"]: item for item in base.get("knowledge_refs", [])}
     evidence_ids = [ref["evidence_id"] for ref in revision.state.get("provenance_refs", []) if ref.get("evidence_id")]
-    trial_id = trial_conversation_id(session, task) if not inherited else None
-    if evidence_ids or trial_id:
-        knowledge_sources = [KnowledgeVersion.id.in_(select(Evidence.knowledge_version_id).where(
+    if evidence_ids:
+        versions = select(Evidence.knowledge_version_id).where(
             Evidence.id.in_(evidence_ids), Evidence.knowledge_version_id.is_not(None),
-        ))]
-        if trial_id:
-            knowledge_sources.append(KnowledgeDocument.trial_conversation_id == trial_id)
+        )
         for row in session.execute(
             select(KnowledgeVersion.id, KnowledgeVersion.title, KnowledgeVersion.number)
-            .join(KnowledgeDocument, KnowledgeDocument.id == KnowledgeVersion.document_id)
-            .where(or_(*knowledge_sources)).order_by(KnowledgeVersion.title, KnowledgeVersion.id)
+            .where(KnowledgeVersion.id.in_(versions)).order_by(KnowledgeVersion.title, KnowledgeVersion.id)
         ):
             known[row.id] = {"knowledge_version_id": row.id, "title": row.title, "version": row.number}
     return {"material_refs": revision.state.get("material_refs", []), "knowledge_refs": list(known.values()),
@@ -320,7 +314,7 @@ def _preview(session, task, branch):
     revision = session.get(ResearchRevision, branch.head_revision_id)
     last = _latest(session, branch)
     parent = last.id if last else branch.fork_commit_id
-    assets = _asset_snapshot(session, task, branch, revision)
+    assets = _asset_snapshot(session, branch, revision)
     digest = fingerprint([branch.id, revision.content_hash, assets, parent])
     return last, parent, revision, assets, digest
 
@@ -400,7 +394,7 @@ def save(sessions, task_id, branch_id, body):
             from knowledgeops_agent.research.service import notify_revision
 
             notify_revision(session, task, branch, revision)
-            assets = _asset_snapshot(session, task, branch, revision)
+            assets = _asset_snapshot(session, branch, revision)
             digest = fingerprint([branch.id, revision.content_hash, assets, parent])
         row = _save_snapshot(session, branch, last, parent, revision, assets, digest,
                              body.message or _auto_message(difference))
@@ -477,15 +471,12 @@ def fork(sessions, task_id, body):
             _require_idle_research(session, task)
             if task.status not in {"open", "closed", "completed"}:
                 raise ResearchConflict("task_unavailable", "当前任务状态不允许从提交开启工作分支。")
-            if body.conversation_mode == "clean" and not task.home_conversation_id and trial_conversation_id(session, task):
-                raise ResearchConflict("trial_task", "试用研发任务无法转移到普通会话。")
             if body.conversation_mode == "clean":
                 conversation = branch_conversations.create_clean(session, task, branch)
             else:
                 source_branch = _branch(session, task, source.branch_id)
                 linked = branch_conversations.select_existing(session, task, source_branch)
-                cloned = fork_transcript(session, linked, title=f"{task.title} · {branch.name}"[:300], allow_empty=True,
-                                         trial_case=linked.trial_case)
+                cloned = fork_transcript(session, linked, title=f"{task.title} · {branch.name}"[:300], allow_empty=True)
                 conversation = session.get(Conversation, cloned["id"])
             branch_conversations.set_entry(session, task, branch, conversation)
             task.status = "open"

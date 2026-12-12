@@ -184,7 +184,7 @@ export function ManualReviewDialog({
   onQueued: () => void;
 }) {
   const conversations = useResource<{ id: string; title: string }[]>(
-    '/api/conversations?include_trials=false',
+    '/api/conversations',
   );
   const [conversationId, setConversationId] = useState('');
   const [jobType, setJobType] = useState<ReviewType>(initialType);

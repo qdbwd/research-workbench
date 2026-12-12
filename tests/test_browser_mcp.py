@@ -474,7 +474,7 @@ def test_browser_permissions_match_catalog_and_execution(services, tmp_path):
     off = effective_catalog(services.sessions)
     assert all("browser_disabled" in row["unavailable_reasons"] for row in off["tools"] if row["group"] == "browser")
 
-    for inputs in ({"knowledge_only": True}, {"research": {"review_only": True}}, {"trial_case": "test"}):
+    for inputs in ({"knowledge_only": True}, {"research": {"review_only": True}}):
         with services.sessions.begin() as session:
             row = session.get(Run, context.root_id)
             original = row.input_data

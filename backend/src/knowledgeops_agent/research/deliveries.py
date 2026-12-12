@@ -12,7 +12,6 @@ from knowledgeops_agent.knowledge.citations import EVIDENCE_LINK, EVIDENCE_URL, 
 from knowledgeops_agent.persistence.models import (
     ChatMessage,
     CommandExecution,
-    Conversation,
     Evidence,
     FileOperation,
     KnowledgeVersion,
@@ -567,7 +566,6 @@ def latest_for_branch(session, branch_id):
 
 def knowledge_draft(knowledge, task_id, delivery_id, body):
     from knowledgeops_agent.knowledge.citations import EVIDENCE_LINK, EVIDENCE_URL, evidence_ids
-    from knowledgeops_agent.research.trial import run_trial_owner
 
     key = "research:delivery-draft:" + fingerprint([task_id, delivery_id, body.operation_id])
     request_hash = fingerprint(body.model_dump(exclude={"operation_id"}))
@@ -579,9 +577,6 @@ def knowledge_draft(knowledge, task_id, delivery_id, body):
         task, branch = for_task(session, task_id, row.branch_id)
         if row.status != "accepted":
             raise ResearchConflict("delivery_not_accepted", "只有已验收成果可以转为知识库草稿。")
-        conversation = session.get(Conversation, task.home_conversation_id) if task.home_conversation_id else None
-        if (conversation and conversation.trial_case is not None) or run_trial_owner(session, row.submit_run_id):
-            raise ResearchConflict("trial_delivery", "试用成果请保存在研发任务中，不能转为正式知识库草稿。")
         prior = _read_receipt(session, key, request_hash)
         if prior is not None:
             return {**prior, "reused": True}

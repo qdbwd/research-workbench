@@ -164,18 +164,13 @@ def _last_run_preferences(session, conversation):
     inputs = _latest_human_run_inputs(session, conversation.id)
     if inputs is None and conversation.forked_from_conversation_id:
         source = session.get(Conversation, conversation.forked_from_conversation_id)
-        if source is not None and source.deletion_state == "active" and source.trial_case == conversation.trial_case:
+        if source is not None and source.deletion_state == "active":
             inputs = _latest_human_run_inputs(session, source.id)
     if inputs is None:
         link = session.scalar(select(ResearchBranchConversation).where(
             ResearchBranchConversation.conversation_id == conversation.id,
         ))
         if link is not None:
-            same_trial = (
-                Conversation.trial_case.is_(None)
-                if conversation.trial_case is None
-                else Conversation.trial_case == conversation.trial_case
-            )
             inputs = session.scalar(
                 select(Run.input_data)
                 .join(Conversation, Conversation.id == Run.conversation_id)
@@ -183,7 +178,6 @@ def _last_run_preferences(session, conversation):
                 .where(
                     ResearchBranchConversation.research_task_id == link.research_task_id,
                     Conversation.deletion_state == "active",
-                    same_trial,
                     Run.parent_id.is_(None),
                     Run.lifecycle_state == "active",
                     Run.kind == "agent",
@@ -235,7 +229,6 @@ def thread_snapshot(sessions, cid, *, cursor=None, message_id=None, queue_after=
         prompts = active_prompts(session, [*waiting, *([running] if running else [])])
         return {
             "conversation": {**conversation_summary(conversation),
-                             "trial_case": conversation.trial_case,
                              "selected_learning_task_id": conversation.selected_learning_task_id,
                              "forked_from_conversation_id": conversation.forked_from_conversation_id,
                              "forked_from_message_id": conversation.forked_from_message_id,

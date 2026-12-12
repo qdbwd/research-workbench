@@ -326,7 +326,6 @@ def test_material_scope_cross_run_draft_map_links_and_bulk_outputs(client, servi
     from test_research_execution import submit as send_research
 
     from knowledgeops_agent.persistence.models import (
-        Conversation,
         KnowledgeDocument,
         KnowledgeVersion,
         ResearchExperiment,
@@ -437,12 +436,6 @@ def test_material_scope_cross_run_draft_map_links_and_bulk_outputs(client, servi
     })
     assert accepted.is_success, accepted.text
     assert client.get(base + "/map").json()["nodes"][0]["diff_vs_baseline"] == "unchanged"
-    with services.sessions.begin() as session:
-        session.get(Conversation, chat).trial_case = "operations-pilot-v1"
-    response = client.post(review_path + "/knowledge-draft", json={"operation_id": "draft"})
-    assert response.status_code == 409 and response.json()["code"] == "trial_delivery"
-    with services.sessions.begin() as session:
-        session.get(Conversation, chat).trial_case = None
     response = client.post(review_path + "/knowledge-draft", json={"operation_id": "draft"})
     assert response.status_code == 201, response.text
     markdown = response.json()["draft"]["operations"][0]["body"]

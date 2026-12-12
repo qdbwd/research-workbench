@@ -13,7 +13,6 @@ from knowledgeops_agent.persistence.models import (
     KnowledgeVersion,
     ModelStep,
 )
-from knowledgeops_agent.research.trial import run_trial_owner
 from knowledgeops_agent.retrieval.collections import mounted_reference_scope
 from knowledgeops_agent.sources.service import is_current_search_segment
 
@@ -45,7 +44,6 @@ def _current_reference(session, root, item: dict, *, verify_text: bool) -> bool:
             KnowledgeDocument.current_version_id == KnowledgeVersion.id,
             True if document_ids is None else KnowledgeDocument.id.in_(document_ids),
             KnowledgeDocument.deleted_at.is_(None),
-            KnowledgeDocument.trial_conversation_id == run_trial_owner(session, root.id),
         )
     ) is not None
 

@@ -41,7 +41,6 @@ export type ComposerAddon = {
 type Props = {
   conversationId?: string;
   snapshotEligible?: boolean;
-  trial?: boolean;
   addons?: ComposerAddon[];
   toolbarAddon?: ReactNode;
   submitLabel?: string;
@@ -398,7 +397,6 @@ export function ComposerControls(props: Props) {
                           value={browserMode}
                           disabled={
                             props.knowledgeOnly ||
-                            props.trial ||
                             (!browser.data?.deployment?.browser_enabled && !unavailableAttach)
                           }
                           onValueChange={(nextValue) => {
@@ -422,13 +420,10 @@ export function ComposerControls(props: Props) {
                         </Select>
                       </label>
                       {(props.knowledgeOnly ||
-                        props.trial ||
                         !browser.data?.deployment?.browser_enabled) && (
                         <p className="mt-2 mb-0 text-xs text-muted">
                           {props.knowledgeOnly
                             ? '仅知识库模式下暂停联网和动态浏览器取证。'
-                            : props.trial
-                              ? '试用案例使用固定材料。'
                               : browser.loading
                                 ? '正在读取部署状态…'
                                 : '当前部署未启用动态浏览器取证。'}
@@ -453,14 +448,12 @@ export function ComposerControls(props: Props) {
                   key={props.conversationId}
                   conversationId={props.conversationId}
                   enabled={props.snapshotEligible ?? Boolean(props.conversationId)}
-                  trial={props.trial}
                 />
               </Dialog>
             )}
 
             {pickingMaterials && (
               <MaterialPickerDialog
-                conversationId={props.trial ? props.conversationId : undefined}
                 materials={props.materials}
                 initialSelected={props.selected}
                 composerReady={props.composerReady}

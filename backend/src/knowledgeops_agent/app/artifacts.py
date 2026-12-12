@@ -22,7 +22,6 @@ from knowledgeops_agent.harness.browser.capture import (
 )
 from knowledgeops_agent.knowledge.files import workspace_lock
 from knowledgeops_agent.persistence.models import (
-    Conversation,
     Run,
     RunArtifact,
     Source,
@@ -35,21 +34,8 @@ from knowledgeops_agent.sources.ownership import claim_source
 _EXPIRED_READ_MESSAGE = (
     "该运行过程缓存已超过 30 天自动清理，如需长期保留请下次提前保存到材料库或工作区。"
 )
-_TRIAL_PROMOTE_MESSAGE = "试用会话的运行产物仅限试用范围内查看，不能保存到正式材料库或工作区。"
 _SYMLINK_REJECT_MESSAGE = "保存目录或目标路径包含符号链接，已拒绝写入。"
 _SAFE_NAME = re.compile(r"[^\w\u4e00-\u9fff-]+")
-
-
-def _is_trial_run(session, requested: Run, owner: Run) -> bool:
-    """核验当前运行或其所属会话是否属于试用隔离环境（trial_case）。"""
-    for row in (requested, owner):
-        if (row.input_data or {}).get("trial_case"):
-            return True
-        if row.conversation_id:
-            conversation = session.get(Conversation, row.conversation_id)
-            if conversation is not None and conversation.trial_case is not None:
-                return True
-    return False
 
 
 def _promoted_source_url(session, artifact: RunArtifact) -> tuple[str | None, Source | None, SourceVersion | None]:
@@ -176,7 +162,6 @@ def read_artifact_view(jobs, run_id: str, artifact_id: str, *, start: int = 0, l
         owner = session.get(Run, artifact.run_id)
         if owner is None or not jobs._artifact_allowed(session, owner, requested.root_id, artifact_id):
             raise PermissionError("artifact belongs to another root task")
-        is_trial = _is_trial_run(session, requested, owner)
         promoted_url, _, _ = _promoted_source_url(session, artifact)
         if artifact.expired_at is not None:
             if promoted_url:
@@ -198,7 +183,7 @@ def read_artifact_view(jobs, run_id: str, artifact_id: str, *, start: int = 0, l
                 "next_start": None,
                 "image_url": f"/api/runs/{artifact.run_id}/artifacts/{artifact.id}/image",
                 "can_promote_library": False,
-                "can_save_workspace": not is_trial,
+                "can_save_workspace": True,
                 "promoted_source_url": None,
             }
         content = artifact.content
@@ -213,8 +198,8 @@ def read_artifact_view(jobs, run_id: str, artifact_id: str, *, start: int = 0, l
             "end": end,
             "total_length": len(content),
             "next_start": end if end < len(content) else None,
-            "can_promote_library": not is_trial,
-            "can_save_workspace": not is_trial,
+            "can_promote_library": True,
+            "can_save_workspace": True,
             "promoted_source_url": promoted_url,
         }
 
@@ -245,15 +230,12 @@ def promote_artifact(
             owner = session.get(Run, artifact.run_id)
             if owner is None or not jobs._artifact_allowed(session, owner, requested.root_id, artifact_id):
                 raise PermissionError("artifact belongs to another root task")
-            if _is_trial_run(session, requested, owner):
-                raise ValueError(_TRIAL_PROMOTE_MESSAGE)
             if artifact.kind == SCREENSHOT_KIND:
                 raise ValueError("浏览器截图请保存到工作区，材料库仅支持文本类运行产物。")
             promoted_url, existing_source, existing_version = _promoted_source_url(session, artifact)
             if promoted_url and existing_source is not None and existing_version is not None:
                 # 兜底确保旧版已提升记录在 L1 library 存在挂载。
-                if existing_source.trial_conversation_id is None:
-                    claim_source(session, existing_source.id)
+                claim_source(session, existing_source.id)
                 return {
                     "target": "library",
                     "source_id": existing_source.id,
@@ -310,8 +292,6 @@ def promote_artifact(
         owner = session.get(Run, artifact.run_id)
         if owner is None or not jobs._artifact_allowed(session, owner, requested.root_id, artifact_id):
             raise PermissionError("artifact belongs to another root task")
-        if _is_trial_run(session, requested, owner):
-            raise ValueError(_TRIAL_PROMOTE_MESSAGE)
         if artifact.expired_at is not None:
             raise DetailsExpired(_EXPIRED_READ_MESSAGE)
         store = session.info.get("file_store")

@@ -92,7 +92,6 @@ class Source(Base):
     identity_key: Mapped[str] = mapped_column(Text, unique=True)
     title: Mapped[str] = mapped_column(String(500))
     kind: Mapped[str] = mapped_column(String(30))
-    trial_conversation_id: Mapped[str | None] = mapped_column(ForeignKey("conversations.id"), index=True)
     origin: Mapped[str | None] = mapped_column(Text)
     # 旧来源没有保存意图，不能从文件名或运行日志推断后自动回收。
     ownership_known: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
@@ -194,7 +193,6 @@ class KnowledgeDocument(Base):
     __tablename__ = "knowledge_documents"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     workspace_path: Mapped[str | None] = mapped_column(Text, unique=True)
-    trial_conversation_id: Mapped[str | None] = mapped_column(ForeignKey("conversations.id"), index=True)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # use_alter 明确循环外键的建表顺序；新建文档可在同一事务先插入空指针再设置。
     current_version_id: Mapped[str | None] = mapped_column(
@@ -404,7 +402,6 @@ class Conversation(Base):
     forked_from_message_id: Mapped[str | None] = mapped_column(String(36))
     creation_key: Mapped[str | None] = mapped_column(String(200), unique=True)
     creation_fingerprint: Mapped[str | None] = mapped_column(String(64))
-    trial_case: Mapped[str | None] = mapped_column(String(80))
     activity_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     messages_revision: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     # 先封闭读写再跨存储清理；墓碑不保存已删除聊天正文。

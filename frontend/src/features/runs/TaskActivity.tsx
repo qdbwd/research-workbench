@@ -97,7 +97,6 @@ function formatDetailBlock(value: unknown): string {
 
 /** 日常任务详情读取有界摘要，支持单步工具原地按需展开及来源材料与截图查看。 */
 export function TaskActivity({ run, refreshKey }: { run: Run; refreshKey: string }) {
-  const trialConversationId = run.input?.trial_case ? run.conversation_id : null;
   const [expanded, setExpanded] = useState(false);
   const [errorsOnly, setErrorsOnly] = useState(false);
   const [newestFirst, setNewestFirst] = useState(false);
@@ -159,9 +158,8 @@ export function TaskActivity({ run, refreshKey }: { run: Run; refreshKey: string
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h2 className="m-0 text-base font-semibold">任务产出与活动</h2>
         <div className="flex flex-wrap items-center gap-3 text-xs">
-          <Link className="button button-secondary button-compact" to={trialConversationId
-            ? `/sources?conversation_id=${encodeURIComponent(trialConversationId)}` : '/sources'}>
-            {trialConversationId ? '试用材料 →' : '材料库 →'}
+          <Link className="button button-secondary button-compact" to="/sources">
+            材料库 →
           </Link>
         </div>
       </div>

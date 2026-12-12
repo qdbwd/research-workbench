@@ -332,13 +332,17 @@ def feature_tool_ids(packs: list[str]) -> list[str]:
         "knowledge_maintenance": "knowledge",
         "learning": "learning",
     }
-    return [
-        f"{item.source}:{item.name}" for item in STATIC_TOOLS
-        if (groups.get(item.group) or (
-            "research" if item.condition == "research" else
-            "knowledge" if item.name == "sync_knowledge_files" else "core"
-        )) in packs
-    ]
+    # 只显式开放这四个 Markdown 工具，联合检索和今后新增的知识工具默认仍需知识包。
+    core_reads = {"list_knowledge", "search_knowledge", "read_knowledge", "knowledge_history"}
+
+    def pack(item: ToolDefinition) -> str:
+        if item.name in core_reads:
+            return "core"
+        if item.name == "sync_knowledge_files":
+            return "knowledge"
+        return groups.get(item.group, "research" if item.condition == "research" else "core")
+
+    return [f"{item.source}:{item.name}" for item in STATIC_TOOLS if pack(item) in packs]
 
 
 def tool_options(*, child_only: bool = False) -> list[dict]:
@@ -396,8 +400,6 @@ def local_tool_reasons(
         item["effect"] != "read" or item["condition"] == "web"
     ):
         reasons.append("research_review_only")
-    if item["group"] == "browser" and root_input.get("trial_case"):
-        reasons.append("trial_case")
     if item["condition"] == "web" and root_input.get("knowledge_only", False):
         reasons.append("knowledge_only")
     if item["name"] == "execute" and root_input.get("knowledge_only", False):

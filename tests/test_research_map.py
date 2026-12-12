@@ -89,10 +89,10 @@ def test_map_removal_clears_focus_and_publishes_revision_event(client, services)
 def test_adopt_new_node_from_fixed_commit_into_explicit_branch(client, services):
     from knowledgeops_agent.persistence.models import utcnow
 
-    conversation = client.post("/api/conversations", json={"trial_case": "operations-pilot-v1"}).json()
+    conversation = client.post("/api/conversations", json={}).json()
     chat = conversation["id"]
     task = client.post(f"/api/conversations/{chat}/research-task", json={
-        "auto_run": False,
+        "auto_run": False, "source_ids": [services.sources.import_text("值班操作手册", "核对现行规程。")["id"]],
         "operation_id": "pilot", "goal": "评估运维问答助手的内部试点",
     }).json()
     root = f"/api/research-tasks/{task['id']}"
@@ -107,14 +107,12 @@ def test_adopt_new_node_from_fixed_commit_into_explicit_branch(client, services)
         return response.json()
 
     run = submit(client, chat)
-    with services.sessions.begin() as session:
-        session.add(KnowledgeDocument(id="pilot-evidence-doc", trial_conversation_id=chat))
-        session.flush()
-        session.add(KnowledgeVersion(
-            id="pilot-evidence-version", document_id="pilot-evidence-doc", number=1, title="最终上下文摘录",
-            category="工程", body="窗口截断移除了现行手册。", action="create", root_id=run["id"],
-        ))
-    read = services.knowledge.read_document("pilot-evidence-doc", version_id="pilot-evidence-version", root_id=run["id"])
+    draft = services.knowledge.create_draft("seed", [
+        {"action": "create", "title": "最终上下文摘录", "body": "窗口截断移除了现行手册。"},
+    ])
+    services.knowledge.approve(draft["id"])
+    [document_id] = services.knowledge.publish(draft["id"], idempotency_key="manual")["document_ids"]
+    read = services.knowledge.read_document(document_id, root_id=run["id"])
     latest = client.get(root).json()
     parent_save = update_node(client, latest, "parent", {
         "question": "材料是否支持进入试点？", "criteria": "核对可用材料",
@@ -165,11 +163,11 @@ def test_adopt_new_node_from_fixed_commit_into_explicit_branch(client, services)
     assert preview.status_code == 200, preview.text
     command["preview_hash"] = preview.json()["preview_hash"]
     with services.sessions.begin() as session:
-        session.get(KnowledgeDocument, "pilot-evidence-doc").deleted_at = utcnow()
+        session.get(KnowledgeDocument, document_id).deleted_at = utcnow()
     revoked = client.post(adopt_route, json=command)
     assert revoked.status_code == 409 and revoked.json()["code"] == "adoption_evidence_unavailable"
     with services.sessions.begin() as session:
-        session.get(KnowledgeDocument, "pilot-evidence-doc").deleted_at = None
+        session.get(KnowledgeDocument, document_id).deleted_at = None
     applied = client.post(adopt_route, json=command)
     assert applied.status_code == 200, applied.text
     assert client.post(adopt_route, json=command).json() == applied.json()

@@ -118,12 +118,10 @@ def test_research_start_without_auto_run_keeps_legacy_goal_record(client, servic
 def test_research_auto_start_rejects_invalid_scope_and_archive_atomically(client, services):
     ordinary = create_conversation(client)
     archived = create_conversation(client)
-    trial = client.post("/api/conversations", json={"trial_case": "operations-pilot-v1"}).json()["id"]
     assert client.patch(f"/api/conversations/{archived}", json={"archived": True}).is_success
     for cid, preferences, status in (
         (ordinary, {"rag_scope": "collections", "collection_ids": ["missing"]}, 404),
         (ordinary, {"expected_runtime_revision": 999}, 409),
-        (trial, {"rag_scope": "all"}, 409),
         (archived, {}, 409),
     ):
         url = f"/api/conversations/{cid}/research-task"

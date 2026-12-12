@@ -136,7 +136,6 @@ def _tool_title(context: RunContext, name: str, args: dict) -> str | None:
     """仅投影运行可读的版本标题，不登记正文证据或材料归属。"""
     from knowledgeops_agent.persistence import models as db
     from knowledgeops_agent.research.maps import load
-    from knowledgeops_agent.research.trial import run_trial_owner
     from knowledgeops_agent.retrieval.collections import mounted_reference_scope
     from knowledgeops_agent.sources.ownership import scope_predicate
 
@@ -169,7 +168,7 @@ def _tool_title(context: RunContext, name: str, args: dict) -> str | None:
             if documents is not None and identity not in documents:
                 return None
             document = session.get(db.KnowledgeDocument, identity)
-            if document is None or document.trial_conversation_id != run_trial_owner(session, root.id):
+            if document is None or document.deleted_at is not None:
                 return None
             version_id = args.get("version_id") or document.current_version_id
             if not isinstance(version_id, str):
@@ -663,8 +662,6 @@ class RuntimeControlMiddleware(AgentMiddleware):
                 "web_allowed": not knowledge_only,
                 "instruction": mount_instruction,
             }
-        if root["input"].get("trial_case"):
-            controls["trial_scope"] = "本会话使用运维试点模拟资料的独立副本。资料问答优先联合检索，并引用实际读到的固定版本。研究结论写入所属研发任务。"
         from knowledgeops_agent.sources.deep_search import get_deep_search_state
         from knowledgeops_agent.sources.search_config import WebSearchConfig
 
@@ -761,7 +758,7 @@ class RuntimeControlMiddleware(AgentMiddleware):
         if context.gateway.capacity.prompt_layout_version == 1:
             stable_keys = (
                 "knowledge_policy", "preference_rule", "knowledge_only", "source_ids",
-                "mounted_knowledge", "trial_scope",
+                "mounted_knowledge",
             )
             stable = {key: controls.pop(key) for key in stable_keys if key in controls}
             stable["task_origin"] = current_run["origin"]

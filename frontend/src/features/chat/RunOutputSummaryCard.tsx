@@ -43,8 +43,8 @@ const sectionClass = 'grid min-w-0 gap-2 rounded-xl border border-line bg-white 
 const pillClass = 'inline-flex w-fit rounded-full border border-[#cde0d8] bg-[#eef5f2] px-2 py-0.5 text-[11px] font-medium text-brand';
 const textLink = 'button button-secondary button-compact text-xs';
 
-export function RunOutputSummaryCard({ runId, counts, branch, trial, showDetails = true, onOpenPreview }: {
-  trial?: boolean; branch?: SnapshotBranch; runId: string; counts: RunOutputCounts; showDetails?: boolean; onOpenPreview?: OpenPreview;
+export function RunOutputSummaryCard({ runId, counts, branch, showDetails = true, onOpenPreview }: {
+  branch?: SnapshotBranch; runId: string; counts: RunOutputCounts; showDetails?: boolean; onOpenPreview?: OpenPreview;
 }) {
   const panel = useId();
   const diagnosis = useId();
@@ -89,7 +89,7 @@ export function RunOutputSummaryCard({ runId, counts, branch, trial, showDetails
       </div>
     </div>
     <div id={panel} hidden={!open} className={open ? 'grid gap-2 border-t border-[#cde0d8] px-3 py-3' : undefined}>
-      {open && !!counts.web_snapshots && <WebSnapshotsSection key={runId} runId={runId} branch={branch} trial={trial} open={onOpenPreview} />}
+      {open && !!counts.web_snapshots && <WebSnapshotsSection key={runId} runId={runId} branch={branch} open={onOpenPreview} />}
       {loading && !data && <p role="status" className="m-0 text-xs text-control">正在读取本次产出…</p>}
       <ErrorBox message={readError} />
       {readError && <Button className={textLink + ' justify-self-start'} onClick={() => setRetry(retry + 1)}>重试读取</Button>}

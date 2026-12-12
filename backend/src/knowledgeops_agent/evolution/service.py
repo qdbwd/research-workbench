@@ -299,9 +299,7 @@ class EvolutionService:
         focus = redact_credentials(self.gateway._redact(focus_hint.strip()))
         with self.sessions.begin() as session:
             lock_control(session)
-            conversation = require_conversation(session, conversation_id)
-            if conversation.trial_case:
-                raise ValueError("试用会话不能发起长期记忆复盘")
+            require_conversation(session, conversation_id)
             prior = session.execute(
                 select(Run.id, EvolutionJob)
                 .outerjoin(EvolutionJob, Run.id == EvolutionJob.run_id)
@@ -382,14 +380,13 @@ class EvolutionService:
             )
 
     def on_research_delivery_accepted(self, session, conversation_id, delivery_id):
-        """接受成果提交后，同事务登记受预算与试用边界约束的技能复盘。"""
+        """接受成果提交后，同事务登记受预算约束的技能复盘。"""
         if not conversation_id:
             return
         conversation = session.get(Conversation, conversation_id)
         if (
             conversation is None
             or conversation.deletion_state != "active"
-            or conversation.trial_case
         ):
             return
         cursor = self._cursor(session, conversation_id)
@@ -418,7 +415,6 @@ class EvolutionService:
             finished["kind"] != "agent"
             or finished["parent_id"] is not None
             or finished["origin"] != "human"
-            or finished["input"].get("trial_case")
             or finished["status"] not in {"completed", "failed", "budget_exhausted"}
             or not finished["conversation_id"]
         ):
@@ -433,9 +429,7 @@ class EvolutionService:
     def _accumulate(self, run_id, conversation_id):
         with self.sessions.begin() as session:
             lock_control(session)
-            conversation = require_conversation(session, conversation_id)
-            if conversation.trial_case:
-                return
+            require_conversation(session, conversation_id)
             run = session.get(Run, run_id)
             if run is None or run.status not in {"completed", "failed", "budget_exhausted"}:
                 return

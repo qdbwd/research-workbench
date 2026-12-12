@@ -118,8 +118,6 @@ class KnowledgeService:
 
     def _base(self, session, operation: DocumentChange) -> KnowledgeVersion | None:
         doc = session.get(KnowledgeDocument, operation.document_id) if operation.document_id else None
-        if doc and doc.trial_conversation_id:
-            raise ValueError("试用知识样例为固定版本，不能通过知识库修改。")
         if doc and doc.deleted_at:
             raise ValueError("文章已删除，不能通过旧草稿修改或恢复。")
         if operation.action == "create":
@@ -241,11 +239,8 @@ class KnowledgeService:
         # 研发成果转换与其业务回执共用外层事务，不开启另一个持锁连接。
         with (self.sessions.begin() if session is None else nullcontext(session)) as session:
             from knowledgeops_agent.app.runs.control import lock_control
-            from knowledgeops_agent.research.trial import run_trial_owner
 
             lock_control(session)
-            if run_trial_owner(session, root_id) is not None:
-                raise ValueError("试用成果请保存在研发任务中。")
             if guard:
                 guard(session)
             if operation_key:
@@ -889,8 +884,7 @@ class KnowledgeService:
                 session.execute(delete(SearchEntry).where(SearchEntry.document_id == doc.id))
                 if not version.archived:
                     add_knowledge_index(session, version)
-                    if doc.trial_conversation_id is None:
-                        maybe_enqueue_asset_index(session, asset_kind="knowledge", asset_id=doc.id, version_id=version.id)
+                    maybe_enqueue_asset_index(session, asset_kind="knowledge", asset_id=doc.id, version_id=version.id)
                 else:
                     remove_rag_asset(session, "knowledge", doc.id, remove_members=False)
                 version_ids.append(version.id)
@@ -975,8 +969,6 @@ class KnowledgeService:
             return result
 
     def list_documents(self, *, include_archived: bool = False, root_id: str | None = None) -> list[dict]:
-        from knowledgeops_agent.research.trial import run_trial_owner
-
         query = (
             select(KnowledgeVersion)
             .join(KnowledgeDocument, KnowledgeDocument.current_version_id == KnowledgeVersion.id)
@@ -986,17 +978,14 @@ class KnowledgeService:
         if not include_archived:
             query = query.where(KnowledgeVersion.archived.is_(False))
         with self.sessions() as session:
-            scoped = query.where(KnowledgeDocument.trial_conversation_id == run_trial_owner(session, root_id))
-            return [self._version_view(version) for version in session.scalars(scoped)]
+            return [self._version_view(version) for version in session.scalars(query)]
 
     def history(self, document_id: str, *, root_id: str | None = None) -> list[dict]:
         """版本不可变；前端按版本 ID 查看和选择恢复目标。"""
-        from knowledgeops_agent.research.trial import run_trial_owner
-
         with self.sessions() as session:
             if root_id is not None:
                 document = session.get(KnowledgeDocument, document_id)
-                if document is None or document.trial_conversation_id != run_trial_owner(session, root_id):
+                if document is None or document.deleted_at is not None:
                     raise KeyError("document not found")
             return [
                 self._version_view(version)
@@ -1019,15 +1008,13 @@ class KnowledgeService:
         mask_disabled: bool = False,
     ) -> dict:
         """登记固定正文读证据；新检索可要求候选仍是当前未撤回版本。"""
-        from knowledgeops_agent.research.trial import run_trial_owner
-
         with self.sessions.begin() as session:
             if current_only:
                 from knowledgeops_agent.app.runs.control import lock_control
 
                 lock_control(session)
             doc = session.get(KnowledgeDocument, document_id)
-            if doc is None or doc.trial_conversation_id != run_trial_owner(session, root_id):
+            if doc is None or (doc.deleted_at is not None and not current_only):
                 raise KeyError("document not found")
             identity = version_id or doc.current_version_id
             version = session.get(KnowledgeVersion, identity) if identity else None
@@ -1127,13 +1114,10 @@ class KnowledgeService:
         默认只查已发布的当前非归档版本。历史版本仍可按ID读取，检索片段不是
         已读证据；模型须根据返回的版本与偏移调用read_knowledge登记引用。
         """
-        from knowledgeops_agent.research.trial import run_trial_owner
 
         parsed = LexicalQuery.parse(query)
         if not parsed.terms or document_ids == []:
             return []
-        with self.sessions() as session:
-            trial_owner = run_trial_owner(session, root_id)
         chunk = KnowledgeSearchChunk
         match, score = search_expressions(chunk, parsed, knowledge=True)
         candidates = (
@@ -1157,7 +1141,6 @@ class KnowledgeService:
                 True if document_ids is None else chunk.document_id.in_(document_ids),
                 KnowledgeDocument.current_version_id == chunk.version_id,
                 KnowledgeDocument.deleted_at.is_(None),
-                KnowledgeDocument.trial_conversation_id == trial_owner,
                 KnowledgeVersion.archived.is_(False),
             )
             .subquery()

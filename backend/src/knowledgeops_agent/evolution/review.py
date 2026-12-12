@@ -89,8 +89,6 @@ def _read_slice(context, *, skill=False) -> ReviewSlice:
         if job is None or job.status != "running" or not job.conversation_id:
             raise ValueError("复盘任务已结束或缺少会话")
         conversation = require_conversation(session, job.conversation_id)
-        if conversation.trial_case:
-            raise ValueError("试用会话不能复盘")
         cursor_from = job.cursor_from.get("skill", {}) if skill else job.cursor_from
         message_id = cursor_from.get("message_id")
         boundary = session.get(ChatMessage, message_id) if message_id else None

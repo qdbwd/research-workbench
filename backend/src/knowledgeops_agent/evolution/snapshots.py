@@ -70,9 +70,7 @@ def get_or_freeze_conversation_memory(session, *, conversation_id, query, topic)
 
 
 def refresh_conversation_memory_snapshot(session, conversation_id):
-    conversation = require_conversation(session, conversation_id)
-    if conversation.trial_case:
-        raise ValueError("试用会话不使用长期记忆快照")
+    require_conversation(session, conversation_id)
     latest = session.scalar(
         select(Run)
         .where(
@@ -103,12 +101,8 @@ def refresh_conversation_memory_snapshot(session, conversation_id):
 
 
 def conversation_memory_snapshot_view(session, conversation_id):
-    conversation = require_conversation(session, conversation_id)
-    row = (
-        None
-        if conversation.trial_case
-        else session.get(ConversationMemorySnapshot, conversation_id)
-    )
+    require_conversation(session, conversation_id)
+    row = session.get(ConversationMemorySnapshot, conversation_id)
     return {
         "frozen": row is not None,
         "snapshot_hash": row.snapshot_hash if row else None,

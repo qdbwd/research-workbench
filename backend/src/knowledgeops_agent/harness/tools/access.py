@@ -37,7 +37,7 @@ def allowed_local_ids(context, *, is_root: bool | None = None) -> set[str]:
         allowed -= BROWSER_IDS
     if inputs.get("knowledge_only"):
         allowed.discard("middleware:execute")
-    if inputs.get("research") or inputs.get("trial_case"):
+    if inputs.get("research"):
         # 专用实验入口接通前，研发只读材料并维护运行计划，不能借 Shell/文件/MCP 代跑实验。
         allowed &= {
             item["id"] for item in tool_options()
@@ -50,8 +50,6 @@ def allowed_local_ids(context, *, is_root: bool | None = None) -> set[str]:
         if inputs.get("research", {}).get("review_only"):
             allowed &= {item["id"] for item in tool_options()
                         if item["effect"] == "read" and item["condition"] != "web"}
-    if inputs.get("trial_case"):
-        allowed -= {item["id"] for item in tool_options() if item["condition"] == "workspace"}
     return allowed
 
 

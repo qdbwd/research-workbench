@@ -123,7 +123,7 @@ class ConversationManagement:
 
 
 def fork_transcript(session, source, *, title=None, up_to_message_id=None, before_message_id=None,
-                    allow_empty=False, trial_case=None):
+                    allow_empty=False):
     """复用 0066 可见聊天与干净续接快照，调用方持控制锁并写自己的回执。"""
     query, order = ordered_messages(source.id, transcript=True)
     query = query.where(or_(
@@ -149,7 +149,7 @@ def fork_transcript(session, source, *, title=None, up_to_message_id=None, befor
     now = utcnow()
     sequence = max((message.user_sequence for message in messages), default=0)
     branch = Conversation(
-        title=title or (source.title[:296] + "（分支）"), project_id=source.project_id, trial_case=trial_case,
+        title=title or (source.title[:296] + "（分支）"), project_id=source.project_id,
         runtime_settings=dict(source.runtime_settings), created_at=now, activity_at=now,
         forked_from_conversation_id=source.id, forked_from_message_id=messages[-1].id if messages else None,
         messages_revision=len(messages), user_sequence=sequence,
