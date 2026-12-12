@@ -12,6 +12,8 @@ import { nodeStatuses } from '../research/mapApi';
 import { BrowserScreenshotButton } from '../runs/BrowserScreenshotButton';
 import { filePreview, screenshotPreview, sourcePreview, type OpenPreview, type PreviewTabSpec } from './preview/spec';
 
+import { WebSnapshotsSection, type SnapshotBranch } from './WebSnapshotsSection';
+
 type RunOutputs = {
   drafts: { id: string; title: string | null; status: string }[];
   deliveries: { id: string; name: string; bytes: number; url: string; view_url: string }[];
@@ -33,7 +35,7 @@ const outputLabels: [Exclude<keyof RunOutputCounts, 'total'>, string][] = [
   ['research_deliveries', '份研发成果'], ['research_map_updates', '项地图变更'],
   ['research_focus_updates', '项简报与阶段更新'], ['research_experiments', '项实验'],
   ['drafts', '份知识草稿'], ['deliveries', '份交付文件'], ['captured_sources', '份采集资料'],
-  ['screenshots', '张网页截图'], ['published_documents', '篇已发布知识'],
+  ['web_snapshots', '份参考网页'], ['screenshots', '张网页截图'], ['published_documents', '篇已发布知识'],
 ];
 
 const fieldNames: Record<string, string> = Object.fromEntries(briefFields.map(({ name, label }) => [name, label]));
@@ -41,8 +43,8 @@ const sectionClass = 'grid min-w-0 gap-2 rounded-xl border border-line bg-white 
 const pillClass = 'inline-flex w-fit rounded-full border border-[#cde0d8] bg-[#eef5f2] px-2 py-0.5 text-[11px] font-medium text-brand';
 const textLink = 'button button-secondary button-compact text-xs';
 
-export function RunOutputSummaryCard({ runId, counts, showDetails = true, onOpenPreview }: {
-  runId: string; counts: RunOutputCounts; showDetails?: boolean; onOpenPreview?: OpenPreview;
+export function RunOutputSummaryCard({ runId, counts, branch, trial, showDetails = true, onOpenPreview }: {
+  trial?: boolean; branch?: SnapshotBranch; runId: string; counts: RunOutputCounts; showDetails?: boolean; onOpenPreview?: OpenPreview;
 }) {
   const panel = useId();
   const diagnosis = useId();
@@ -87,6 +89,7 @@ export function RunOutputSummaryCard({ runId, counts, showDetails = true, onOpen
       </div>
     </div>
     <div id={panel} hidden={!open} className={open ? 'grid gap-2 border-t border-[#cde0d8] px-3 py-3' : undefined}>
+      {open && !!counts.web_snapshots && <WebSnapshotsSection key={runId} runId={runId} branch={branch} trial={trial} open={onOpenPreview} />}
       {loading && !data && <p role="status" className="m-0 text-xs text-control">正在读取本次产出…</p>}
       <ErrorBox message={readError} />
       {readError && <Button className={textLink + ' justify-self-start'} onClick={() => setRetry(retry + 1)}>重试读取</Button>}

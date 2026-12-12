@@ -7,6 +7,7 @@ export class ApiError extends Error {
     public code?: string,
     public requestId?: string,
     public action?: string,
+    public meta?: Record<string, unknown>,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -25,6 +26,7 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
       body.code,
       body.request_id,
       body.action,
+      body.meta,
     );
   }
   if (response.status === 204) return undefined as T;
@@ -48,6 +50,7 @@ export function useResource<T>(path: string | null, key: number | string = 0) {
     loading: boolean;
     error: string;
     errorStatus?: number;
+    apiError?: ApiError;
   }>({ path, data: null, loading: Boolean(path), error: '' });
   useEffect(() => {
     // 数据与资源地址绑定。相同地址刷新可保留原内容；换地址则从空内容开始，
@@ -69,13 +72,14 @@ export function useResource<T>(path: string | null, key: number | string = 0) {
       .catch((error: Error) => {
         if (!controller.signal.aborted && error.name !== 'AbortError')
           setResource((previous) => ({ ...previous, error: error.message, loading: false,
+            apiError: error instanceof ApiError ? error : undefined,
             errorStatus: error instanceof ApiError ? error.status : undefined }));
       });
     return () => controller.abort();
   }, [path, key]);
   // 路由刚变化但effect尚未执行的一次render也不得泄漏旧身份的内容。
   return resource.path === path
-    ? { data: resource.data, loading: resource.loading, error: resource.error, errorStatus: resource.errorStatus }
+    ? { data: resource.data, loading: resource.loading, error: resource.error, errorStatus: resource.errorStatus, apiError: resource.apiError }
     : { data: null, loading: Boolean(path), error: '', errorStatus: undefined };
 }
 

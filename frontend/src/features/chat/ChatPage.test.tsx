@@ -35,7 +35,7 @@ afterEach(() => {
 });
 
 it('reloads knowledge collections when the workspace version changes', async () => {
-  let name = '原知识集';
+  let name = '原向量知识库';
   configureFetch(async (url) => {
     if (url === '/api/retrieval/collections') return Response.json([{ id: 'group', name,
       asset_count: 1, chunks_embedded: 1, chunks_total: 1 }]);
@@ -50,13 +50,13 @@ it('reloads knowledge collections when the workspace version changes', async () 
   const mount = screen.getByRole('button', { name: '挂载知识库' });
   await waitFor(() => expect(mount).toBeEnabled());
   await userEvent.click(mount);
-  await userEvent.click(screen.getByRole('button', { name: /按知识集多选…/ }));
-  await screen.findByText('原知识集');
+  await userEvent.click(screen.getByRole('button', { name: /按向量知识库多选…/ }));
+  await screen.findByText('原向量知识库');
 
-  name = '更新后的知识集';
+  name = '更新后的向量知识库';
   rerender(view(1));
-  expect(await screen.findByText('更新后的知识集')).toBeVisible();
-  expect(screen.queryByText('原知识集')).not.toBeInTheDocument();
+  expect(await screen.findByText('更新后的向量知识库')).toBeVisible();
+  expect(screen.queryByText('原向量知识库')).not.toBeInTheDocument();
 });
 
 it('hydrates the previous run settings, keeping stale collections and browser mode out of submission', async () => {
@@ -80,7 +80,7 @@ it('hydrates the previous run settings, keeping stale collections and browser mo
   </Routes></MemoryRouter>);
   const input = await screen.findByRole('textbox', { name: '发送给研发助手的消息' });
   const box = within(input.closest('form')!);
-  expect(await box.findByText('知识集已失效，已降级为按需检索')).toBeVisible();
+  expect(await box.findByText('向量知识库已失效，已降级为按需检索')).toBeVisible();
   expect(box.getByText('仅使用知识库', { exact: true })).toBeVisible();
   expect(box.getByText('已关子Agent分工')).toBeVisible();
   expect(box.queryByText(/网页取证：/)).not.toBeInTheDocument();
@@ -146,7 +146,7 @@ it('loads one conversation snapshot without fetching old run or message feeds', 
   const mount = screen.getByRole('button', { name: '挂载知识库' });
   await waitFor(() => expect(mount).toBeEnabled());
   await user.click(mount);
-  await user.click(screen.getByRole('button', { name: /按知识集多选…/ }));
+  await user.click(screen.getByRole('button', { name: /按向量知识库多选…/ }));
   await user.click(await screen.findByLabelText(/支付专题/));
   let restoreFocus: FrameRequestCallback | undefined;
   const frame = vi.spyOn(window, 'requestAnimationFrame').mockImplementationOnce((callback) => {
@@ -154,7 +154,7 @@ it('loads one conversation snapshot without fetching old run or message feeds', 
     return 1;
   });
   try {
-    await user.click(screen.getByRole('button', { name: '应用所选知识集' }));
+    await user.click(screen.getByRole('button', { name: '应用所选向量知识库' }));
   } finally {
     frame.mockRestore();
   }
@@ -650,7 +650,7 @@ it('lets the user turn subagent delegation off without forcing it back on', asyn
 });
 
 it('drops collections deleted during an open chat and leaves a dismissible explanation', async () => {
-  let collections = [{ id: 'col-gone', name: '临时知识集', asset_count: 1, chunks_embedded: 1, chunks_total: 1 }];
+  let collections = [{ id: 'col-gone', name: '临时向量知识库', asset_count: 1, chunks_embedded: 1, chunks_total: 1 }];
   configureFetch(async (url) => {
     if (url === '/api/retrieval/collections') return Response.json(collections);
     if (url.endsWith('/runtime-settings')) {
@@ -672,17 +672,17 @@ it('drops collections deleted during an open chat and leaves a dismissible expla
   const mount = await screen.findByRole('button', { name: '挂载知识库' });
   await waitFor(() => expect(mount).toBeEnabled());
   await user.click(mount);
-  await user.click(screen.getByRole('button', { name: /按知识集多选…/ }));
-  await user.click(await screen.findByText('临时知识集'));
-  await user.click(screen.getByRole('button', { name: '应用所选知识集' }));
-  expect(await screen.findByRole('button', { name: '移除挂载 临时知识集' })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: /按向量知识库多选…/ }));
+  await user.click(await screen.findByText('临时向量知识库'));
+  await user.click(screen.getByRole('button', { name: '应用所选向量知识库' }));
+  expect(await screen.findByRole('button', { name: '移除挂载 临时向量知识库' })).toBeVisible();
 
-  // 模拟后台删除该知识集后刷新工作区
+  // 模拟后台删除该向量知识库后刷新工作区
   collections = [];
   rerender(view(1));
-  const notice = '知识集已失效，已降级为按需检索';
+  const notice = '向量知识库已失效，已降级为按需检索';
   expect(await screen.findByText(notice)).toBeVisible();
-  expect(screen.queryByRole('button', { name: '移除挂载 临时知识集' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '移除挂载 临时向量知识库' })).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: '清除失效提示' }));
   await waitFor(() => expect(screen.queryByText(notice)).not.toBeInTheDocument());
 });

@@ -39,6 +39,13 @@ const MarkdownAnchor: NonNullable<Components['a']> = ({ href, children }) => {
       onOpenFile(href, label, event.currentTarget);
     }}>{children}</Link>;
   }
+  if (href && /^\/api\/web-snapshots\/[\w-]+(?:[?#].*)?$/.test(href)) {
+    return <a className="chat-citation" href={href} onClick={event => {
+      if (!onOpenFile || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
+      event.preventDefault();
+      onOpenFile(href, event.currentTarget.textContent?.trim() || '参考网页', event.currentTarget);
+    }}>{children}</a>;
+  }
   const citation = href?.match(/^\/api\/evidence\/([\w-]+)$/);
   if (citation) {
     const id = citation[1];

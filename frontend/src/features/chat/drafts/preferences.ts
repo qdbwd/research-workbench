@@ -5,7 +5,7 @@ export function conversationPreferences(snapshot: ThreadSnapshot, trial: boolean
   const prefs = snapshot.last_run_preferences;
   if (!prefs) return snapshot.conversation.selected_learning_task_id ? { knowledgeMode: true } : {};
   return {
-    mode: prefs.publication_mode,
+    mode: prefs.publication_mode, searchFocus: prefs.search_focus ?? undefined,
     knowledgeOnly: prefs.knowledge_only,
     knowledgeMode: prefs.knowledge_mode || snapshot.conversation.selected_learning_task_id ? true : undefined,
     delegation: prefs.delegation,
@@ -19,7 +19,7 @@ export function conversationPreferences(snapshot: ThreadSnapshot, trial: boolean
 /** 分支继承用户设置，材料、启动意图和试用身份仍由各会话管理。 */
 export function branchPreferences(data: DraftData, trial: boolean): Partial<DraftData> {
   return {
-    mode: data.mode, knowledgeOnly: data.knowledgeOnly, knowledgeMode: data.knowledgeMode, delegation: data.delegation,
+    mode: data.mode, searchFocus: data.searchFocus, knowledgeOnly: data.knowledgeOnly, knowledgeMode: data.knowledgeMode, delegation: data.delegation,
     browserMode: trial || data.knowledgeOnly ? undefined : data.browserMode,
     ragScope: trial ? undefined : data.ragScope,
     collectionIds: trial ? undefined : data.collectionIds,

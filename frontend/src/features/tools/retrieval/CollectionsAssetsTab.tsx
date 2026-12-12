@@ -37,7 +37,7 @@ export function CollectionsAssetsTab({ groups, revision, canEmbed, onChange, onP
   function saved(group: Collection) {
     select(group.id);
     setDialog(null);
-    onChange('知识集已保存。');
+    onChange('向量知识库已保存。');
   }
 
   async function act(key: string, path: string, notice: string, method = 'POST', body?: unknown) {
@@ -54,11 +54,11 @@ export function CollectionsAssetsTab({ groups, revision, canEmbed, onChange, onP
   return <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
     <aside className={`${panel} p-3.5 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-6rem)] lg:overflow-y-auto scrollbar-subtle`}>
       <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="m-0 text-sm font-semibold">知识集（Collections）</h2>
+        <h2 className="m-0 text-sm font-semibold">向量知识库（Collections）</h2>
         <button className={`inline-flex items-center gap-1 ${primaryClass}`} onClick={() => setDialog({ kind: 'create' })}><Plus size={13} />新建</button>
       </div>
-      <p className="mb-3 mt-0 text-[11px] leading-relaxed text-muted">用知识集整理已发布文章和材料库资料，供聊天挂载与定向召回测试。</p>
-      <div className="grid gap-1" aria-label="知识集列表">
+      <p className="mb-3 mt-0 text-[11px] leading-relaxed text-muted">用向量知识库整理已发布文章和材料库资料，供聊天挂载与定向召回测试。</p>
+      <div className="grid gap-1" aria-label="向量知识库列表">
         <button type="button" aria-pressed={!selection}
           className={`rounded-lg px-2.5 py-2 text-left text-xs font-medium ${!selection ? 'bg-[#dceadf] text-brand' : 'hover:bg-canvas'}`}
           onClick={() => select('')}>全部可索引资产</button>
@@ -85,7 +85,7 @@ export function CollectionsAssetsTab({ groups, revision, canEmbed, onChange, onP
           {group && <>
             <button className={secondaryClass} onClick={() => setDialog({ kind: 'members', group })}>管理成员</button>
             <button className={secondaryClass} onClick={() => setDialog({ kind: 'edit', group })}>编辑</button>
-            <button className={`${secondaryClass} text-danger`} onClick={() => setDialog({ kind: 'delete', group })}>删除知识集</button>
+            <button className={`${secondaryClass} text-danger`} onClick={() => setDialog({ kind: 'delete', group })}>删除向量知识库</button>
           </>}
           <button className={secondaryClass} disabled={Boolean(busy) || !canEmbed}
             onClick={() => void act('rebuild', basePath + '/rebuild', '已完成向量增量补建。', 'POST', { activate: true })}>
@@ -138,10 +138,10 @@ export function CollectionsAssetsTab({ groups, revision, canEmbed, onChange, onP
     {(dialog?.kind === 'create' || dialog?.kind === 'edit') && <CollectionDialog group={dialog.kind === 'edit' ? dialog.group : undefined}
       onSave={saved} onClose={() => setDialog(null)} />}
     {dialog?.kind === 'members' && <MembersDialog group={dialog.group} onSave={saved} onClose={() => setDialog(null)} />}
-    {dialog?.kind === 'delete' && <Dialog title="删除知识集" busy={Boolean(busy)} onClose={() => setDialog(null)}
+    {dialog?.kind === 'delete' && <Dialog title="删除向量知识库" busy={Boolean(busy)} onClose={() => setDialog(null)}
       footer={<><button className={secondaryClass} disabled={Boolean(busy)} onClick={() => setDialog(null)}>取消</button>
         <button className={primaryClass} disabled={Boolean(busy)}
-          onClick={() => void act(dialog.group.id, `${basePath}/collections/${dialog.group.id}?expected_revision=${dialog.group.revision}`, '已删除知识集。', 'DELETE')}>
+          onClick={() => void act(dialog.group.id, `${basePath}/collections/${dialog.group.id}?expected_revision=${dialog.group.revision}`, '已删除向量知识库。', 'DELETE')}>
           确认删除</button></>}>
       <p className="break-words text-sm">删除「{dialog.group.name}」的分组和成员关系。原文、版本和向量仍可使用。</p>
       <ErrorBox message={error} />

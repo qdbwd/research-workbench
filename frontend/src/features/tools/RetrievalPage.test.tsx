@@ -178,10 +178,10 @@ describe('RetrievalPage', () => {
       return new Response('missing', { status: 404 });
     });
     render(<MemoryRouter initialEntries={['/retrieval']}><RetrievalPage /></MemoryRouter>);
-    expect(screen.getByRole('tab', { name: '知识集与文档索引' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('tab', { name: '向量知识库与文档索引' }).getAttribute('aria-selected')).toBe('true');
     fireEvent.click(screen.getByRole('button', { name: '新建' }));
-    fireEvent.change(screen.getByLabelText('知识集名称'), { target: { value: '运维集合' } });
-    fireEvent.click(screen.getByRole('button', { name: '创建知识集' }));
+    fireEvent.change(screen.getByLabelText('向量知识库名称'), { target: { value: '运维集合' } });
+    fireEvent.click(screen.getByRole('button', { name: '创建向量知识库' }));
     fireEvent.click(await screen.findByRole('button', { name: '管理成员' }));
     fireEvent.click(await screen.findByRole('checkbox', { name: /回滚规范/ }));
     fireEvent.click(screen.getByRole('button', { name: '保存成员' }));

@@ -27,7 +27,7 @@
   overflow-wrap: anywhere;
 }
 
-.capability-chip button {
+.capability-chip button:not(.capability-chip-trigger, [role="menuitemradio"]) {
   display: grid;
   width: 16px;
   height: 16px;

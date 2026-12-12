@@ -134,16 +134,20 @@ export class ComposerSession {
 
   edit = (patch: Partial<DraftData>) => {
     const data = { ...this.state.data, ...patch };
+    if (data.knowledgeOnly) data.deepSearch = false;
+    if (!data.deepSearch) data.deepSearchKey = undefined;
+    else if (patch.deepSearch) data.deepSearchKey = crypto.randomUUID();
     const epoch = ++this.editEpoch;
     this.publish({ data, saving: this.state.saving + 1, persisted: false });
     void this.serial(async () => {
       if (!this.store || !this.state.record) throw new Error('浏览器存储尚未就绪。');
       const record = await this.store.save(this.state.record.scope, data);
       const done = this.editEpoch === epoch;
+      const consumed = record.consumedSearchKey && record.consumedSearchKey === this.state.data.deepSearchKey;
       // 单次写入完成合并为一次状态发布，避免连续键入时多次重渲染整个聊天页。
       this.publish({
         record,
-        data: record.deleted ? emptyDraft() : this.state.data,
+        data: record.deleted ? emptyDraft() : consumed ? { ...this.state.data, deepSearch: false, deepSearchKey: undefined } : this.state.data,
         persisted: done ? true : this.state.persisted,
         saving: Math.max(0, this.state.saving - 1),
       });
@@ -197,6 +201,9 @@ export class ComposerSession {
     await this.serial(async () => {
       if (!this.store) return;
       const latest = await this.store.read(record.scope);
+      if (latest.consumedSearchKey && latest.consumedSearchKey === this.state.data.deepSearchKey) {
+        this.publish({ data: { ...this.state.data, deepSearch: false, deepSearchKey: undefined } });
+      }
       this.apply(latest, this.editEpoch !== epoch && !sameDraft(this.state.data, latest.data));
       if (!latest.pending && latest.lastAccepted && before.pending && latest.lastAccepted.id === before.pending.id && latest.conversationId) {
         this.publish({ completed: { id: latest.lastAccepted.id, conversationId: latest.conversationId,

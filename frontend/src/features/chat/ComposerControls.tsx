@@ -1,3 +1,5 @@
+import { Search } from 'lucide-react';
+import { settingsPath, FOCUS_LABELS, type SearchFocus } from '../../shared/types/search';
 import { Select } from '../../shared/ui/Select';
 import { Button } from '../../shared/ui/Button';
 import { Dialog } from '../../shared/ui/Dialog';
@@ -55,6 +57,9 @@ type Props = {
   mode: 'ask' | 'preview' | 'direct';
   setMode: (value: 'ask' | 'preview' | 'direct') => void;
   knowledgeOnly: boolean;
+  searchFocus?: SearchFocus;
+  deepSearch?: boolean;
+  toggleSearch?: (focus: SearchFocus) => void;
   browserMode?: BrowserMode;
   setBrowserMode?: (value: BrowserMode | undefined) => void;
   setKnowledgeOnly: (value: boolean) => void;
@@ -98,7 +103,7 @@ function PermissionControl({
       if (!box.current?.contains(event.target as Node)) setOpen(false);
     };
     const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229) {
         setOpen(false);
         trigger.current?.focus();
       }
@@ -178,6 +183,8 @@ export function ComposerControls(props: Props) {
   const browser = useResource<BrowserSettings>(
     settings && props.setBrowserMode ? browserSettingsPath : null,
   );
+  const defaults = useResource<{default_focus: SearchFocus}>(open && !props.searchFocus && props.toggleSearch && !props.knowledgeOnly ? settingsPath : null);
+  const focus = props.searchFocus ?? defaults.data?.default_focus ?? 'general';
   const defaultBrowser = effectiveBrowserMode(browser.data);
   const attachAllowed = Boolean(
     browser.data?.local_attach_enabled && browser.data.deployment?.local_attach_available,
@@ -198,19 +205,21 @@ export function ComposerControls(props: Props) {
 
   useEffect(() => {
     if (!open) return;
-    const outside = (event: PointerEvent) => {
+    const outside = (event: Event) => {
       if (!container.current?.contains(event.target as Node)) setOpen(false);
     };
     const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229) {
         setOpen(false);
         trigger.current?.focus();
       }
     };
     document.addEventListener('pointerdown', outside);
+    document.addEventListener('focusin', outside);
     document.addEventListener('keydown', escape);
     return () => {
       document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('focusin', outside);
       document.removeEventListener('keydown', escape);
     };
   }, [open]);
@@ -275,6 +284,14 @@ export function ComposerControls(props: Props) {
                       <span className="truncate text-[11px] font-normal text-muted">{description}</span></span>
                   </button>
                 ))}
+                {props.toggleSearch && <button type="button" role="menuitem" aria-label="深度搜索（单轮生效）" className={menuItemClass}
+                  disabled={props.knowledgeOnly || defaults.loading || !props.composerReady || props.busy}
+                  onClick={() => { props.toggleSearch?.(focus); setOpen(false); trigger.current?.focus(); }}>
+                  <Search size={15} className="shrink-0 text-brand"/>
+                  <span className="flex min-w-0 flex-1 flex-col"><span className="text-brand">深度搜索（单轮生效）</span>
+                    <span className="text-[11px] font-normal text-muted">{props.knowledgeOnly ? '已开启「仅使用知识库」，禁止联网深度搜索' : props.submitLabel ? '将在研发启动后的首条对话消息中生效' : '发完自动回到常规搜索，来源偏好会为你记住'}</span></span>
+                  <span className="ml-auto shrink-0 whitespace-nowrap text-xs text-muted">{props.deepSearch ? FOCUS_LABELS[focus] : '关闭'}</span>
+                </button>}
                 <button
                   type="button"
                   role="menuitem"

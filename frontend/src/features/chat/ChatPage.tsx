@@ -59,7 +59,7 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
     workspaceViewSlot={research.workspaceViewSlot}
     previewSlot={renderDomainPreview}
     turnFooterSlot={(turn, openPreview) => <>
-      {turn.output_counts && <RunOutputSummaryCard runId={turn.id} counts={turn.output_counts} showDetails={false} onOpenPreview={openPreview} />}
+      {turn.output_counts && <RunOutputSummaryCard runId={turn.id} branch={research.snapshotBranch} trial={isTrial} counts={turn.output_counts} showDetails={false} onOpenPreview={openPreview} />}
       {knowledge.footer(turn.id)}
     </>}
     composerContextSlot={research.composerContextSlot}

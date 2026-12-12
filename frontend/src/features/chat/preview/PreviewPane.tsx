@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowUpRight, FileText, PanelRightClose, X } from 'lucide-re
 import { Link } from 'react-router-dom';
 import { Button } from '../../../shared/ui/Button';
 import { StatusPill } from '../../../shared/ui/StatusPill';
+import { WebSnapshotPreview } from './WebSnapshotPreview';
 import { GenericPreview } from './GenericPreview';
 import { previewLabels, type PreviewTabSpec } from './spec';
 
@@ -83,17 +84,17 @@ export function PreviewPane({ tabs, active, narrow, activate, close, collapse, r
             onClick={() => close(tab.id)}><X size={13} aria-hidden="true" /></button>
         </div>)}
       </div>
-      {!narrow && !embedded && <Button variant="secondary" compact className="shrink-0" aria-label="收起右侧分栏" onClick={collapse}>
-        <PanelRightClose size={15} aria-hidden="true" />
+      {!narrow && !embedded && <Button variant="secondary" compact className="shrink-0" aria-label={active.kind === 'web_snapshot' ? '关闭' : '收起右侧分栏'} onClick={collapse}>
+        <PanelRightClose size={15} aria-hidden="true" />{active.kind === 'web_snapshot' && '关闭'}
       </Button>}
     </div>
     <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-canvas px-3.5 py-2">
       <StatusPill tone="success">{kind}</StatusPill>
-      <Link className="button button-secondary button-compact text-xs" to={active.fullUrl}>全屏打开 <ArrowUpRight size={13} aria-hidden="true" /></Link>
+      {active.kind !== 'web_snapshot' && <Link className="button button-secondary button-compact text-xs" to={active.fullUrl}>全屏打开 <ArrowUpRight size={13} aria-hidden="true" /></Link>}
     </div>
     <div key={active.id} id={panelId} role="tabpanel" aria-labelledby={tabId(active)} tabIndex={0}
       className="preview-body scrollbar-subtle min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain px-[18px] py-4 [overflow-wrap:anywhere]">
-      {renderDomain?.(active, openEvidence && openFile ? { openEvidence, openFile } : undefined) ?? <GenericPreview spec={active} />}
+      {active.kind === 'web_snapshot' ? <WebSnapshotPreview endpoint={active.endpoint} /> : renderDomain?.(active, openEvidence && openFile ? { openEvidence, openFile } : undefined) ?? <GenericPreview spec={active} />}
     </div>
   </section>;
 }

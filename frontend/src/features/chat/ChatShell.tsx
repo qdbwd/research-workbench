@@ -33,6 +33,7 @@ import { evidencePreview, filePreview, type OpenPreview, type PreviewTabSpec } f
 
 import { type useThreadStore, type QueueItem, type ThreadSettings, type ThreadSnapshot } from './thread/threadStore';
 import { TurnView, type TurnContent } from './thread/TurnView';
+import { SearchChip } from './SearchChip';
 import { DockApproval, DockQuestion } from './thread/DockPromptOverlay';
 import { QueuedMessagesTray } from './thread/QueuedMessagesTray';
 import { ComposerSession } from './drafts/session';
@@ -207,7 +208,7 @@ export function ChatShell({
   const projectDirectory = useResource<{ items: ConversationProject[] }>(!conversationId ? conversationProjectsPath : null, version);
   const [createdProject, setCreatedProject] = useState<{ value: ConversationProject; observed: typeof projectDirectory.data }>();
   const projects = projectDirectory.data?.items ?? [];
-  const { content, selected, mode, knowledgeOnly, delegation, reasoning, permission, trialCase, browserMode } = composerState.data;
+  const { content, selected, mode, knowledgeOnly, delegation, reasoning, permission, trialCase, browserMode, deepSearch, searchFocus } = composerState.data;
   const projectId = (conversationId ? currentConversation?.project_id : composerState.record?.projectId) ?? null;
   const projectOptions = createdProject && createdProject.observed === projectDirectory.data
     && !projects.some((item) => item.id === createdProject.value.id) ? [...projects, createdProject.value] : projects;
@@ -677,6 +678,7 @@ export function ChatShell({
         </div>}
         {waitingPrompt ? snapshot?.active_question ? <DockQuestion
           key={snapshot.active_question.id + ':' + snapshot.active_question.revision} question={snapshot.active_question}
+          generation={snapshot.turns.find(turn => turn.id === (snapshot.active_question?.root_id ?? snapshot.active_question?.run_id))?.generation}
           paused={snapshot.turns.some((turn) => turn.id === snapshot.active_question?.run_id && turn.status === 'paused')}
           resolved={() => {
             const id = snapshot.active_question?.id;
@@ -722,17 +724,19 @@ export function ChatShell({
                   : running ? 'Enter 加入排队；点右侧「插话」立即引导…'
                   : resumable ? '输入新要求，或点击右下角继续任务…'
                   : submission?.placeholder ?? '提出问题，或描述你想研究的目标…'}
-                beforeInput={!checkingArchive && (composerAddonSlot?.beforeInput || isTrial || knowledgeOnly || browserMode ||
+                beforeInput={!checkingArchive && (composerAddonSlot?.beforeInput || isTrial || knowledgeOnly || deepSearch || browserMode ||
                   !delegation || composerState.data.staleCollectionIds?.length) ? <>
                   {isTrial && <span className="capability-chip border-[#eed7ab] bg-[#fef8ec] text-[#8a5a18]">试用隔离会话</span>}
                   {composerAddonSlot?.beforeInput}
                   {!!composerState.data.staleCollectionIds?.length && !isTrial && <span className="capability-chip border-[#f3c8c4] bg-[#fdf2f2] text-danger">
-                    {composerState.data.ragScope === 'collections' ? '已移除失效知识集' : '知识集已失效，已降级为按需检索'}
+                    {composerState.data.ragScope === 'collections' ? '已移除失效向量知识库' : '向量知识库已失效，已降级为按需检索'}
                     <button type="button" aria-label="清除失效提示" onClick={() => edit('staleCollectionIds', undefined)}><X size={13} /></button>
                   </span>}
                   {knowledgeOnly && <span className="capability-chip border-line bg-canvas text-control">仅使用知识库
                     <button type="button" aria-label="关闭仅使用知识库" onClick={() => edit('knowledgeOnly', false)}><X size={13} /></button>
                   </span>}
+                  {deepSearch && !knowledgeOnly && <SearchChip key={conversationId} focus={searchFocus ?? 'general'} pendingStart={submission?.intent === 'research'}
+                    change={value => edit('searchFocus', value)} close={() => edit('deepSearch', false)} />}
                   {browserMode && !knowledgeOnly && !isTrial && <span className="capability-chip border-line bg-canvas text-control">
                     网页取证：{browserMode === 'attach' ? '本机浏览器' : '无头浏览器'}
                     <button type="button" aria-label="关闭网页取证" onClick={() => edit('browserMode', undefined)}><X size={13} /></button>
@@ -770,6 +774,8 @@ export function ChatShell({
                   setMode: (value) => edit('mode', value),
                   knowledgeOnly,
                   browserMode,
+                  deepSearch, searchFocus,
+                  toggleSearch: focus => composerSession.edit({ deepSearch: !deepSearch, searchFocus: focus }),
                   setBrowserMode: (value) => edit('browserMode', value),
                   setKnowledgeOnly: (value) => composerSession.edit({
                     knowledgeOnly: value, ...(value ? { browserMode: undefined } : {}),

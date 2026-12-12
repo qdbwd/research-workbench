@@ -1,4 +1,4 @@
-export type PreviewKind = 'evidence' | 'source' | 'delivery' | 'workspace' | 'screenshot'
+export type PreviewKind = 'web_snapshot' | 'evidence' | 'source' | 'delivery' | 'workspace' | 'screenshot'
   | 'changeset' | 'knowledge' | 'research_delivery' | 'research_experiment';
 
 export type PreviewTabSpec = {
@@ -14,7 +14,7 @@ export type PreviewTabSpec = {
 export type OpenPreview = (spec: PreviewTabSpec, trigger: HTMLElement) => void;
 
 export const previewLabels: Record<PreviewKind, string> = {
-  evidence: '固定引用', source: '采集资料', delivery: '交付文件', workspace: '工作区文件',
+  web_snapshot: '临时网页快照', evidence: '固定引用', source: '采集资料', delivery: '交付文件', workspace: '工作区文件',
   screenshot: '网页截图', changeset: '知识草稿', knowledge: '已发布知识',
   research_delivery: '研发成果', research_experiment: '独立实验',
 };
@@ -34,6 +34,8 @@ export function sourcePreview(id: string, title: string, url: string, version?: 
 }
 
 export function filePreview(href: string, label: string): PreviewTabSpec | undefined {
+  const snapshot = href.match(/^\/api\/web-snapshots\/([\w-]+)(?:[?#].*)?$/);
+  if (snapshot) return snapshotPreview(snapshot[1], label);
   const delivery = href.match(/^\/(?:api\/)?deliveries\/([\w-]+)(?:\/(?:download|preview))?(?:#L(\d+))?$/);
   if (delivery) {
     const [, id, line] = delivery;
@@ -50,6 +52,11 @@ export function filePreview(href: string, label: string): PreviewTabSpec | undef
   return { id: `workspace:${path}:${line ?? ''}`, label, kind: 'workspace', line,
     endpoint: `/api/workspace/preview?${query}`, downloadUrl: `/api/workspace/download?${query}`,
     fullUrl: `/files?${query}${line ? `#L${line}` : ''}` };
+}
+
+export function snapshotPreview(id: string, label: string): PreviewTabSpec {
+  const endpoint = '/api/web-snapshots/' + encodeURIComponent(id);
+  return { id: 'web_snapshot:' + id, kind: 'web_snapshot', label, endpoint, fullUrl: endpoint };
 }
 
 export function screenshotPreview(runId: string, artifactId: string): PreviewTabSpec {

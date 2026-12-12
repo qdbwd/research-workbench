@@ -31,7 +31,7 @@ export function Dialog({
   busy?: boolean;
   placement?: 'center' | 'side';
   scrollBody?: boolean;
-  size?: 'small' | 'narrow' | 'compact' | 'medium' | 'wide';
+  size?: 'small' | 'narrow' | 'compact' | 'medium' | 'wide' | 'large';
   subtitle?: string;
   icon?: ReactNode;
   headerActions?: ReactNode;
@@ -109,7 +109,7 @@ export function Dialog({
       } ${
         placement === 'side'
           ? 'inset-y-0 right-0 left-auto m-0 h-dvh max-h-none w-[min(520px,100%)] rounded-l-2xl max-md:rounded-none'
-          : `inset-0 m-auto max-h-[90dvh] rounded-2xl max-md:max-h-[94dvh] ${confirmation ? 'w-[min(440px,calc(100%_-_32px))]' : size === 'wide' ? 'w-[min(800px,calc(100%_-_24px))]' : size === 'small'
+          : `inset-0 m-auto max-h-[90dvh] rounded-2xl max-md:max-h-[94dvh] ${confirmation ? 'w-[min(440px,calc(100%_-_32px))]' : size === 'large' ? 'w-[min(720px,calc(100%_-_24px))]' : size === 'wide' ? 'w-[min(800px,calc(100%_-_24px))]' : size === 'small'
             ? 'w-[min(384px,calc(100%_-_20px))]' : size === 'compact'
               ? 'w-[min(576px,calc(100%_-_20px))]' : size === 'medium'
                 ? 'w-[min(672px,calc(100%_-_24px))]' : size === 'narrow'

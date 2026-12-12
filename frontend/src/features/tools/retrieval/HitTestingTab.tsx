@@ -90,7 +90,7 @@ export function HitTestingTab({ groups, settings, onPreview }: {
           <Select.Option value="all">全库（知识文章 + 材料库）</Select.Option>
           <Select.Option value="knowledge">仅已发布知识文章</Select.Option>
           <Select.Option value="material">仅已保存材料库</Select.Option>
-          {groups.map((group) => <Select.Option key={group.id} value={`collection:${group.id}`}>知识集：{group.name} ({group.asset_count})</Select.Option>)}
+          {groups.map((group) => <Select.Option key={group.id} value={`collection:${group.id}`}>向量知识库：{group.name} ({group.asset_count})</Select.Option>)}
         </Select>
       </label>
       <div className="grid gap-2.5 rounded-lg border border-line bg-[#fafcfa] p-3 text-xs">

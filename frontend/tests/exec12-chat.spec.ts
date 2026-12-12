@@ -38,8 +38,8 @@ test('replaces the exact paused generation on Enter and keeps knowledge controls
     const menu = page.getByRole('region', { name: '知识库挂载范围' });
     await expect(menu.getByRole('button')).toHaveCount(3);
     await capture(page, 'knowledge-popover', width);
-    await menu.getByRole('button', { name: /按知识集多选/ }).click();
-    const picker = page.getByRole('dialog', { name: '按知识集多选挂载' });
+    await menu.getByRole('button', { name: /按向量知识库多选/ }).click();
+    const picker = page.getByRole('dialog', { name: '按向量知识库多选挂载' });
     await picker.getByRole('searchbox').fill('EXEC-12');
     await picker.getByRole('button', { name: '全选', exact: true }).click();
     const checkbox = picker.getByRole('checkbox', { name: /EXEC-12 支付网关高可用专题/ });
@@ -48,7 +48,7 @@ test('replaces the exact paused generation on Enter and keeps knowledge controls
     await picker.getByRole('button', { name: '清空选择' }).click();
     await expect(checkbox).not.toBeChecked();
     await checkbox.check();
-    await picker.getByRole('button', { name: '应用所选知识集' }).click();
+    await picker.getByRole('button', { name: '应用所选向量知识库' }).click();
     await expect(page.getByRole('button', { name: '移除挂载 EXEC-12 支付网关高可用专题' })).toBeVisible();
     await page.goto('/runs/' + run.id);
     const actions = page.getByRole('group', { name: '运行操作' });

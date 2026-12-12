@@ -22,6 +22,7 @@ export type Usage = {
   root_limit: number | null;
 };
 export type RunOutputCounts = {
+  web_snapshots?: number;
   drafts: number;
   deliveries: number;
   captured_sources: number;

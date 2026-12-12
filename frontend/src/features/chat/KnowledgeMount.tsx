@@ -23,13 +23,13 @@ export function MountedKnowledgeChips({ scope, ids, groups, loading, error, tria
     const matched = groups.find((group) => group.id === id);
     return {
       id,
-      name: matched?.name ?? (loaded ? '已失效知识集' : '知识集'),
+      name: matched?.name ?? (loaded ? '已失效向量知识库' : '向量知识库'),
       stale: loaded && !matched,
     };
   });
   return <div className="flex min-w-0 flex-wrap gap-[5px]" aria-label="已挂载知识库">
     {entries.map(({ id, name, stale }) => <button key={id} type="button" disabled={disabled}
-      title={stale ? '该知识集已被删除，点击移除后再发送' : undefined}
+      title={stale ? '该向量知识库已被删除，点击移除后再发送' : undefined}
       className={`capability-chip cursor-pointer disabled:opacity-50 ${
         stale ? 'border-[#f3c8c4] bg-[#fdf2f2] text-danger' : 'border-[#cde0d8] bg-[#eef5f2] text-brand'
       }`}
@@ -92,7 +92,7 @@ export function KnowledgeMount({ scope, ids, groups, loading, error, trial, disa
       className={`inline-flex h-8 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-full border border-line px-2.5 text-xs font-medium transition-colors max-md:text-[11px] max-[480px]:w-[30px] max-[480px]:p-0
         ${scope !== 'auto' && !trial ? 'bg-[#eef5f2] text-brand hover:bg-[#e2efe9]' : 'bg-transparent text-control hover:bg-[#f3f4f6] hover:text-ink'} disabled:opacity-50`}
       onClick={() => setOpen(!visible)}>
-      <BookOpen size={13} className="shrink-0" /><span className="max-[480px]:hidden">挂载知识库</span><ChevronDown size={12} className="shrink-0 max-[480px]:hidden" />
+      <BookOpen size={13} className="shrink-0" /><span className="max-[480px]:hidden">向量知识库</span><ChevronDown size={12} className="shrink-0 max-[480px]:hidden" />
     </button>
     {trial && <span className="sr-only">试用会话使用固定资料，无法挂载知识库。</span>}
     {visible && <div id={menuId} role="region" aria-label="知识库挂载范围"
@@ -120,12 +120,12 @@ export function KnowledgeMount({ scope, ids, groups, loading, error, trial, disa
           setQuery('');
           setSelection(scope === 'collections' ? ids : []);
         }}>
-        <span><strong className="block">按知识集多选…</strong>
-          <span className="block text-[11px] text-muted">打开弹窗搜索与筛选知识集</span></span>
+        <span><strong className="block">按向量知识库多选…</strong>
+          <span className="block text-[11px] text-muted">打开弹窗搜索与筛选向量知识库</span></span>
         <StatusPill tone={scope === 'collections' ? 'success' : 'neutral'}>已选 {scope === 'collections' ? ids.length : 0}</StatusPill>
       </button>
     </div>}
-    {selection && !trial && !disabled && <Dialog title="按知识集多选挂载" size="narrow" neutralBackdrop
+    {selection && !trial && !disabled && <Dialog title="按向量知识库多选挂载" size="narrow" neutralBackdrop
       onClose={closePicker} footerStart={`已选 ${selection.length} / 10`}
       footer={<>
         <Button type="button" variant="secondary" compact disabled={!filtered.length || selection.length === 10}
@@ -136,16 +136,16 @@ export function KnowledgeMount({ scope, ids, groups, loading, error, trial, disa
             const next = selection.filter((id) => groups.some((group) => group.id === id));
             onChange(next.length ? 'collections' : 'auto', next);
             closePicker();
-          }}>应用所选知识集</Button>
+          }}>应用所选向量知识库</Button>
       </>}>
-      <input type="search" aria-label="搜索知识集名称" placeholder="搜索知识集名称…" value={query}
+      <input type="search" aria-label="搜索向量知识库名称" placeholder="搜索向量知识库名称…" value={query}
         className="mb-2.5 w-full rounded-lg border border-line bg-white px-3 py-2 text-sm"
         onChange={(event) => setQuery(event.target.value)} />
       <div className="grid gap-2">
-        {loading && <p className="m-0 text-xs text-muted">正在读取知识集…</p>}
+        {loading && <p className="m-0 text-xs text-muted">正在读取向量知识库…</p>}
         {error && <p role="alert" className="m-0 text-xs text-danger">{error}</p>}
-        {!loading && !error && !groups.length && <p className="m-0 text-xs text-muted">还没有知识集。</p>}
-        {!loading && !error && groups.length > 0 && !filtered.length && <p className="m-0 text-xs text-muted">没有匹配的知识集。</p>}
+        {!loading && !error && !groups.length && <p className="m-0 text-xs text-muted">还没有向量知识库。</p>}
+        {!loading && !error && groups.length > 0 && !filtered.length && <p className="m-0 text-xs text-muted">没有匹配的向量知识库。</p>}
         {filtered.map((group) => {
           const checked = selection.includes(group.id);
           const ready = group.chunks_total > 0 && group.chunks_embedded >= group.chunks_total;

@@ -4,6 +4,8 @@ import { useSearchParams } from 'react-router-dom';
 import { messageOf, send, useResource } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
 import { ErrorBox, Loading, PageTitle } from '../../shared/ui/components';
+import { useFeatureGuide } from '../../shared/ui/FeatureGuide';
+import { WebSearchSettingsTab } from './retrieval/WebSearchSettingsTab';
 import { AgentSettingsTabs } from './AgentSettingsTabs';
 import { ChunksPreviewDialog } from './retrieval/ChunksPreviewDialog';
 import { CollectionsAssetsTab } from './retrieval/CollectionsAssetsTab';
@@ -12,12 +14,21 @@ import { HitTestingTab } from './retrieval/HitTestingTab';
 import { assetKey, basePath, modeLabel, type AssetRef, type Collection, type RetrievalStatus } from './retrieval/types';
 
 export type { RetrievalStatus } from './retrieval/types';
-const tabs = [['docs', '知识集与文档索引'], ['hittest', '召回测试（Hit Testing）'], ['engine', '引擎与档案配置']] as const;
+const tabs = [['docs', '向量知识库与文档索引'], ['hittest', '召回测试（Hit Testing）'], ['engine', '引擎与档案配置'], ['web-search', '在线与深度搜索']] as const;
 const statClass = 'min-w-0 rounded-xl border border-line bg-white p-3.5';
 
 export function RetrievalPage() {
   const [params, setParams] = useSearchParams();
-  const tab = params.get('tab') === 'hittest' ? 'hittest' : params.get('tab') === 'engine' ? 'engine' : 'docs';
+  const web = params.get('tab') === 'web-search';
+  const guide = useFeatureGuide('在线与深度搜索使用说明', {
+    purpose: '在线搜索与深度搜索怎么配合工作？',
+    steps: [
+      <><strong>常规轻搜索 vs 深度搜索</strong>：普通聊天默认走快速轻搜索（5–15 秒），绝不擅自启动深搜；需要多维度交叉查证时，在聊天输入框「+」菜单点亮「深度搜索」（单轮生效），助手会先查内部资料缺口、输出检索计划待你确认后再并发精读；研发工作台在开启下方自主调用开关后可按需进入深度搜索。</>,
+      <><strong>开箱零付费运行</strong>：默认只启用免费公开源（内置免费聚合 + arXiv / OpenAlex / GitHub）；扩展搜索引擎（SearXNG / Tavily / Brave）仅在部署环境 <code>.env</code> 配置对应地址或密钥后才可开启，密钥绝不落库或明文显示。</>,
+      <><strong>零污染材料库与按需保留</strong>：在线搜索抓取的网页默认保存为「临时网页快照」（默认 24 小时后自动清理正文并保留原外链），不会自动污染材料库；高价值一手资料可在回答底部或预览抽屉一键保留到材料库（入库自动完成 1 次向量索引，研发交付正文引用的网页会自动固化）。</>,
+    ],
+  });
+  const tab = web ? 'web-search' : params.get('tab') === 'hittest' ? 'hittest' : params.get('tab') === 'engine' ? 'engine' : 'docs';
   const [kind, identity] = (params.get('asset') ?? '').split(':');
   const asset: AssetRef | null = (kind === 'knowledge' || kind === 'source') && identity ? { asset_kind: kind, asset_id: identity } : null;
   const [revision, setRevision] = useState(0);
@@ -65,6 +76,16 @@ export function RetrievalPage() {
       <Button className="button-secondary" onClick={() => refresh()}><RefreshCw size={15} />刷新状态</Button>
     </PageTitle>
     <AgentSettingsTabs />
+    <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+      <div className="inline-flex max-w-full flex-wrap rounded-xl border border-line bg-white p-1 text-xs font-medium" role="tablist" aria-label="检索与向量">
+        {tabs.map(([value, label]) => <button key={value} id={`rag-tab-${value}`} role="tab"
+          aria-controls={`rag-panel-${value}`} aria-selected={tab === value}
+          className={`rounded-lg px-3 py-1.5 ${tab === value ? 'bg-brand text-white' : 'text-control hover:bg-canvas'}`}
+          onClick={() => setParams(value === 'docs' ? {} : { tab: value })}>{label}</button>)}
+      </div>
+      {web ? guide.trigger : notice && <p role="status" className="m-0 rounded-lg bg-[#e3f1e8] px-3 py-1.5 text-xs text-brand">{notice}</p>}
+    </div>
+    {web ? guide.panel : <>
     <ErrorBox message={status.error || groups.error || error} />
     {status.loading && !data && <Loading />}
     {data && <section aria-label="向量索引概览" className="mb-4 grid gap-3 min-[640px]:grid-cols-2 lg:grid-cols-4">
@@ -105,22 +126,15 @@ export function RetrievalPage() {
         </div>
       </div>
     </section>}
-    <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-      <div className="inline-flex max-w-full flex-wrap rounded-xl border border-line bg-white p-1 text-xs font-medium" role="tablist" aria-label="检索与向量">
-        {tabs.map(([value, label]) => <button key={value} id={`rag-tab-${value}`} role="tab"
-          aria-controls={`rag-panel-${value}`} aria-selected={tab === value}
-          className={`rounded-lg px-3 py-1.5 ${tab === value ? 'bg-brand text-white' : 'text-control hover:bg-canvas'}`}
-          onClick={() => setParams(value === 'docs' ? {} : { tab: value })}>{label}</button>)}
-      </div>
-      {notice && <p role="status" className="m-0 rounded-lg bg-[#e3f1e8] px-3 py-1.5 text-xs text-brand">{notice}</p>}
-    </div>
+    </>}
     <div role="tabpanel" id={`rag-panel-${tab}`} aria-labelledby={`rag-tab-${tab}`} className="min-w-0">
+      {web && <WebSearchSettingsTab />}
       {tab === 'docs' && <CollectionsAssetsTab groups={groups.data ?? []} revision={revision}
         canEmbed={canEmbed} onChange={refresh} onPreview={openAsset} />}
       {tab === 'hittest' && <HitTestingTab groups={groups.data ?? []} settings={data?.settings} onPreview={openAsset} />}
       {tab === 'engine' && <EngineConfigTab data={data} refresh={refresh} />}
     </div>
-    {asset && <ChunksPreviewDialog key={assetKey(asset)} asset={asset} revision={revision} canEmbed={canEmbed}
+    {!web && asset && <ChunksPreviewDialog key={assetKey(asset)} asset={asset} revision={revision} canEmbed={canEmbed}
       onClose={() => openAsset(null)} onChange={refresh} />}
   </>;
 }

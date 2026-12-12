@@ -26,16 +26,16 @@ export function CollectionDialog({ group, onSave, onClose }: { group?: Collectio
     finally { setBusy(false); }
   }
 
-  return <Dialog title={group ? '编辑知识集' : '新建知识集'} onClose={onClose} busy={busy}
+  return <Dialog title={group ? '编辑向量知识库' : '新建向量知识库'} onClose={onClose} busy={busy}
     footer={<>
       <button type="button" className={secondaryClass} disabled={busy} onClick={onClose}>取消</button>
       <button type="submit" form="rag-collection" className={primaryClass} disabled={busy || !name.trim()}>
-        {group ? '保存知识集' : '创建知识集'}
+        {group ? '保存向量知识库' : '创建向量知识库'}
       </button>
     </>}>
     <form id="rag-collection" className="grid gap-3" onSubmit={(event) => { event.preventDefault(); void save(); }}>
       <ErrorBox message={error} />
-      <label className="grid gap-1 text-xs">知识集名称
+      <label className="grid gap-1 text-xs">向量知识库名称
         <input autoFocus value={name} onChange={(event) => setName(event.target.value)} maxLength={120} required className={inputClass} />
       </label>
       <label className="grid gap-1 text-xs">用途说明（可选）
@@ -84,7 +84,7 @@ export function MembersDialog({ group, onSave, onClose }: { group: Collection; o
     finally { setBusy(false); }
   }
 
-  return <Dialog title={`管理知识集成员 · ${group.name}`} onClose={onClose} busy={busy} scrollBody={false}
+  return <Dialog title={`管理向量知识库成员 · ${group.name}`} onClose={onClose} busy={busy} scrollBody={false}
     footer={<>
       <button type="button" className={secondaryClass} onClick={onClose} disabled={busy}>取消</button>
       <button type="button" className={primaryClass} onClick={() => void save()} disabled={busy || !selected}>保存成员</button>
@@ -97,7 +97,7 @@ export function MembersDialog({ group, onSave, onClose }: { group: Collection; o
       </div>
       <ErrorBox message={error || assets.error} />
     </div>
-    <div aria-label="知识集成员列表" className="min-h-0 flex-1 divide-y divide-line overflow-y-auto overscroll-contain px-5 py-2">
+    <div aria-label="向量知识库成员列表" className="min-h-0 flex-1 divide-y divide-line overflow-y-auto overscroll-contain px-5 py-2">
       {assets.loading && !assets.data && <Loading />}
       {assets.data?.items.map(({ asset_kind, asset_id, title, subtitle, version, chunks_total, updated_at }) => {
         const ref = { asset_kind, asset_id };

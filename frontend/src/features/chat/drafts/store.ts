@@ -1,3 +1,4 @@
+import { focusKeys, type SearchFocus } from '../../../shared/types/search';
 import type { BrowserMode } from '../../tools/browserSettings';
 import type { RagScope } from '../../tools/retrieval/types';
 
@@ -13,6 +14,10 @@ export type DraftData = {
   permission: string;
   researchMode?: true;
   trialCase?: string;
+  deepSearch?: boolean;
+  // 每次手动开启生成新标记，迟到的发送回执只能消费它自己那一次。
+  deepSearchKey?: string;
+  searchFocus?: SearchFocus;
   browserMode?: BrowserMode;
   ragScope?: RagScope;
   collectionIds?: string[];
@@ -26,6 +31,8 @@ export type MessageBody = {
   content: string; source_ids: string[]; publication_mode: DraftData['mode']; knowledge_only: boolean;
   delegation: boolean; reasoning_effort: string; request_key: string; browser_mode?: BrowserMode;
   rag_scope?: RagScope; collection_ids?: string[];
+  deep_search?: boolean;
+  search_focus?: SearchFocus;
   knowledge_mode?: true;
   replace_paused_run_id?: string; replace_paused_generation?: number;
 };
@@ -55,6 +62,7 @@ export type DraftRecord = {
   key: string; namespace: string; kind: 'draft'; scope: string; conversationId?: string; projectId?: string;
   revision: number; change: number; data: DraftData;
   pending: PendingSubmission | null;
+  consumedSearchKey?: string;
   lastAccepted?: { id: string; runId?: string; intent: PendingSubmission['intent']; followup?: FollowupAnchor };
   deleted: boolean; updatedAt: number;
 };
@@ -75,6 +83,7 @@ export function normalizeDraft(raw: unknown): DraftData {
   if (typeof value.reasoning === 'string' && value.reasoning.length <= 40) result.reasoning = value.reasoning;
   if (['ask', 'auto_review'].includes(String(value.permission))) result.permission = value.permission as string;
   if (!result.knowledgeOnly && (value.browserMode === 'attach' || value.browserMode === 'launch')) result.browserMode = value.browserMode;
+  if (focusKeys.includes(value.searchFocus as SearchFocus)) result.searchFocus = value.searchFocus as SearchFocus;
   if (value.researchMode === true) result.researchMode = true;
   if (value.knowledgeMode === true) result.knowledgeMode = true;
   if (typeof value.trialCase === 'string' && /^[a-z0-9-]{1,80}$/.test(value.trialCase)) result.trialCase = value.trialCase;
@@ -250,6 +259,10 @@ export class DraftStore {
       const row = await this.load(rows, scope);
       this.writable(row);
       if (pristineOnly && (row.revision || row.pending)) return row;
+      if (snapshot.deepSearchKey && snapshot.deepSearchKey === row.consumedSearchKey) {
+        snapshot.deepSearch = false;
+        snapshot.deepSearchKey = undefined;
+      }
       if (sameDraft(row.data, snapshot)) return row;
       row.data = snapshot;
       row.revision += 1;
@@ -277,6 +290,8 @@ export class DraftStore {
         body: { content: intent === 'send' && context ? data.content + '\n\n' + context : data.content,
           source_ids: data.selected, publication_mode: data.mode,
           knowledge_only: data.knowledgeOnly, delegation: data.delegation,
+          ...(intent === 'send' && data.searchFocus ? { search_focus: data.searchFocus } : {}),
+          ...(intent === 'send' && data.deepSearch && !data.knowledgeOnly ? { deep_search: true } : {}),
           ...(data.knowledgeMode ? { knowledge_mode: true } : {}),
           reasoning_effort: data.reasoning, request_key: crypto.randomUUID(),
           ...(intent === 'send' && guidance ? {
@@ -326,7 +341,7 @@ export class DraftStore {
       const row = await this.load(rows, scope);
       if (row.deleted || row.pending?.id !== id) return row;
       const sent = row.pending;
-      // 只退休实际发送的正文版本；保留当前会话已挂载的知识集，方便多轮连续追问。
+      // 只退休实际发送的正文版本；保留当前会话已挂载的向量知识库，方便多轮连续追问。
       if (sent.intent === 'guidance' && row.revision === sent.revision && sameDraft(row.data, sent.data)) {
         row.data = { ...row.data, content: '' };
         row.revision += 1;
@@ -336,6 +351,7 @@ export class DraftStore {
           ...row.data,
           content: '',
           selected: [],
+          ...(sent.intent === 'send' ? { deepSearch: false, deepSearchKey: undefined } : {}),
           researchMode: undefined,
           trialCase: undefined,
           browserMode: keepMount ? row.data.browserMode : undefined,
@@ -343,6 +359,13 @@ export class DraftStore {
           collectionIds: keepMount ? row.data.collectionIds : undefined,
         };
         row.revision += 1;
+      }
+      if (sent.body.deep_search) {
+        row.consumedSearchKey = sent.data.deepSearchKey;
+        if (row.data.deepSearch && row.data.deepSearchKey === sent.data.deepSearchKey) {
+          row.data = { ...row.data, deepSearch: false, deepSearchKey: undefined };
+          row.revision += 1;
+        }
       }
       row.lastAccepted = { id, runId, intent: sent.intent, ...(sent.followup ? { followup: sent.followup } : {}) };
       row.pending = null;

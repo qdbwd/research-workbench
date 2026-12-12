@@ -203,6 +203,10 @@ export function useResearchChat({
   ].join('\n') : undefined;
 
   return {
+    snapshotBranch: researchTask?.conversation_branch_id ? {
+      taskId: researchTask.id, branchId: researchTask.conversation_branch_id,
+      branchName: researchTask.conversation_branch_name ?? researchTask.viewed_branch_name ?? '当前分支',
+    } : undefined,
     topBannerSlot, composerContextSlot, workspaceViewSlot, menu, researchChip,
     submission: {
       intent: startingResearch ? 'research' as const : undefined,
