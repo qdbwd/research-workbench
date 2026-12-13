@@ -216,3 +216,16 @@ it('imports text material in-place inside the material picker dialog without lea
   await userEvent.click(picker.getByRole('button', { name: '确定（1）' }));
   expect(setSelected).toHaveBeenCalledWith(['src-new-1']);
 });
+
+it('uses flex-wrap on composer toolbar and left control group to prevent split-pane overlap', () => {
+  const { container } = render(
+    <MemoryRouter>
+      <ComposerControls {...props} />
+    </MemoryRouter>,
+  );
+  const toolbar = container.querySelector('.composer-toolbar');
+  const left = container.querySelector('.composer-toolbar-left');
+  expect(toolbar).toHaveClass('flex-wrap');
+  expect(toolbar).not.toHaveClass('flex-nowrap');
+  expect(left).toHaveClass('flex-wrap');
+});

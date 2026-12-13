@@ -137,6 +137,15 @@ for (const width of [1440, 1280, 390]) {
       await shot(page,'chat-' + index);
       if (mobile) await close(page,'返回会话');
     }
+    if (!mobile) {
+      const leftBox = await page.locator('.composer-toolbar-left').boundingBox();
+      const rightBox = await page.locator('.composer-toolbar-right').boundingBox();
+      expect(leftBox && rightBox).toBeTruthy();
+      expect(
+        leftBox!.x + leftBox!.width <= rightBox!.x + 1 ||
+        leftBox!.y + leftBox!.height <= rightBox!.y + 1,
+      ).toBe(true);
+    }
     await expect(input).toHaveValue('保留输入草稿');
     expect(errors).toEqual([]);
   });

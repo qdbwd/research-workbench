@@ -237,8 +237,8 @@ export function ComposerControls(props: Props) {
         </div>
       )}
 
-      <div className="composer-toolbar mt-1.5 flex flex-nowrap items-center justify-between gap-1.5 max-md:gap-[3px]">
-        <div className="composer-toolbar-left flex min-w-0 items-center gap-1.5 max-md:gap-[3px]">
+      <div className="composer-toolbar mt-1.5 flex flex-wrap items-center justify-between gap-1.5 max-md:gap-[3px]">
+        <div className="composer-toolbar-left flex min-w-0 flex-wrap items-center gap-1.5 max-md:gap-[3px]">
           <div ref={container} className="composer-menu composer-popover-anchor relative shrink-0">
             <Button
               ref={trigger}

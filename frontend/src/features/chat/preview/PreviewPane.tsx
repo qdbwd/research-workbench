@@ -74,14 +74,14 @@ export function PreviewPane({ tabs, active, narrow, activate, close, collapse, r
           activate(tabs[next].id);
         }}>
         {tabs.map((tab) => <div key={tab.id} data-active={active.id === tab.id}
-          className="flex max-w-[185px] shrink-0 items-center gap-0.5 rounded-lg border border-transparent data-[active=true]:border-[#cde0d8] data-[active=true]:bg-[#eef5f2] data-[active=true]:text-brand">
+          className="flex max-w-[185px] shrink-0 items-center gap-0.5 rounded-lg border border-transparent data-[active=true]:border-[#cde0d8] data-[active=true]:bg-[#eef5f2] data-[active=true]:text-brand has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-1 has-[:focus-visible]:outline-[#b7d4c9]">
           <button type="button" role="tab" id={tabId(tab)} aria-controls={panelId} aria-selected={active.id === tab.id}
             tabIndex={active.id === tab.id ? 0 : -1} title={tab.label} onClick={() => activate(tab.id)}
-            className="flex min-w-0 max-w-[158px] items-center gap-1.5 rounded-lg py-1.5 pr-1 pl-2 text-xs aria-selected:font-semibold">
+            className="flex min-w-0 max-w-[158px] cursor-pointer items-center gap-1.5 rounded-lg border-0 bg-transparent py-1.5 pr-1 pl-2 text-xs focus-visible:outline-none aria-selected:font-semibold">
             <FileText size={14} className="shrink-0" aria-hidden="true" /><span className="truncate">{tab.label}</span>
           </button>
           <button type="button" tabIndex={active.id === tab.id ? 0 : -1} aria-label={`关闭 ${tab.label}`}
-            className="mr-[3px] grid size-5 shrink-0 place-items-center rounded-md text-muted hover:bg-sidebar"
+            className="mr-[3px] grid size-5 shrink-0 cursor-pointer place-items-center rounded-md border-0 bg-transparent text-muted hover:bg-sidebar focus-visible:outline-none"
             onClick={() => close(tab.id)}><X size={13} aria-hidden="true" /></button>
         </div>)}
       </div>

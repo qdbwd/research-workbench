@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { GenericPreview } from './GenericPreview';
+import { PreviewPane } from './PreviewPane';
 import { PreviewResource } from './PreviewResource';
 import { filePreview, knowledgePreview, sourcePreview } from './spec';
 
@@ -56,4 +57,27 @@ it.each([
   );
   expect(await screen.findByRole('button', { name: '重试读取' })).toBeVisible();
   expect(screen.queryByText(deletedTitle)).not.toBeInTheDocument();
+});
+
+it('keeps tab focus ring on the outer pill container without splitting tab and close buttons', () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ deleted: true, version_id: 'v1' })));
+  const tab = sourcePreview('doc', '测试资料', '/sources/doc', 'v1');
+  render(
+    <MemoryRouter>
+      <PreviewPane
+        tabs={[tab]}
+        active={tab}
+        narrow
+        activate={vi.fn()}
+        close={vi.fn()}
+        collapse={vi.fn()}
+      />
+    </MemoryRouter>,
+  );
+  const tabButton = screen.getByRole('tab', { name: '测试资料' });
+  const closeButton = screen.getByRole('button', { name: '关闭 测试资料' });
+  const pill = tabButton.parentElement;
+  expect(pill).toHaveClass('has-[:focus-visible]:outline-2');
+  expect(tabButton).toHaveClass('border-0', 'bg-transparent', 'focus-visible:outline-none', 'cursor-pointer');
+  expect(closeButton).toHaveClass('border-0', 'bg-transparent', 'focus-visible:outline-none', 'cursor-pointer');
 });

@@ -180,4 +180,10 @@ it('shows unavailable retention copy in snapshots section and retry button on no
   expect(await screen.findByText('暂时无法读取快照')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: '重试' }));
   expect(await screen.findByText('重试后正文')).toBeVisible();
+  const countSpan = screen.getByText('已显示 5 / 5 字');
+  const doneSpan = screen.getByText('已显示全部正文');
+  expect(countSpan.tagName).toBe('SPAN');
+  expect(doneSpan.tagName).toBe('SPAN');
+  expect(countSpan).not.toBe(doneSpan);
+  expect(countSpan.parentElement).toBe(doneSpan.parentElement);
 });

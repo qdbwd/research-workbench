@@ -114,13 +114,15 @@ export function WebSnapshotPreview({ endpoint }: { endpoint: string }) {
       </div>
       <ErrorBox message={failure ? messageOf(failure) : ''} />
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
-        已显示 {last.end.toLocaleString()} / {data.total_chars.toLocaleString()} 字
+        <span>
+          已显示 {last.end.toLocaleString()} / {data.total_chars.toLocaleString()} 字
+        </span>
         {last.has_more ? (
           <Button compact variant="secondary" disabled={loading} onClick={more}>
             加载更多（下一段 6,000 字）
           </Button>
         ) : (
-          '已显示全部正文'
+          <span>已显示全部正文</span>
         )}
       </div>
     </div>
