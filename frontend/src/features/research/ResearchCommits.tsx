@@ -364,12 +364,17 @@ export function ResearchCommits({ task, onChanged, onRefresh, onSelectBranch, on
     onSelectBranch?.(id);
   }
   function restored(next?: ResearchTask) {
+    const targetCommit = restore?.commit ?? null;
     setRestore(undefined);
     setMode('work');
     setSelected('');
     if (next) {
       onChanged(next);
-      setNotice('工作区已恢复。');
+      setNotice(
+        targetCommit
+          ? `已将旧提交 ${snapshotHash(targetCommit)} 的内容恢复到当前工作区；核对下方差异后可点击「提交当前变更」固定为新提交，或点击「丢弃未提交改动」撤销。`
+          : '已丢弃未提交改动，工作区已回到最新提交。',
+      );
     }
     refreshView();
   }

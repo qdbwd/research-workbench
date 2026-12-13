@@ -117,6 +117,13 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, onSelectBranch, re
   );
   const canRestart = accepted && Boolean(selected.acceptance_commit_id && task.home_conversation_id &&
     (task.status === 'completed' || task.status === 'closed'));
+  const restartDisabledReason = !accepted
+    ? '成果通过验收后才可开启新一轮研发'
+    : task.status !== 'completed' && task.status !== 'closed'
+      ? '当前研发任务仍在进行中，仅在任务结案后可基于验收里程碑开启新一轮'
+      : !selected.acceptance_commit_id || !task.home_conversation_id
+        ? '缺少验收里程碑提交或主会话记录，无法开启新一轮'
+        : undefined;
   const snapshot = useResource<ResearchMap>(showMap ? base + '/map?revision_id=' + selected.source_revision_id : null);
   useEffect(() => {
     if (triggered === 'draft' || triggered === 'restart') {
@@ -288,7 +295,7 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, onSelectBranch, re
             : <Button className="button-secondary text-xs text-brand" disabled={!accepted || busy}
               onClick={() => void createDraft()}><Sparkles size={13} /> 转为知识库草稿</Button>}
           {accepted && (
-            <Button className="text-xs" disabled={!canRestart} onClick={() => { setError(''); setExit('restart'); }}>
+            <Button className="text-xs" disabled={!canRestart} title={restartDisabledReason} onClick={() => { setError(''); setExit('restart'); }}>
               <GitFork size={13} aria-hidden="true" /> 基于本次验收开启新一轮
             </Button>
           )}
@@ -449,7 +456,7 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, onSelectBranch, re
         : <Button className="button-secondary text-xs text-brand" disabled={busy} onClick={() => void createDraft()}>
           <Sparkles size={14} aria-hidden="true" /> 一键转为知识库草稿
         </Button>}
-      <Button className="text-xs" disabled={!canRestart} onClick={() => { setError(''); setExit('restart'); }}>
+      <Button className="text-xs" disabled={!canRestart} title={restartDisabledReason} onClick={() => { setError(''); setExit('restart'); }}>
         <GitFork size={14} aria-hidden="true" /> 基于本次验收开启新一轮研发
       </Button>
       <Button className="button-secondary text-xs" onClick={() => downloadMarkdown(selected)}><Download size={13} /> 下载 .md</Button>

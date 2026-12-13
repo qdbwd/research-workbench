@@ -229,3 +229,17 @@ it('uses flex-wrap on composer toolbar and left control group to prevent split-p
   expect(toolbar).not.toHaveClass('flex-nowrap');
   expect(left).toHaveClass('flex-wrap');
 });
+
+it('omits redundant 添加 heading inside the plus popover menu', async () => {
+  render(
+    <MemoryRouter>
+      <ComposerControls {...props} />
+    </MemoryRouter>,
+  );
+
+  await userEvent.click(screen.getByRole('button', { name: '更多设置与材料' }));
+  const menu = screen.getByRole('menu', { name: '更多设置与材料' });
+  expect(within(menu).getByRole('menuitem', { name: '文件和文件夹' })).toBeVisible();
+  expect(within(menu).getByRole('menuitem', { name: '本次任务设置' })).toBeVisible();
+  expect(within(menu).queryByText('添加')).not.toBeInTheDocument();
+});

@@ -617,3 +617,58 @@ it('filters retired evidence from commit map, snapshot diff, and cross-branch ad
     }
   }
 });
+
+it('disables both restart buttons with clear title reasons when accepted delivery cannot restart yet', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    items: [{
+      id: 'd-acc',
+      status: 'accepted',
+      drain_state: 'settled',
+      branch_id: 'branch',
+      branch_name: 'main',
+      branch_archived: false,
+      source_revision_id: 'rev',
+      submit_run_id: 'run-1',
+      created_at: '2026-12-13',
+      acceptance_commit_id: 'commit-1',
+      content: { title: '阶段验收成果', diagnosis: '诊断', recommendations: '建议', limitations: '', materials: [] },
+      evidence: [],
+      blockers: [],
+    }],
+  })));
+
+  const { rerender } = render(
+    <MemoryRouter>
+      <EmbeddedResearchDeliveries task={{ ...task, status: 'open' }} onChanged={vi.fn()} />
+    </MemoryRouter>,
+  );
+
+  const expectedOpenReason = '当前研发任务仍在进行中，仅在任务结案后可基于验收里程碑开启新一轮';
+  const topBtn = await screen.findByRole('button', { name: '基于本次验收开启新一轮' });
+  const bottomBtn = screen.getByRole('button', { name: '基于本次验收开启新一轮研发' });
+  expect(topBtn).toBeDisabled();
+  expect(bottomBtn).toBeDisabled();
+  expect(topBtn).toHaveAttribute('title', expectedOpenReason);
+  expect(bottomBtn).toHaveAttribute('title', expectedOpenReason);
+
+  rerender(
+    <MemoryRouter>
+      <EmbeddedResearchDeliveries task={{ ...task, status: 'completed', home_conversation_id: null }} onChanged={vi.fn()} />
+    </MemoryRouter>,
+  );
+  const expectedMissingReason = '缺少验收里程碑提交或主会话记录，无法开启新一轮';
+  expect(topBtn).toBeDisabled();
+  expect(bottomBtn).toBeDisabled();
+  expect(topBtn).toHaveAttribute('title', expectedMissingReason);
+  expect(bottomBtn).toHaveAttribute('title', expectedMissingReason);
+
+  rerender(
+    <MemoryRouter>
+      <EmbeddedResearchDeliveries task={{ ...task, status: 'completed' }} onChanged={vi.fn()} />
+    </MemoryRouter>,
+  );
+  expect(topBtn).toBeEnabled();
+  expect(bottomBtn).toBeEnabled();
+  expect(topBtn).not.toHaveAttribute('title');
+  expect(bottomBtn).not.toHaveAttribute('title');
+});

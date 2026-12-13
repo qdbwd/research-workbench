@@ -261,7 +261,6 @@ export function ComposerControls(props: Props) {
                 role="menu"
                 aria-label="更多设置与材料"
               >
-                <div className="px-2.5 pt-1.5 pb-1 text-[11px] font-medium text-muted">添加</div>
                 <button
                   type="button"
                   role="menuitem"

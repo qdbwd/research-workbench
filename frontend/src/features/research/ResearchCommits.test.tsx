@@ -240,3 +240,19 @@ it('shows cancel and danger actions on branch delete and refreshes immediately o
   await user.click(dialog.getByRole('button', { name: '取消' }));
   expect(screen.queryByRole('dialog', { name: '删除分支？' })).not.toBeInTheDocument();
 });
+
+it('shows distinct plain-language notices when discarding uncommitted changes versus restoring an old commit', async () => {
+  const { user } = scenario(true);
+  await user.click(await screen.findByRole('button', { name: /丢弃未提交改动/ }));
+  const discardDialog = within(screen.getByRole('dialog', { name: '丢弃未提交改动' }));
+  await user.click(discardDialog.getByRole('button', { name: '确认丢弃' }));
+  expect(await screen.findByRole('status')).toHaveTextContent('已丢弃未提交改动，工作区已回到最新提交。');
+
+  await user.click(screen.getByRole('button', { name: /#abc1234.*固定基线/ }));
+  await user.click(await screen.findByRole('button', { name: /恢复工作区到此提交/ }));
+  const restoreDialog = within(screen.getByRole('dialog', { name: '恢复工作区到此提交' }));
+  await user.click(restoreDialog.getByRole('button', { name: '确认恢复' }));
+  expect(await screen.findByRole('status')).toHaveTextContent(
+    '已将旧提交 #abc1234 的内容恢复到当前工作区；核对下方差异后可点击「提交当前变更」固定为新提交，或点击「丢弃未提交改动」撤销。',
+  );
+});

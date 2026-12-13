@@ -145,14 +145,19 @@ function ProcessGroup({ items, running }: { items: ThreadItem[]; running: boolea
   const lastTime = Date.parse(lastItem.created_at ?? '') + (lastItem.duration_ms ?? 0);
   const seconds = Math.round(Math.max(elapsed, Number.isFinite(lastTime - firstTime) ? lastTime - firstTime : 0) / 1000);
   const Arrow = open ? ChevronDown : ChevronRight;
+  const runningLabel = activeTool?.kind === 'subagent'
+    ? '思考中 · 正在执行子任务…'
+    : activeTool?.name
+      ? '思考中 · 正在' + toolLabel(activeTool.name) + '…'
+      : '思考中';
   return <div className="flex flex-col gap-1.5">
     <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
-      className="inline-flex cursor-pointer items-center gap-1.5 self-start rounded-[7px] py-[3px] pr-1.5 pl-0.5 text-[12.5px] font-medium text-muted hover:bg-canvas hover:text-ink">
-      {running && <span className="size-1.5 animate-pulse rounded-full bg-brand motion-reduce:animate-none" />}
-      <span>{running ? (activeTool?.name ? '思考中 · 正在' + toolLabel(activeTool.name) + '…' : '思考中') :
+      className="inline-flex max-w-full cursor-pointer items-center gap-1.5 self-start rounded-[7px] py-[3px] pr-1.5 pl-0.5 text-left text-[12.5px] font-medium text-muted hover:bg-canvas hover:text-ink">
+      {running && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-brand motion-reduce:animate-none" />}
+      <span className="min-w-0 truncate">{running ? runningLabel :
         (seconds > 0 ? `已思考 ${seconds} 秒` : '已思考') + (tools.length ? ` · ${tools.length} 个步骤` : '')}
         {failures > 0 && `（${failures} 项失败）`}</span>
-      <Arrow size={14} aria-hidden="true" />
+      <Arrow size={14} className="shrink-0" aria-hidden="true" />
     </button>
     {open && <div className="flex flex-col gap-[7px] pl-1.5">
       {items.map((item) => item.kind === 'reasoning'

@@ -187,3 +187,41 @@ it('shows unavailable retention copy in snapshots section and retry button on no
   expect(countSpan).not.toBe(doneSpan);
   expect(countSpan.parentElement).toBe(doneSpan.parentElement);
 });
+
+it('renders web snapshot content with Markdown headings, bold text, and links instead of raw syntax', async () => {
+  vi.stubGlobal('fetch', async () =>
+    Response.json({
+      ...item,
+      content: '## 架构要点\n\n包含 **核心结论** 与 [官方文档](https://docs.example.org/spec)。',
+      next_start: null,
+      has_more: false,
+      total_chars: 52,
+      end: 52,
+      expires_at: '2026-12-13T00:00:00Z',
+    }),
+  );
+  const tab = snapshotPreview('md-1', '资料');
+  render(
+    <MemoryRouter>
+      <WorkspaceContext.Provider value={{ refresh: vi.fn(), version: 0 }}>
+        <PreviewPane
+          tabs={[tab]}
+          active={tab}
+          narrow
+          activate={vi.fn()}
+          collapse={vi.fn()}
+          close={vi.fn()}
+        />
+      </WorkspaceContext.Provider>
+    </MemoryRouter>,
+  );
+
+  const heading = await screen.findByRole('heading', { level: 2, name: '架构要点' });
+  expect(heading).toBeVisible();
+  expect(screen.getByText('核心结论').tagName).toBe('STRONG');
+  const docLink = screen.getByRole('link', { name: '官方文档' });
+  expect(docLink).toHaveAttribute('href', 'https://docs.example.org/spec');
+  expect(docLink).toHaveAttribute('target', '_blank');
+  expect(screen.queryByText(/## 架构要点/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/\*\*核心结论\*\*/)).not.toBeInTheDocument();
+});

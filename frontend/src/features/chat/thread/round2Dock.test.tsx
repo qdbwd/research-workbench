@@ -53,3 +53,45 @@ it('focuses the always-visible free answer when clicking its number and guards I
   await waitFor(() => expect(onResolved).toHaveBeenCalledOnce());
   expect(fetcher).toHaveBeenCalledOnce();
 });
+
+it('shows stable truncated subagent label in process header without leaking long prompt text', async () => {
+  const longPrompt = '请全面检索近五年所有分布式共识协议论文并逐篇对比吞吐、延迟、容错边界与生产部署案例'.repeat(4);
+  const user = userEvent.setup();
+  render(
+    <MemoryRouter>
+      <TurnView
+        turn={testTurn({
+          id: 'run-subagent',
+          status: 'running',
+          items: [
+            {
+              id: 'sub-1',
+              kind: 'subagent',
+              name: longPrompt,
+              status: 'running',
+              summary: '正在检索论文',
+            },
+          ],
+        })}
+        anchor={null}
+        onFork={async () => {}}
+        forkBusy={false}
+      />
+    </MemoryRouter>,
+  );
+
+  const toggle = screen.getByRole('button', { name: '思考中 · 正在执行子任务…' });
+  expect(toggle).toHaveClass('max-w-full', 'text-left');
+  expect(toggle.textContent).toBe('思考中 · 正在执行子任务…');
+  expect(toggle.textContent).not.toContain(longPrompt);
+
+  const labelSpan = screen.getByText('思考中 · 正在执行子任务…');
+  expect(labelSpan).toHaveClass('min-w-0', 'truncate');
+  const dot = toggle.querySelector('span.rounded-full');
+  expect(dot).toHaveClass('shrink-0');
+  const arrow = toggle.querySelector('svg');
+  expect(arrow).toHaveClass('shrink-0');
+
+  await user.click(toggle);
+  expect(screen.getByText(longPrompt)).toBeVisible();
+});

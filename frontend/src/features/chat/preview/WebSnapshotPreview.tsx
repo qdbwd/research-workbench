@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { api, ApiError, messageOf, useResource } from '../../../shared/api/api';
 import { useWorkspace } from '../../../shared/state/workspace';
 import { Button } from '../../../shared/ui/Button';
-import { ErrorBox, Loading } from '../../../shared/ui/components';
+import { ErrorBox, Loading, Markdown } from '../../../shared/ui/components';
 import { Original, type SnapshotMeta, useRetain } from '../WebSnapshotsSection';
 
 type Page = SnapshotMeta & {
@@ -108,9 +108,8 @@ export function WebSnapshotPreview({ endpoint }: { endpoint: string }) {
       <span>
         {data.url} · 共 {data.total_chars.toLocaleString()} 字
       </span>
-      <div className="whitespace-pre-wrap text-sm leading-[1.9] text-ink">
-        {data.content}
-        {extra.map((page) => page.content).join('')}
+      <div className="min-w-0 text-sm leading-[1.9] text-ink [overflow-wrap:anywhere] [&_.markdown]:text-sm [&_.markdown]:leading-[1.9]">
+        <Markdown text={data.content + extra.map((page) => page.content).join('')} />
       </div>
       <ErrorBox message={failure ? messageOf(failure) : ''} />
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
