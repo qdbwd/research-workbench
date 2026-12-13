@@ -12,6 +12,47 @@ import { Dialog } from './Dialog';
 
 export type OpenMarkdownFile = (href: string, label: string, trigger: HTMLAnchorElement) => void;
 const MarkdownLinks = createContext<{ onOpenFile?: OpenMarkdownFile }>({});
+const InsideLink = createContext(false);
+
+/** URL 解析器先规范化缩写 IP 和转义字符。浏览器端无法验证 DNS 或重定向终点。 */
+function publicImage(src: string) {
+  if (!/^https?:\/\/[^/\\\s]/i.test(src) || /[\\\s]/.test(src)) return false;
+  try {
+    const url = new URL(src);
+    const host = url.hostname.replace(/\.+$/, '').toLowerCase();
+    if (
+      url.username
+      || url.password
+      || host.startsWith('[')
+      || !host.includes('.')
+      || /(?:^|\.)(localhost|localdomain|local|internal|lan|home|arpa)$/.test(host)
+    ) return false;
+    if (!/^\d+\.\d+\.\d+\.\d+$/.test(host)) return true;
+    const [a, b, c] = host.split('.').map(Number);
+    return !(a === 0 || a === 10 || a === 127 || a >= 224 ||
+      (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && (b === 168 || (b === 0 && (c === 0 || c === 2)))) ||
+      (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) ||
+      (a === 203 && b === 0 && c === 113));
+  } catch {
+    return false;
+  }
+}
+
+const SafeMarkdownImage: NonNullable<Components['img']> = ({ src, alt }) => {
+  const [failed, setFailed] = useState('');
+  const linked = useContext(InsideLink);
+  if (typeof src !== 'string' || !publicImage(src)) return <>[图片：{alt || '图片'}]</>;
+  const label = alt || '查看原图';
+  const content = failed === src ? <>[图片：{label} ↗]</> : (
+    <img key={src} src={src} alt={label} loading="lazy" decoding="async" referrerPolicy="no-referrer"
+      className="max-h-[520px] max-w-full rounded-lg border border-[#e5e7eb] object-contain"
+      onLoad={() => setFailed('')}
+      onError={() => setFailed(src)} />
+  );
+  return linked ? content : <a href={src} target="_blank" rel="noreferrer noopener">{content}</a>;
+};
 
 export function ObjectLink({ href, children, onOpenFile }: {
   href: string; children: ReactNode; onOpenFile?: OpenMarkdownFile;
@@ -23,7 +64,8 @@ export function ObjectLink({ href, children, onOpenFile }: {
   }}><FileText className="inline-obj-icon" size={13} aria-hidden="true" />{children}</Link>;
 }
 
-const MarkdownAnchor: NonNullable<Components['a']> = ({ href, children }) => {
+const MarkdownAnchor: NonNullable<Components['a']> = ({ href, children: content }) => {
+  const children = <InsideLink.Provider value>{content}</InsideLink.Provider>;
   const { onOpenFile } = useContext(MarkdownLinks);
   const delivery = href?.match(/^\/api\/deliveries\/([a-f0-9-]+)\/(?:download|preview)(#L\d+)?$/);
   // 交付文件先进入全文阅读器；下载按钮在阅读器中仍走原 HTTP 接口。
@@ -45,28 +87,35 @@ const MarkdownAnchor: NonNullable<Components['a']> = ({ href, children }) => {
     : <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>;
 };
 
+function wrapPlainBareUrls(part: string): string {
+  return part.replace(/https?:\/\/[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+/g, (raw) => {
+    let url = raw;
+    let trail = '';
+    while (url.length > 0 && /[.,;:!?'")\]"]$/.test(url)) {
+      const ch = url.at(-1)!;
+      if (ch === ')' && (url.match(/\(/g)?.length ?? 0) >= (url.match(/\)/g)?.length ?? 0)) break;
+      if (ch === ']' && (url.match(/\[/g)?.length ?? 0) >= (url.match(/\]/g)?.length ?? 0)) break;
+      trail = ch + trail;
+      url = url.slice(0, -1);
+    }
+    return `<${url}>${trail}`;
+  });
+}
+
 /** 防止 GFM 自动链接贪婪吞并紧随裸 URL 后的中文字符与全角标点，保留代码块与显式链接不变。 */
 function isolateBareUrls(source: string): string {
-  // 按围栏代码块（``` / ~~~） / 行内代码 / 已有 Markdown 或尖括号链接切片，仅处理纯文本段里的裸 URL。
-  const token = /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`|\[[^\]]*\]\([^)\n]+\)|<https?:\/\/[^>\s]+>)/g;
-  return source
-    .split(token)
-    .map((part, idx) => {
-      if (idx % 2 === 1) return part;
-      return part.replace(/https?:\/\/[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+/g, (raw) => {
-        let url = raw;
-        let trail = '';
-        while (url.length > 0 && /[.,;:!?'")\]"]$/.test(url)) {
-          const ch = url.at(-1)!;
-          if (ch === ')' && (url.match(/\(/g)?.length ?? 0) >= (url.match(/\)/g)?.length ?? 0)) break;
-          if (ch === ']' && (url.match(/\[/g)?.length ?? 0) >= (url.match(/\]/g)?.length ?? 0)) break;
-          trail = ch + trail;
-          url = url.slice(0, -1);
-        }
-        return `<${url}>${trail}`;
-      });
-    })
-    .join('');
+  // 按围栏代码块（3+ 反引号或波浪线）/ 行内代码 / 已有 Markdown 或尖括号链接切片，仅处理纯文本段里的裸 URL。
+  const token = /(^[ \t]*(`{3,})[^`\n]*\n[\s\S]*?(?:^[ \t]*\2`*[ \t]*(?:\n|(?![\s\S]))|(?![\s\S]))|^[ \t]*(~{3,})[^\n]*\n[\s\S]*?(?:^[ \t]*\3~*[ \t]*(?:\n|(?![\s\S]))|(?![\s\S]))|(`{3,})[\s\S]*?\4|(~{3,})[\s\S]*?\5|`[^`\n]+`|\[[^\]]*\]\([^)\n]+\)|<https?:\/\/[^>\s]+>)/gm;
+  let out = '';
+  let lastIndex = 0;
+  for (const match of source.matchAll(token)) {
+    const index = match.index ?? 0;
+    if (index > lastIndex) out += wrapPlainBareUrls(source.slice(lastIndex, index));
+    out += match[0];
+    lastIndex = index + match[0].length;
+  }
+  if (lastIndex < source.length) out += wrapPlainBareUrls(source.slice(lastIndex));
+  return out;
 }
 
 /** 保留正文对象链接和独立阅读入口；材料中的原始 HTML 不执行。 */
@@ -86,11 +135,7 @@ export function Markdown({
         components={{
           a: MarkdownAnchor,
           table: ({ children }) => <div className="markdown-table-scroll"><table>{children}</table></div>,
-          img: ({ src, alt }) => (
-            <a href={src} target="_blank" rel="noreferrer noopener">
-              [图片：{alt || '查看原图'}]
-            </a>
-          ),
+          img: SafeMarkdownImage,
         }}
       >
         {isolateBareUrls(text)}

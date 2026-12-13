@@ -19,13 +19,16 @@ from typing import Any
 from urllib.parse import urljoin
 
 import httpx
-import trafilatura
 from ddgs import DDGS
 from ddgs.exceptions import DDGSException, RatelimitException, TimeoutException
 from pypdf import PdfReader
 
 from knowledgeops_agent.core.config import Settings
 from knowledgeops_agent.persistence.models import Run
+from knowledgeops_agent.sources.html_extract import extract_html_to_markdown
+from knowledgeops_agent.sources.html_extract import (
+    normalize_trafilatura_markdown as normalize_trafilatura_markdown,
+)
 from knowledgeops_agent.sources.passages import extract_outline, locate_passages
 from knowledgeops_agent.sources.providers import (
     ExternalSearchDisabled,
@@ -48,46 +51,9 @@ from knowledgeops_agent.sources.search_config import (
 from knowledgeops_agent.sources.service import SourceService
 from knowledgeops_agent.sources.snapshots import WebSnapshotService
 
-_FENCE_ONLY_RE = re.compile(r"^```[A-Za-z0-9_+-]*$")
-_TRAILING_OPEN_FENCE_RE = re.compile(r"^(.+?\S)[ \t]*(```[A-Za-z0-9_+-]*)[ \t]*$")
-_TRAILING_CLOSE_FENCE_RE = re.compile(r"^(.+?)[ \t]*(```)[ \t]*$")
-
 SCANNED_PDF_UNSUPPORTED_MESSAGE = (
     "该在线 PDF 为扫描件或受加密保护，未启用同步 OCR；请下载后通过材料库上传走异步 OCR 解析"
 )
-
-
-def normalize_trafilatura_markdown(text: str) -> str:
-    """修正 trafilatura 把 ``` 粘在列表/段落行尾导致后续全文代码围栏翻转的问题，并保证截断后围栏闭合。"""
-    cleaned = text.replace("\x00", "").replace("\r\n", "\n").replace("\r", "\n")
-    out: list[str] = []
-    in_fence = False
-    for line in cleaned.splitlines():
-        stripped = line.strip()
-        if _FENCE_ONLY_RE.match(stripped):
-            in_fence = not in_fence
-            out.append(stripped)
-            continue
-        if not in_fence:
-            matched = _TRAILING_OPEN_FENCE_RE.match(line)
-            if matched and line.count("```") % 2 == 1:
-                out.append(matched.group(1))
-                out.append("")
-                out.append(matched.group(2))
-                in_fence = True
-                continue
-        else:
-            matched = _TRAILING_CLOSE_FENCE_RE.match(line)
-            if matched and line.count("```") % 2 == 1:
-                out.append(matched.group(1))
-                out.append("```")
-                out.append("")
-                in_fence = False
-                continue
-        out.append(line)
-    if in_fence:
-        out.append("```")
-    return "\n".join(out).strip()
 
 
 def public_url(value: str) -> httpx.URL:
@@ -285,6 +251,7 @@ class PublicWebReader:
                             "Host": current.netloc.decode("ascii"),
                             "User-Agent": "KnowledgeOps/0.1 (public research)",
                             "Accept-Encoding": "identity",
+                            "Accept": "text/markdown, text/html;q=0.9, application/xhtml+xml;q=0.8, */*;q=0.5",
                         },
                         extensions={"sni_hostname": current.host},
                     ) as response:
@@ -634,28 +601,16 @@ class WebResearchService:
 
         if snapshot.mime_type in {"text/plain", "text/markdown"}:
             title = snapshot.url
-            body = snapshot.data.decode("utf-8", errors="replace").replace("\x00", "").strip()
+            body = snapshot.data.decode("utf-8", errors="replace").replace("\x00", "")
+            if snapshot.mime_type == "text/plain":
+                body = body.strip()
             body_format = "markdown" if snapshot.mime_type == "text/markdown" else "text"
             parser = "text-v1"
             content_kind = "html"
         else:
-            raw_body = trafilatura.extract(
-                snapshot.data,
-                url=snapshot.url,
-                include_comments=False,
-                include_links=True,
-                include_formatting=True,
-                include_tables=True,
-                output_format="markdown",
-                with_metadata=False,
-            )
-            body = normalize_trafilatura_markdown(raw_body) if raw_body else ""
-            metadata = trafilatura.extract_metadata(
-                trafilatura.load_html(snapshot.data), default_url=snapshot.url
-            )
-            title = (metadata.title if metadata else None) or snapshot.url
+            extracted = extract_html_to_markdown(snapshot.data, url=snapshot.url)
+            body, title, parser = extracted.body, extracted.title, extracted.parser
             body_format = "markdown"
-            parser = f"trafilatura-{trafilatura.__version__}-markdown-v1"
             content_kind = "html"
 
             # 动态渲染页静态字数过短时，若全部安全与预算前提满足，先原子预占配额再执行单次无头降级
@@ -669,17 +624,17 @@ class WebResearchService:
                     on_dynamic_fallback()
                 try:
                     rendered = self.dynamic_fetcher(snapshot.url)
-                    rendered_text = str(rendered.get("text") or "").strip()
+                    final_url = str(rendered.get("url") or snapshot.url)
+                    html = rendered.get("html")
+                    rich = extract_html_to_markdown(html, url=final_url) if html else None
+                    use_html = rich is not None and len(rich.body.strip()) >= 60
+                    rendered_text = rich.body if use_html else str(rendered.get("text") or "").strip()
                     if len(rendered_text) >= 60:
                         body = rendered_text
-                        title = str(rendered.get("title") or title)[:500]
-                        snapshot = WebSnapshot(
-                            str(rendered.get("url") or snapshot.url),
-                            rendered_text.encode("utf-8"),
-                            "text/markdown",
-                        )
+                        title = str(rendered.get("title") or (rich.title if rich else title))[:500]
+                        snapshot = WebSnapshot(final_url, body.encode("utf-8"), "text/markdown")
                         content_kind = "browser"
-                        parser = "playwright-headless-fallback-v1"
+                        parser = "playwright-headless-markdown-v1" if use_html else "playwright-headless-fallback-v1"
                 except Exception:
                     # 降级失败不掩盖原始提取逻辑（配额已在启动前预占，防无限重试与竞态超限）
                     pass

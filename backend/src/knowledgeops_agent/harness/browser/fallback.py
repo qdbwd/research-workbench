@@ -51,6 +51,7 @@ async def _fetch_once(
                     "url": str(final_url),
                     "title": title,
                     "text": text,
+                    "html": str(raw.get("html") or ""),
                 }
 
 

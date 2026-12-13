@@ -8,13 +8,12 @@ import hashlib
 import json
 from dataclasses import dataclass
 
-import trafilatura
 from sqlalchemy import select
 
 from knowledgeops_agent.app.lifecycle.access import DetailsExpired, require_readable_run
 from knowledgeops_agent.harness.browser.errors import BrowserToolError
 from knowledgeops_agent.persistence.models import Run, RunArtifact
-from knowledgeops_agent.sources.web import normalize_trafilatura_markdown
+from knowledgeops_agent.sources.html_extract import close_fences, extract_html_to_markdown
 
 PNG = b"\x89PNG\r\n\x1a\n"
 SCREENSHOT_KIND = "browser_screenshot"
@@ -41,35 +40,17 @@ def _normalize_plain_paragraphs(raw_text: str) -> str:
 
 
 def _extract_markdown(raw: dict, max_chars: int) -> str:
-    """优先用 trafilatura 将渲染后可见 HTML 提取为结构化 Markdown，提取不足时回退到分段纯文本。"""
+    """优先用共享抽取器 将渲染后可见 HTML 提取为结构化 Markdown，提取不足时回退到分段纯文本。"""
     plain = _normalize_plain_paragraphs(raw.get("text") or "")
     raw_html = raw.get("html")
     if isinstance(raw_html, str) and raw_html.strip():
-        cleaned_html = raw_html.replace("\x00", "")
-        html_doc = (
-            cleaned_html
-            if "<html" in cleaned_html[:200].lower()
-            else f"<!doctype html><html><body>{cleaned_html}</body></html>"
-        )
-        extracted = trafilatura.extract(
-            html_doc,
-            url=raw.get("url") or None,
-            include_comments=False,
-            include_links=True,
-            include_formatting=True,
-            include_tables=True,
-            output_format="markdown",
-            with_metadata=False,
-        )
-        if extracted:
-            extracted_clean = extracted.replace("\x00", "").strip()
-            extracted_non_ws = len("".join(extracted_clean.split()))
-            plain_non_ws = len("".join(plain.split()))
-            # 若 trafilatura 保留了主体正文，采用结构化 Markdown；先截断再闭合围栏，防止截断在代码块中间。
-            if extracted_non_ws >= 20 and (
-                plain_non_ws == 0 or extracted_non_ws >= int(plain_non_ws * 0.35)
-            ):
-                return normalize_trafilatura_markdown(extracted_clean[:max_chars])
+        result = extract_html_to_markdown(raw_html, url=raw.get("url") or "")
+        body_len = len("".join(result.body.split()))
+        plain_len = len("".join(plain.split()))
+        if body_len >= 20 and (
+            result.has_code_blocks or body_len >= int(plain_len * 0.35)
+        ):
+            return close_fences(result.body[:max_chars])
     return plain[:max_chars]
 
 

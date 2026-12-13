@@ -854,6 +854,7 @@ def test_dynamic_page_atomic_fallback_isolation_and_limits(services):
                     "url": "https://docs.example.org/spa-page",
                     "title": "Rendered SPA Docs",
                     "text": "Full dynamically rendered documentation content " * 10,
+                    "html": '<main><h2>Rendered</h2><pre data-lang="py"><code>print("dynamic documentation example")</code></pre><img src="/chart.png"></main>',
                 }
 
         yield FakeAdapter()
@@ -882,6 +883,11 @@ def test_dynamic_page_atomic_fallback_isolation_and_limits(services):
 
     assert connector_modes == ["launch"]
     assert rendered["title"] == "Rendered SPA Docs"
+    service = WebResearchService(services.sources, reader=reader, dynamic_fetcher=lambda _: rendered)
+    payload, _ = service._extract_snapshot_content("https://example.org/start", allow_dynamic_fallback=True)
+    assert payload["parser"] == "playwright-headless-markdown-v1"
+    assert "## Rendered" in payload["body"] and '```py\nprint("dynamic documentation example")' in payload["body"]
+    assert "https://docs.example.org/chart.png" in payload["body"]
     assert services.jobs._browser_sessions is None  # 绝未实例化或污染主 BrowserSessionManager
 
     # 结合 WebResearchService 验证单根降级次数硬上限 = 3
