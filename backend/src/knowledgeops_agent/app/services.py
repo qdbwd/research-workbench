@@ -179,24 +179,25 @@ def _create_services(settings: Settings, engine: Engine, maintenance: Maintenanc
                 max_entries=settings.redis_checkpoint_max_entries,
                 max_value_bytes=settings.redis_checkpoint_max_value_bytes,
             )
+    jobs = RunService(
+        sessions,
+        event_bridge=bridge,
+        max_active_roots=settings.max_active_roots,
+        max_active_research=settings.max_active_research,
+        mcp_session_options={
+            "max_connections": settings.mcp_session_max_connections,
+            "idle_seconds": settings.mcp_session_idle_seconds,
+            "sweep_seconds": settings.mcp_session_sweep_seconds,
+            "close_seconds": settings.mcp_session_close_seconds,
+        },
+    )
     services = Services(
         settings=settings,
         engine=engine,
         sessions=sessions,
-        jobs=RunService(
-            sessions,
-            event_bridge=bridge,
-            max_active_roots=settings.max_active_roots,
-            max_active_research=settings.max_active_research,
-            mcp_session_options={
-                "max_connections": settings.mcp_session_max_connections,
-                "idle_seconds": settings.mcp_session_idle_seconds,
-                "sweep_seconds": settings.mcp_session_sweep_seconds,
-                "close_seconds": settings.mcp_session_close_seconds,
-            },
-        ),
+        jobs=jobs,
         knowledge=KnowledgeService(sessions),
-        sources=SourceService(sessions, settings.source_storage_root),
+        sources=SourceService(sessions, settings.source_storage_root, jobs=jobs),
         gateway=create_gateway(settings),
         runtime_redis=client,
         event_bridge=bridge,

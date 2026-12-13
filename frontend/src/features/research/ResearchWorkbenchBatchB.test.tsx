@@ -185,7 +185,7 @@ it('opens a deep-linked node in reading mode, switches to the graph, and saves w
   expect(posts[1].operation_id).not.toBe(posts[0].operation_id);
   expect(screen.getByRole('link', { name: /压测复核/ })).toHaveAttribute('href', '/research/task?tab=experiments&attempt=exp');
   expect(screen.getByRole('link', { name: /固定成果/ })).toHaveAttribute('href', '/research/task?tab=deliveries&delivery=d1');
-  await user.click(screen.getByRole('button', { name: /展开 Markdown 原文/ }));
+  expect(screen.queryByRole('button', { name: /展开 Markdown 原文/ })).toBeNull();
   expect(screen.getByText('固定原文').tagName).toBe('STRONG');
   await user.click(screen.getByRole('button', { name: '导图视图' }));
   expect(within(screen.getByRole('region', { name: '研究拓扑导图' })).getByRole('button', { name: /限流阈值/ })).toHaveAttribute('aria-pressed', 'true');
@@ -444,4 +444,54 @@ it('refreshes the task snapshot on 409 in the read-only banner and clears branch
   await user.click(screen.getByRole('button', { name: '分支会话' }));
   await screen.findByRole('menuitem', { name: '设为活跃' });
   expect(screen.queryByText('任务状态已变更')).not.toBeInTheDocument();
+});
+
+it('renders inline map links and deduplicates legacy rows while folding the tree', async () => {
+  const old = {id:'old',url:'/sources/s',available:true,title:'老材料',quote:'固定'};
+  const current = {...node, conclusion:'[正文依据](/sources/s)', evidence:[old]};
+  const second = {...node,id:'second',question:'另一个议题', evidence:[old]};
+  vi.stubGlobal('fetch', async (url:string) => Response.json(url.includes('/map') ? {...map,nodes:[current,second]} : task));
+  const user = userEvent.setup();
+  render(<MemoryRouter initialEntries={['/research/task/map']}><Routes>
+    <Route path="/research/:taskId/map" element={<ResearchMapPage />} />
+  </Routes></MemoryRouter>);
+  const link = await screen.findByRole('link',{name:'正文依据'});
+  expect(screen.queryByText('历史引用资料（过渡）')).toBeNull();
+  expect(screen.getByText('补充说明')).toBeVisible();
+  await user.click(link);
+  expect(screen.queryByText('研究主题')).toBeNull();
+  await user.click(screen.getByText(/切换主题/));
+  await user.click(screen.getByText('另一个议题'));
+  expect(screen.getByText('历史引用资料（过渡）')).toBeVisible();
+  await user.click(screen.getByLabelText('收起右侧分栏'));
+  expect(screen.getByText('研究主题')).toBeVisible();
+});
+
+it('opens delivery Markdown and anchored materials as tabs', async () => {
+  vi.stubGlobal('fetch', async (url:string) => Response.json(url.includes('/deliveries') ? {items:[{
+    id:'d',status:'submitted',branch_id:'branch',branch_name:'main',source_revision_id:'rev',
+    content:{title:'诊断',diagnosis:'[行内文档](/knowledge/k)',recommendations:'复核',
+      materials:[{source_id:'s',source_version_id:'v',title:'锚定样本'}]},evidence:[],blockers:[],
+  }]} : {title:'正文',body:'资料全文'}));
+  const user = userEvent.setup();
+  render(<MemoryRouter><EmbeddedResearchDeliveries task={task} onChanged={vi.fn()} /></MemoryRouter>);
+  await user.click(await screen.findByText('行内文档'));
+  expect(await screen.findByText('资料全文')).toBeVisible();
+  await user.click(screen.getByText('锚定样本'));
+  expect(screen.getAllByRole('tab')).toHaveLength(2);
+});
+
+it('strips raw Markdown object URLs from left tree card summaries', async () => {
+  const linked = {
+    ...node,
+    conclusion: '容量核对见[配置依据](/sources/4aec56f9-aa10-4c3d-9022-4a73f9ca51cb?version=v1)\n与[归档\\[说明\\]](/knowledge/doc-1)',
+  };
+  vi.stubGlobal('fetch', async (url: string) => Response.json(url.includes('/map') ? { ...map, nodes: [linked] } : task));
+  render(<MemoryRouter initialEntries={['/research/task/map']}><Routes>
+    <Route path="/research/:taskId/map" element={<ResearchMapPage />} />
+  </Routes></MemoryRouter>);
+  const tree = await screen.findByRole('region', { name: '研发地图' });
+  expect(within(tree).getByText('容量核对见配置依据 与归档[说明]')).toBeVisible();
+  expect(tree.textContent).not.toContain('/sources/');
+  expect(tree.textContent).not.toContain('/knowledge/');
 });

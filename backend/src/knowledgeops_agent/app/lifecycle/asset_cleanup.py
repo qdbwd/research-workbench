@@ -55,11 +55,16 @@ class AssetCleaner:
         ).join(db.SourceVersion, db.SourceVersion.id == db.SourceSegment.source_version_id).where(
             db.SourceVersion.source_id == row.id,
         )
+        read_by_root = select(db.RunEvent.run_id).where(
+            db.RunEvent.kind == "source_read",
+            db.RunEvent.data["source_id"].as_string() == row.id,
+        )
         pinned_material = select(db.ResearchRevision.id).where(
             db.ResearchRevision.id == db.Run.input_data["research"]["research_revision_id"].astext,
             db.ResearchRevision.state["material_refs"].contains([{"source_id": row.id}]),
         ).correlate(db.Run).exists()
         predicates = [
+            db.Run.id.in_(read_by_root),
             db.Run.id.in_(evidence_roots),
             db.Run.input_data["source_ids"].contains([row.id]),
             pinned_material,

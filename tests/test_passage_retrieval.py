@@ -82,14 +82,14 @@ def test_material_candidate_read_creates_exact_evidence_and_rechecks_withdrawal(
     assert evidence["text"] == hit["snippet"]
     assert evidence["source_version_id"] == hit["version_id"]
     assert evidence["end"] == hit["end"]
-    assert len(sources.evidence_catalog("root")) == 1
+    assert sources.evidence_catalog("root") == []
 
     with sessions.begin() as session:
         session.get(db.Source, material["id"]).deleted_at = db.utcnow()
     with pytest.raises(ValueError, match="候选已不可用"):
         sources.read_search_hit(root_id="root", **keys)
-    assert len(sources.evidence_catalog("root")) == 1
-    assert sources.get_evidence(evidence["id"])["text"] == hit["snippet"]
+    assert sources.evidence_catalog("root") == []
+    assert evidence["object_link"].endswith(f"](/sources/{material['id']}?version={hit['version_id']})")
 
 
 def test_joint_search_preserves_both_lanes_and_honors_narrower_scope(services):

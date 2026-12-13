@@ -10,7 +10,6 @@ from knowledgeops_agent.app.conversations import fingerprint
 from knowledgeops_agent.app.runs.control import lock_control
 from knowledgeops_agent.persistence.models import (
     Evidence,
-    KnowledgeDocument,
     ResearchBranch,
     ResearchCommit,
     ResearchDelivery,
@@ -19,7 +18,6 @@ from knowledgeops_agent.persistence.models import (
     ResearchRevision,
     Run,
     RunArtifact,
-    Source,
     new_id,
 )
 from knowledgeops_agent.research import evidence
@@ -208,7 +206,6 @@ def _validate(nodes, edited_id):
             missing_fields = [
                 field for field, value in (
                     ("conclusion", (node["conclusion"] or "").strip()), ("node_reason", (node["reason"] or "").strip()),
-                    ("evidence_ids", node["evidence_ids"]),
                 ) if not value
             ]
             if missing_fields:
@@ -273,9 +270,9 @@ def apply(session, task, branch, operation, reason, *, actor, run_id=None):
         if prior is not None and "ruled_out" not in operation.node.model_fields_set:
             node["ruled_out"] = prior.get("ruled_out", "")
         node["id"] = identifier
-        node["evidence_ids"] = list(dict.fromkeys(node["evidence_ids"]))
-        for evidence_id in node["evidence_ids"]:
-            evidence.scope_checked(session, evidence_id, branch, (prior or {}).get("evidence_ids", []))
+        previous = (prior or {}).get("evidence_ids", [])
+        requested = node["evidence_ids"] if "evidence_ids" in operation.node.model_fields_set else previous
+        node["evidence_ids"] = evidence.compatible_refs(session, requested, branch, previous)
         nodes[identifier] = node
     _validate(nodes, identifier)
     action = "移除" if operation.action == "remove" else "保存"
@@ -387,23 +384,7 @@ def _adoption(session, task, branch, body, *, from_commit, persist=False):
     else:
         restored = {**current, **{key: old[key] for key in ("conclusion", "reason", "evidence_ids")},
                     "status": "needs_review", "ruled_out": old.get("ruled_out", "")}
-    reviewed = []
-    for identifier in old["evidence_ids"]:
-        try:
-            detail = evidence.scope_checked(session, identifier, branch, old["evidence_ids"])
-        except (KeyError, ValueError) as error:
-            if commit:
-                raise ResearchConflict("adoption_evidence_unavailable", "固定证据已撤回或不可读，无法采纳到新进展。") from error
-            raise
-        if commit:
-            owner = None
-            if detail.get("source_id"):
-                owner = session.get(Source, detail["source_id"])
-            elif detail.get("document_id"):
-                owner = session.get(KnowledgeDocument, detail["document_id"])
-            if owner is not None and owner.deleted_at is not None:
-                raise ResearchConflict("adoption_evidence_unavailable", "固定证据已撤回，无法采纳到新进展。")
-        reviewed.append(detail)
+    reviewed = evidence.views(session, old["evidence_ids"], task_id=task.id)
     nodes[written_node_id] = restored
     _validate(nodes, written_node_id)
     digest = [source.id, target.id, task.control_version, restored]

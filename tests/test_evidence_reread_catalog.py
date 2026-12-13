@@ -3,7 +3,7 @@
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
-import pytest
+from fixtures.legacy_reads import legacy_read
 from fixtures.prompt_layout import fixed_task_info, runtime_background
 from langchain_core.messages import SystemMessage
 from sqlalchemy import func, select
@@ -18,9 +18,9 @@ runtime_services = _runtime_services
 def test_compacted_controls_can_reread_new_material_without_reconstructing_ids(runtime_services):
     module, context, run = setup_run(runtime_services)
     material = context.sources.import_text("本轮讨论快照", "甲" * 2400 + "尾段原文。")
-    first = context.sources.read_segment(material["segments"][0]["id"], root_id=run["id"])
-    last = context.sources.read_segment(material["segments"][1]["id"], root_id=run["id"])
-    foreign = context.sources.read_segment(material["segments"][1]["id"], root_id="other-root")
+    first = legacy_read(context.sources, material["segments"][0]["id"], root_id=run["id"])
+    last = legacy_read(context.sources, material["segments"][1]["id"], root_id=run["id"])
+    foreign = legacy_read(context.sources, material["segments"][1]["id"], root_id="other-root")
     sessions = context.sources.sessions
     with sessions() as session:
         before = session.scalar(select(func.count()).select_from(Evidence))
@@ -58,13 +58,9 @@ def test_compacted_controls_can_reread_new_material_without_reconstructing_ids(r
     )
     assert reread["text"] == "尾段原文。"
     assert reread["root_id"] == run["id"]
-    assert reread["id"] not in {first["id"], last["id"], foreign["id"]}
+    assert "evidence_id" not in reread and foreign["id"] not in catalog
     with sessions() as session:
-        assert session.scalar(select(func.count()).select_from(Evidence)) == before + 1
-    with pytest.raises(ValueError, match="evidence must be read by this task"):
-        context.knowledge.create_draft(
-            run["id"], [{"action": "create", "title": "越界引用", "body": foreign["citation"]}]
-        )
+        assert session.scalar(select(func.count()).select_from(Evidence)) == before
     assert context.gateway.ledger.records(root_id=run["id"]) == []
 
 
@@ -78,7 +74,7 @@ def test_knowledge_reread_keeps_observed_version_and_nonzero_start(runtime_servi
     knowledge.approve(draft["id"])
     receipt = knowledge.publish(draft["id"], idempotency_key="fixture-create")
     document = knowledge.get_document(receipt["document_ids"][0])
-    evidence = knowledge.read_document(document["document_id"], root_id=run["id"], start=6000)
+    evidence = legacy_read(knowledge, document["document_id"], root_id=run["id"], start=6000)
     updated = knowledge.create_draft(
         "fixture",
         [
@@ -114,8 +110,7 @@ def test_knowledge_reread_keeps_observed_version_and_nonzero_start(runtime_servi
     assert reread["text"] == "旧版尾段。"
     assert reread["version_id"] == document["version_id"]
     assert reread["start"] == 6000 and reread["end"] == 6005
-    assert reread["evidence_id"] != evidence["evidence_id"]
-    assert context.sources.get_evidence(reread["evidence_id"])["root_id"] == run["id"]
+    assert "evidence_id" not in reread and len(context.sources.evidence_catalog(run["id"])) == 1
     assert context.gateway.ledger.records(root_id=run["id"]) == []
 
 

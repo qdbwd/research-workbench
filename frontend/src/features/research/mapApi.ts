@@ -10,6 +10,13 @@ export type MapEvidence = {
   page?: number | null;
 };
 
+export function visibleLegacyEvidence(node: ResearchNode) {
+  const text = [node.conclusion, node.criteria, node.reason, node.ruled_out, node.details].join('\n');
+  const urls = new Set(Array.from(text.matchAll(/\]\(<?([^>\s)]+)>?(?:\s+"[^"]*")?\)/g), match =>
+    match[1].replace(/^\/api\/evidence\//, '/evidence/')));
+  return node.evidence.filter(item => !item.url || !urls.has(item.url.replace(/^\/api\/evidence\//, '/evidence/')));
+}
+
 export const nodeStatuses = {
   open: '待研究',
   investigating: '调研中',

@@ -1,3 +1,4 @@
+import { visibleLegacyEvidence } from './mapApi';
 import { useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, FileText, FlaskConical, Map as MapIcon } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -27,6 +28,18 @@ function statusPillClass(status: ResearchNode['status']) {
   if (status === 'resolved') return 'bg-[#eef5f2] text-brand border-[#cde0d8]';
   if (status === 'investigating') return 'bg-[#fef3c7] text-[#b45309] border-[#fde68a]';
   return 'bg-canvas text-control border-line';
+}
+
+/** 提取树卡片纯文本摘要：将 Markdown 链接 [label](url) 还原为可读文案，避免暴露长 UUID 路径。 */
+function plainSummaryText(text?: string | null): string {
+  if (!text) return '';
+  return text
+    .replace(/\[((?:\\[[\]]|[^\]\n])+)\]\([^)\s]+(?:\s+"[^"]*")?\)/g, (_, label: string) =>
+      label.replace(/\\([[\]])/g, '$1'),
+    )
+    .replace(/\\([[\]])/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 /** 层级展开式卡片树画布：完整呈现长工程议题、状态徽章、结论摘要与证据计数，支持父节点折叠。 */
@@ -66,8 +79,8 @@ export function ResearchMapCanvas({
       const isCollapsed = Boolean(collapsed[node.id]);
       const types = changes.get(node.id) ?? [];
       const isRemoved = types.includes('removed');
-      const summary = node.conclusion?.trim() || node.criteria?.trim() || '';
-      const evidenceCount = node.evidence.filter((item) => item.available).length;
+      const summary = plainSummaryText(node.conclusion) || plainSummaryText(node.criteria);
+      const evidenceCount = visibleLegacyEvidence(node).length;
 
       return (
         <div key={node.id} className="min-w-0">
@@ -147,7 +160,7 @@ export function ResearchMapCanvas({
                 <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-muted">
                   {evidenceCount > 0 && (
                     <span className="inline-flex items-center gap-1 text-brand">
-                      <FileText size={11} aria-hidden="true" /> {evidenceCount} 条固定证据
+                      <FileText size={11} aria-hidden="true" /> {evidenceCount} 条历史引用
                     </span>
                   )}
                   <MapNodeLinks node={node} />

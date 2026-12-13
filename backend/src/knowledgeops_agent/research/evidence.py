@@ -7,6 +7,7 @@ from sqlalchemy import select
 from knowledgeops_agent.persistence.models import (
     ChatMessage,
     Evidence,
+    KnowledgeDocument,
     KnowledgeVersion,
     Run,
     RunArtifact,
@@ -92,6 +93,21 @@ def projection(session, identifier):
     return {field: identifier}
 
 
+def compatible_refs(session, identifiers, branch, pinned=()):
+    """旧客户端可携带旧引用。保留历史绑定，忽略缺失或跨分支的新 ID，防止借引用读取其他任务。"""
+    result = []
+    for identifier in dict.fromkeys(identifiers):
+        if identifier in pinned:
+            result.append(identifier)
+            continue
+        record = session.get(Evidence, identifier)
+        artifact = None if record else _excerpt(session, identifier)
+        owner = record.root_id if record else artifact.run_id if artifact else None
+        if owner and _bound_to(session, owner, branch):
+            result.append(identifier)
+    return result
+
+
 def scope_checked(session, identifier, branch, already_pinned=()):
     record = session.get(Evidence, identifier)
     artifact = _excerpt(session, identifier) if record is None else None
@@ -114,19 +130,24 @@ def describe(session, record):
     try:
         if record.source_segment_id:
             segment = session.get(SourceSegment, record.source_segment_id)
-            version = session.get(SourceVersion, segment.source_version_id)
-            source = session.get(Source, version.source_id)
+            version = session.get(SourceVersion, segment.source_version_id) if segment else None
+            source = session.get(Source, version.source_id) if version else None
+            if not source:
+                raise KeyError("历史材料已移除")
             SourceService._verified_body(session, version)
             result.update(
                 kind="material", title=source.title, source_version_id=version.id,
-                source_id=source.id, page=segment.page, available=version.status == "ready",
+                source_id=source.id, page=segment.page, available=version.status == "ready" and source.deleted_at is None,
             )
         else:
             version = session.get(KnowledgeVersion, record.knowledge_version_id)
+            if not version:
+                raise KeyError("历史知识版本已移除")
             result.update(kind="knowledge", title=version.title, knowledge_version_id=version.id,
                           document_id=version.document_id, version=version.number)
             expected = version.body[record.start_offset:record.end_offset]
-            result["available"] = expected == record.quote
+            doc = session.get(KnowledgeDocument, version.document_id)
+            result["available"] = bool(doc and not doc.deleted_at and expected == record.quote)
     except (KeyError, OSError, ValueError):
         result["available"] = False
     if not result["available"]:

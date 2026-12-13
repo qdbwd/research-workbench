@@ -191,8 +191,7 @@ def test_runtime_prompt_prefix_is_stable_and_tail_is_ephemeral(runtime_services)
     assert not before.get("evidence_catalog")
     # 活跃未压缩工具循环中，已在 ToolMessage 原文可见的证据只报精简状态，避免逐步重发全目录。
     assert not after.get("evidence_catalog")
-    assert after["evidence_catalog_status"]["total"] == 1
-    assert after["evidence_catalog_status"]["read_tool"] == "list_evidence"
+    assert not after.get("evidence_catalog_status")
     records = context.gateway.ledger.records(root_id=run["id"])
     assert len(records) == 2
     for record in records:

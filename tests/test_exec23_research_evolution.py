@@ -7,6 +7,7 @@ from zipfile import ZipFile
 import pytest
 from alembic import command
 from alembic.config import Config
+from fixtures.legacy_reads import legacy_read
 from sqlalchemy import event, select, text
 from sqlalchemy.exc import IntegrityError
 from test_api_worker import client as api_client
@@ -282,7 +283,7 @@ def test_commit_adoption_clone_and_replace_write_independent_lineage(client, ser
         session.flush()
         session.add(KnowledgeVersion(id="exec23-version", document_id="exec23-evidence", root_id=run["id"],
                                      number=1, category="工程", title="样本", body="基线样本用于复核", action="create"))
-    evidence = services.knowledge.read_document("exec23-evidence", version_id="exec23-version", root_id=run["id"])
+    evidence = legacy_read(services.knowledge, "exec23-evidence", version_id="exec23-version", root_id=run["id"])
     parent_change = update_node(client, _current(client, base), "parent", {"question": "比较候选排序差异"})
     parent = parent_change.json()["map"]["nodes"][0]
     first = update_node(client, parent_change.json()["task"], "original", {

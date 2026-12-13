@@ -8,7 +8,6 @@ from sqlalchemy import or_, select
 from knowledgeops_agent.app.conversations import fingerprint, touch_messages
 from knowledgeops_agent.app.runs.children import unsettled_children
 from knowledgeops_agent.app.runs.control import lock_control
-from knowledgeops_agent.knowledge.citations import EVIDENCE_LINK, EVIDENCE_URL, MARKER
 from knowledgeops_agent.persistence.models import (
     ChatMessage,
     CommandExecution,
@@ -24,6 +23,7 @@ from knowledgeops_agent.persistence.models import (
     ResearchRevision,
     ResearchTask,
     Run,
+    RunEvent,
     Source,
     SourceSegment,
     SourceVersion,
@@ -42,10 +42,10 @@ from knowledgeops_agent.research.service import (
 
 _STOPPABLE = ("queued", "running", "paused", "waiting_input", "waiting_children")
 _CHAT_DELIVERY_LIMIT = 1200
-_CHAT_CITATION = re.compile(f"{EVIDENCE_LINK.pattern}|{MARKER.pattern}|{EVIDENCE_URL.pattern}", re.IGNORECASE)
 _MARKDOWN_LINK = re.compile(r"\[[^\]\n]*\]\([^\s)]+\)")
 _MARKDOWN_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})([^\n]*)", re.MULTILINE)
 _WEB_SNAPSHOT_URL = re.compile(r"/api/web-snapshots/([A-Za-z0-9_-]+)")
+_INLINE_OBJECT_PATH = re.compile(r"/(knowledge|sources)/([A-Za-z0-9_-]+)(?:\?version=([A-Za-z0-9_-]+))?")
 
 
 def summary(session, row):
@@ -139,6 +139,13 @@ def _materials(session, head, branch, evidence_ids, requested_ids):
             & (binding["branch_id"].as_string() == branch.id),
         ))
     )
+    # 新运行以已读事件约束显式锚定，历史版本沿用旧分支归属。
+    seen_versions = seen_versions.union(
+        select(RunEvent.data["version_id"].as_string()).join(Run, Run.id == RunEvent.run_id).where(
+            RunEvent.kind == "source_read", binding["task_id"].as_string() == branch.task_id,
+            binding["branch_id"].as_string() == branch.id,
+        )
+    )
     allowed = session.execute(
         select(SourceVersion.id, Source.id, Source.title)
         .join(Source, Source.id == SourceVersion.source_id)
@@ -155,9 +162,9 @@ def _materials(session, head, branch, evidence_ids, requested_ids):
         if identifier in materials:
             continue
         if session.get(KnowledgeVersion, identifier):
-            why = "知识库版本 (knowledge_version)，知识库依据只需放入 evidence_ids"
+            why = "知识库版本 (knowledge_version)，请在正文使用 object_link"
         elif session.get(Evidence, identifier):
-            why = "证据记录 (evidence_id)，请放入 evidence_ids"
+            why = "证据记录 (evidence_id)，请使用固定的资料版本 ID"
         elif session.get(Source, identifier):
             why = "材料主 ID (source_id)，请使用固定的资料版本 ID"
         elif session.get(SourceVersion, identifier):
@@ -186,6 +193,58 @@ def _rewrite_snapshot_links(text: str, rewrite_map: dict[str, str]) -> str:
     if not text or not rewrite_map or "/api/web-snapshots/" not in text:
         return text
     return _WEB_SNAPSHOT_URL.sub(lambda match: rewrite_map.get(match.group(1), match.group(0)), text)
+
+
+def _has_verified_inline_basis(session, branch, root, rewritten_content: dict) -> bool:
+    """核对交付正文中的持久对象链接是否命中当前分支或根任务族的真实已读事件。"""
+    knowledge_ids: set[str] = set()
+    source_ids: set[str] = set()
+    paths: set[str] = set()
+    for field in ("diagnosis", "recommendations"):
+        text = rewritten_content.get(field) or ""
+        if not isinstance(text, str):
+            continue
+        for match in _INLINE_OBJECT_PATH.finditer(text):
+            kind, obj_id, version_id = match.group(1), match.group(2), match.group(3)
+            if kind == "knowledge":
+                if obj_id == "reviews":
+                    continue
+                knowledge_ids.add(obj_id)
+                paths.add(f"/knowledge/{obj_id}")
+            else:
+                source_ids.add(obj_id)
+                paths.add(f"/sources/{obj_id}")
+                if version_id:
+                    paths.add(f"/sources/{obj_id}?version={version_id}")
+    if not knowledge_ids and not source_ids:
+        return False
+    binding = Run.input_data["research"]
+    branch_roots = select(Run.id).where(
+        binding["task_id"].as_string() == branch.task_id,
+        binding["branch_id"].as_string() == branch.id,
+    )
+    run_ids = select(Run.id).where(
+        or_(Run.root_id == root.root_id, Run.root_id.in_(branch_roots))
+    )
+    conditions = []
+    if knowledge_ids:
+        conditions.append(
+            (RunEvent.kind == "knowledge_read")
+            & RunEvent.data["document_id"].as_string().in_(knowledge_ids)
+        )
+    if source_ids:
+        conditions.append(
+            (RunEvent.kind == "source_read")
+            & RunEvent.data["source_id"].as_string().in_(source_ids)
+        )
+    if paths:
+        conditions.append(
+            (RunEvent.kind == "reference_read")
+            & RunEvent.data["path"].as_string().in_(paths)
+        )
+    return session.scalar(
+        select(RunEvent.sequence).where(RunEvent.run_id.in_(run_ids), or_(*conditions)).limit(1)
+    ) is not None
 
 
 def _auto_promote_delivery_snapshots(
@@ -305,15 +364,19 @@ def submit(jobs, run_id, worker_id, call_id, content):
         )
         previous_refs = head.state.get("provenance_refs", [])
         pinned = {ref.get("evidence_id") or ref.get("artifact_id") for ref in previous_refs}
-        identifiers = list(dict.fromkeys(normalized_content["evidence_ids"]))
-        for identifier in identifiers:
-            evidence.scope_checked(session, identifier, branch, pinned)
+        identifiers = evidence.compatible_refs(session, normalized_content["evidence_ids"], branch, pinned)
         temp_state = {**head.state, "material_refs": updated_material_refs}
         head_for_check = ResearchRevision(
             id=head.id, branch_id=head.branch_id, number=head.number, state=temp_state
         )
         materials = _materials(session, head_for_check, branch, identifiers, combined_source_version_ids)
-        if not identifiers and not auto_promoted and not normalized_content["limitations"]:
+        if (
+            not materials
+            and not identifiers
+            and not auto_promoted
+            and not normalized_content["limitations"]
+            and not _has_verified_inline_basis(session, branch, root, rewritten_content)
+        ):
             raise ValueError("缺少固定依据时请具体说明依据不足的限制。")
         delivery_id = new_id()
         from knowledgeops_agent.research.docs import sync_handoff_md
@@ -403,41 +466,19 @@ def _chat_excerpt(text, limit):
 
 
 def _chat_delivery(session, task, row, answer):
-    fixed_ids = row.content.get("evidence_ids", [])
-    evidence_ids = set(session.scalars(select(Evidence.id).where(Evidence.id.in_(fixed_ids)))) if fixed_ids else set()
     workbench = f"/research/{task.id}"
-    citations = {
-        identifier: (f"[citation](/api/evidence/{identifier})" if identifier in evidence_ids
-                     else f"[研究摘录]({workbench}/evidence/{identifier})")
-        for identifier in fixed_ids
-    }
-
-    def fixed_citation(match):
-        link_id, marker, url_id = match.groups()
-        token = marker.strip() if marker else ""
-        identifier = link_id or url_id or token.removeprefix(":").strip()
-        return citations.get(identifier, "（未列入固定证据）")
-
-    diagnosis, recommendations = (
-        _CHAT_CITATION.sub(fixed_citation, row.content.get(key, "").strip())
-        for key in ("diagnosis", "recommendations")
-    )
+    diagnosis, recommendations = (row.content.get(key, "").strip() for key in ("diagnosis", "recommendations"))
     diagnosis_heading = "\n\n**核心诊断精要**\n\n"
     recommendations_heading = "\n\n**落地建议精要**\n\n"
     revision = f"{workbench}/branches/{row.branch_id}/revisions/{row.source_revision_id}"
     footer = f"\n\n[查看研发成果]({workbench}?delivery={row.id}) · [固定研究版本]({revision})"
-    fallback = f"\n\n固定证据：{citations[fixed_ids[0]]}" if fixed_ids else ""
-    budget = _CHAT_DELIVERY_LIMIT - len(answer + diagnosis_heading + recommendations_heading + footer + fallback)
+    budget = _CHAT_DELIVERY_LIMIT - len(answer + diagnosis_heading + recommendations_heading + footer)
     # 为两节都保留阅读空间，较短的一节用不完的字数交给另一节。
     recommendation_budget = min(len(recommendations), budget - min(len(diagnosis), budget * 3 // 5))
     diagnosis = _chat_excerpt(diagnosis, budget - recommendation_budget)
     recommendations = _chat_excerpt(recommendations, recommendation_budget)
-    if any(link in diagnosis or link in recommendations for link in citations.values()):
-        fallback = ""
-    text = answer + diagnosis_heading + diagnosis + recommendations_heading + recommendations + fallback + footer
-    excerpts = [{"artifact_id": identifier} for identifier, link in citations.items()
-                if identifier not in evidence_ids and link in text]
-    return text, excerpts
+    text = answer + diagnosis_heading + diagnosis + recommendations_heading + recommendations + footer
+    return text, []
 
 
 def advance(session, jobs, row):
@@ -534,8 +575,6 @@ def review(sessions, task_id, delivery_id, body, *, evolution=None):
         if body.action == "accept":
             from knowledgeops_agent.research.commits import ensure_acceptance_commit
 
-            for identifier in row.content.get("evidence_ids", []):
-                evidence.scope_checked(session, identifier, branch, row.content["evidence_ids"])
             row.status = "accepted"
             commit_msg = f"验收里程碑：{body.reason}" if body.reason else None
             acceptance_commit_id = ensure_acceptance_commit(session, task, branch, row, message=commit_msg).id
@@ -565,8 +604,6 @@ def latest_for_branch(session, branch_id):
 
 
 def knowledge_draft(knowledge, task_id, delivery_id, body):
-    from knowledgeops_agent.knowledge.citations import EVIDENCE_LINK, EVIDENCE_URL, evidence_ids
-
     key = "research:delivery-draft:" + fingerprint([task_id, delivery_id, body.operation_id])
     request_hash = fingerprint(body.model_dump(exclude={"operation_id"}))
     with knowledge.sessions.begin() as session:
@@ -581,31 +618,11 @@ def knowledge_draft(knowledge, task_id, delivery_id, body):
         if prior is not None:
             return {**prior, "reused": True}
 
-        verified, citations, excerpts, excerpt_urls = set(), [], {}, {}
-        identifiers = row.content.get("evidence_ids", [])
         content = row.content
         markdown = (
             f"## 核心诊断\n\n{content['diagnosis']}\n\n## 落地建议\n\n{content['recommendations']}\n\n"
             f"## 已知局限\n\n{content['limitations'] or '未记录额外局限。'}"
         )
-        for identifier in identifiers:
-            entry = evidence.scope_checked(session, identifier, branch, identifiers)
-            if session.get(Evidence, identifier) is not None:
-                verified.add(identifier)
-                citations.append(f"- [citation](/api/evidence/{identifier})")
-            else:
-                title = " ".join((entry.get("title") or "").splitlines()).strip() or "研究摘录"
-                label = re.sub(r"([\\\[\]])", r"\\\1", title)
-                url = excerpt_urls[identifier] = f"/research/{task_id}/evidence/{identifier}"
-                excerpts[identifier] = f"[{label}]({url})"
-
-        markdown = EVIDENCE_LINK.sub(lambda match: excerpts.get(match[1], match[0]), markdown)
-        for identifier, link in excerpts.items():
-            markdown = re.sub(
-                rf"\[citation\s*:\s*{re.escape(identifier)}\s*\]",
-                lambda _, replacement=link: replacement, markdown, flags=re.IGNORECASE,
-            )
-        markdown = EVIDENCE_URL.sub(lambda match: excerpt_urls.get(match[1], match[0]), markdown)
         auto_promoted_web = [
             item for item in (content.get("auto_promoted_web_sources") or []) if isinstance(item, dict)
         ]
@@ -616,12 +633,6 @@ def knowledge_draft(knowledge, task_id, delivery_id, body):
             if item.get("snapshot_id") and item.get("source_version_id")
         }
         markdown = _rewrite_snapshot_links(markdown, web_rewrite_map)
-        if set(evidence_ids(markdown)) - verified:
-            raise ResearchConflict("unlisted_evidence", "正文包含未在该成果固定的证据，请复核成果的引用。")
-        if citations:
-            markdown += "\n\n## 引用证据\n\n" + "\n".join(citations)
-        if excerpts:
-            markdown += "\n\n## 参考摘录\n\n" + "\n".join(f"- {link}" for link in excerpts.values())
         if auto_promoted_web:
             promoted_lines = []
             for item in auto_promoted_web:
@@ -640,7 +651,7 @@ def knowledge_draft(knowledge, task_id, delivery_id, body):
             root_id=row.submit_run_id, operations=[{
                 "action": "create", "title": body.title or content["title"], "body": markdown,
                 "summary": content["diagnosis"][:3000], "category": body.category, "tags": body.tags,
-            }], operation_key=key, independently_saved=True, extra_evidence=verified, session=session,
+            }], operation_key=key, independently_saved=True, session=session,
         )
         latest_key = f"research:delivery-draft-latest:{row.id}"
         latest = session.get(OperationReceipt, latest_key)

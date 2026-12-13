@@ -29,6 +29,9 @@ def test_remove_source_blocks_active_run_then_deletes_directly_after_settled(bus
     chat = jobs.create_conversation()
     run = jobs.enqueue(chat['id'], '读取材料', request_key='source-reader')
     sources.read_segment(source['segments'][0]['id'], root_id=run['id'])
+    reads = [event["data"] for event in jobs.events(run["id"]) if event["kind"] == "source_read"]
+    assert reads == [{"source_id": source["id"], "version_id": source["version_id"]}]
+    assert sources.evidence_catalog(run["id"]) == []
     cleaner = AssetCleaner(business_sessions, CleanupJobs(business_sessions))
     # 存在未结束运行使用该材料时，禁止删除
     blocked = cleaner.preview('source', source['id'])
@@ -53,3 +56,34 @@ def test_remove_source_blocks_active_run_then_deletes_directly_after_settled(bus
         sources.get_source(source['id'])
     fresh = sources.import_text('再次导入', '这是历史引用的完整原文')
     assert fresh['id'] != source['id']
+
+
+def test_source_read_normalizes_child_run_id_to_root(business_sessions, tmp_path):
+    """误传子 Run ID 读取材料片段时，source_read 事件应归一化记录到根 Run。"""
+    business_sessions.configure(info={"file_store": FileStore(tmp_path / "ws"), "source_store": FileStore(tmp_path)})
+    sources = SourceService(business_sessions, tmp_path)
+    source = sources.import_text('子运行读取材料', '这是子运行触发读取的原文')
+    jobs = RunService(business_sessions)
+    chat = jobs.create_conversation()
+    root = jobs.enqueue(chat['id'], '根任务', request_key='source-root-norm')
+    child_id = db.new_id()
+    with business_sessions.begin() as session:
+        session.add(
+            db.Run(
+                id=child_id,
+                root_id=root['id'],
+                parent_id=root['id'],
+                conversation_id=chat['id'],
+                task='子任务',
+                status='running',
+                checkpoint_id=db.new_id(),
+                input_data={},
+                budgets={},
+            )
+        )
+    sources.read_segment(source['segments'][0]['id'], root_id=child_id)
+    root_reads = [event["data"] for event in jobs.events(root["id"]) if event["kind"] == "source_read"]
+    child_reads = [event["data"] for event in jobs.events(child_id) if event["kind"] == "source_read"]
+    assert root_reads == [{"source_id": source["id"], "version_id": source["version_id"]}]
+    assert child_reads == []
+

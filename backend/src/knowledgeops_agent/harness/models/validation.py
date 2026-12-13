@@ -1,20 +1,9 @@
-"""最终回答的确定性检查，不把可解析引用误称为事实蕴含验证。
-
-检查用户明确给出的字数上限与项目证据链接。失败回到模型修订，原响应仍在
-轨迹中，最多两次修订且共用根预算；权限、取消、费用始终由原控制层执行。
-"""
+"""最终回答仅校验工具协议、输出截断与用户明确指定的字数上限。"""
 
 import re
-from uuid import UUID
 
 from langchain.agents.middleware import AgentMiddleware, hook_config
 from langchain_core.messages import AIMessage
-
-from knowledgeops_agent.knowledge.citations import (
-    citation_placeholders,
-    evidence_ids,
-    render_answer_citations,
-)
 
 
 def explicit_length_limit(task: str) -> int | None:
@@ -86,10 +75,10 @@ INVALID_TOOL_CALL_REPAIR_FEEDBACK = (
     "请重新发起标准结构化工具调用，务必检查 JSON 括号成对闭合、直接传入工具定义的平铺参数。"
 )
 PROTOCOL_FAILURE = (
-    "模型连续未返回有效的结构化工具调用，而在正文中输出调用标记；操作未执行，前序进度与已读证据已保留，可稍后恢复继续。"
+    "模型连续未返回有效的结构化工具调用，而在正文中输出调用标记；操作未执行，前序进度与已读资料已保留，可稍后恢复继续。"
 )
 INVALID_TOOL_CALL_FAILURE = (
-    "模型连续返回参数 JSON 畸形的工具调用；操作未执行，前序进度与已读证据已保留，可稍后恢复继续。"
+    "模型连续返回参数 JSON 畸形的工具调用；操作未执行，前序进度与已读资料已保留，可稍后恢复继续。"
 )
 # 停因已持久化，研发恢复仍需识别早期截断记录。
 LEGACY_OUTPUT_LIMIT_FAILURE = (
@@ -204,7 +193,7 @@ class FinalAnswerValidation(AgentMiddleware):
             return {"final_response_feedback": []} if state.get("final_response_feedback") else None
         if leaked_tool_protocol(last):
             # 不从正文恢复工具调用，也不伪装成成功回复；但针对供应商偶发 DSML 泄漏，
-            # 在既有预算上限内允许最多原地纠偏重试 1 次（保留前序全部上下文与已读证据）。
+            # 在既有预算上限内允许最多原地纠偏重试 1 次（保留前序全部上下文与已读资料）。
             repairs = state.get("protocol_repair_count", 0)
             retrying = repairs < MAX_PROTOCOL_REPAIRS
             context.jobs.append_event(
@@ -226,50 +215,12 @@ class FinalAnswerValidation(AgentMiddleware):
             raise InvalidModelOutput(PROTOCOL_FAILURE)
         limit = current_length_limit(context)
         problems = []
-        marker_ids = {
-            evidence_id
-            for marker in citation_placeholders(last.text)
-            for evidence_id in evidence_ids(marker)
-        }
-        verified_ids = set()
-        # 既支持 Markdown 链接，也支持说明历史链接的代码片段；反引号/中文标点是
-        # URL 边界，不能将后续正文拼入 ID 后错误拒绝已经存在的来源。
-        for evidence_id in evidence_ids(last.text):
-            try:
-                UUID(evidence_id)
-                row = context.sources.get_evidence(evidence_id)
-                if evidence_id in marker_ids and row["root_id"] != context.root_id:
-                    raise ValueError("marker evidence was not read by this task")
-                verified_ids.add(evidence_id)
-            except (ValueError, KeyError):
-                problems.append(
-                    f"引用 {evidence_id} 不存在。只能使用已读工具返回的真实 citation；没有证据应说明不足。"
-                )
-        rendered: str = last.text
-        try:
-            rendered = render_answer_citations(last.text, verified_ids)
-        except ValueError:
-            problems.append(
-                "引用仍有未定位的 citation 占位符或被未闭合代码围栏包裹；保留代码示例，"
-                "另给出对应已读证据的完整 citation 链接。没有来源应说明不足，不能借用其他论断的来源。"
-            )
+        rendered = last.text
         if limit is not None and visible_length(rendered) > limit:
             problems.append(
                 f"最终答案可见字符 {visible_length(rendered)} 超过用户上限 {limit}；压缩到上限内，保留必要结论和引用。"
             )
         if not problems:
-            if rendered != last.text:
-                # 同一消息 ID 让图替换最终回复，保留 reasoning_content 等供应商协议字段。
-                # 网关账本仍保存未经渲染的原响应；格式修正不额外调用模型。
-                context.jobs.append_event(
-                    context.run_id,
-                    "answer_citations_rendered",
-                    {"evidence_ids": sorted(verified_ids), "marker_ids": sorted(marker_ids)},
-                )
-                return {
-                    "final_response_feedback": [],
-                    "messages": [last.model_copy(update={"content": rendered})],
-                }
             return {"final_response_feedback": []}
         count = state.get("answer_repair_count", 0)
         context.jobs.append_event(

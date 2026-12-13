@@ -55,7 +55,7 @@ class ResearchExperimentProvider(ExecutionProvider):
                 "question": QUESTION,
                 "hypothesis": "如果正确片段已在候选中，重排或可补足上下文。若片段已进入上下文而回答仍误用，则另查生成。",
                 "dataset": json.loads(observed["text"]),
-                "evidence_ids": [observed["evidence_id"]],
+                "evidence_ids": [],
             }
         result = self._result(messages, "propose_research_experiment")
         assert result["status"] == "awaiting_approval"

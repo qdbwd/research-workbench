@@ -14,6 +14,7 @@ from uuid import uuid4
 import uvicorn
 from alembic import command
 from alembic.config import Config
+from fixtures.legacy_reads import legacy_read
 from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import sessionmaker
 
@@ -126,7 +127,7 @@ def main():
                 publication_mode="preview",
             )
             jobs.claim("browser-seed", run_id=run["id"], generation=run["generation"])
-            evidence = sources.read_segment(source["segments"][0]["id"], root_id=run["id"])
+            evidence = legacy_read(sources, source["segments"][0]["id"], root_id=run["id"])
             draft = knowledge.create_draft(
                 run["id"],
                 [
@@ -245,13 +246,17 @@ def main():
                     services.gateway.enabled = False
 
             @app.post("/api/__offline/research-delivery/{run_id}")
-            def execute_research_delivery_offline(run_id: str, with_evidence: bool = False, map_node_id: str | None = None):
+            def execute_research_delivery_offline(
+                run_id: str, with_evidence: bool = False, map_node_id: str | None = None,
+                with_object: bool = False,
+            ):
                 import json
 
                 from fixtures.execution_provider import ExecutionProvider
                 from langchain_core.messages import AIMessageChunk
 
                 evidence_ids = []
+                version_ids = []
                 diagnosis = "正确材料可能在截断时被移除。"
 
                 class DeliveryProvider(ExecutionProvider):
@@ -276,17 +281,22 @@ def main():
                             "args": json.dumps({
                                 "title": "定位检索与生成故障", "diagnosis": diagnosis, "evidence_ids": evidence_ids,
                                 "recommendations": "复核候选与最终上下文，再决定是否重排。",
-                                "limitations": "离线夹具暂无人工标注。", "source_version_ids": [],
+                                "limitations": "离线夹具暂无人工标注。", "source_version_ids": version_ids,
                             }, ensure_ascii=False),
                         }])
 
                 run = jobs.get_run(run_id)
                 if not run["input"].get("research"):
                     raise ValueError("offline delivery requires a research run")
+                if with_object:
+                    source = sources.import_text("压测记录", "连接池峰值为八十。", conversation_id=run["conversation_id"])
+                    observed = sources.read_segment(source["segments"][0]["id"], root_id=run["id"])
+                    version_ids.append(observed["source_version_id"])
+                    diagnosis = "峰值参见" + observed["object_link"]
                 if with_evidence:
                     source = sources.import_text("固定压测样本", "生产前的固定压测数据显示：100ms 以内完成限流。",
                                                  conversation_id=run["conversation_id"])
-                    observed = sources.read_segment(source["segments"][0]["id"], root_id=run["id"])
+                    observed = legacy_read(sources, source["segments"][0]["id"], root_id=run["id"])
                     evidence_ids.append(observed["id"])
                     diagnosis = f"**固定压测结论**，原始来源 [citation](/api/evidence/{observed['id']})。"
                 services.gateway.client, services.gateway.enabled = DeliveryProvider(), True
@@ -640,6 +650,47 @@ def main():
                     "length": len(body),
                 }
 
+            @app.post("/api/__offline/object-links")
+            def seed_object_links() -> dict[str, str]:
+                import hashlib
+                from datetime import timedelta
+
+                from knowledgeops_agent.persistence.models import WebSearchSnapshot, utcnow
+
+                token = str(uuid4())
+
+                def publish(title, body, relations):
+                    draft = knowledge.create_draft(token, [
+                        dict(action="create", title=title, body=body, relations=relations),
+                    ])
+                    knowledge.approve(draft["id"])
+                    return knowledge.publish(draft["id"], idempotency_key=str(uuid4()))["document_ids"][0]
+
+                other = publish("故障恢复与演练", "恢复前应核对已提交的版本。", [])
+                source = sources.import_text("连接池配置手册",
+                    f"## 连接池配置\n\n[恢复手册](/knowledge/{other})\n\n" + "核对各渠道的并发配额。\n\n" * 200 + "全文结束",
+                    body_format="markdown")
+                old = sources.import_text("过期版本", "旧版记录 " + token)
+                link = f"[配置依据](/sources/{source['id']}?version={source['version_id']})"
+                stale = f"[旧版材料](/sources/{old['id']}?version={old['version_id']})"
+                article = publish("支付网关容量评审", f"## 容量基线\n\n扩容前请核对{link}。\n\n历史记录见{stale}。",
+                                  [{"target_id": other, "label": "恢复与演练"}])
+                chat = jobs.create_conversation("评审资料核对")
+                seeded = jobs.enqueue(chat["id"], "请核对资料出处", request_key=token)
+                jobs.claim("object-links", run_id=seeded["id"], generation=seeded["generation"])
+                url, text = "https://example.org/guide", "网页快照正文"
+                with sessions.begin() as session:
+                    session.add(WebSearchSnapshot(
+                        id=token, conversation_id=chat["id"], run_id=seeded["id"], root_run_id=seeded["id"],
+                        url=url, canonical_url=url, canonical_url_sha256=hashlib.sha256(url.encode()).hexdigest(),
+                        title="参考网页", domain="example.org", authority_tier="primary", content_kind="html",
+                        content_text=text, content_sha256=hashlib.sha256(text.encode()).hexdigest(),
+                        char_count=len(text), expires_at=utcnow() + timedelta(days=1),
+                    ))
+                answer = f"请结合{link}、[知识文章](/knowledge/{article})和[网页快照](/api/web-snapshots/{token})核对容量。"
+                jobs.finish(seeded["id"], "object-links", outcome={"answer": answer})
+                return dict(article=article, other=other, link=link, old=old["id"], stale=stale, chat=chat["id"])
+
             @app.post("/api/__offline/chat-citation-seed")
             def seed_chat_citations(preview_files: bool = False):
                 chat = jobs.create_conversation("运维试点引用验收")
@@ -655,7 +706,7 @@ def main():
                 for title, body, quote in materials:
                     material = sources.import_text(title, body)
                     start = body.index(quote)
-                    evidence = sources.read_search_hit(
+                    evidence = legacy_read(sources,
                         material["segments"][0]["id"], version_id=material["version_id"],
                         start=start, end=start + len(quote), root_id=seeded["id"],
                     )

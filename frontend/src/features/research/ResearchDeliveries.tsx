@@ -5,10 +5,9 @@ import { ApiError, api, messageOf, send, useResource } from '../../shared/api/ap
 import { notifyConversationDirectory } from '../../shared/state/workspace';
 import { Button } from '../../shared/ui/Button';
 import { Dialog } from '../../shared/ui/Dialog';
-import { ErrorBox, Markdown } from '../../shared/ui/components';
+import { ErrorBox, Markdown, ObjectLink } from '../../shared/ui/components';
 import { Select } from '../../shared/ui/Select';
-import { PreviewPane, useNarrowChatPane } from '../chat/preview/PreviewPane';
-import { evidencePreview } from '../chat/preview/spec';
+import { PreviewSplit, usePreviewTabs } from '../chat/preview/usePreviewTabs';
 import { researchApi, researchPath, type ResearchTask } from './api';
 import { nodeStatuses, type MapEvidence, type ResearchMap } from './mapApi';
 
@@ -91,12 +90,11 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, onSelectBranch, re
   const [params, setParams] = useSearchParams();
   const { state: routeState } = useLocation();
   const triggered = params.get('action');
-  const narrow = useNarrowChatPane();
+  const preview = usePreviewTabs(task.id + ":" + selected.id);
   const [showMap, setShowMap] = useState(false);
   const [revise, setRevise] = useState(false);
   const [reason, setReason] = useState('');
   const [acceptNote, setAcceptNote] = useState('');
-  const [evidence, setEvidence] = useState<{ id: string; label: string; excerpt?: boolean } | null>(null);
   const [expandedEvidenceGroup, setExpandedEvidenceGroup] = useState<string | null>(null);
   const [exit, setExit] = useState<'draft' | 'restart' | null>(null);
   const [branchName, setBranchName] = useState(() => restartAttempts.current.get(selected.id)?.name ?? '');
@@ -119,10 +117,6 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, onSelectBranch, re
   const canRestart = accepted && Boolean(selected.acceptance_commit_id && task.home_conversation_id &&
     (task.status === 'completed' || task.status === 'closed'));
   const snapshot = useResource<ResearchMap>(showMap ? base + '/map?revision_id=' + selected.source_revision_id : null);
-  const excerpt = useResource<{ title: string; text: string }>(
-    evidence?.excerpt ? base + '/evidence/' + encodeURIComponent(evidence.id) : null,
-  );
-
   useEffect(() => {
     if (triggered === 'draft' || triggered === 'restart') {
       setError('');
@@ -248,13 +242,6 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, onSelectBranch, re
   const readingPath = researchPath(task.id) + '?tab=map&revision=' + encodeURIComponent(selected.source_revision_id);
   const draftLink = effectiveDraftId ? '/knowledge/reviews/' + encodeURIComponent(effectiveDraftId) : null;
 
-  const evidenceTab = evidence && !evidence.excerpt ? evidencePreview(evidence.id, evidence.label) : null;
-  const evidenceContent = evidence && (evidence.excerpt ? <>
-    <ErrorBox message={excerpt.error} />
-    <h3>{excerpt.data?.title}</h3>
-    {excerpt.data && <Markdown text={excerpt.data.text} />}
-  </> : evidenceTab && <PreviewPane tabs={[evidenceTab]} active={evidenceTab} activate={() => undefined}
-    close={() => setEvidence(null)} collapse={() => setEvidence(null)} narrow={false} embedded />);
   const git = task.workbench?.git;
   const milestone = git?.latest_commit_id === selected.acceptance_commit_id && git?.latest_commit_short_hash
     ? `#${git.latest_commit_short_hash}`
@@ -276,7 +263,7 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, onSelectBranch, re
     }, new Map<string, MapEvidence[]>()),
   );
 
-  return <div className={'grid min-w-0 items-start gap-4 ' + (evidence && !narrow ? 'lg:grid-cols-[minmax(0,1fr)_20rem]' : '')}>
+  return <PreviewSplit preview={preview} backLabel="返回成果">
   <article className="grid min-w-0 gap-4 rounded-2xl border border-line bg-white p-4 md:p-5">
     <header className="grid gap-3 border-b border-line pb-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -287,7 +274,7 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, onSelectBranch, re
               {statuses[selected.status] ?? selected.status}{milestone && ' · 提交 ' + milestone}
             </span>
             <span className="rounded-full border border-line bg-canvas px-2.5 py-0.5">
-              分支 {selected.branch_name} · {uniqueMaterials.length} 份锚定资料 · {selected.evidence.length} 条证据摘录
+              分支 {selected.branch_name} · {uniqueMaterials.length} 份锚定资料{selected.evidence.length > 0 && <> · {selected.evidence.length} 条证据摘录</>}
             </span>
           </div>
           <h2 className="m-0 text-lg font-semibold [overflow-wrap:anywhere]">{selected.content.title}</h2>
@@ -338,7 +325,7 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, onSelectBranch, re
       className="min-w-0 rounded-xl border border-line bg-canvas p-3.5 md:p-4">
       <h3 className="m-0 flex items-center gap-2 text-[13.5px] font-semibold text-brand"><span className="size-2 rounded-full bg-brand" />{label}</h3>
       <div className="mt-2 [&_.markdown]:text-sm">
-        <Markdown text={value} onOpenEvidence={(id, title) => setEvidence({ id, label: title })} />
+        <Markdown text={value} onOpenEvidence={preview.openEvidence} onOpenFile={preview.openFile} />
       </div>
     </section>)}
     {(evidenceGroups.length > 0 || uniqueMaterials.length > 0) && (
@@ -350,13 +337,10 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, onSelectBranch, re
             </h3>
             <div className="flex flex-wrap gap-1.5">
               {uniqueMaterials.map((material) => (
-                <Link
-                  key={material.source_version_id}
-                  className="button button-secondary button-compact rounded-full text-xs"
-                  to={'/sources/' + material.source_id + '?version=' + material.source_version_id}
-                >
+                <ObjectLink key={material.source_version_id} onOpenFile={preview.openFile}
+                  href={'/sources/' + material.source_id + '?version=' + material.source_version_id}>
                   {material.title}
-                </Link>
+                </ObjectLink>
               ))}
             </div>
           </div>
@@ -379,9 +363,9 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, onSelectBranch, re
                     aria-expanded={single ? undefined : isOpen}
                     disabled={single ? !single.available : false}
                     className={`rounded-full text-xs ${isOpen ? 'border-[#cde0d8] bg-[#eef5f2] text-brand' : ''}`}
-                    onClick={() => {
+                    onClick={event => {
                       if (single) {
-                        setEvidence({ id: single.id, label: title, excerpt: single.url?.startsWith('/research/') });
+                        preview.openFile(single.url ?? '/evidence/' + single.id, title, event.currentTarget);
                       } else {
                         setExpandedEvidenceGroup(isOpen ? null : title);
                       }
@@ -408,7 +392,7 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, onSelectBranch, re
                       compact
                       disabled={!item.available}
                       className="justify-start text-left text-xs"
-                      onClick={() => setEvidence({ id: item.id, label: expandedEvidenceGroup, excerpt: item.url?.startsWith('/research/') })}
+                      onClick={event => preview.openFile(item.url ?? '/evidence/' + item.id, expandedEvidenceGroup, event.currentTarget)}
                     >
                       <span className="shrink-0 font-mono text-muted">#{idx + 1}</span>
                       <span className="min-w-0 truncate">{item.quote || item.title || '打开固定证据'}</span>
@@ -468,9 +452,6 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, onSelectBranch, re
       </div>
     </section>}
 
-    {evidence && narrow && <Dialog title="同页溯源" placement="side" size="compact" onClose={() => setEvidence(null)}>
-      {evidenceContent}
-    </Dialog>}
     {exit === 'draft' && accepted && <Dialog title="转为知识库草稿" busy={busy} onClose={closeExit} footer={<>
       <Button className="button-secondary" onClick={closeExit} disabled={busy}>取消</Button>
       {draftLink ? <Link to={draftLink} className="button">前往审阅草稿 ↗</Link>
@@ -495,14 +476,7 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, onSelectBranch, re
       <ErrorBox message={error} />
     </Dialog>}
   </article>
-  {evidence && !narrow && <aside aria-label="同页溯源" className="lg:sticky lg:top-4 grid min-w-0 rounded-xl border border-line bg-white">
-    <header className="flex items-center justify-between gap-2 border-b border-line p-3.5">
-      <h3 className="m-0 text-sm font-semibold text-brand">同页溯源</h3>
-      <Button className="button-secondary button-compact text-xs" aria-label="关闭同页溯源" onClick={() => setEvidence(null)}>关闭</Button>
-    </header>
-    <div className="max-h-[70vh] min-w-0 overflow-auto">{evidenceContent}</div>
-  </aside>}
-  </div>;
+  </PreviewSplit>;
 }
 
 /** 工作台成果历史和当前正文共用选择状态，兼容旧会话中的成果深链。 */

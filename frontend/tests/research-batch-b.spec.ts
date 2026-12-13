@@ -99,7 +99,7 @@ for (const width of [1440, 390]) {
     const detail = page.getByRole('heading', { name: question, exact: true });
     await expect(detail).toBeVisible();
     await expect(page.getByRole('form', { name: '编辑研究主题' })).toHaveCount(0);
-    await page.getByRole('button', { name: /展开 Markdown 原文摘录/ }).click();
+    await expect(page.getByRole('button', { name: /展开 Markdown 原文摘录/ })).toHaveCount(0);
     await expect(page.getByText('压测摘录', { exact: true })).toBeVisible();
     const quickStatus = page.getByRole('combobox', { name: '快捷修改主题状态' });
     await expect(quickStatus).toBeVisible();
@@ -199,10 +199,10 @@ for (const width of [1440, 390]) {
     await expect(report.locator('strong', { hasText: '固定压测结论' })).toBeVisible();
     await expect(report.getByRole('link', { name: '固定压测样本' })).toBeVisible();
     await report.getByRole('link', { name: '固定压测样本' }).click();
-    const evidence = page.getByRole(width === 390 ? 'dialog' : 'complementary', { name: '同页溯源' });
+    const evidence = page.getByRole('region', { name: '资料查看器' });
     await expect(evidence.getByText(/100ms 以内完成限流/)).toBeVisible();
     await capture(page, 'delivery-evidence', width);
-    await evidence.getByRole('button', { name: '关闭同页溯源' }).click({ timeout: 8000 });
+    await evidence.getByRole('button', { name: width === 390 ? '返回成果' : '收起右侧分栏' }).click({ timeout: 8000 });
     await report.getByRole('button', { name: /查看支撑本成果的研究地图快照/ }).click();
     await expect(report.getByText('冻结研究地图快照 · 只读')).toBeVisible();
     const snapshot = report.getByRole('link', { name: new RegExp(question) });

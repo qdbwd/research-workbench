@@ -1,8 +1,4 @@
-"""原始材料、不可变解析版本与真实读取证据。
-
-文件名从内容哈希生成，显示标题不会拼进路径。证据由读取操作生成而非模型
-自报，后续正文只引用可解析的证据 ID；网页/PDF 适配器复用此存储边界。
-"""
+"""原始材料与不可变解析版本。运行内读取只登记版本身份，历史证据保留兼容读。"""
 
 from __future__ import annotations
 
@@ -21,6 +17,7 @@ from knowledgeops_agent.persistence.models import (
     Evidence,
     KnowledgeDocument,
     KnowledgeVersion,
+    Run,
     Source,
     SourceSearchChunk,
     SourceSegment,
@@ -72,7 +69,8 @@ def is_current_search_segment(session, segment_id: str, *, root_id: str, source_
 
 
 class SourceService:
-    def __init__(self, sessions, storage_root: Path):
+    def __init__(self, sessions, storage_root: Path, *, jobs=None):
+        self.jobs = jobs
         self.sessions = sessions
         self.storage_root = storage_root.resolve()
         self.storage_root.mkdir(parents=True, exist_ok=True)
@@ -437,7 +435,7 @@ class SourceService:
     def read_segment(
         self, segment_id: str, *, root_id: str, session=None, mask_disabled: bool = False,
     ) -> dict:
-        """实际读取成功才登记证据；失败页/空片段不能作为模型已读证据。"""
+        """读取固定版本正文；失败页/空片段不能作为模型已读证据。"""
         with (self.sessions.begin() if session is None else nullcontext(session)) as session:
             lock_control(session)
             segment = session.get(SourceSegment, segment_id)
@@ -445,11 +443,10 @@ class SourceService:
                 raise ValueError("source segment is unavailable or failed to parse")
             version = session.get(SourceVersion, segment.source_version_id)
             claim_source(session, version.source_id, root_id=root_id, allow_removed=True)
-            evidence_id = self._record_segment_read(
+            return self._segment_view(
                 session, version, segment, root_id, segment.start_offset, segment.end_offset,
                 mask_disabled=mask_disabled,
             )
-            return self.get_evidence(evidence_id, session=session)
 
     def read_search_hit(
         self, segment_id: str, *, version_id: str, start: int, end: int, root_id: str, source_ids=None,
@@ -477,10 +474,9 @@ class SourceService:
                 start=start - segment.start_offset, end=end - segment.start_offset,
             )
             claim_source(session, version.source_id, root_id=root_id)
-            evidence_id = self._record_segment_read(session, version, segment, root_id, start, end)
-        return self.get_evidence(evidence_id)
+            return self._segment_view(session, version, segment, root_id, start, end)
 
-    def _record_segment_read(self, session, version, segment, root_id, start, end, *, mask_disabled: bool = False):
+    def _segment_view(self, session, version, segment, root_id, start, end, *, mask_disabled: bool = False):
         self._verified_body(session, version)
         rel_start = start - segment.start_offset
         rel_end = end - segment.start_offset
@@ -500,13 +496,25 @@ class SourceService:
                 )
                 if fully_excluded:
                     raise PermissionError("该材料片段已在知识库中排除检索，不可读取。")
-        evidence = Evidence(
-            root_id=root_id, source_segment_id=segment.id, start_offset=start, end_offset=end,
-            quote=quote,
-        )
-        session.add(evidence)
-        session.flush()
-        return evidence.id
+        source = session.get(Source, version.source_id)
+        title = re.sub(r"[\r\n]+", " ", source.title or "").replace("[", "（").replace("]", "）")
+        label = re.sub(r"[\s\\]+$", "", title).strip() or "资料"
+        # 在同一控制事务内登记依赖，避免原文读取与删除预检之间出现空窗。
+        target = session.get(Run, root_id) if root_id else None
+        if target is not None:
+            from knowledgeops_agent.app.runs.service import RunService
+
+            jobs = self.jobs or RunService(self.sessions)
+            root = jobs._locked(session, target.root_id)
+            jobs._event(session, root, "source_read", {"source_id": source.id, "version_id": version.id})
+        link = f"[{label}](/sources/{source.id}?version={version.id})"
+        return {
+            "source_id": source.id, "source_version_id": version.id, "segment_id": segment.id,
+            "title": source.title, "page": segment.page, "origin": source.origin, "root_id": root_id,
+            "workspace_path": f"uploads/originals/{version.storage_key}"
+            if source.kind != "web" and version.storage_key else None,
+            "start": start, "end": end, "text": quote, "object_link": link, "citation": link,
+        }
 
     def get_segment(self, segment_id: str) -> dict:
         """用户查看解析结果，不把浏览器 GET 伪装为 Agent 已读取证据。"""

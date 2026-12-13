@@ -152,7 +152,7 @@ def test_deleting_unpublished_file_rejects_its_pending_draft(runtime_services, t
         assert session.scalar(select(KnowledgeDocument)) is None
 
 
-def test_invalid_citation_preserves_working_file_without_false_publication(
+def test_stale_link_preserves_working_file_and_publication(
     runtime_services, tmp_path
 ):
     path = "/knowledge/documents/待修复.md"
@@ -169,9 +169,12 @@ def test_invalid_citation_preserves_working_file_without_false_publication(
             ),
         ],
     )
-    assert '"status": "sync_failed"' in observations[0].text
-    assert (tmp_path / path.lstrip("/")).exists()
-    assert context.knowledge.list_documents() == []
+    assert '"status": "published"' in observations[0].text
+    body = (tmp_path / path.lstrip("/")).read_text()
+    assert "/api/evidence/00000000-0000-0000-0000-000000000001" in body
+    [doc] = context.knowledge.list_documents()
+    published = context.knowledge.get_document(doc["id"])
+    assert published["body"] == body and published["citation_ids"] == []
 
 
 def test_external_edit_can_be_explicitly_synchronized_without_duplicate_revision(

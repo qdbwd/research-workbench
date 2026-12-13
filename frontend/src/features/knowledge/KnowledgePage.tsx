@@ -1,8 +1,9 @@
+import { PreviewSplit, usePreviewTabs } from '../chat/preview/usePreviewTabs';
 import { Select } from '../../shared/ui/Select';
 import { Button } from '../../shared/ui/Button';
 import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Download, History, Search, Pencil, Trash2 } from 'lucide-react';
+import { ArrowUpRight, Download, History, Search, Pencil, Trash2 } from 'lucide-react';
 import { BackLink } from '../../shared/ui/Workbench';
 import { Dialog } from '../../shared/ui/Dialog';
 import { messageOf, send, useResource } from '../../shared/api/api';
@@ -12,6 +13,7 @@ import {
   KnowledgeEditor,
   Loading,
   Markdown,
+  ObjectLink,
   PageTitle,
   ResourceUnavailable,
 } from '../../shared/ui/components';
@@ -128,11 +130,17 @@ export function KnowledgePage() {
 }
 
 export function ArticlePage() {
+  const { documentId } = useParams();
+  return <ArticleDetail key={documentId} />;
+}
+
+function ArticleDetail() {
   const navigate = useNavigate();
   const { documentId } = useParams();
   const [params, setParams] = useSearchParams();
   const { version, refresh } = useWorkspace();
   const selected = params.get('version');
+  const preview = usePreviewTabs(documentId + ':' + selected);
   const article = useResource<Knowledge>(
     `/api/knowledge/${documentId}${selected ? `?version_id=${selected}` : ''}`,
     version,
@@ -143,6 +151,7 @@ export function ArticlePage() {
   const [actionBusy, setActionBusy] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
+  if (editing && preview.narrow && preview.active) preview.reset();
   if (article.loading) return <Loading />;
   if (article.error || !article.data) {
     return (
@@ -174,7 +183,7 @@ export function ArticlePage() {
     }
   }
   return (
-    <>
+    <div className="article-view"><PreviewSplit preview={preview} backLabel="返回文章">
       <BackLink to="/knowledge">返回知识库</BackLink>
       <PageTitle eyebrow={`版本 V${item.version}`} title={item.title}>
         <div className="flex flex-wrap items-center gap-2">
@@ -290,19 +299,22 @@ export function ArticlePage() {
             ))}
             {item.archived && <span>已归档</span>}
           </div>
-          <Markdown text={item.body} />
+          <Markdown text={item.body} onOpenFile={preview.openFile} onOpenEvidence={preview.openEvidence} />
           {Boolean(item.relations?.length) && (
             <aside className="related mt-[25px] grid gap-1.5 border-t border-line pt-5 text-[13px] [&>h3]:mb-0">
               <h3>相关阅读</h3>
               {item.relations?.map((link) => (
-                <Link key={link.target_id} to={`/knowledge/${link.target_id}`}>
-                  {link.label} →
-                </Link>
+                <div key={link.target_id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
+                  <ObjectLink href={'/knowledge/' + link.target_id} onOpenFile={preview.openFile}>{link.label}</ObjectLink>
+                  <Link to={'/knowledge/' + link.target_id} className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-muted hover:bg-sidebar">
+                    打开整页 <ArrowUpRight size={12} aria-hidden="true" />
+                  </Link>
+                </div>
               ))}
             </aside>
           )}
         </article>
       )}
-    </>
+    </PreviewSplit></div>
   );
 }

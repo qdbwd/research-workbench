@@ -1,18 +1,19 @@
+import { PreviewSplit, usePreviewTabs } from '../chat/preview/usePreviewTabs';
 import { Select } from '../../shared/ui/Select';
 import { useEffect, useRef, useState } from 'react';
 import { FlaskConical, GitBranch, Map as MapIcon, Plus } from 'lucide-react';
-import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { ApiError, messageOf, send, useResource } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
-import { ErrorBox, Markdown } from '../../shared/ui/components';
+import { ErrorBox, Markdown, ObjectLink } from '../../shared/ui/components';
 import { StatusPill } from '../../shared/ui/StatusPill';
-import { BackLink, returnLinkState, WorkbenchHeading, WorkbenchPanel } from '../../shared/ui/Workbench';
+import { BackLink, WorkbenchHeading, WorkbenchPanel } from '../../shared/ui/Workbench';
 import { displayResearchTitle, researchApi, researchPath, revisionSuffix, type ResearchTask } from './api';
-import { nodeStatuses, type ResearchMap, type ResearchNode } from './mapApi';
+import { visibleLegacyEvidence, nodeStatuses, type ResearchMap, type ResearchNode } from './mapApi';
 import { ResearchMapCanvas, ResearchMapGraph } from './ResearchCommitMap';
 import { ResearchNodeEditor, type ResearchNodeDraft } from './ResearchNodeEditor';
 
-function NodeDetail({ node, version, nodes, onSelect, metadataOnly = false, returnState, taskId, branchParam }: {
+function NodeDetail({ node, version, nodes, onSelect, metadataOnly = false, preview, taskId, branchParam }: {
   node?: ResearchNode;
   taskId?: string;
   branchParam?: string;
@@ -20,9 +21,10 @@ function NodeDetail({ node, version, nodes, onSelect, metadataOnly = false, retu
   nodes: ResearchNode[];
   onSelect?: (id: string) => void;
   metadataOnly?: boolean;
-  returnState?: { returnTo?: string; returnLabel?: string };
+  preview: ReturnType<typeof usePreviewTabs>;
 }) {
-  const [excerptOpen, setExcerptOpen] = useState(false);
+  const legacy = node ? visibleLegacyEvidence(node) : [];
+  const links = { onOpenFile: preview.openFile, onOpenEvidence: preview.openEvidence };
   const branchSuffix = branchParam ? `&branch=${encodeURIComponent(branchParam)}` : '';
   if (!node) return <p className="m-0 text-sm text-control">这个版本没有该主题。</p>;
   return <article className="grid min-w-0 gap-4">
@@ -40,29 +42,22 @@ function NodeDetail({ node, version, nodes, onSelect, metadataOnly = false, retu
       ['核心结论', node.conclusion], ['解决标准', node.criteria], ['判断理由', node.reason],
     ] as const).filter(([, value]) => Boolean(value)).map(([label, value]) => <section key={label}>
       <h4 className="m-0 text-sm font-semibold">{label}</h4>
-      <p className="mt-1 mb-0 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{value}</p>
+      <Markdown text={value} {...links} />
     </section>)}
     {!metadataOnly && node.ruled_out && <section className="rounded-xl border border-[#eed7ab] bg-[#fef8ec] p-3 text-[#80551d]">
       <h4 className="m-0 text-xs font-semibold">已排除方向 / 踩坑记录</h4>
-      <p className="mt-1 mb-0 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{node.ruled_out}</p>
+      <Markdown text={node.ruled_out} {...links} />
     </section>}
-    {!metadataOnly && (node.details || node.evidence.length > 0) && <section className="rounded-xl border border-line bg-canvas p-3.5">
-      <Button type="button" className="button-secondary button-compact text-xs" aria-expanded={excerptOpen} onClick={() => setExcerptOpen(!excerptOpen)}>
-        {excerptOpen ? '收起原文摘录' : '展开 Markdown 原文摘录'}
-      </Button>
-      {excerptOpen && node.details && <Markdown text={node.details} />}
-      {excerptOpen && node.evidence.length > 0 && <>
-      <ul className="mt-2 mb-0 grid gap-2 pl-4 text-sm">
-        {node.evidence.map(item => <li key={item.id}>
-          {item.url ? <Link to={item.url} state={returnState}>{item.title ?? '打开固定证据'}</Link> : <strong>固定证据无法读取</strong>}
-          {item.available && <p className="mt-1 mb-0 text-control [overflow-wrap:anywhere]">
-            {item.page ? `第 ${item.page} 页 · ` : ''}
-            {item.offset_unit === 'lines' ? `${(item.start ?? 0) + 1}–${item.end} 行` : `${item.start}–${item.end} 字符`}
-            {' · '}{item.quote}
-          </p>}
-        </li>)}
-      </ul>
-      </>}
+    {!metadataOnly && node.details && <section aria-label="补充说明" className="rounded-xl border border-line bg-canvas p-3.5">
+      <h4 className="m-0 mb-2 text-[13px] font-semibold">补充说明</h4>
+      <Markdown text={node.details} {...links} />
+    </section>}
+    {!metadataOnly && legacy.length > 0 && <section className="grid gap-2 rounded-xl border border-line bg-canvas p-3.5">
+      <h4 className="m-0 text-[13px] font-semibold">历史引用资料（过渡）</h4>
+      {legacy.map(item => <div key={item.id} className="rounded-lg border border-line bg-white px-2.5 py-2 text-[13px]">
+        {item.url && item.available ? <ObjectLink href={item.url} onOpenFile={preview.openFile}>
+          {item.title ?? '历史资料'}</ObjectLink> : '原资料已不可用'}
+      </div>)}
     </section>}
     {!metadataOnly && taskId && <>
       <section className="rounded-xl border border-line bg-white p-3.5">
@@ -166,6 +161,7 @@ function ResearchMapScreen({ taskId, branchId, activeConversationId, query, setQ
   }, [anchor, map.data, view]);
 
   function chooseNode(id: string) {
+    setSwitching(false);
     setSelected(id);
     setEdit(null);
   }
@@ -216,8 +212,10 @@ function ResearchMapScreen({ taskId, branchId, activeConversationId, query, setQ
     }
   }
 
-  const location = useLocation();
-  const returnToMap = returnLinkState(location, '返回研究地图');
+  const preview = usePreviewTabs([taskId, effectiveBranch, fixed].join(':'));
+  const folded = Boolean(preview.active && !preview.narrow && view === 'tree');
+  const [switching, setSwitching] = useState(false);
+  if (!folded && switching) setSwitching(false);
   const required = nodes.filter((item) => item.required);
   const resolvedCount = required.filter((item) => item.status === 'resolved').length;
   const workbench = task.data?.workbench;
@@ -234,7 +232,7 @@ function ResearchMapScreen({ taskId, branchId, activeConversationId, query, setQ
   const branchSuffix = effectiveBranch ? `&branch=${encodeURIComponent(effectiveBranch)}` : '';
   const shortTitle = task.data ? displayResearchTitle(task.data.title, 36) : '研发工作台';
 
-  return <div className={embedded ? 'min-w-0' : 'mx-auto max-w-6xl'}>
+  return <PreviewSplit preview={preview} backLabel="返回地图"><div className={embedded ? 'min-w-0' : 'mx-auto max-w-6xl'}>
     {!embedded && <BackLink to={researchPath(taskId)}>返回研发任务</BackLink>}
     {!embedded && <WorkbenchHeading title="研究地图" eyebrow={shortTitle} />}
     <header className="mb-3 grid gap-3 rounded-xl border border-line bg-white p-3.5">
@@ -283,8 +281,21 @@ function ResearchMapScreen({ taskId, branchId, activeConversationId, query, setQ
       <ResearchMapGraph nodes={nodes} taskTitle={task.data.title} changes={differences}
         selectedId={selected?.id} onSelect={chooseNode} />
     </div>}
-    <div className={selected && view === 'tree' ? 'grid items-start gap-5 lg:grid-cols-[340px_minmax(0,1fr)]' : 'grid items-start gap-5'}>
-      {(view === 'tree' || map.loading) && <div className="min-w-0 lg:max-h-[calc(100dvh-13rem)] lg:overflow-y-auto scrollbar-subtle">
+    {folded && selected && <>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[#cde0d8] bg-[#eef5f2] px-3 py-2 text-[12.5px] text-brand">
+        <span className="min-w-0 truncate">已自动收起左侧主题树 · 当前：<strong>{selected.question}</strong></span>
+        <Button variant="secondary" compact aria-expanded={switching} onClick={() => setSwitching(!switching)}>
+          {switching ? '收起主题列表' : '切换主题 (' + nodes.length + ')'}
+        </Button>
+      </div>
+      {switching && <div className="mb-3 grid max-h-[40vh] gap-1.5 overflow-auto rounded-xl border border-line p-2.5 shadow-md">
+        {nodes.map(item => <button type="button" key={item.id} aria-pressed={item.id === selected.id}
+          className="rounded-lg border border-line p-2 text-left text-[13px] hover:bg-canvas aria-pressed:bg-[#eef5f2] [overflow-wrap:anywhere]"
+          onClick={() => chooseNode(item.id)}>{item.question}</button>)}
+      </div>}
+    </>}
+    <div className={!folded && selected && view === 'tree' ? 'grid items-start gap-5 lg:grid-cols-[340px_minmax(0,1fr)]' : 'grid items-start gap-5'}>
+      {!folded && (view === 'tree' || map.loading) && <div className="min-w-0 lg:max-h-[calc(100dvh-13rem)] lg:overflow-y-auto scrollbar-subtle">
       <WorkbenchPanel title="研究主题"
         description={map.data ? '版本 ' + map.data.number : undefined}>
         <div ref={mapArea} className="-mx-5 md:-mx-6">
@@ -297,7 +308,7 @@ function ResearchMapScreen({ taskId, branchId, activeConversationId, query, setQ
         </p>}
       </WorkbenchPanel>
       </div>}
-      {selected && <div className="min-w-0 lg:max-h-[calc(100dvh-13rem)] lg:overflow-y-auto scrollbar-subtle">
+      {selected && <div className={preview.active && !preview.narrow ? 'min-w-0' : 'min-w-0 lg:max-h-[calc(100dvh-13rem)] lg:overflow-y-auto scrollbar-subtle'}>
       <WorkbenchPanel title="主题详情">
           <div className="sticky top-0 z-10 mb-3 flex flex-wrap items-center gap-1.5 rounded-lg border border-line bg-white p-2">
             {!fixed && !inline && <>
@@ -323,7 +334,7 @@ function ResearchMapScreen({ taskId, branchId, activeConversationId, query, setQ
             </>}
           </div>
           <NodeDetail key={selected.id} node={selected} taskId={taskId} branchParam={effectiveBranch} nodes={nodes} onSelect={chooseNode}
-            metadataOnly={inline} returnState={returnToMap} />
+            metadataOnly={inline} preview={preview} />
           {adopted && <p className="mt-2 mb-0 text-xs text-control">
             来源提交 {adopted.research_commit_id.slice(0, 8)} · <Link target="_blank" rel="noreferrer"
               to={researchPath(taskId) + '/map?' + new URLSearchParams({ revision: adopted.research_revision_id, node: adopted.node_id })}>
@@ -347,7 +358,7 @@ function ResearchMapScreen({ taskId, branchId, activeConversationId, query, setQ
         afterWrite();
       }}
       onClose={() => setEdit(null)} onConflict={() => setRefresh(value => value + 1)} />}
-  </div>;
+  </div></PreviewSplit>;
 }
 
 export function ResearchMapPage() {

@@ -776,9 +776,27 @@ def test_online_pdf_text_only_scanned_hint_and_ssrf_guards(business_sessions, tm
     )
     assert res["content_kind"] == "pdf"
     assert res["snapshot_id"]
+    assert res["object_link"] == res["citation"]
     assert res["citation"].endswith(f"(/api/web-snapshots/{res['snapshot_id']})")
     assert any("TidStore" in p["text"] for p in res["matched_passages"])
     assert sources.list_sources() == []
+
+    # 标题含换行、方括号与尾随反斜杠时，read_url 返回的 object_link/citation 与全站清洗规则一致
+    dirty_snap = svc.snapshots.save_snapshot(
+        conversation_id=conv_id,
+        url="https://docs.postgresql.org/dirty-title",
+        title="第一行\r\n第二行 [草稿] \\\n",
+        content_text="网页正文内容",
+        authority_tier="primary",
+        content_kind="html",
+        ttl_hours=24,
+        root_run_id="r-pdf",
+        run_id="r-pdf",
+    )
+    dirty_res = svc.read_url("https://docs.postgresql.org/dirty-title", conversation_id=conv_id, root_id="r-pdf")
+    expected_link = f"[第一行 第二行 （草稿）](/api/web-snapshots/{dirty_snap['id']})"
+    assert dirty_res["object_link"] == expected_link
+    assert dirty_res["citation"] == expected_link
 
     # 2. 扫描件/无文本 PDF -> 结构化提示
     scanned = svc.read_url(

@@ -116,7 +116,7 @@ def test_plain_chat_freezes_only_core_pack(runtime_services):
     assert "知识维护与发布边界" not in manifest["prompts"]["system"]
 
 
-def test_core_reads_published_markdown_and_records_evidence(runtime_services, monkeypatch):
+def test_core_reads_published_markdown_and_records_intervals(runtime_services, monkeypatch):
     from langchain.tools import ToolRuntime
 
     from knowledgeops_agent.persistence.models import Evidence
@@ -135,10 +135,28 @@ def test_core_reads_published_markdown_and_records_evidence(runtime_services, mo
     assert hit["document_id"] == doc["id"]
     assert version["version_id"] == hit["version_id"] == doc["version_id"]
     read = tools["read_knowledge"].func(doc["id"], rt, version_id=hit["version_id"])
+    from sqlalchemy import select
+
+    from knowledgeops_agent.persistence.models import Citation
+    events = [e["data"] for e in ctx.jobs.events(ctx.run_id) if e["kind"] == "knowledge_read"]
+    assert events == [dict(document_id=doc["id"], version_id=hit["version_id"], start=0, end=len(read["text"]))]
+    assert read["text"] == "缓存过期时间为十秒。"
     with ctx.jobs.sessions() as session:
-        evidence = session.get(Evidence, read["id"])
-        assert evidence.root_id == ctx.root_id and evidence.knowledge_version_id == hit["version_id"]
-        assert evidence.quote == "缓存过期时间为十秒。"
+        assert session.scalar(select(Evidence)) is None
+    body = "[已删](/sources/gone) [文档](/knowledge/k) [旧](/api/evidence/11111111-1111-1111-1111-111111111111) [citation:fake]"
+    op = dict(action="update", document_id=doc["id"], base_version_id=hit["version_id"], title="缓存策略", body=body)
+    change = ctx.knowledge.create_draft(ctx.root_id, [op], require_prior_read=True)
+    ctx.knowledge.publish(change["id"], user_approval=True, expected_revision=1, idempotency_key="update")
+    latest = ctx.knowledge.get_document(doc["id"])
+    assert latest["body"] == body
+    op["base_version_id"] = latest["version_id"]
+    with pytest.raises(ValueError, match="entire base"):
+        ctx.knowledge.create_draft(ctx.root_id, [op], require_prior_read=True)
+    with ctx.jobs.sessions.begin() as session:
+        assert session.scalar(select(Citation)) is None
+        session.add(Evidence(root_id=ctx.root_id, knowledge_version_id=latest["version_id"],
+                             start_offset=0, end_offset=len(body), quote=body))
+    assert ctx.knowledge.create_draft(ctx.root_id, [op], require_prior_read=True)["status"] == "draft"
 
 
 def test_restore_real_f518bf8_core_snapshot_without_new_tools(runtime_services):

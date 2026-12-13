@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 
+from fixtures.legacy_reads import legacy_read
 from langchain_core.messages import AIMessage, HumanMessage
 from sqlalchemy import select
 from test_runtime import runtime_services as _runtime_services
@@ -18,7 +19,7 @@ runtime_services = _runtime_services
 def test_citation_rendering_keeps_exact_protocol_without_hidden_text_in_chat(runtime_services):
     _, context, run = setup_run(runtime_services)
     source = context.sources.import_text("来源", "已经核对的事实")
-    evidence = context.sources.read_segment(source["segments"][0]["id"], root_id=run["id"])
+    evidence = legacy_read(context.sources, source["segments"][0]["id"], root_id=run["id"])
     identity = evidence["evidence_id"]
     from knowledgeops_agent.knowledge.citations import render_answer_citations
 

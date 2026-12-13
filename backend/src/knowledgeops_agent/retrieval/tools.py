@@ -7,6 +7,7 @@ from knowledgeops_agent.harness.tools.access import allowed_local_ids
 from knowledgeops_agent.retrieval.collections import mounted_reference_scope
 from knowledgeops_agent.retrieval.references import ReferenceScope
 from knowledgeops_agent.retrieval.references import search_references as find_references
+from knowledgeops_agent.retrieval.request_evidence import reference_digest
 
 _CANDIDATES = 10
 _READ_LIMIT = 4
@@ -22,7 +23,7 @@ def search_references(
     及可选重排，可直接用自然语言问句、同义改写或跨语言表述查询。定位相关内容时应优先调用
     本工具，再按需补读上下文，避免先逐篇通读全部材料。用户限定只查知识或只查原始材料时
     分别用 scope=knowledge 或 material。当前会话选定的材料范围和本次授权由程序核验。
-    首次提及重要资料或关键数值时自然嵌入 object_link，文末参考资料去重，精确定位用 citation。evidence 为空时可换表述/关键词重试或说明资料不足。
+    首次提及重要资料或关键数值时自然嵌入 object_link，不在文末重复列出。evidence 为空时可换表述/关键词重试或说明资料不足。
     """
     context = runtime.context
     root = context.jobs.guard(context.run_id, worker_id=context.worker_id)
@@ -72,10 +73,18 @@ def search_references(
         except (KeyError, ValueError, PermissionError):
             # 锁内用 ValueError 丢弃失效或已排除的候选；文件权限故障也只跳过该条证据。
             continue
-        evidence.append({
+        if hit["kind"] == "knowledge":
+            context.jobs.append_event(context.run_id, "knowledge_read", {
+                key: row[key] for key in ("document_id", "version_id", "start", "end")
+            })
+        item = {
             "kind": hit["kind"], "asset_id": hit["asset_id"], "version_id": hit["version_id"],
-            **{key: row[key] for key in ("evidence_id", "title", "start", "end", "text", "citation", "object_link")},
-        })
+            **{key: row[key] for key in ("title", "start", "end", "text", "citation", "object_link")},
+        }
+        if hit["kind"] == "material":
+            item["segment_id"] = hit["segment_id"]
+        context.jobs.append_event(context.run_id, "reference_read", {"digest": reference_digest(item)})
+        evidence.append(item)
         if len(evidence) == _READ_LIMIT:
             break
     return {"scope": scope, "candidate_count": len(candidates), "evidence": evidence}

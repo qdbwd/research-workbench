@@ -1,4 +1,4 @@
-export type PreviewKind = 'web_snapshot' | 'evidence' | 'source' | 'delivery' | 'workspace' | 'screenshot'
+export type PreviewKind = 'excerpt' | 'web_snapshot' | 'evidence' | 'source' | 'delivery' | 'workspace' | 'screenshot'
   | 'changeset' | 'knowledge' | 'research_delivery' | 'research_experiment';
 
 export type PreviewTabSpec = {
@@ -14,7 +14,7 @@ export type PreviewTabSpec = {
 export type OpenPreview = (spec: PreviewTabSpec, trigger: HTMLElement) => void;
 
 export const previewLabels: Record<PreviewKind, string> = {
-  web_snapshot: '临时网页快照', evidence: '固定引用', source: '采集资料', delivery: '交付文件', workspace: '工作区文件',
+  excerpt: '历史引用资料', web_snapshot: '临时网页快照', evidence: '固定引用', source: '采集资料', delivery: '交付文件', workspace: '工作区文件',
   screenshot: '网页截图', changeset: '知识草稿', knowledge: '已发布知识',
   research_delivery: '研发成果', research_experiment: '独立实验',
 };
@@ -25,15 +25,34 @@ export function evidencePreview(id: string, label: string): PreviewTabSpec {
 }
 
 export function sourcePreview(id: string, title: string, url: string, version?: string | null): PreviewTabSpec {
-  const search = new URLSearchParams(url.split('?')[1]);
-  if (version) search.set('version', version);
-  const query = search.size ? `?${search}` : '';
-  const path = `/sources/${encodeURIComponent(id)}${query}`;
+  const parsed = new URL(url, window.location.origin);
+  if (version) parsed.searchParams.set('version', version);
+  const query = parsed.searchParams.size ? `?${parsed.searchParams}` : '';
+  const path = `/sources/${encodeURIComponent(id)}${query}${parsed.hash}`;
   const endpoint = `/api/sources/${encodeURIComponent(id)}${version ? `?version_id=${encodeURIComponent(version)}` : ''}`;
   return { id: `source:${id}:${version ?? ''}`, label: title, kind: 'source', endpoint, fullUrl: path };
 }
 
+export function knowledgePreview(id: string, label: string, version?: string): PreviewTabSpec {
+  const path = '/knowledge/' + encodeURIComponent(id);
+  const key = version ? encodeURIComponent(version) : '';
+  return { id: 'knowledge:' + id + ':' + key, label, kind: 'knowledge',
+    endpoint: '/api' + path + (key ? '?version_id=' + key : ''),
+    fullUrl: path + (key ? '?version=' + key : '') };
+}
+
 export function filePreview(href: string, label: string): PreviewTabSpec | undefined {
+  const object = href.match(/^\/(sources|knowledge)\/([\w-]+)(?:[?#].*)?$/);
+  if (object && !/^\/knowledge\/reviews(?:[?#]|$)/.test(href)) {
+    const version = new URL(href, window.location.origin).searchParams.get('version') || undefined;
+    return object[1] === 'sources' ? sourcePreview(object[2], label, href, version)
+      : { ...knowledgePreview(object[2], label, version), fullUrl: href };
+  }
+  const legacy = href.match(/^\/(?:api\/)?evidence\/([\w-]+)$/);
+  if (legacy) return evidencePreview(legacy[1], label);
+  const excerpt = href.match(/^\/research\/([\w-]+)\/evidence\/([\w-]+)$/);
+  if (excerpt) return { kind: 'excerpt', id: href, label, fullUrl: href,
+    endpoint: '/api/research-tasks/' + excerpt[1] + '/evidence/' + excerpt[2] };
   const snapshot = href.match(/^\/api\/web-snapshots\/([\w-]+)(?:[?#].*)?$/);
   if (snapshot) return snapshotPreview(snapshot[1], label);
   const delivery = href.match(/^\/(?:api\/)?deliveries\/([\w-]+)(?:\/(?:download|preview))?(?:#L(\d+))?$/);

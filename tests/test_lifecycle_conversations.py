@@ -3,6 +3,7 @@
 import json
 
 import pytest
+from fixtures.legacy_reads import legacy_read
 from langchain_core.messages import HumanMessage
 from sqlalchemy import select
 from test_api_worker import client as _edit_client
@@ -222,7 +223,7 @@ def test_published_body_draft_profile_and_search_survive_deletion(conversation_c
     cleaner, _, run, chat, store = conversation_case
     sources, knowledge = SourceService(cleaner.sessions, store.root / "uploads/originals"), KnowledgeService(cleaner.sessions)
     source = sources.import_text("清理所有权", "知识是独立资产，不随聊天清理。")
-    evidence = sources.read_segment(source["segments"][0]["id"], root_id=run["id"])
+    evidence = legacy_read(sources, source["segments"][0]["id"], root_id=run["id"])
     evidence_before = sources.get_evidence(evidence["id"])
     draft = knowledge.create_draft(run["id"], [{"action": "create", "title": "独立知识资产",
         "body": "# 独立知识资产\n知识拥有独立生命周期。" + evidence["citation"]}])
@@ -274,17 +275,17 @@ def test_edit_after_conversation_and_evidence_cleanup(conversation_case, edit_cl
     doc = knowledge.get_document(doc["id"])
     assert doc["body"].endswith(evidence["citation"] + "\n补充")
     assert doc["citation_ids"] == []
-    assert edit(f"\n/api/evidence/{db.new_id()}").status_code == 422
-    assert edit(f"\n[citation:{evidence['id']}]").status_code == 422
-    unread = knowledge.read_document(doc["id"], root_id="unrelated")
-    assert edit(unread["citation"]).status_code == 422
+    links = f"\n/api/evidence/{db.new_id()} [citation:fake] [已删](/sources/gone) [文章](/knowledge/k)"
+    assert edit(links).status_code == 200
+    assert edit(links).status_code == 409
+    doc = knowledge.get_document(doc["id"])
+    assert doc["body"].endswith(links) and doc["citation_ids"] == []
     draft = knowledge.create_draft("new", [{"action": "create", "title": "新建", "body": "初稿"}])
-    for link in (unread["citation"], evidence["citation"], f"/api/evidence/{db.new_id()}"):
-        rejected = edit_client.put(f"/api/changesets/{draft['id']}", json={
-            "expected_revision": draft["revision"],
-            "operations": [{"action": "create", "title": "新建", "body": link}],
-        })
-        assert rejected.status_code == 422 and "evidence must be read" in rejected.text
+    updated = edit_client.put(f"/api/changesets/{draft['id']}", json={
+        "expected_revision": draft["revision"],
+        "operations": [{"action": "create", "title": "新建", "body": links}],
+    })
+    assert updated.status_code == 200
     restore = knowledge.create_draft("restore", [{
         "action": "restore", "document_id": doc["id"], "base_version_id": doc["version_id"],
         "restore_version_id": original["version_id"],

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ComponentProps } from 'react';
 import { Link } from 'react-router-dom';
 import { messageOf, send } from '../../../shared/api/api';
 import type { Evidence, SourceDetail } from '../../../shared/types/types';
@@ -13,11 +13,13 @@ export function PreviewTitle({ children }: { children: string }) {
   return <h2 className="mt-0 mb-2 text-base font-semibold [overflow-wrap:anywhere]">{children}</h2>;
 }
 
-function SourceText({ version, markdown }: { version: string; markdown: boolean }) {
+type ReaderActions = Pick<ComponentProps<typeof DocumentReader>, 'onOpenFile' | 'onOpenEvidence'>;
+
+function SourceText({ version, markdown, ...actions }: { version: string; markdown: boolean } & ReaderActions) {
   return <PreviewResource<{ text: string; segments?: { text: string }[] }>
-    endpoint={`/api/source-versions/${encodeURIComponent(version)}/content`}>
+    asset="source" endpoint={`/api/source-versions/${encodeURIComponent(version)}/content`}>
     {(value) => <DocumentReader text={value.text ?? value.segments?.map((item) => item.text).join('\n\n') ?? ''}
-      markdown={markdown} />}
+      markdown={markdown} {...actions} />}
   </PreviewResource>;
 }
 
@@ -76,20 +78,23 @@ function Screenshot({ spec }: { spec: PreviewTabSpec }) {
   </>;
 }
 
-export function GenericPreview({ spec }: { spec: PreviewTabSpec }) {
+export function GenericPreview({ spec, ...actions }: { spec: PreviewTabSpec } & ReaderActions) {
   switch (spec.kind) {
+    case 'excerpt':
+      return <PreviewResource<{title: string; text: string}> endpoint={spec.endpoint}>{value => <>
+        <PreviewTitle>{value.title}</PreviewTitle>
+        <DocumentReader {...actions} text={value.text} markdown />
+      </>}</PreviewResource>;
     case 'evidence':
       return <PreviewResource<Evidence> endpoint={spec.endpoint}>{(value) => <>
         <PreviewTitle>{value.title}</PreviewTitle>
         <FixedPassage evidence={value} />
       </>}</PreviewResource>;
     case 'source':
-      return <PreviewResource<SourceDetail & { deleted?: boolean }> endpoint={spec.endpoint}>{(value) => value.deleted
-        ? <Empty title="材料已从材料库移除">此材料的历史引用仍可单独查阅。</Empty>
-        : <>
+      return <PreviewResource<SourceDetail> asset="source" endpoint={spec.endpoint}>{(value) => <>
           <PreviewTitle>{value.title}</PreviewTitle>
           {value.origin && <p className="mt-0 text-xs text-control [overflow-wrap:anywhere]">{value.origin}</p>}
-          {value.version_id && value.status === 'ready' ? <SourceText version={value.version_id} markdown={value.body_format === 'markdown'} />
+          {value.version_id && value.status === 'ready' ? <SourceText {...actions} version={value.version_id} markdown={value.body_format === 'markdown'} />
             : <Empty title="材料正文暂不可用" />}
         </>}</PreviewResource>;
     case 'delivery':
@@ -98,7 +103,7 @@ export function GenericPreview({ spec }: { spec: PreviewTabSpec }) {
         {(value) => <>
           <PreviewTitle>{value.name}</PreviewTitle>
           {value.text === null ? <p className="text-sm text-control">{value.reason}</p>
-            : <DocumentReader text={value.text} markdown={value.markdown} line={spec.line} />}
+            : <DocumentReader {...actions} text={value.text} markdown={value.markdown} line={spec.line} />}
           {spec.downloadUrl && <a className="button button-secondary button-compact mt-3" href={spec.downloadUrl} download>下载文件</a>}
         </>}
       </PreviewResource>;

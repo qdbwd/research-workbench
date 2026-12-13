@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 import pytest
+from fixtures.legacy_reads import legacy_read
 from fixtures.legacy_source import conversation_only
 from fixtures.prompt_layout import fixed_task_info, runtime_background, tool_result
 from langchain_core.messages import AIMessageChunk, ToolMessage
@@ -603,7 +604,11 @@ def test_disabled_chunk_no_evidence_leak_and_overlap_masking(client, services):
     for ev in ref_res["evidence"]:
         assert "重叠机密口令_XYZ_999" not in ev.get("text", "")
         assert "重叠机密口令_XYZ_999" not in ev.get("quote", "")
-        api_ev = client.get(f"/api/evidence/{ev['evidence_id']}").json()
+        assert "evidence_id" not in ev and ev["object_link"].endswith(f"](/knowledge/{ev['asset_id']})")
+        old = legacy_read(services.knowledge, ev["asset_id"], version_id=ev["version_id"], root_id=run["id"],
+                          start=ev["start"], length=ev["end"] - ev["start"], current_only=True)
+        api_ev = client.get(f"/api/evidence/{old['evidence_id']}").json()
+        assert api_ev["text"] == ev["text"]
         assert "重叠机密口令_XYZ_999" not in api_ev["text"]
     kw_hits = search_knowledge.func(query="重叠机密口令_XYZ_999", runtime=rt)
     assert all("重叠机密口令_XYZ_999" not in hit["snippet"] for hit in kw_hits)
@@ -1096,12 +1101,12 @@ def test_evidence_api_exposes_workspace_path_for_local_source_and_knowledge(clie
     services.jobs.claim("evidence-path-worker", run_id=run["id"], generation=run["generation"])
 
     detail = services.sources.get_source(src["id"], root_id=run["id"])
-    src_ev = services.sources.read_segment(detail["segments"][0]["id"], root_id=run["id"])
+    src_ev = legacy_read(services.sources, detail["segments"][0]["id"], root_id=run["id"])
     src_ev_resp = client.get(f"/api/evidence/{src_ev['evidence_id']}")
     assert src_ev_resp.status_code == 200, src_ev_resp.text
     assert (src_ev_resp.json().get("workspace_path") or "").startswith("uploads/originals/")
 
-    kb_read = services.knowledge.read_document(doc["id"], root_id=run["id"])
+    kb_read = legacy_read(services.knowledge, doc["id"], root_id=run["id"])
     kb_ev_resp = client.get(f"/api/evidence/{kb_read['evidence_id']}")
     assert kb_ev_resp.status_code == 200, kb_ev_resp.text
     assert kb_ev_resp.json().get("workspace_path") == f"knowledge/documents/{doc['id']}.md"

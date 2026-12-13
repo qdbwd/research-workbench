@@ -3,7 +3,8 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { GenericPreview } from './GenericPreview';
-import { filePreview, sourcePreview } from './spec';
+import { PreviewResource } from './PreviewResource';
+import { filePreview, knowledgePreview, sourcePreview } from './spec';
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -31,6 +32,28 @@ it('keeps the soft-deleted source state and skips the body endpoint', async () =
   const fetch = vi.fn(async () => Response.json({ deleted: true, version_id: 'v1' }));
   vi.stubGlobal('fetch', fetch);
   render(<MemoryRouter><GenericPreview spec={sourcePreview('doc', '材料', '/sources/doc', 'v1')} /></MemoryRouter>);
-  expect(await screen.findByText('材料已从材料库移除')).toBeVisible();
+  expect(await screen.findByText('原资料已从材料库移除')).toBeVisible();
   expect(fetch).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ['source', '原资料已从材料库移除', sourcePreview('doc', '材料', '/sources/doc', 'v1').endpoint, 'http500'],
+  ['source', '原资料已从材料库移除', sourcePreview('doc', '材料', '/sources/doc', 'v1').endpoint, 'network'],
+  ['knowledge', '这篇知识文档已删除', knowledgePreview('doc', '文章').endpoint, 'http500'],
+  ['knowledge', '这篇知识文档已删除', knowledgePreview('doc', '文章').endpoint, 'network'],
+] as const)('renders retryable failure instead of deleted banner for %s on %s', async (asset, deletedTitle, endpoint, mode) => {
+  const fetch = vi.fn(async () => {
+    if (mode === 'network') throw new TypeError('network down');
+    return Response.json({ detail: '服务异常' }, { status: 500 });
+  });
+  vi.stubGlobal('fetch', fetch);
+  render(
+    <MemoryRouter>
+      <PreviewResource asset={asset} endpoint={endpoint}>
+        {() => <div>loaded</div>}
+      </PreviewResource>
+    </MemoryRouter>,
+  );
+  expect(await screen.findByRole('button', { name: '重试读取' })).toBeVisible();
+  expect(screen.queryByText(deletedTitle)).not.toBeInTheDocument();
 });

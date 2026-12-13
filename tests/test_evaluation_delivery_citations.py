@@ -7,6 +7,7 @@
 from pathlib import Path
 
 import pytest
+from fixtures.legacy_reads import legacy_read
 from test_api_worker import services  # noqa: F401
 
 from evaluation.checks import evaluate
@@ -22,7 +23,7 @@ def test_split_delivery_citation_contract(services, presentation):  # noqa: F811
         ("中断与幂等", "服务重启后由用户恢复。"),
     ]:
         source = services.sources.import_text(title, body)
-        refs.append(services.sources.read_segment(source["segments"][0]["id"], root_id="root"))
+        refs.append(legacy_read(services.sources, source["segments"][0]["id"], root_id="root"))
     answer = Path("tests/fixtures/k16_split_answer.md").read_text(encoding="utf-8")
     for old, ref in zip(
         [

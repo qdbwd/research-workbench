@@ -9,6 +9,7 @@ import json
 from uuid import uuid4
 
 import pytest
+from fixtures.legacy_reads import legacy_read
 from fixtures.prompt_layout import runtime_background, tool_result
 from langchain_core.messages import (
     AIMessage,
@@ -361,8 +362,8 @@ def test_conversation_can_be_cited_without_future_messages_or_child_history_leak
 
 
 def test_final_response_repair_keeps_user_history_and_counts_each_request(runtime_services):
-    """真实图阻止伪造引用，并把校验反馈放在控制上下文而非伪造用户授权。"""
-    module, context, run = setup_run(runtime_services)
+    """真实图阻止字数超限，并把校验反馈放在控制上下文而非伪造用户授权。"""
+    module, context, run = setup_run(runtime_services, task="不超过50字")
 
     class RepairProvider:
         calls = 0
@@ -378,10 +379,10 @@ def test_final_response_repair_keeps_user_history_and_counts_each_request(runtim
                 if isinstance(m, HumanMessage)
             ] == [run["task"]]
             if self.calls == 1:
-                yield AIMessageChunk(content="规则[伪造](/api/evidence/not-a-real-id)")
+                yield AIMessageChunk(content="规则" * 30)
             else:
                 feedback = runtime_background(messages)["controls"]["final_response_feedback"]
-                assert any("not-a-real-id" in item for item in feedback)
+                assert any("上限" in item for item in feedback)
                 yield AIMessageChunk(content="未取得来源证据，不能给出结论。")
 
     context.gateway.client = RepairProvider()
@@ -408,7 +409,7 @@ def test_visible_answer_length_honors_explicit_limit_without_charging_urls():
 
 
 def test_unrepairable_final_answer_stops_after_two_counted_corrections(runtime_services):
-    module, context, run = setup_run(runtime_services)
+    module, context, run = setup_run(runtime_services, task="最多1字")
 
     class InvalidProvider:
         def bind_tools(self, tools):
@@ -461,7 +462,7 @@ def test_normalized_final_citation_keeps_provider_metadata_in_next_user_turn(run
     module, context, run = setup_run(runtime_services)
     source = context.sources.list_sources()[0]
     segment = context.sources.get_source(source["id"])["segments"][0]
-    evidence = context.sources.read_segment(segment["id"], root_id=run["id"])
+    evidence = legacy_read(context.sources, segment["id"], root_id=run["id"])
 
     class MarkerProvider:
         def bind_tools(self, tools):
@@ -481,7 +482,7 @@ def test_normalized_final_citation_keeps_provider_metadata_in_next_user_turn(run
         context=context,
     )
     answer = state["messages"][-1].text
-    assert "[citation:" not in answer and evidence["id"] in answer
+    assert "[citation:" in answer and evidence["id"] in answer
     context.jobs.finish(run["id"], context.worker_id, outcome={"answer": answer})
     next_run = context.jobs.enqueue(run["conversation_id"], "继续", request_key=str(uuid4()))
     messages = module.initial_messages(
@@ -524,7 +525,7 @@ def test_finalization_uses_real_evidence_catalog_and_reserves_last_requests(runt
     module, context, run = setup_run(runtime_services, budgets={"model_requests": 2})
     source = context.sources.list_sources()[0]
     segment = context.sources.get_source(source["id"])["segments"][0]
-    evidence = context.sources.read_segment(segment["id"], root_id=run["id"])
+    evidence = legacy_read(context.sources, segment["id"], root_id=run["id"])
 
     class Request:
         runtime = SimpleNamespace(context=context)
@@ -553,13 +554,14 @@ def test_existing_reference_inside_inline_code_does_not_absorb_following_prose(r
     module, context, run = setup_run(runtime_services)
     source = context.sources.list_sources()[0]
     segment = context.sources.get_source(source["id"])["segments"][0]
-    evidence = context.sources.read_segment(segment["id"], root_id=run["id"])
+    evidence = legacy_read(context.sources, segment["id"], root_id=run["id"])
     state = {
         "messages": [AIMessage(content=f"原链接 `/api/evidence/{evidence['id']}`（来源仍保留）。")]
     }
     update = module.FinalAnswerValidation().after_model(state, SimpleNamespace(context=context))
     assert update["final_response_feedback"] == []
-    assert update["messages"][0].text.startswith(state["messages"][0].text)
+    assert "messages" not in update
+    assert state["messages"][0].text == f"原链接 `/api/evidence/{evidence['id']}`（来源仍保留）。"
 
 
 def test_answer_repair_disables_further_tools_and_gives_explicit_revision_instruction(

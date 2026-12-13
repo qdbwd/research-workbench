@@ -41,13 +41,13 @@ class JointAnswerProvider:
             path = (f"/knowledge/{row['asset_id']}" if row["kind"] == "knowledge"
                     else f"/sources/{row['asset_id']}?version={row['version_id']}")
             assert row["object_link"].endswith(f"]({path})")
-            assert row["citation"].endswith(f"](/api/evidence/{row['evidence_id']})")
+            assert "evidence_id" not in row
         assert "当班负责人事前批准" in rows[0]["text"]
         if not self.withdrawn:
             assert "记录回滚点" in rows[1]["text"]
         else:
             assert "记录回滚点" not in results[-1].content
-        yield AIMessageChunk(content="批准与准备条件分别见 " + " 和 ".join(row["citation"] for row in rows))
+        yield AIMessageChunk(content="批准与准备条件分别见 " + " 和 ".join(row["object_link"] for row in rows))
 
 
 @pytest.mark.parametrize("withdrawn", [False, True])
@@ -84,16 +84,15 @@ def test_answer_reads_current_evidence_from_both_lanes_in_real_graph(runtime_ser
         config={"configurable": {"thread_id": run["checkpoint_id"]}},
         context=context,
     )
-    evidence = [sources.get_evidence(row["id"]) for row in sources.evidence_catalog(run["id"])]
-    assert any(row.get("source_version_id") == material["version_id"] for row in evidence)
+    assert not sources.evidence_catalog(run["id"])
     answer = state["messages"][-1].content
-    assert answer.count("/api/evidence/") == (1 if withdrawn else 2)
+    assert "/knowledge/" in answer and ("/sources/" in answer) != withdrawn
     delivered = jobs.finish(run["id"], "worker-test", outcome={"kind": "answered", "answer": answer})
     assert delivered["status"] == "completed"
     with jobs.sessions() as session:
         bound = list(session.scalars(select(ModelStep).where(ModelStep.run_id == run["id"])))
     sent = {identity for step in bound for identity in step.request_snapshot.get("reference_evidence_ids", [])}
-    assert sent == {row["id"] for row in evidence if not (withdrawn and row.get("source_id"))}
+    assert len(sent) == (1 if withdrawn else 2) and all(link in answer for link in sent)
     assert set(delivered["outcome"]["reference_citations"]) == sent
     [search] = [event["data"] for event in jobs.events(run["id"]) if event["kind"] == "reference_search"]
     assert [row["kind"] for row in search["candidates"]] == ["knowledge", "material"]

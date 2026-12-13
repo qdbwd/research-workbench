@@ -796,10 +796,13 @@ class WebResearchService:
         body = snap_row["content_text"]
         snapshot_id = snap_row["id"]
         title = snap_row["title"]
-        safe_label = title.replace("[", "\\[").replace("]", "\\]")
+        safe_label = re.sub(r"[\r\n]+", " ", title or "").replace("[", "（").replace("]", "）")
+        safe_label = re.sub(r"[\s\\]+$", "", safe_label).strip() or "网页快照"
+        link = f"[{safe_label}](/api/web-snapshots/{snapshot_id})"
         result: dict[str, Any] = {
             "snapshot_id": snapshot_id,
-            "citation": f"[{safe_label}](/api/web-snapshots/{snapshot_id})",
+            "object_link": link,
+            "citation": link,
             "url": snap_row["url"],
             "canonical_url": snap_row["canonical_url"],
             "title": title,

@@ -132,7 +132,7 @@ def update_research_map(
     新增主题传 action="save"、question 和本次更新 reason。criteria 与 ruled_out 可选，后者用于记录已排除方向及踩坑记录。
     修改既有主题时传 node_id、reason 及需要修改的字段，省略的字段保留原值。
     挂载子节点传 parent_id；删除主题传 action="remove" 与 node_id。
-    已解决节点（status="resolved"）必须有 conclusion 与已读 evidence_ids；无 node_reason 时沿用本次 reason。
+    已解决节点（status="resolved"）必须有 conclusion，在 conclusion、details 中自然引用 object_link；无 node_reason 时沿用本次 reason。
     与父主题无关的可选探索将 required 设为 false。保存后返回新版本，其他动作按新版重新判断。
     """
     from knowledgeops_agent.persistence.models import ResearchTask
@@ -214,9 +214,9 @@ def submit_research_delivery(
 ) -> dict:
     """固定提交本轮研发成果，请用户验收。必须单独调用。
 
-    直接传平铺参数（title、diagnosis、recommendations、limitations、source_version_ids、evidence_ids、web_snapshot_ids），
+    直接传平铺参数（title、diagnosis、recommendations、limitations、source_version_ids、web_snapshot_ids），
     切勿外包一层 delivery 嵌套对象。diagnosis 与 recommendations 保持精炼结构化（建议各在千字内），
-    详细推导留在研究地图中，并列出已核对过的证据 ID 与关联材料版本。交付正文引用的临时网页快照会自动固化为 L1 资料并锚定分支。
+    详细推导留在研究地图中，在 diagnosis、recommendations 中自然引用 object_link。交付正文引用的临时网页快照会自动固化为 L1 资料并锚定分支。
     交付触发收尾并停止自主推进；只在约定成果准备好时使用，不适用于阶段性进展或普通答复。
     """
     from knowledgeops_agent.research.deliveries import submit

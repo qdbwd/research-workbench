@@ -1,7 +1,7 @@
 """知识正文与变更事务。Agent 工具和用户编辑都调用同一服务。
 
 模型只能准备变更，不能在参数里声明自己已获得授权。发布从持久授权读取
-用户决定，并对版本、证据和高影响操作进行检查；回执与正文一起提交。
+用户决定，并对版本和高影响操作进行检查；回执与正文一起提交。
 """
 
 from __future__ import annotations
@@ -20,12 +20,6 @@ from sqlalchemy import delete, func, select, text
 from sqlalchemy.dialects.postgresql import insert
 
 from knowledgeops_agent.core.pagination import page_rows
-from knowledgeops_agent.knowledge.citations import (
-    EVIDENCE_URL,
-    InvalidCitation,
-    evidence_ids,
-    render_citation_markers,
-)
 from knowledgeops_agent.persistence.models import (
     ChangeSet,
     ChangeSetRevision,
@@ -38,6 +32,7 @@ from knowledgeops_agent.persistence.models import (
     OperationReceipt,
     PublishReceipt,
     Run,
+    RunEvent,
     SearchEntry,
     TaskGrant,
     new_id,
@@ -107,30 +102,6 @@ class KnowledgeService:
                 .on_conflict_do_update(index_elements=["root_id"], set_={"mode": "direct"})
             )
 
-    def _citation_ids(self, session, body: str, root_id: str, inherited: set[str],
-                      base: KnowledgeVersion | None) -> list[str]:
-        ids = []
-        legacy_base_ids = None
-        for evidence_id in evidence_ids(body):
-            try:
-                UUID(evidence_id)
-            except ValueError:
-                raise InvalidCitation("invalid evidence reference") from None
-            evidence = session.get(Evidence, evidence_id)
-            if evidence is None and base is not None:
-                # 仅允许保留基础正文里的旧 URL，不授予渲染占位符或写外键的权限。
-                if legacy_base_ids is None:
-                    legacy_base_ids = set(EVIDENCE_URL.findall(base.body))
-                if evidence_id in legacy_base_ids:
-                    continue
-            if evidence is None or (evidence.root_id != root_id and evidence_id not in inherited):
-                raise InvalidCitation(
-                    "evidence must be read by this task or inherited from its base version"
-                )
-            ids.append(evidence_id)
-        render_citation_markers(body, ids)
-        return sorted(ids)
-
     def _base(self, session, operation: DocumentChange) -> KnowledgeVersion | None:
         doc = session.get(KnowledgeDocument, operation.document_id) if operation.document_id else None
         if doc and doc.deleted_at:
@@ -166,16 +137,48 @@ class KnowledgeService:
 
     def _require_read(self, session, version: KnowledgeVersion, root_id: str) -> None:
         """合并已读区间，全文已读才允许 Agent 修改；搜索摘要不登记全文证据。"""
-        end = 0
-        for evidence in session.scalars(
-            select(Evidence)
-            .where(Evidence.root_id == root_id, Evidence.knowledge_version_id == version.id)
-            .order_by(Evidence.start_offset)
+        run = session.get(Run, root_id)
+        root = run.root_id if run else root_id
+        family = select(Run.id).where(Run.root_id == root)
+        ranges: list[tuple[int, int]] = []
+        for data in session.scalars(
+            select(RunEvent.data).where(
+                RunEvent.run_id.in_(family), RunEvent.kind == "knowledge_read",
+                RunEvent.data["version_id"].as_string() == version.id,
+                RunEvent.data["document_id"].as_string() == version.document_id,
+            )
         ):
-            if evidence.start_offset > end:
-                break
-            end = max(end, evidence.end_offset)
-        if end < len(version.body):
+            if not isinstance(data, dict):
+                continue
+            start, stop = data.get("start"), data.get("end")
+            if (
+                isinstance(start, int) and not isinstance(start, bool)
+                and isinstance(stop, int) and not isinstance(stop, bool)
+                and 0 <= start < stop
+            ):
+                ranges.append((start, stop))
+
+        def covered():
+            end = 0
+            for start, stop in sorted(ranges):
+                if start > end:
+                    break
+                end = max(end, stop)
+            return end >= len(version.body)
+
+        # 老运行可能在分页中途暂停，恢复后允许两种已读区间拼接。
+        if covered():
+            return
+        for start, stop in session.execute(select(Evidence.start_offset, Evidence.end_offset).where(
+            Evidence.root_id == root, Evidence.knowledge_version_id == version.id,
+        )):
+            if (
+                isinstance(start, int) and not isinstance(start, bool)
+                and isinstance(stop, int) and not isinstance(stop, bool)
+                and 0 <= start < stop
+            ):
+                ranges.append((start, stop))
+        if not covered():
             raise ValueError("read the entire base version before modifying it")
 
     def _validate_changes(
@@ -184,9 +187,7 @@ class KnowledgeService:
         root_id: str,
         changes: list[DocumentChange],
         require_read: bool = False,
-        extra_evidence: set[str] | None = None,
-    ) -> list[str]:
-        verified = set()
+    ) -> None:
         for item in changes:
             base = self._base(session, item)
             if base and item.action == "update":
@@ -205,22 +206,6 @@ class KnowledgeService:
                     raise ValueError("historical version does not belong to the document")
                 if require_read:
                     self._require_read(session, historical, root_id)
-            inherited = (
-                set(
-                    session.scalars(
-                        select(Citation.evidence_id).where(Citation.version_id == base.id)
-                    )
-                )
-                if base
-                else set()
-            )
-            if item.action in {"create", "update"}:
-                verified_ids = self._citation_ids(
-                    session, item.body, root_id, inherited | (extra_evidence or set()), base
-                )
-                verified.update(verified_ids)
-                item.body = render_citation_markers(item.body, verified_ids)
-        return sorted(verified)
 
     def create_draft(
         self,
@@ -233,7 +218,6 @@ class KnowledgeService:
         guard: Callable | None = None,
         workspace_paths: dict | None = None,
         independently_saved: bool = False,
-        extra_evidence: set[str] | None = None,
         session=None,
     ) -> dict:
         """草稿和幂等标识同事务保存；工具恢复重放不能产生第二份待审核内容。
@@ -286,7 +270,7 @@ class KnowledgeService:
                     if existing.request_fingerprint != expected:
                         raise ValueError("idempotency key belongs to another draft request")
                     return self._draft_view(session, existing)
-            verified = self._validate_changes(session, root_id, changes, require_prior_read, extra_evidence)
+            self._validate_changes(session, root_id, changes, require_prior_read)
             run = session.get(Run, root_id)
             draft = ChangeSet(
                 root_id=root_id,
@@ -294,7 +278,7 @@ class KnowledgeService:
                 learning_unit_id=run.learning_unit_id if run else None,
                 publication_root_id=root_id,
                 operations=[item.model_dump() for item in changes],
-                validated_evidence_ids=verified,
+                validated_evidence_ids=[],
                 operation_format=2,
                 proactive=proactive,
                 operation_key=operation_key,
@@ -540,24 +524,18 @@ class KnowledgeService:
             if draft.status not in {"draft", "approved"}:
                 raise ValueError("changeset is no longer editable")
             changes = self._changes(draft.root_id, operations)
-            inherited = {
-                identifier
-                for item in draft.operations
-                for identifier in evidence_ids(item.get("body", ""))
-            }
-            verified = self._validate_changes(
+            self._validate_changes(
                 session,
                 actor_run_id or draft.root_id,
                 changes,
                 require_read=actor_run_id is not None and require_prior_read,
-                extra_evidence=inherited,
             )
             legacy_update = draft.operation_format < 2 and any(
                 item.action == "update" for item in changes
             )
             draft.operations = [item.model_dump() for item in changes]
             draft.publication_root_id = actor_run_id
-            draft.validated_evidence_ids = verified
+            draft.validated_evidence_ids = []
             draft.operation_format = 2
             if workspace_paths is not None:
                 draft.workspace_paths = workspace_paths
@@ -833,11 +811,6 @@ class KnowledgeService:
                         raise ValueError("archive/restore requires an existing version")
                     title, body = body_from.title, body_from.body
                     summary, category, tags = body_from.summary, body_from.category, body_from.tags
-                    inherited = set(
-                        session.scalars(
-                            select(Citation.evidence_id).where(Citation.version_id == body_from.id)
-                        )
-                    )
                     relation_rows = session.execute(
                         select(KnowledgeRelation.target_id, KnowledgeRelation.label).where(
                             KnowledgeRelation.version_id == body_from.id
@@ -849,20 +822,7 @@ class KnowledgeService:
                 else:
                     title, body = item.title, item.body
                     summary, category, tags = item.summary, item.category, item.tags
-                    inherited = (
-                        set(
-                            session.scalars(
-                                select(Citation.evidence_id).where(Citation.version_id == base.id)
-                            )
-                        )
-                        if base
-                        else set()
-                    )
                     relations = item.relations
-                citation_ids = self._citation_ids(
-                    session, body, draft.root_id, inherited | set(draft.validated_evidence_ids), body_from
-                )
-                body = render_citation_markers(body, citation_ids)
                 version = KnowledgeVersion(
                     document_id=doc.id,
                     number=base.number + 1 if base else 1,
@@ -884,8 +844,6 @@ class KnowledgeService:
                     version.body_storage_key = f"knowledge/versions/{version.id}.md"
                     version.body_sha256 = store.put(version.body_storage_key, body, session=session, purpose="knowledge")
                     version._body = ""
-                for evidence_id in citation_ids:
-                    session.add(Citation(version_id=version.id, evidence_id=evidence_id))
                 for relation in relations:
                     session.add(
                         KnowledgeRelation(
@@ -1021,7 +979,7 @@ class KnowledgeService:
         current_only: bool = False,
         mask_disabled: bool = False,
     ) -> dict:
-        """登记固定正文读证据；新检索可要求候选仍是当前未撤回版本。"""
+        """读取固定版本正文；新检索可要求候选仍是当前未撤回版本。"""
         with self.sessions.begin() as session:
             if current_only:
                 from knowledgeops_agent.app.runs.control import lock_control
@@ -1056,20 +1014,9 @@ class KnowledgeService:
                     )
                     if fully_excluded:
                         raise PermissionError("该知识片段已在知识库中排除检索，不可读取。")
-            evidence = Evidence(
-                root_id=root_id,
-                knowledge_version_id=version.id,
-                start_offset=start,
-                end_offset=end,
-                quote=quote,
-            )
-            session.add(evidence)
-            session.flush()
             title = re.sub(r"[\r\n]+", " ", version.title or "").replace("[", "（").replace("]", "）")
             title = re.sub(r"[\s\\]+$", "", title).strip() or "知识文档"
             return {
-                "id": evidence.id,
-                "evidence_id": evidence.id,
                 "document_id": doc.id,
                 "knowledge_version_id": version.id,
                 "version_id": version.id,
@@ -1077,7 +1024,7 @@ class KnowledgeService:
                 "is_current_version": version.id == doc.current_version_id,
                 "archived": version.archived,
                 "title": version.title,
-                "text": evidence.quote,
+                "text": quote,
                 "summary": version.summary,
                 "category": version.category,
                 "tags": version.tags,
@@ -1096,7 +1043,7 @@ class KnowledgeService:
                 "total_length": len(version.body),
                 "next_start": end if end < len(version.body) else None,
                 "object_link": f"[{title}](/knowledge/{doc.id})",
-                "citation": f"[{title}](/api/evidence/{evidence.id})",
+                "citation": f"[{title}](/knowledge/{doc.id})",
             }
 
     def rebuild_index(self) -> int:

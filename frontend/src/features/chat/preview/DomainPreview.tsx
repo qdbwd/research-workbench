@@ -34,9 +34,7 @@ export function renderDomainPreview(spec: PreviewTabSpec, actions?: PreviewActio
         </section>)}
       </>}</PreviewResource>;
     case 'knowledge':
-      return <PreviewResource<Knowledge> endpoint={spec.endpoint}>{(document) => document.deleted_at
-        ? <Empty title="这篇知识文档已删除" />
-        : <>
+      return <PreviewResource<Knowledge> asset="knowledge" endpoint={spec.endpoint}>{(document) => <>
           <PreviewTitle>{document.title}</PreviewTitle>
           <p className="mt-0 text-xs text-control">版本 {document.version}</p>
           <Markdown text={document.body} onOpenEvidence={actions?.openEvidence} onOpenFile={actions?.openFile} />

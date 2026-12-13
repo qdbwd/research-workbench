@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 
+from fixtures.legacy_reads import legacy_read
 from sqlalchemy import func, select
 from test_runtime import runtime_services as _runtime_services
 from test_runtime import setup_run
@@ -24,9 +25,9 @@ def test_ranked_evidence_pages_dedupe_and_keep_older_relevant_or_used_references
             session.add(item)
             session.flush()
             entries.append(item.id)
-    current = context.sources.read_segment(first["segments"][0]["id"], root_id=run["id"])
-    context.sources.read_segment(first["segments"][0]["id"], root_id=run["id"])
-    foreign = context.sources.read_segment(first["segments"][0]["id"], root_id="another-root")
+    current = legacy_read(context.sources, first["segments"][0]["id"], root_id=run["id"])
+    legacy_read(context.sources, first["segments"][0]["id"], root_id=run["id"])
+    foreign = legacy_read(context.sources, first["segments"][0]["id"], root_id="another-root")
     ranked = context.sources.evidence_page(run["id"], current_source_ids=[first["id"]],
                                            used_ids=[entries[0]], query="关键词", limit=3)
     assert ranked["total"] == 211 and ranked["next_offset"] == 3

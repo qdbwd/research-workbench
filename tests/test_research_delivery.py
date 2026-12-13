@@ -3,6 +3,7 @@
 import json
 
 import pytest
+from fixtures.legacy_reads import legacy_read
 from langchain_core.messages import AIMessageChunk
 from langgraph.checkpoint.memory import InMemorySaver
 from test_research_autonomy import authorize
@@ -39,7 +40,7 @@ def test_review_fixed_delivery_and_stop_autonomy(
                 "name": "submit_research_delivery", "id": "deliver", "index": 0,
                 "args": json.dumps({
                     "title": "内部问答诊断",
-                    "diagnosis": "先核实正确候选进入最终上下文的比例。",
+                    "diagnosis": "先核实正确候选进入最终上下文的比例。[依据](/sources/ref?version=v1)",
                     "recommendations": "固定问题集，逐步追踪检索、截断和生成环节。",
                     "limitations": "当前没有标注样本，先验证假设。",
                     **({"source_version_ids": []} if switch_branch else {}),
@@ -171,9 +172,17 @@ def test_review_fixed_delivery_and_stop_autonomy(
             assert any(item["id"] == delivery["id"] and item["status"] == "accepted"
                        for item in milestone["snapshot"]["deliveries"])
             assert len(history) == count_before_review + 1
+        from knowledgeops_agent.persistence.models import ResearchDelivery
+
+        with services.sessions.begin() as session:
+            legacy = session.get(ResearchDelivery, delivery["id"])
+            legacy.content = {**legacy.content, "evidence_ids": ["missing"]}
         saved = client.post(draft_route, json={"operation_id": "save"})
         assert saved.status_code == 201, saved.text
         draft = saved.json()["draft"]
+        markdown = draft["operations"][0]["body"]
+        assert "[依据](/sources/ref?version=v1)" in markdown
+        assert "## 引用证据" not in markdown and "/api/evidence/" not in markdown
         assert draft["status"] == "draft" and draft["revision"] == 1
         replay = client.post(draft_route, json={"operation_id": "save"}).json()
         assert replay["reused"] and replay["draft"]["id"] == draft["id"]
@@ -290,7 +299,7 @@ def test_acceptance_creates_clean_milestone_after_precommit_during_drain(
     assert client.get(base).json()["workbench"]["git"]["uncommitted_total"] == 0
 
 
-def test_delivery_publishes_bounded_chat_summary_with_fixed_citations(client, services):
+def test_bounded_chat_summary_does_not_append_fixed_citations(client, services):
     from test_research_execution import submit
 
     from knowledgeops_agent.research.deliveries import submit as submit_delivery
@@ -299,7 +308,7 @@ def test_delivery_publishes_bounded_chat_summary_with_fixed_citations(client, se
     root = submit(client, chat)
     assert services.jobs.claim("delivery", run_id=root["id"], generation=root["generation"])
     source = services.sources.import_text("固定离线材料", "核对固定压测事实。", conversation_id=chat)
-    observed = services.sources.read_segment(source["segments"][0]["id"], root_id=root["id"])
+    observed = legacy_read(services.sources, source["segments"][0]["id"], root_id=root["id"])
     citation = f"[citation](/api/evidence/{observed['id']})"
     prepared = submit_delivery(services.jobs, root["id"], "delivery", "prepare", {
         "title": "核对压测结论",
@@ -316,7 +325,7 @@ def test_delivery_publishes_bounded_chat_summary_with_fixed_citations(client, se
     assert "```" not in body
     assert "核心诊断精要" in body and "核心诊断第一条。" in body
     assert "落地建议精要" in body and "落地建议第一条。" in body
-    assert citation in body
+    assert citation not in body and "固定证据：" not in body
     assert f"[查看研发成果](/research/{task['id']}?delivery={entry['id']})" in body
     assert "[固定研究版本](" in body
 
@@ -347,8 +356,8 @@ def test_material_scope_cross_run_draft_map_links_and_bulk_outputs(client, servi
     }).json()
     base = f"/api/research-tasks/{task['id']}"
     older = send_research(client, chat, "older-reads")
-    historical_read = services.sources.read_segment(historical["segments"][0]["id"], root_id=older["id"])
-    services.sources.read_segment(deleted["segments"][0]["id"], root_id=older["id"])
+    historical_read = legacy_read(services.sources, historical["segments"][0]["id"], root_id=older["id"])
+    legacy_read(services.sources, deleted["segments"][0]["id"], root_id=older["id"])
     excerpt_id = services.jobs.save_artifact(older["id"], "research_excerpt", json.dumps({
         "kind": "workspace", "title": "固定摘录", "text": "摘录正文", "start": 0, "end": 4, "offset_unit": "characters",
     }, ensure_ascii=False))
@@ -358,7 +367,7 @@ def test_material_scope_cross_run_draft_map_links_and_bulk_outputs(client, servi
     assert services.jobs.cancel(older["id"])["status"] == "cancelled"
     live = send_research(client, chat, "delivery-scope")
     assert services.jobs.claim("delivery-scope", run_id=live["id"], generation=live["generation"])
-    current_read = services.sources.read_segment(current["segments"][0]["id"], root_id=live["id"])
+    current_read = legacy_read(services.sources, current["segments"][0]["id"], root_id=live["id"])
     with services.sessions.begin() as session:
         session.get(Source, deleted["id"]).deleted_at = utcnow()
         doc = KnowledgeDocument(id=new_id())
@@ -439,12 +448,8 @@ def test_material_scope_cross_run_draft_map_links_and_bulk_outputs(client, servi
     response = client.post(review_path + "/knowledge-draft", json={"operation_id": "draft"})
     assert response.status_code == 201, response.text
     markdown = response.json()["draft"]["operations"][0]["body"]
-    assert f"[citation](/api/evidence/{historical_read['id']})" in markdown
-    assert f"[固定摘录](/research/{task['id']}/evidence/{excerpt_id})" in markdown
-    assert f"/api/evidence/{excerpt_id}" not in markdown
-    assert "[Citation:" not in markdown and "[citation :" not in markdown
-    assert markdown.count(f"/research/{task['id']}/evidence/{excerpt_id}") == 5
-    assert f"[研究摘录](/research/{task['id']}/evidence/{unnamed_excerpt})" in markdown
+    assert content["diagnosis"] in markdown and "## 引用证据" not in markdown
+    assert "## 参考摘录" not in markdown
 
     summary = client.get(f"/api/runs/{live['id']}/summary").json()["research_changes"]
     assert summary["delivery"]["id"] == delivery["id"]
@@ -479,3 +484,71 @@ def test_material_scope_cross_run_draft_map_links_and_bulk_outputs(client, servi
     _, other_task = create_task(client)
     assert client.get(f"/api/research-tasks/{other_task['id']}/deliveries/{delivery['id']}").status_code == 404
     assert outputs["total"] == sum(value for key, value in outputs.items() if key != "total")
+
+
+def test_pure_knowledge_delivery_with_verified_inline_link_allows_empty_limitations(client, services):
+    """纯知识库研发成果引用当前分支真实已读知识链接时，limitations 为空也应允许提交；伪造未读链接仍须拦截。"""
+    from types import SimpleNamespace
+
+    from langchain.tools import ToolRuntime
+    from test_research_execution import submit
+
+    from knowledgeops_agent.knowledge.tools import read_knowledge
+    from knowledgeops_agent.research.deliveries import submit as submit_delivery
+
+    chat, task = create_task(client)
+    root = submit(client, chat)
+    assert services.jobs.claim("kb-delivery", run_id=root["id"], generation=root["generation"])
+
+    draft = services.knowledge.create_draft(
+        "seed-kb",
+        [{"action": "create", "title": "容量规划基线", "body": "连接池上限固定为 80。"}],
+    )
+    services.knowledge.approve(draft["id"])
+    doc_id = services.knowledge.publish(draft["id"], idempotency_key="seed-kb-delivery")["document_ids"][0]
+
+    ctx = SimpleNamespace(
+        jobs=services.jobs,
+        knowledge=services.knowledge,
+        run_id=root["id"],
+        root_id=root["id"],
+    )
+    rt = ToolRuntime(state={}, context=ctx, config={}, stream_writer=lambda _: None, tool_call_id="read-kb", store=None)
+    read = read_knowledge.func(doc_id, rt)
+    assert read["object_link"] == f"[容量规划基线](/knowledge/{doc_id})"
+
+    # 逆向：伪造未读知识链接且 limitations 为空时，必须仍被原有报错拦截。
+    with pytest.raises(ValueError, match="缺少固定依据时请具体说明依据不足的限制。"):
+        submit_delivery(
+            services.jobs,
+            root["id"],
+            "kb-delivery",
+            "forged-kb-call",
+            {
+                "title": "未读伪造依据",
+                "diagnosis": "参见[伪造文章](/knowledge/nonexistent-doc-id)。",
+                "recommendations": "补充核验。",
+                "limitations": "",
+                "source_version_ids": [],
+                "evidence_ids": [],
+            },
+        )
+
+    # 正向：引用当前分支已通过 read_knowledge 写入 knowledge_read 事件的知识链接，limitations="" 可正常提交。
+    prepared = submit_delivery(
+        services.jobs,
+        root["id"],
+        "kb-delivery",
+        "verified-kb-call",
+        {
+            "title": "纯知识库容量核对",
+            "diagnosis": f"基线已确认，详见{read['object_link']}。",
+            "recommendations": f"按{read['object_link']}设定连接池上限。",
+            "limitations": "",
+            "source_version_ids": [],
+            "evidence_ids": [],
+        },
+    )
+    assert prepared["status"] == "finalizing"
+    assert prepared["delivery_id"]
+

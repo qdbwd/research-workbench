@@ -1,13 +1,15 @@
 import { Button } from './Button';
 import { useEffect, useRef, useState } from 'react';
-import { Markdown } from './components';
+import { Markdown, type OpenMarkdownFile } from './components';
 
 /** 文档预览保留完整正文；源码模式按真实换行定位，不把检索片段当作全文。 */
 export function DocumentReader({
   text,
   markdown = false,
-  line,
+  line, onOpenFile, onOpenEvidence,
 }: {
+  onOpenFile?: OpenMarkdownFile;
+  onOpenEvidence?: OpenMarkdownFile;
   text: string;
   markdown?: boolean;
   line?: number;
@@ -54,7 +56,7 @@ export function DocumentReader({
           </code>
         </pre>
       ) : (
-        <Markdown text={text} />
+        <Markdown text={text} onOpenFile={onOpenFile} onOpenEvidence={onOpenEvidence} />
       )}
     </div>
   );

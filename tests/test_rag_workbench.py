@@ -1,5 +1,6 @@
 """RAG 工作台使用真实隔离 PostgreSQL 与确定性供应商替身。"""
 
+from fixtures.legacy_reads import legacy_read
 from fixtures.legacy_source import conversation_only
 from test_pgvector_retrieval import FakeEmbeddingProvider, _publish_doc
 from test_pgvector_retrieval import client as _client
@@ -318,7 +319,7 @@ def test_message_mount_contract_and_evidence_recheck(client, services, business_
     from knowledgeops_agent.persistence.models import Evidence, Run
     from knowledgeops_agent.retrieval.collections import collection_scope
     from knowledgeops_agent.retrieval.references import search_references
-    from knowledgeops_agent.retrieval.request_evidence import _current_reference
+    from knowledgeops_agent.retrieval.request_evidence import _current_reference, reference_digest
 
     first = _publish_doc(services, title="挂载回滚手册", body="回滚请联系负责人。")
     second = _publish_doc(services, title="其他回滚手册", body="回滚必须保存快照。")
@@ -347,8 +348,8 @@ def test_message_mount_contract_and_evidence_recheck(client, services, business_
     hits = search_references(services.knowledge, services.sources, "回滚", root_id=root,
                              document_ids=docs, source_ids=sources)
     assert [hit["asset_id"] for hit in hits] == [first["id"]]
-    first_read = services.knowledge.read_document(first["id"], root_id=root)
-    second_read = services.knowledge.read_document(second["id"], root_id=root)
+    first_read = legacy_read(services.knowledge, first["id"], root_id=root)
+    second_read = legacy_read(services.knowledge, second["id"], root_id=root)
     with business_sessions() as session:
         row = session.get(Run, root)
         assert _current_reference(session, row, {**first_read, "kind": "knowledge"}, verify_text=True)
@@ -360,6 +361,28 @@ def test_message_mount_contract_and_evidence_recheck(client, services, business_
     assert client.put(memberships, json={"expected_revision": 2, "items": [
         {"asset_kind": "source", "asset_id": private["id"]},
     ]}).status_code == 403
+
+    # 新格式（无 evidence_id、带 reference_read 指纹）在挂载集合移除目标文档后同样必须被拦截。
+    fresh_read = services.knowledge.read_document(first["id"], root_id=root)
+    new_item = {
+        "kind": "knowledge",
+        "asset_id": first["id"],
+        "version_id": fresh_read["version_id"],
+        "title": fresh_read["title"],
+        "start": fresh_read["start"],
+        "end": fresh_read["end"],
+        "text": fresh_read["text"],
+        "citation": fresh_read["citation"],
+        "object_link": fresh_read["object_link"],
+    }
+    services.jobs.append_event(root, "reference_read", {"digest": reference_digest(new_item)})
+    with business_sessions() as session:
+        row = session.get(Run, root)
+        assert _current_reference(session, row, new_item, verify_text=True)
+    assert client.put(memberships, json={"expected_revision": 2, "items": []}).status_code == 200
+    with business_sessions() as session:
+        row = session.get(Run, root)
+        assert not _current_reference(session, row, new_item, verify_text=True)
 
 
 def test_mounted_collection_reaches_real_search_tool(runtime_services):
@@ -401,7 +424,7 @@ def test_mounted_collection_reaches_real_search_tool(runtime_services):
     graph = module.build_agent(context, checkpointer=InMemorySaver())
     state = graph.invoke({"messages": [HumanMessage(run["task"])]},
                          config={"configurable": {"thread_id": run["checkpoint_id"]}}, context=context)
-    assert state["messages"][-1].content.count("/api/evidence/") == 1
+    assert state["messages"][-1].content.count("/knowledge/") == 1
     search = [event["data"] for event in jobs.events(run["id"]) if event["kind"] == "reference_search"]
     assert [hit["asset_id"] for hit in search[0]["candidates"]] == receipt["document_ids"]
 

@@ -3,6 +3,7 @@
 import json
 
 import pytest
+from fixtures.legacy_reads import legacy_read
 from sqlalchemy import select
 
 from knowledgeops_agent.app.lifecycle.legacy_html import LegacyHtmlCleaner
@@ -57,7 +58,7 @@ def test_preview_is_read_only_and_cleanup_keeps_body_ids_and_citations(html_case
     runs = RunService(cleaner.sessions)
     chat = runs.create_conversation("保留引用")
     run = runs.enqueue(chat["id"], "读取", request_key=db.new_id())
-    evidence = sources.read_segment(item["segments"][1]["id"], root_id=run["id"])
+    evidence = legacy_read(sources, item["segments"][1]["id"], root_id=run["id"])
     with cleaner.sessions() as session:
         before = dict(session.execute(db.SourceVersion.__table__.select()).mappings().one())
     preview = cleaner.preview()

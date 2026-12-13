@@ -116,7 +116,7 @@ def persist_capture(context, page: CapturedPage, mode: str, *, event: dict) -> d
         )
         evidence = context.sources.read_segment(source["segments"][0]["id"], root_id=root.id, session=session)
         output = {
-            "source": source, "source_id": source["id"], "version_id": source["version_id"],
+            "object_link": evidence["object_link"], "source": source, "source_id": source["id"], "version_id": source["version_id"],
             "source_version_id": source["version_id"], "evidence": evidence, "citation": evidence["citation"],
             "remaining_segments": source["segments"][1:], "url": page.url, "title": page.title,
             "location": page.location,

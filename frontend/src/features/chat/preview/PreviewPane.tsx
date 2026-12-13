@@ -24,7 +24,7 @@ export type PreviewActions = {
   openFile: (href: string, label: string, trigger: HTMLAnchorElement) => void;
 };
 
-export function PreviewPane({ tabs, active, narrow, activate, close, collapse, renderDomain, openEvidence, openFile, embedded = false }: {
+export function PreviewPane({ tabs, active, narrow, activate, close, collapse, renderDomain, openEvidence, openFile, backLabel = '返回会话', embedded = false }: {
   tabs: PreviewTabSpec[];
   active: PreviewTabSpec;
   narrow: boolean;
@@ -35,6 +35,7 @@ export function PreviewPane({ tabs, active, narrow, activate, close, collapse, r
   openEvidence?: (id: string, label: string, trigger: HTMLAnchorElement) => void;
   openFile?: (href: string, label: string, trigger: HTMLAnchorElement) => void;
   embedded?: boolean;
+  backLabel?: string;
 }) {
   const id = useId();
   const tablist = useRef<HTMLDivElement>(null);
@@ -46,7 +47,7 @@ export function PreviewPane({ tabs, active, narrow, activate, close, collapse, r
   useEffect(() => {
     if (!narrow) return;
     function escape(event: KeyboardEvent) {
-      if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog[open], [role="menu"]')) return;
+      if (event.isComposing || event.keyCode === 229 || event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog[open], [role="menu"]')) return;
       event.preventDefault();
       collapse();
     }
@@ -59,7 +60,7 @@ export function PreviewPane({ tabs, active, narrow, activate, close, collapse, r
   return <section aria-label="资料查看器" className={`${embedded ? 'w-full' : 'chat-evidence-pane split-preview-pane'} flex min-h-0 min-w-0 flex-col border-line bg-white`}>
     <div className="flex shrink-0 items-center gap-1.5 border-b border-line bg-sidebar px-2.5 py-[7px]">
       {narrow && <Button variant="secondary" compact className="shrink-0 text-xs" onClick={collapse}>
-        <ArrowLeft size={14} aria-hidden="true" /> 返回会话
+        <ArrowLeft size={14} aria-hidden="true" /> {backLabel}
       </Button>}
       <div ref={tablist} role="tablist" aria-label="打开的资料" className="scrollbar-subtle flex min-w-0 flex-1 gap-1 overflow-x-auto py-px"
         onKeyDown={(event) => {
@@ -94,7 +95,7 @@ export function PreviewPane({ tabs, active, narrow, activate, close, collapse, r
     </div>
     <div key={active.id} id={panelId} role="tabpanel" aria-labelledby={tabId(active)} tabIndex={0}
       className="preview-body scrollbar-subtle min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain px-[18px] py-4 [overflow-wrap:anywhere]">
-      {active.kind === 'web_snapshot' ? <WebSnapshotPreview endpoint={active.endpoint} /> : renderDomain?.(active, openEvidence && openFile ? { openEvidence, openFile } : undefined) ?? <GenericPreview spec={active} />}
+      {active.kind === 'web_snapshot' ? <WebSnapshotPreview endpoint={active.endpoint} /> : renderDomain?.(active, openEvidence && openFile ? { openEvidence, openFile } : undefined) ?? <GenericPreview spec={active} onOpenFile={openFile} onOpenEvidence={openEvidence} />}
     </div>
   </section>;
 }

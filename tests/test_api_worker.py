@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from fixtures.legacy_reads import legacy_read
 from langgraph.checkpoint.memory import InMemorySaver
 
 from knowledgeops_agent.app.runs.service import RunService
@@ -235,7 +236,7 @@ def test_user_can_review_publish_and_reopen_fixed_source(client, services):
     source = client.post(
         "/api/sources/text", json={"title": "来源", "content": "固定证据。"}
     ).json()
-    evidence = services.sources.read_segment(source["segments"][0]["id"], root_id=run["id"])
+    evidence = legacy_read(services.sources, source["segments"][0]["id"], root_id=run["id"])
     draft = services.knowledge.create_draft(
         run["id"],
         [
@@ -255,7 +256,7 @@ def test_user_can_review_publish_and_reopen_fixed_source(client, services):
     )
     assert response.status_code == 200
     doc = client.get(f"/api/knowledge/{response.json()['document_ids'][0]}").json()
-    assert doc["citation_ids"] == [evidence["id"]]
+    assert doc["citation_ids"] == []
     assert client.get(f"/api/evidence/{evidence['id']}").json()["text"] == "固定证据。"
     assert client.get("/api/knowledge/export").headers["content-type"] == "application/zip"
 

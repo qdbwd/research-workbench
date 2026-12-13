@@ -25,6 +25,16 @@ function EmbeddedCitation({ id, children }: { id: string; children: ReactNode })
   </a>;
 }
 
+export function ObjectLink({ href, children, onOpenFile }: {
+  href: string; children: ReactNode; onOpenFile?: OpenMarkdownFile;
+}) {
+  return <Link to={href} reloadDocument={href.startsWith('/api/')} className="inline-obj-link" onClick={event => {
+    if (!onOpenFile || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
+    event.preventDefault();
+    onOpenFile(href, event.currentTarget.textContent?.trim() || '资料', event.currentTarget);
+  }}><FileText className="inline-obj-icon" size={13} aria-hidden="true" />{children}</Link>;
+}
+
 const MarkdownAnchor: NonNullable<Components['a']> = ({ href, children }) => {
   const { embeddedEvidence, onOpenEvidence, onOpenFile } = useContext(MarkdownLinks);
   const delivery = href?.match(/^\/api\/deliveries\/([a-f0-9-]+)\/(?:download|preview)(#L\d+)?$/);
@@ -39,12 +49,9 @@ const MarkdownAnchor: NonNullable<Components['a']> = ({ href, children }) => {
       onOpenFile(href, label, event.currentTarget);
     }}>{children}</Link>;
   }
-  if (href && /^\/api\/web-snapshots\/[\w-]+(?:[?#].*)?$/.test(href)) {
-    return <a className="chat-citation" href={href} onClick={event => {
-      if (!onOpenFile || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
-      event.preventDefault();
-      onOpenFile(href, event.currentTarget.textContent?.trim() || '参考网页', event.currentTarget);
-    }}>{children}</a>;
+  if (href && /^\/(?:sources|knowledge|api\/web-snapshots)\/[\w-]+(?:[?#].*)?$/.test(href)
+      && !/^\/knowledge\/reviews(?:[?#]|$)/.test(href)) {
+    return <ObjectLink href={href} onOpenFile={onOpenFile}>{children}</ObjectLink>;
   }
   const citation = href?.match(/^\/api\/evidence\/([\w-]+)$/);
   if (citation) {

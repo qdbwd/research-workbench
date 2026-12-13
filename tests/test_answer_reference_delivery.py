@@ -1,8 +1,4 @@
-"""真实图交付已验证证据入口，保留原回答、原协议和代码示例。
-
-供应商以固定响应代替；业务库、引用校验、图中间件、账本及跨轮恢复均真实。
-若只校验ID却没有可点击入口、改写代码、伪造引用或丢失协议，本组应失败。
-"""
+"""回答按原文交付，保留供应商协议和代码示例。"""
 
 from dataclasses import replace
 from pathlib import Path
@@ -10,19 +6,20 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from fixtures.legacy_reads import legacy_read
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from test_runtime import runtime_services, setup_run  # noqa: F401
 
 
-def test_k16_delivery_keeps_original_and_adds_verified_links_without_model_retry(
+def test_k16_delivery_keeps_original_and_does_not_append_links_without_model_retry(
     runtime_services,  # noqa: F811
 ):
     module, context, run = setup_run(runtime_services)
     refs = []
     for title in ["根任务预算", "中断与幂等"]:
         source = context.sources.import_text(title, "合成教学证据。")
-        refs.append(context.sources.read_segment(source["segments"][0]["id"], root_id=run["id"]))
+        refs.append(legacy_read(context.sources, source["segments"][0]["id"], root_id=run["id"]))
     original = Path("tests/fixtures/k16_split_answer.md").read_text(encoding="utf-8")
     for old, ref in zip(
         ["8f316e3b-6762-4402-b81d-5639bc930a93", "d27fb833-fbfb-4936-ae16-dca85af48125"],
@@ -49,11 +46,7 @@ def test_k16_delivery_keeps_original_and_adds_verified_links_without_model_retry
         context=context,
     )
     answer = state["messages"][-1].text
-    assert answer.startswith(original)
-    supplement = answer[len(original) :]
-    assert "`" not in supplement
-    for ref in refs:
-        assert f"](/api/evidence/{ref['id']})" in supplement
+    assert answer == original
     records = context.gateway.ledger.records(root_id=run["id"])
     assert len(records) == 1
     assert records[0]["response"]["content"] == original
@@ -75,7 +68,7 @@ def test_reference_examples_remain_intact_and_visible_links_are_not_duplicated(
 ):
     module, context, run = setup_run(runtime_services)
     source = context.sources.list_sources()[0]
-    evidence = context.sources.read_segment(
+    evidence = legacy_read(context.sources,
         context.sources.get_source(source["id"])["segments"][0]["id"], root_id=run["id"]
     )
     example = f"`{evidence['citation']}`"
@@ -92,14 +85,10 @@ def test_reference_examples_remain_intact_and_visible_links_are_not_duplicated(
     assert not update["final_response_feedback"]
     result = update.get("messages", [message])[-1]
     assert result.id == message.id
-    assert result.text.startswith(original)
-    if presentation == "already_clickable":
-        assert result.text == original
-    else:
-        assert result.text[len(original) :].count(f"/api/evidence/{evidence['id']}") == 1
+    assert result.text == original
 
 
-def test_unknown_reference_still_requires_repair_instead_of_a_fabricated_source(
+def test_unknown_reference_is_preserved_instead_of_a_fabricated_source(
     runtime_services,  # noqa: F811
 ):
     module, context, _ = setup_run(runtime_services)
@@ -107,8 +96,7 @@ def test_unknown_reference_still_requires_repair_instead_of_a_fabricated_source(
     update = module.FinalAnswerValidation().after_model(
         {"messages": [AIMessage(content=original)]}, SimpleNamespace(context=context)
     )
-    assert update["jump_to"] == "model"
-    assert update["final_response_feedback"]
+    assert update == {"final_response_feedback": []}
     assert "messages" not in update
 
 
@@ -117,23 +105,23 @@ def test_appended_reference_links_do_not_bypass_an_explicit_answer_length_limit(
 ):
     module, context, run = setup_run(runtime_services, task="最多5字")
     source = context.sources.list_sources()[0]
-    evidence = context.sources.read_segment(
+    evidence = legacy_read(context.sources,
         context.sources.get_source(source["id"])["segments"][0]["id"], root_id=run["id"]
     )
     update = module.FinalAnswerValidation().after_model(
-        {"messages": [AIMessage(content=f"`[原文](/api/evidence/{evidence['id']})`")]},
+        {"messages": [AIMessage(content=f"超过字数限制`[原文](/api/evidence/{evidence['id']})`")]},
         SimpleNamespace(context=context),
     )
     assert update["jump_to"] == "model"
     assert any("上限" in issue for issue in update["final_response_feedback"])
 
 
-def test_unclosed_code_example_requires_repair_instead_of_claiming_clickable_delivery(
+def test_unclosed_code_example_is_preserved_instead_of_claiming_clickable_delivery(
     runtime_services,  # noqa: F811
 ):
     module, context, run = setup_run(runtime_services)
     source = context.sources.list_sources()[0]
-    evidence = context.sources.read_segment(
+    evidence = legacy_read(context.sources,
         context.sources.get_source(source["id"])["segments"][0]["id"], root_id=run["id"]
     )
     # 追加的链接也会落入未闭合代码块；保留原文并走已有修订流程。
@@ -141,6 +129,5 @@ def test_unclosed_code_example_requires_repair_instead_of_claiming_clickable_del
     update = module.FinalAnswerValidation().after_model(
         {"messages": [AIMessage(content=original)]}, SimpleNamespace(context=context)
     )
-    assert update["jump_to"] == "model"
-    assert any("未闭合" in issue for issue in update["final_response_feedback"])
+    assert update == {"final_response_feedback": []}
     assert "messages" not in update
