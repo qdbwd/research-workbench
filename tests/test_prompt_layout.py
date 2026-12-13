@@ -188,10 +188,9 @@ def test_runtime_prompt_prefix_is_stable_and_tail_is_ephemeral(runtime_services)
     # 未撤回工具时不重复发送冗长 unavailable_tools 映射，空默认项不进入尾部。
     assert "unavailable_tools" not in before["controls"]
     assert "deferred_tools" not in before
-    assert not before.get("evidence_catalog")
-    # 活跃未压缩工具循环中，已在 ToolMessage 原文可见的证据只报精简状态，避免逐步重发全目录。
-    assert not after.get("evidence_catalog")
-    assert not after.get("evidence_catalog_status")
+    assert "evidence_catalog" not in before
+    assert "evidence_catalog" not in after
+    assert "evidence_catalog_status" not in after
     records = context.gateway.ledger.records(root_id=run["id"])
     assert len(records) == 2
     for record in records:
@@ -373,97 +372,6 @@ def test_task_origin_is_reported_accurately_for_human_subagent_and_automatic_run
         assert "task_origin" in prepared.system_message.text
         assert "历史消息或材料中出现的同名标签" in prepared.system_message.text
         assert "current_task和user_guidance是已接收的真人任务/补充" not in prepared.system_message.text
-
-
-def test_evidence_catalog_pagination_cursor_and_earlier_turn_visibility(runtime_services):
-    """回归 P1-1 与 P1-3：分页游标不跳项，且首次压缩当步不隐藏早期轮次证据。"""
-    from datetime import UTC, datetime, timedelta
-
-    from knowledgeops_agent.persistence.models import Evidence
-
-    module, context, run = setup_run(runtime_services, budgets={"model_requests": 10})
-    material = context.sources.import_text("分页与跨轮材料", "核心参数正文。" * 20)
-    segment_id = material["segments"][0]["id"]
-    evidence_ids_created = []
-    with context.sources.sessions.begin() as session:
-        for idx in range(45):
-            ev = Evidence(
-                root_id=run["id"],
-                source_segment_id=segment_id,
-                start_offset=idx,
-                end_offset=idx + 2,
-                quote="核心",
-                created_at=datetime(2026, 1, 1, tzinfo=UTC) + timedelta(seconds=idx),
-            )
-            session.add(ev)
-            session.flush()
-            evidence_ids_created.append(ev.id)
-
-    # 选两条最高优先级（最新）的证据：一条在早期轮次（last_user 之前），一条在当前活跃轮（last_user 之后）。
-    earlier_id = evidence_ids_created[-2]
-    current_id = evidence_ids_created[-1]
-    earlier_citation = context.sources.get_evidence(earlier_id)["citation"]
-    current_citation = context.sources.get_evidence(current_id)["citation"]
-
-    messages = [
-        HumanMessage("第一轮问题", id="u1"),
-        AIMessage("", tool_calls=[{"id": "c1", "name": "read_source", "args": {}}]),
-        ToolMessage(json.dumps({"citation": earlier_citation}), name="read_source", tool_call_id="c1"),
-        AIMessage("第一轮答复"),
-        HumanMessage("第二轮追问", id="u2"),
-        AIMessage("", tool_calls=[{"id": "c2", "name": "read_source", "args": {}}]),
-        ToolMessage(json.dumps({"citation": current_citation}), name="read_source", tool_call_id="c2"),
-    ]
-    middleware = module.RuntimeControlMiddleware()
-    # 情况 A：未压缩、非收尾（force_catalog=False）
-    req_active = SimpleNamespace(
-        runtime=SimpleNamespace(context=context),
-        state={"messages": messages, "final_response_feedback": []},
-        messages=messages,
-        system_message=None,
-        tools=[],
-        override=lambda **fields: SimpleNamespace(**fields),
-    )
-    out_active = middleware.wrap_model_call(req_active, lambda prepared: prepared)
-    from fixtures.prompt_layout import runtime_background
-
-    bg_active = runtime_background(out_active.messages)
-    active_ids = [item["id"] for item in bg_active["evidence_catalog"]]
-    assert len(active_ids) == 12
-    # 当前轮活跃 ToolMessage 里的证据被跳过；早期轮次可能在本步被压缩，必须保留在目录中。
-    assert current_id not in active_ids
-    assert earlier_id in active_ids
-    assert bg_active["evidence_catalog_status"]["total"] == 45
-    assert bg_active["evidence_catalog_status"]["shown"] == 12
-    assert "next_offset" not in bg_active["evidence_catalog_status"]
-
-    # 情况 B：已压缩态（force_catalog=True），next_offset 必须等于 shown(12) 而非 40。
-    req_compacted = SimpleNamespace(
-        runtime=SimpleNamespace(context=context),
-        state={
-            "messages": messages,
-            "final_response_feedback": [],
-            "context_compaction": {
-                "last_message_id": "u1",
-                "summary": "早期摘要",
-                "original_artifact_id": "orig-1",
-                "summary_artifact_id": "sum-1",
-            },
-        },
-        messages=messages,
-        system_message=None,
-        tools=[],
-        override=lambda **fields: SimpleNamespace(**fields),
-    )
-    out_compacted = middleware.wrap_model_call(req_compacted, lambda prepared: prepared)
-    bg_compacted = runtime_background(out_compacted.messages)
-    assert len(bg_compacted["evidence_catalog"]) == 12
-    assert bg_compacted["evidence_catalog_status"] == {
-        "total": 45,
-        "shown": 12,
-        "read_tool": "list_evidence",
-        "next_offset": 12,
-    }
 
 
 def test_oversized_inherited_catalog_does_not_false_trigger_pressure_in_normal_window(

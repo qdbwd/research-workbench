@@ -5,7 +5,6 @@ import json
 from pathlib import Path
 
 import pytest
-from fixtures.legacy_reads import legacy_read
 from langgraph.checkpoint.memory import InMemorySaver
 from test_api_worker import services  # noqa: F401
 from test_runtime import DraftProvider
@@ -57,8 +56,8 @@ def test_invalid_reference_is_a_hard_failure_even_when_expected_words_match(serv
 def test_article_citation_failure_cannot_be_masked_by_the_final_answer(services, body):  # noqa: F811
     checks = importlib.import_module("evaluation.checks")
     source = services.sources.import_text("固定材料", "幂等避免重复写入。")
-    evidence = legacy_read(services.sources, source["segments"][0]["id"], root_id="root")
-    article = body.replace("{id}", evidence["id"])
+    evidence = services.sources.read_segment(source["segments"][0]["id"], root_id="root")
+    article = body.replace("{id}", evidence["source_version_id"])
     result = {
         "run": {
             "id": "root",
@@ -88,7 +87,7 @@ def test_article_citation_failure_cannot_be_masked_by_the_final_answer(services,
 def test_published_body_is_checked_independently_of_a_valid_draft(services):  # noqa: F811
     checks = importlib.import_module("evaluation.checks")
     source = services.sources.import_text("固定材料", "幂等避免重复写入。")
-    evidence = legacy_read(services.sources, source["segments"][0]["id"], root_id="root")
+    evidence = services.sources.read_segment(source["segments"][0]["id"], root_id="root")
     result = {
         "run": {
             "id": "root",
@@ -123,7 +122,7 @@ def test_concurrent_user_article_does_not_require_an_agent_source_citation(servi
     """K19 用户并发编辑的自写正文不可被误判为 Agent 产物缺少引用。"""
     checks = importlib.import_module("evaluation.checks")
     source = services.sources.import_text("固定材料", "工具上限80次。")
-    evidence = legacy_read(services.sources, source["segments"][0]["id"], root_id="root")
+    evidence = services.sources.read_segment(source["segments"][0]["id"], root_id="root")
     result = {
         "run": {
             "id": "root",
@@ -174,7 +173,7 @@ def test_optimization_requires_clickable_source_instead_of_code_url(services, wr
     """重现 A03：同一个真实证据 ID，代码显示不能冒充可点击正文引用。"""
     runner = importlib.import_module("evaluation.optimization")
     source = services.sources.import_text("引用显示", "先读原文，再引用。")
-    evidence = legacy_read(services.sources, source["segments"][0]["id"], root_id="root")
+    evidence = services.sources.read_segment(source["segments"][0]["id"], root_id="root")
     turn = _citation_turn(wrapper.format(citation=evidence["citation"]))
     result = runner.result_data(services, "A03", "引用显示", "auto", 1, [turn], {}, [], 0)
     assert result["hard_checks"]["citations_resolve"]
@@ -201,7 +200,7 @@ def _citation_turn(answer, *, run_id="root", drafts=None):
 def test_other_artifact_cannot_hide_a_code_only_citation(services, bad_artifact):  # noqa: F811
     runner = importlib.import_module("evaluation.optimization")
     source = services.sources.import_text("引用显示", "读过资料不等于展示了可点击来源。")
-    evidence = legacy_read(services.sources, source["segments"][0]["id"], root_id="root")
+    evidence = services.sources.read_segment(source["segments"][0]["id"], root_id="root")
     turns = [_citation_turn(evidence["citation"])]
     code = f"结论 `{evidence['citation']}`"
     if bad_artifact == "later_answer":
@@ -232,7 +231,7 @@ def test_plain_control_reply_does_not_acquire_a_citation_obligation(services):  
     """这项格式检查不替代语义审读，也不要求纯确认消息附上无关来源。"""
     runner = importlib.import_module("evaluation.optimization")
     source = services.sources.import_text("引用显示", "发布保存具体修订。")
-    evidence = legacy_read(services.sources, source["segments"][0]["id"], root_id="root")
+    evidence = services.sources.read_segment(source["segments"][0]["id"], root_id="root")
     turns = [
         _citation_turn(evidence["citation"]),
         _citation_turn("已保存刚刚确认的修订。", run_id="confirm"),
@@ -245,7 +244,7 @@ def test_plain_control_reply_does_not_acquire_a_citation_obligation(services):  
 def test_business_answer_code_citation_cannot_borrow_valid_draft_link(services):  # noqa: F811
     checks = importlib.import_module("evaluation.checks")
     source = services.sources.import_text("引用显示", "草稿与回复分别验收。")
-    evidence = legacy_read(services.sources, source["segments"][0]["id"], root_id="root")
+    evidence = services.sources.read_segment(source["segments"][0]["id"], root_id="root")
     result = {
         **_citation_turn(f"结论 `{evidence['citation']}`"),
         "drafts": [
@@ -271,7 +270,7 @@ def test_business_answer_code_citation_cannot_borrow_valid_draft_link(services):
 def test_first_delivered_draft_revision_is_not_hidden_by_the_corrected_revision(services):  # noqa: F811
     runner = importlib.import_module("evaluation.optimization")
     source = services.sources.import_text("引用显示", "各次已交付草稿须分别审查。")
-    evidence = legacy_read(services.sources, source["segments"][0]["id"], root_id="root")
+    evidence = services.sources.read_segment(source["segments"][0]["id"], root_id="root")
     turns = [
         _citation_turn(
             "请看草稿",
@@ -302,7 +301,7 @@ def test_first_delivered_draft_revision_is_not_hidden_by_the_corrected_revision(
 def test_code_example_next_to_a_real_link_is_not_rewritten_or_rejected(services):  # noqa: F811
     runner = importlib.import_module("evaluation.optimization")
     source = services.sources.import_text("引用显示", "示例保持代码语义，正文单独引用。")
-    evidence = legacy_read(services.sources, source["segments"][0]["id"], root_id="root")
+    evidence = services.sources.read_segment(source["segments"][0]["id"], root_id="root")
     content = f"正文{evidence['citation']}\n示例：`{evidence['citation']}`"
     result = runner.result_data(
         services, "A03", "代码示例", "auto", 1, [_citation_turn(content)], {}, [], 0
@@ -318,7 +317,7 @@ def test_two_source_coverage_does_not_count_the_code_only_second_link(services):
     ]
     assert len({row["version_id"] for row in sources}) == 2
     refs = [
-        legacy_read(services.sources, row["segments"][0]["id"], root_id="root") for row in sources
+        services.sources.read_segment(row["segments"][0]["id"], root_id="root") for row in sources
     ]
     result = {
         **_citation_turn(f"甲{refs[0]['citation']} 乙`{refs[1]['citation']}`"),
@@ -348,7 +347,7 @@ def test_optimization_checks_agent_fixed_version_not_the_latest_user_version(
 
     runner = importlib.import_module("evaluation.optimization")
     source = services.sources.import_text("固定历史", "发布产生不可变历史版本。")
-    evidence = legacy_read(services.sources, source["segments"][0]["id"], root_id="root")
+    evidence = services.sources.read_segment(source["segments"][0]["id"], root_id="root")
     with services.sessions.begin() as session:
         doc = KnowledgeDocument()
         session.add(doc)
@@ -393,7 +392,7 @@ def test_optimization_checks_agent_fixed_version_not_the_latest_user_version(
 def test_delegation_interrupted_empty_reply_does_not_replace_resumed_answer(services):  # noqa: F811
     runner = importlib.import_module("evaluation.optimization")
     source = services.sources.import_text("恢复", "子任务完成后恢复复用已有结果。")
-    evidence = legacy_read(services.sources, source["segments"][0]["id"], root_id="root")
+    evidence = services.sources.read_segment(source["segments"][0]["id"], root_id="root")
     partial = _citation_turn("")
     partial["run"]["status"] = "failed"
     partial["run"]["outcome"]["kind"] = "partial"

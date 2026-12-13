@@ -5,10 +5,8 @@ from __future__ import annotations
 import importlib
 import io
 import zipfile
-from pathlib import Path
 
 import pytest
-from fixtures.legacy_reads import legacy_read
 from sqlalchemy import event, select
 
 
@@ -73,8 +71,25 @@ def test_object_link_and_citation_sanitize_newlines_and_trailing_backslash(servi
 
 def evidence_for(sources, root="root", body="版本检查防止并发写入覆盖。"):
     source = sources.import_text("并发控制材料", body)
-    evidence = legacy_read(sources, source["segments"][0]["id"], root_id=root)
+    evidence = sources.read_segment(source["segments"][0]["id"], root_id=root)
     return source, evidence
+
+
+def record_knowledge_read(sessions, knowledge, document_id, *, root_id, version_id=None, start=0, length=6000):
+    from knowledgeops_agent.app.runs.service import RunService
+    from knowledgeops_agent.persistence.models import Run
+
+    row = knowledge.read_document(document_id, root_id=root_id, version_id=version_id, start=start, length=length)
+    with sessions.begin() as session:
+        if session.get(Run, root_id) is None:
+            session.add(Run(
+                id=root_id, root_id=root_id, checkpoint_id=root_id, kind="agent", status="running",
+                task="read", input_data={}, budgets={}, outcome={},
+            ))
+    RunService(sessions).append_event(root_id, "knowledge_read", {
+        key: row[key] for key in ("document_id", "version_id", "start", "end")
+    })
+    return row
 
 
 def draft_article(service, evidence, *, root="root", title="并发更新"):
@@ -123,11 +138,12 @@ def metadata_article(service, sources):
 
 
 def test_body_update_inherits_omitted_metadata_and_exposes_it_on_read(services):
-    _, sources, knowledge, _ = services
+    _, sources, knowledge, sessions = services
     original = metadata_article(knowledge, sources)
-    read = legacy_read(knowledge, original["document_id"], root_id="metadata")
-    for key in ("summary", "category", "tags", "relations", "citation_ids", "archived"):
+    read = record_knowledge_read(sessions, knowledge, original["document_id"], root_id="metadata")
+    for key in ("summary", "category", "tags", "relations", "archived"):
         assert read[key] == original[key]
+    assert "citation_ids" not in read and "citation_ids" not in original
     assert read["is_current_version"] is True
     draft = knowledge.create_draft(
         "metadata",
@@ -150,12 +166,10 @@ def test_body_update_inherits_omitted_metadata_and_exposes_it_on_read(services):
     assert updated["version"] == 2
 
 
-def test_read_version_exposes_historical_citations_without_reading_or_reauthorizing_them(services):
-    """引用旧不等于链接失效；读取文章只允许原基础版本继承，不能变成任意引用授权。"""
-    db, sources, knowledge, sessions = services
+def test_read_version_exposes_historical_metadata_without_cross_authorizing(services):
+    """读取历史版本返回其真实归档状态，且必须完整读取当前版本才可更新。"""
+    _, sources, knowledge, sessions = services
     _, evidence, original = publish_article(knowledge, sources)
-    with sessions.begin() as session:
-        session.add(db.Citation(version_id=original["version_id"], evidence_id=evidence["id"]))
     archived = knowledge.create_draft(
         "root",
         [
@@ -167,20 +181,15 @@ def test_read_version_exposes_historical_citations_without_reading_or_reauthoriz
         ],
     )
     knowledge.publish(archived["id"], idempotency_key="archive-citation-fixture")
-    historical = legacy_read(knowledge,
-        original["id"], root_id="reader", version_id=original["version_id"]
+    historical = record_knowledge_read(
+        sessions, knowledge, original["id"], root_id="reader", version_id=original["version_id"]
     )
-    current = legacy_read(knowledge, original["id"], root_id="reader")
+    current = record_knowledge_read(sessions, knowledge, original["id"], root_id="reader")
     assert historical["is_current_version"] is False
     assert historical["archived"] is False
     assert current["is_current_version"] is True and current["archived"] is True
-    assert historical["citation_ids"] == [evidence["id"]] and current["citation_ids"] == []
-    assert sources.get_evidence(evidence["id"])["text"] == evidence["text"]
-    # 两次读取只登记两条知识正文证据，不把其下游材料冒充本轮已读。
-    with sessions() as session:
-        reads = list(session.scalars(select(db.Evidence).where(db.Evidence.root_id == "reader")))
-        assert len(reads) == 2
-        assert all(row.knowledge_version_id is not None for row in reads)
+    assert "citation_ids" not in historical and "citation_ids" not in current
+    assert sources.full_content(evidence["source_version_id"])["text"] == evidence["text"]
     knowledge.create_draft(
         "reader",
         [
@@ -194,7 +203,6 @@ def test_read_version_exposes_historical_citations_without_reading_or_reauthoriz
         ],
         require_prior_read=True,
     )
-    assert sources.evidence_catalog("reader")[0]["read_tool"] == "read_knowledge"
 
 
 def test_explicit_empty_metadata_clears_fields_and_differs_from_omitted_request(services):
@@ -292,32 +300,25 @@ def test_unread_links_do_not_grant_publication(services):
     assert not knowledge.list_documents()
 
 
-def test_evidence_url_delimiters_are_consistent_for_draft_publish_and_evaluation(services):
-    """代码展示和中文标点后的正文不能混入引用 ID；各消费端使用同一边界。"""
-    from types import SimpleNamespace
-
+def test_object_links_and_legacy_text_publish_cleanly_without_citation_ids(services):
+    """正文中的对象链接与旧链接文本均按原文发布，不再写入 citation_ids。"""
     _, sources, knowledge, _ = services
     _, evidence = evidence_for(sources)
-    body = f"原文 `/api/evidence/{evidence['id']}`。另见 /api/evidence/{evidence['id']}，可追溯。"
+    body = f"原文 `{evidence['object_link']}`。另见 {evidence['object_link']}，可追溯。"
     draft = knowledge.create_draft(
         "root", [{"action": "create", "title": "引用展示", "body": body}]
     )
     knowledge.grant_direct("root")
     receipt = knowledge.publish(draft["id"], idempotency_key="inline-citation")
-    assert knowledge.get_document(receipt["document_ids"][0])["citation_ids"] == []
-    if not (Path(__file__).resolve().parents[1] / "evaluation").is_dir():
-        pytest.skip("本地评估目录不随仓库发布，正文发布的引用边界已核对")
-    from evaluation.checks import collect_citations
-
-    rows, valid = collect_citations(SimpleNamespace(sources=sources), [body])
-    assert valid and [row["id"] for row in rows] == [evidence["id"]]
+    doc = knowledge.get_document(receipt["document_ids"][0])
+    assert doc["body"] == body and "citation_ids" not in doc
 
 
 def test_verified_citation_markers_are_preserved_in_preview_publish_and_export(services):
     """旧占位符只作普通文本。"""
     _, sources, knowledge, _ = services
     _, evidence = evidence_for(sources)
-    body = f"材料结论[citation:{evidence['id']}]。"
+    body = f"材料结论[citation:{evidence['source_version_id']}]。"
     draft = knowledge.create_draft(
         "root", [{"action": "create", "title": "来源可追溯", "body": body}]
     )
@@ -328,7 +329,7 @@ def test_verified_citation_markers_are_preserved_in_preview_publish_and_export(s
     receipt = knowledge.publish(draft["id"], idempotency_key="render-verified-marker")
     document = knowledge.get_document(receipt["document_ids"][0])
     assert document["body"] == rendered
-    assert document["citation_ids"] == []
+    assert "citation_ids" not in document
     with zipfile.ZipFile(io.BytesIO(knowledge.export_markdown())) as archive:
         article = archive.read(f"documents/{document['id']}.md").decode()
         assert body in article
@@ -343,7 +344,7 @@ def test_unmapped_markers_do_not_gain_provenance(services, marker):
     knowledge.grant_direct("root")
     result = knowledge.publish(draft["id"], idempotency_key="legacy-placeholder")
     doc = knowledge.get_document(result["document_ids"][0])
-    assert doc["body"] == body and doc["citation_ids"] == []
+    assert doc["body"] == body and "citation_ids" not in doc
 
 
 def test_literal_placeholder_examples_are_preserved(services):
@@ -409,7 +410,7 @@ def test_archive_and_restore_create_versions_and_keep_historical_evidence(servic
     )
     knowledge.publish(archive["id"], idempotency_key="archive")
     assert knowledge.search("并发更新") == []
-    assert sources.get_evidence(evidence["id"])["text"] == "版本检查防止并发写入覆盖。"
+    assert sources.full_content(evidence["source_version_id"])["text"] == "版本检查防止并发写入覆盖。"
     archived = knowledge.get_document(document["id"])
     restore = knowledge.create_draft(
         "root",
@@ -554,7 +555,7 @@ def test_replayed_draft_tool_returns_same_draft_but_rejects_different_payload(se
 
 
 def test_agent_update_requires_reading_entire_base_version(services):
-    _, sources, knowledge, _ = services
+    _, sources, knowledge, sessions = services
     _, _, doc = publish_article(knowledge, sources)
     operation = {
         "action": "update",
@@ -566,12 +567,12 @@ def test_agent_update_requires_reading_entire_base_version(services):
     with pytest.raises(ValueError, match="read"):
         knowledge.create_draft("new-root", [operation], require_prior_read=True)
     half = max(1, len(doc["body"]) // 2)
-    legacy_read(knowledge, doc["id"], root_id="new-root", start=0, length=half)
+    record_knowledge_read(sessions, knowledge, doc["id"], root_id="new-root", start=0, length=half)
     with pytest.raises(ValueError, match="read"):
         knowledge.create_draft("new-root", [operation], require_prior_read=True)
-    evidence = legacy_read(knowledge, doc["id"], root_id="new-root", start=half)
+    evidence = record_knowledge_read(sessions, knowledge, doc["id"], root_id="new-root", start=half)
     assert evidence["knowledge_version_id"] == doc["version_id"]
-    assert sources.get_evidence(evidence["id"])["text"] == doc["body"][half:]
+    assert evidence["text"] == doc["body"][half:]
     assert (
         knowledge.create_draft("new-root", [operation], require_prior_read=True)["status"]
         == "draft"
@@ -599,7 +600,7 @@ def test_split_retaining_original_still_requires_impact_confirmation(services):
         knowledge.publish(split["id"], idempotency_key="unconfirmed-split")
 
 
-def test_markdown_export_contains_resolvable_evidence_and_manifest(services):
+def test_markdown_export_contains_object_links_and_manifest(services):
     import io
     import json
     import zipfile
@@ -608,10 +609,8 @@ def test_markdown_export_contains_resolvable_evidence_and_manifest(services):
     _, evidence, doc = publish_article(knowledge, sources)
     with zipfile.ZipFile(io.BytesIO(knowledge.export_markdown())) as archive:
         article = archive.read(f"documents/{doc['id']}.md").decode("utf-8")
-        assert f"../sources/{evidence['id']}.md" in article
+        assert evidence["object_link"] in article
         assert "/api/evidence/" not in article
-        source = archive.read(f"sources/{evidence['id']}.md").decode("utf-8")
-        assert "版本检查防止并发写入覆盖。" in source
         manifest = json.loads(archive.read("manifest.json"))
         assert manifest["documents"][0]["version_id"] == doc["version_id"]
 
@@ -671,21 +670,20 @@ def test_restore_preview_shows_historical_body_not_current_body(services):
     assert restore["after"][original["id"]]["archived"] is False
 
 
-def test_export_closes_related_archived_documents_and_nested_evidence(services):
+def test_export_closes_related_archived_documents(services):
     import io
     import json
     import zipfile
 
     _, sources, knowledge, _ = services
-    _, source_evidence, original = publish_article(knowledge, sources)
-    knowledge_evidence = legacy_read(knowledge, original["id"], root_id="root")
+    _, _, original = publish_article(knowledge, sources)
     draft = knowledge.create_draft(
         "root",
         [
             {
                 "action": "create",
                 "title": "引用原文的文章",
-                "body": f"参见[原文](/knowledge/{original['id']})。{knowledge_evidence['citation']}",
+                "body": f"参见[原文](/knowledge/{original['id']})。",
                 "relations": [{"target_id": original["id"], "label": "基础概念"}],
             }
         ],
@@ -710,17 +708,13 @@ def test_export_closes_related_archived_documents_and_nested_evidence(services):
         body = archive.read(f"documents/{related['document_ids'][0]}.md").decode()
         assert "/knowledge/" not in body and "基础概念" in body
         assert f"../{reference['path']}" in body
-        # 文章引用的文章片段还可能引用材料；整个证据链都必须可离线打开。
-        assert f"sources/{source_evidence['id']}.md" in archive.namelist()
-        snapshot = archive.read(f"sources/{knowledge_evidence['id']}.md").decode()
-        assert "/api/evidence/" not in snapshot
 
 
-def test_require_read_range_stitching_malformed_events_and_legacy_recovery(services):
-    """验证 _require_read 防御性过滤畸形事件、乱序/缺口拼接以及旧 Evidence + 新 knowledge_read 跨恢复拼接。"""
+def test_require_read_range_stitching_and_malformed_events(services):
+    """验证 _require_read 防御性过滤畸形事件与乱序/分段区间拼接。"""
     from knowledgeops_agent.app.runs.service import RunService
 
-    db, sources, knowledge, sessions = services
+    _, sources, knowledge, sessions = services
     body = "A" * 30 + "B" * 30 + "C" * 30
     _, evidence = evidence_for(sources, root="seed-stitch")
     knowledge.grant_direct("seed-stitch")
@@ -767,19 +761,13 @@ def test_require_read_range_stitching_malformed_events_and_legacy_recovery(servi
     ok_draft = knowledge.create_draft(run1["id"], [op], require_prior_read=True)
     assert ok_draft["status"] == "draft"
 
-    # 跨恢复拼接：旧 Evidence 覆盖前半段 [0, mid) + 新 knowledge_read 覆盖后半段 [mid, total)。
-    run2 = jobs.enqueue(chat["id"], "旧证据拼接新事件", request_key="stitch-run2")
-    with sessions.begin() as session:
-        session.add(
-            db.Evidence(
-                id=db.new_id(),
-                root_id=run2["id"],
-                knowledge_version_id=doc["version_id"],
-                quote=doc["body"][:mid],
-                start_offset=0,
-                end_offset=mid,
-            )
-        )
+    # 跨分段拼接：前半段 [0, mid) + 后半段 [mid, total)。
+    run2 = jobs.enqueue(chat["id"], "两段事件拼接", request_key="stitch-run2")
+    jobs.append_event(
+        run2["id"],
+        "knowledge_read",
+        {"document_id": doc_id, "version_id": doc["version_id"], "start": 0, "end": mid},
+    )
     with pytest.raises(ValueError, match="read the entire base version before modifying it"):
         knowledge.create_draft(run2["id"], [op], require_prior_read=True)
 

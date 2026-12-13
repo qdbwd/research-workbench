@@ -197,8 +197,8 @@ for (const width of [1440, 390]) {
     await preview.getByRole('link', { name: '全屏打开' }).click();
     const report = page.getByRole('article').filter({ has: page.getByRole('heading', { name: '定位检索与生成故障' }) });
     await expect(report.locator('strong', { hasText: '固定压测结论' })).toBeVisible();
-    await expect(report.getByRole('link', { name: '固定压测样本' })).toBeVisible();
-    await report.getByRole('link', { name: '固定压测样本' }).click();
+    await expect(report.locator('.markdown').getByRole('link', { name: '固定压测样本' })).toBeVisible();
+    await report.locator('.markdown').getByRole('link', { name: '固定压测样本' }).click();
     const evidence = page.getByRole('region', { name: '资料查看器' });
     await expect(evidence.getByText(/100ms 以内完成限流/)).toBeVisible();
     await capture(page, 'delivery-evidence', width);
@@ -217,7 +217,7 @@ for (const width of [1440, 390]) {
     await page.goBack();
     await expect(report.getByRole('button', { name: /通过验收/ })).toBeVisible();
     await expect(tabs.getByText('1 待验收', { exact: true })).toHaveCSS('background-color', 'rgb(180, 83, 9)');
-    const acceptNote = report.getByPlaceholder('验收备注（可选，留空可直接点通过验收）');
+    const acceptNote = report.getByPlaceholder('验收备注（可选，同步作为里程碑提交说明；留空可直接通过验收）');
     await expect(acceptNote).toBeVisible();
     await capture(page, 'delivery-review', width);
     if (width === 1440) await acceptNote.fill('固定压测样本已核对。');
@@ -229,21 +229,25 @@ for (const width of [1440, 390]) {
     await expect(report.getByRole('button', { name: /一键转为知识库草稿/ })).toBeVisible();
     await capture(page, 'delivery-accepted', width);
     await tabs.getByRole('tab', { name: /^分支与提交/ }).click();
-    await expect(page.getByRole('button', { name: /验收里程碑.*定位检索/ })).toBeVisible();
-    await expect(page.getByRole('button', { name: '封存快照', exact: true })).toBeDisabled();
+    await expect(
+      page.getByRole('button', {
+        name: width === 1440 ? /验收里程碑：固定压测样本已核对/ : /验收里程碑.*定位检索/,
+      })
+    ).toBeVisible();
+    await expect(page.getByRole('button', { name: '提交当前变更', exact: true })).toBeDisabled();
     await expect(page.getByText('✓ 工作区干净', { exact: true })).toBeVisible();
     await capture(page, 'commit-acceptance', width);
     await tabs.getByRole('tab', { name: /^研发成果/ }).click();
     await expect(report.getByRole('button', { name: /一键转为知识库草稿/ })).toBeVisible();
 
-    await page.getByRole('link', { name: /✦ 转为知识库草稿/ }).click();
+    await page.getByRole('link', { name: '转为知识库草稿', exact: true }).click();
     const draftDialog = page.getByRole('dialog', { name: '转为知识库草稿' });
     await draftDialog.getByRole('button', { name: '转为草稿' }).click();
     await expect(draftDialog).toHaveCount(0);
     await expect(report.getByText('已保存为知识库草稿，可前往审阅。')).toBeVisible();
     await expect(report.getByRole('link', { name: /前往审阅草稿/ }).first()).toHaveAttribute('href', /\/knowledge\/reviews\/.+/);
-    const completedHeader = page.locator('header').filter({ hasText: '本轮研发已验收完成' });
-    await expect(completedHeader.getByRole('link', { name: /前往审阅草稿/ })).toHaveAttribute('href', /\/knowledge\/reviews\/.+/);
+    const completedBanner = page.locator('div').filter({ has: page.locator('strong', { hasText: '本轮研发已验收完成' }) }).last();
+    await expect(completedBanner.getByRole('link', { name: /前往审阅草稿/ })).toHaveAttribute('href', /\/knowledge\/reviews\/.+/);
     const downloadEvent = page.waitForEvent('download');
     await report.getByRole('button', { name: /下载 .md/ }).last().click();
     expect((await downloadEvent).suggestedFilename()).toBe('定位检索与生成故障.md');

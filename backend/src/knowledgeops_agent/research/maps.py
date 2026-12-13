@@ -2,14 +2,13 @@
 
 from copy import deepcopy
 
-from sqlalchemy import select, union_all
+from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import aliased
 
 from knowledgeops_agent.app.conversations import fingerprint
 from knowledgeops_agent.app.runs.control import lock_control
 from knowledgeops_agent.persistence.models import (
-    Evidence,
     ResearchBranch,
     ResearchCommit,
     ResearchDelivery,
@@ -149,18 +148,14 @@ def evidence_catalog(sessions, task_id, offset, limit, branch_id=None):
         task, branch = for_task(session, task_id, branch_id)
         bound = Run.input_data["research"]
         scope = (bound["task_id"].as_string() == task.id, bound["branch_id"].as_string() == branch.id)
-        observed = select(Evidence.id, Evidence.created_at).join(
-            Run, Run.id == Evidence.root_id,
-        ).where(*scope)
         owner = aliased(Run)
         excerpts = select(RunArtifact.id, RunArtifact.created_at).join(
             owner, owner.id == RunArtifact.run_id,
         ).join(Run, Run.id == owner.root_id).where(
             *scope, RunArtifact.kind == "research_excerpt", RunArtifact.expired_at.is_(None),
         )
-        combined = union_all(observed, excerpts).subquery()
-        rows = list(session.execute(select(combined).order_by(
-            combined.c.created_at.desc(), combined.c.id.desc(),
+        rows = list(session.execute(excerpts.order_by(
+            RunArtifact.created_at.desc(), RunArtifact.id.desc(),
         ).offset(offset).limit(limit + 1)))
         return {
             "items": evidence.views(session, [row.id for row in rows[:limit]], task_id=task.id),

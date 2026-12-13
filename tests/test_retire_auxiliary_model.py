@@ -145,6 +145,12 @@ def test_migration_0057_cleans_active_configs_and_preserves_revisions():
                 )
                 orm_session.flush()
 
+            command.upgrade(config, "0057")
+            policy_0057 = connection.execute(
+                text("SELECT revision FROM tool_policies WHERE id = 'default'")
+            ).scalar_one()
+            assert policy_0057 == expected_next_revision
+
             command.upgrade(config, "head")
             command.upgrade(config, "head")
 
@@ -163,7 +169,7 @@ def test_migration_0057_cleans_active_configs_and_preserves_revisions():
             assert "builtin:call_model" not in policy_after["content"]["resolved_main_tools"]
             assert policy_after["content"]["tool_epochs"]["builtin:call_model"] == 2
             assert policy_after["content"]["main_epochs"]["builtin:call_model"] == 2
-            assert policy_after["revision"] == expected_next_revision
+            assert policy_after["revision"] >= expected_next_revision
 
             subagent_after = connection.execute(
                 text("SELECT tools, tool_groups, revision FROM subagent_definitions WHERE id = 'custom-aux'")

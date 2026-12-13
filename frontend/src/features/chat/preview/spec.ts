@@ -1,4 +1,4 @@
-export type PreviewKind = 'excerpt' | 'web_snapshot' | 'evidence' | 'source' | 'delivery' | 'workspace' | 'screenshot'
+export type PreviewKind = 'excerpt' | 'web_snapshot' | 'source' | 'delivery' | 'workspace' | 'screenshot'
   | 'changeset' | 'knowledge' | 'research_delivery' | 'research_experiment';
 
 export type PreviewTabSpec = {
@@ -14,15 +14,10 @@ export type PreviewTabSpec = {
 export type OpenPreview = (spec: PreviewTabSpec, trigger: HTMLElement) => void;
 
 export const previewLabels: Record<PreviewKind, string> = {
-  excerpt: '历史引用资料', web_snapshot: '临时网页快照', evidence: '固定引用', source: '采集资料', delivery: '交付文件', workspace: '工作区文件',
+  excerpt: '摘录与回执', web_snapshot: '临时网页快照', source: '采集资料', delivery: '交付文件', workspace: '工作区文件',
   screenshot: '网页截图', changeset: '知识草稿', knowledge: '已发布知识',
   research_delivery: '研发成果', research_experiment: '独立实验',
 };
-
-export function evidencePreview(id: string, label: string): PreviewTabSpec {
-  const key = encodeURIComponent(id);
-  return { id: `evidence:${id}`, label, kind: 'evidence', endpoint: `/api/evidence/${key}`, fullUrl: `/evidence/${key}` };
-}
 
 export function sourcePreview(id: string, title: string, url: string, version?: string | null): PreviewTabSpec {
   const parsed = new URL(url, window.location.origin);
@@ -48,8 +43,6 @@ export function filePreview(href: string, label: string): PreviewTabSpec | undef
     return object[1] === 'sources' ? sourcePreview(object[2], label, href, version)
       : { ...knowledgePreview(object[2], label, version), fullUrl: href };
   }
-  const legacy = href.match(/^\/(?:api\/)?evidence\/([\w-]+)$/);
-  if (legacy) return evidencePreview(legacy[1], label);
   const excerpt = href.match(/^\/research\/([\w-]+)\/evidence\/([\w-]+)$/);
   if (excerpt) return { kind: 'excerpt', id: href, label, fullUrl: href,
     endpoint: '/api/research-tasks/' + excerpt[1] + '/evidence/' + excerpt[2] };

@@ -86,7 +86,7 @@ for (const width of [1440, 1280, 390]) {
     await expect(tree).toBeVisible();
     await page.getByRole('link',{name:'配置依据'}).click();
     await expect(pane.getByText('全文结束')).toBeAttached();
-    await expect(page.getByText(/参考资料与链接|历史引用资料|展开 Markdown/)).toHaveCount(0);
+    await expect(page.getByText(/参考资料与链接|历史引用资料|附带摘录与回执|展开 Markdown/)).toHaveCount(0);
     if (!mobile) {
       await expect(tree).toHaveCount(0);
       const bar = page.getByText('切换主题 (2)');

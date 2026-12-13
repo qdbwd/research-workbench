@@ -1,4 +1,4 @@
-import { visibleLegacyEvidence } from './mapApi';
+import { visibleNodeExcerpts } from './mapApi';
 import { useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, FileText, FlaskConical, Map as MapIcon } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -80,7 +80,7 @@ export function ResearchMapCanvas({
       const types = changes.get(node.id) ?? [];
       const isRemoved = types.includes('removed');
       const summary = plainSummaryText(node.conclusion) || plainSummaryText(node.criteria);
-      const evidenceCount = visibleLegacyEvidence(node).length;
+      const excerptCount = visibleNodeExcerpts(node).length;
 
       return (
         <div key={node.id} className="min-w-0">
@@ -156,11 +156,11 @@ export function ResearchMapCanvas({
                 </p>
               )}
 
-              {(evidenceCount > 0 || !node.required || children.length > 0 || node.linked_experiments?.length || node.linked_deliveries?.length) ? (
+              {(excerptCount > 0 || !node.required || children.length > 0 || node.linked_experiments?.length || node.linked_deliveries?.length) ? (
                 <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-muted">
-                  {evidenceCount > 0 && (
+                  {excerptCount > 0 && (
                     <span className="inline-flex items-center gap-1 text-brand">
-                      <FileText size={11} aria-hidden="true" /> {evidenceCount} 条历史引用
+                      <FileText size={11} aria-hidden="true" /> {excerptCount} 条摘录与回执
                     </span>
                   )}
                   <MapNodeLinks node={node} />
@@ -342,19 +342,17 @@ export function ResearchCommitMap({
             <p className="m-0 whitespace-pre-wrap text-xs text-control">{focused.reason}</p>
           )}
           {focused.details && <Markdown text={focused.details} />}
-          {focused.evidence.map((item) =>
-            renderEvidence ? (
-              renderEvidence(item)
-            ) : item.url ? (
-              <Link key={item.id} to={item.url} target="_blank" rel="noreferrer" className="text-xs">
-                {item.title ?? '查看固定证据'}
-              </Link>
-            ) : (
-              <span key={item.id} className="text-xs text-control">
-                固定证据暂不可读取
-              </span>
-            ),
-          )}
+          {focused.evidence
+            .filter((item) => item.available && Boolean(item.url))
+            .map((item) =>
+              renderEvidence ? (
+                renderEvidence(item)
+              ) : (
+                <Link key={item.id} to={item.url!} target="_blank" rel="noreferrer" className="text-xs">
+                  {item.title ?? '查看摘录'}
+                </Link>
+              ),
+            )}
           {nodeActions?.(earlier, map.nodes.find((node) => node.id === focused.id))}
         </div>
       )}

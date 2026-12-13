@@ -114,7 +114,7 @@ def test_unit_model_and_tool_budgets_survive_new_root_and_idempotent_reservation
         unit = session.get(LearningUnit, run["learning_unit_id"])
         unit.budgets = {**unit.budgets, "model_calls": 2, "tool_calls": 2, "searches": 1}
         draft = ChangeSet(
-            root_id=run["id"], learning_unit_id=unit.id, operations=[], validated_evidence_ids=[]
+            root_id=run["id"], learning_unit_id=unit.id, operations=[]
         )
         session.add(draft)
         session.flush()

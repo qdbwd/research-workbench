@@ -23,7 +23,6 @@ from knowledgeops_agent.persistence.models import ToolPolicy, ToolPolicyRevision
 
 POLICY_ID = "default"
 FEATURE_DEFAULT_IDS = frozenset({
-    "builtin:list_evidence",
     "builtin:search_references",
     "middleware:tool_search",
     "builtin:update_research_docs",

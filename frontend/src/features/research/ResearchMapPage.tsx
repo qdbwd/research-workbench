@@ -9,7 +9,7 @@ import { ErrorBox, Markdown, ObjectLink } from '../../shared/ui/components';
 import { StatusPill } from '../../shared/ui/StatusPill';
 import { BackLink, WorkbenchHeading, WorkbenchPanel } from '../../shared/ui/Workbench';
 import { displayResearchTitle, researchApi, researchPath, revisionSuffix, type ResearchTask } from './api';
-import { visibleLegacyEvidence, nodeStatuses, type ResearchMap, type ResearchNode } from './mapApi';
+import { visibleNodeExcerpts, nodeStatuses, type ResearchMap, type ResearchNode } from './mapApi';
 import { ResearchMapCanvas, ResearchMapGraph } from './ResearchCommitMap';
 import { ResearchNodeEditor, type ResearchNodeDraft } from './ResearchNodeEditor';
 
@@ -23,8 +23,8 @@ function NodeDetail({ node, version, nodes, onSelect, metadataOnly = false, prev
   metadataOnly?: boolean;
   preview: ReturnType<typeof usePreviewTabs>;
 }) {
-  const legacy = node ? visibleLegacyEvidence(node) : [];
-  const links = { onOpenFile: preview.openFile, onOpenEvidence: preview.openEvidence };
+  const excerpts = node ? visibleNodeExcerpts(node) : [];
+  const links = { onOpenFile: preview.openFile };
   const branchSuffix = branchParam ? `&branch=${encodeURIComponent(branchParam)}` : '';
   if (!node) return <p className="m-0 text-sm text-control">这个版本没有该主题。</p>;
   return <article className="grid min-w-0 gap-4">
@@ -52,11 +52,11 @@ function NodeDetail({ node, version, nodes, onSelect, metadataOnly = false, prev
       <h4 className="m-0 mb-2 text-[13px] font-semibold">补充说明</h4>
       <Markdown text={node.details} {...links} />
     </section>}
-    {!metadataOnly && legacy.length > 0 && <section className="grid gap-2 rounded-xl border border-line bg-canvas p-3.5">
-      <h4 className="m-0 text-[13px] font-semibold">历史引用资料（过渡）</h4>
-      {legacy.map(item => <div key={item.id} className="rounded-lg border border-line bg-white px-2.5 py-2 text-[13px]">
-        {item.url && item.available ? <ObjectLink href={item.url} onOpenFile={preview.openFile}>
-          {item.title ?? '历史资料'}</ObjectLink> : '原资料已不可用'}
+    {!metadataOnly && excerpts.length > 0 && <section className="grid gap-2 rounded-xl border border-line bg-canvas p-3.5">
+      <h4 className="m-0 text-[13px] font-semibold">附带摘录与回执</h4>
+      {excerpts.map(item => <div key={item.id} className="rounded-lg border border-line bg-white px-2.5 py-2 text-[13px]">
+        <ObjectLink href={item.url!} onOpenFile={preview.openFile}>
+          {item.title ?? '摘录与回执'}</ObjectLink>
       </div>)}
     </section>}
     {!metadataOnly && taskId && <>

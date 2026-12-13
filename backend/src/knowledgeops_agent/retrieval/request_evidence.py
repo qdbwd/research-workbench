@@ -7,9 +7,7 @@ from langchain_core.messages import ToolMessage
 from sqlalchemy import select
 
 from knowledgeops_agent.harness.context.budget import assemble_messages, split_context_tail
-from knowledgeops_agent.knowledge.citations import clickable_evidence_ids
 from knowledgeops_agent.persistence.models import (
-    Evidence,
     KnowledgeDocument,
     KnowledgeVersion,
     ModelStep,
@@ -26,28 +24,18 @@ def reference_digest(item):
 
 
 def _current_reference(session, root, item: dict, *, verify_text: bool) -> bool:
-    identity = item.get("evidence_id")
-    row = session.get(Evidence, identity) if isinstance(identity, str) else None
-    if identity is None and "object_link" in item:
-        if verify_text and session.scalar(
-            select(RunEvent.sequence).join(Run, Run.id == RunEvent.run_id).where(
-                Run.root_id == root.id, RunEvent.kind == "reference_read",
-                RunEvent.data["digest"].as_string() == reference_digest(item),
-            ).limit(1)
-        ) is None:
-            return False
-        segment_id = item.get("segment_id")
-        version_id = item.get("version_id")
-    else:
-        if row is None or row.root_id != root.id:
-            return False
-        if verify_text and (
-            row.quote != item.get("text") or row.start_offset != item.get("start")
-            or row.end_offset != item.get("end")
-        ):
-            return False
-        segment_id, version_id = row.source_segment_id, row.knowledge_version_id
-    # 新旧记录都要按当前授权、撤回状态和挂载范围复核。
+    if "object_link" not in item:
+        return False
+    if verify_text and session.scalar(
+        select(RunEvent.sequence).join(Run, Run.id == RunEvent.run_id).where(
+            Run.root_id == root.id, RunEvent.kind == "reference_read",
+            RunEvent.data["digest"].as_string() == reference_digest(item),
+        ).limit(1)
+    ) is None:
+        return False
+    segment_id = item.get("segment_id")
+    version_id = item.get("version_id")
+    # 按当前授权、撤回状态和挂载范围复核。
     document_ids, source_ids = mounted_reference_scope(session, root.input_data)
     if segment_id:
         return (
@@ -88,11 +76,9 @@ def prepare_reference_messages(session, root, messages, *, verify_text: bool = T
             item for item in original if isinstance(item, dict)
             and _current_reference(session, root, item, verify_text=verify_text)
         ]
-        # 诊断沿用旧快照字段。新记录只保留对象路径，避免复制标题或依赖 Markdown 标签。
+        # 诊断沿用旧快照字段，只保留对象路径，避免复制标题或依赖 Markdown 标签。
         for item in kept:
-            if item.get("evidence_id"):
-                ids.add(item["evidence_id"])
-            elif item["kind"] == "material":
+            if item["kind"] == "material":
                 ids.add(f"/sources/{item['asset_id']}?version={item['version_id']}")
             else:
                 ids.add(f"/knowledge/{item['asset_id']}")
@@ -107,9 +93,8 @@ def prepare_reference_messages(session, root, messages, *, verify_text: bool = T
 
 
 def final_reference_ids(session, run_id: str, answer: str) -> list[str]:
-    """用户看到的引用与已绑定证据求交集，三类诊断事实分别保存。"""
-    cited = set(clickable_evidence_ids(answer))
+    """用户看到的引用与已绑定对象路径求交集，三类诊断事实分别保存。"""
     bindings = session.scalars(select(ModelStep.request_snapshot["reference_evidence_ids"]).where(
         ModelStep.run_id == run_id, ModelStep.request_snapshot.has_key("reference_evidence_ids"),
     ))
-    return sorted({key for ids in bindings for key in ids if key in cited or (key.startswith("/") and f"]({key})" in answer)})
+    return sorted({key for ids in bindings for key in ids if isinstance(key, str) and key.startswith("/") and f"]({key})" in answer})

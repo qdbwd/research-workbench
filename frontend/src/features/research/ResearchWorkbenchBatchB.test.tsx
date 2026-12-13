@@ -13,8 +13,11 @@ import { ResearchDockLip } from './ResearchDockLip';
 import { ResearchPage } from './ResearchPage';
 import { EmbeddedResearchMap, ResearchMapPage } from './ResearchMapPage';
 import { EmbeddedResearchDeliveries } from './ResearchDeliveries';
+import { ResearchCommitMap } from './ResearchCommitMap';
+import { buildDiffGroups, SplitDiff } from './ResearchSnapshot';
+import { AdoptionDetails } from './ResearchAdoption';
 import type { ResearchTask } from './api';
-import type { ResearchMap } from './mapApi';
+import type { AdoptionPreview, MapComparison, ResearchMap } from './mapApi';
 
 const task: ResearchTask = {
   id: 'task', title: '核对网关压测', status: 'open', home_conversation_id: 'chat',
@@ -446,23 +449,26 @@ it('refreshes the task snapshot on 409 in the read-only banner and clears branch
   expect(screen.queryByText('任务状态已变更')).not.toBeInTheDocument();
 });
 
-it('renders inline map links and deduplicates legacy rows while folding the tree', async () => {
-  const old = {id:'old',url:'/sources/s',available:true,title:'老材料',quote:'固定'};
-  const current = {...node, conclusion:'[正文依据](/sources/s)', evidence:[old]};
-  const second = {...node,id:'second',question:'另一个议题', evidence:[old]};
+it('renders inline map links and shows only active deduplicated excerpts while folding the tree', async () => {
+  const activeExcerpt = {id:'ex-1',url:'/research/task/evidence/ex-1',available:true,title:'实验回执',quote:'固定'};
+  const retired = {id:'old-ev',url:null,available:false,title:undefined,quote:''};
+  const current = {...node, conclusion:'[正文依据](/sources/s) [已引用回执](/research/task/evidence/ex-1)', evidence:[activeExcerpt, retired]};
+  const second = {...node,id:'second',question:'另一个议题', evidence:[activeExcerpt, retired]};
   vi.stubGlobal('fetch', async (url:string) => Response.json(url.includes('/map') ? {...map,nodes:[current,second]} : task));
   const user = userEvent.setup();
   render(<MemoryRouter initialEntries={['/research/task/map']}><Routes>
     <Route path="/research/:taskId/map" element={<ResearchMapPage />} />
   </Routes></MemoryRouter>);
   const link = await screen.findByRole('link',{name:'正文依据'});
-  expect(screen.queryByText('历史引用资料（过渡）')).toBeNull();
+  expect(screen.queryByText('附带摘录与回执')).toBeNull();
+  expect(screen.getByText('1 条摘录与回执')).toBeVisible();
   expect(screen.getByText('补充说明')).toBeVisible();
   await user.click(link);
   expect(screen.queryByText('研究主题')).toBeNull();
   await user.click(screen.getByText(/切换主题/));
   await user.click(screen.getByText('另一个议题'));
-  expect(screen.getByText('历史引用资料（过渡）')).toBeVisible();
+  expect(screen.getByText('附带摘录与回执')).toBeVisible();
+  expect(screen.getByRole('link', { name: '实验回执' })).toBeVisible();
   await user.click(screen.getByLabelText('收起右侧分栏'));
   expect(screen.getByText('研究主题')).toBeVisible();
 });
@@ -494,4 +500,120 @@ it('strips raw Markdown object URLs from left tree card summaries', async () => 
   expect(within(tree).getByText('容量核对见配置依据 与归档[说明]')).toBeVisible();
   expect(tree.textContent).not.toContain('/sources/');
   expect(tree.textContent).not.toContain('/knowledge/');
+});
+
+it('filters retired evidence from delivery counts, UI, and exported Markdown while keeping active excerpts previewable', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url.includes('/deliveries')) {
+      return Response.json({
+        items: [{
+          id: 'd-mixed',
+          status: 'accepted',
+          drain_state: 'settled',
+          branch_id: 'branch',
+          branch_name: 'main',
+          branch_archived: false,
+          source_revision_id: 'rev',
+          submit_run_id: 'run-1',
+          created_at: '2026-12-13',
+          acceptance_commit_id: 'commit-1',
+          content: {
+            title: '退役证据过滤验收',
+            diagnosis: '核心诊断正文',
+            recommendations: '落地建议正文',
+            limitations: '',
+            materials: [{ source_id: 's1', source_version_id: 'sv1', title: '锚定样本' }],
+          },
+          evidence: [
+            { id: 'exp-1', title: '实验回执摘要', quote: 'RRF 命中率提升 12%', available: true, url: '/research/task/evidence/exp-1' },
+            { id: 'old-1', title: undefined, quote: '', available: false, url: null },
+            { id: 'old-2', title: undefined, quote: '', available: false, url: null },
+          ],
+          blockers: [],
+        }],
+      });
+    }
+    if (url === '/api/research-tasks/task/evidence/exp-1') {
+      return Response.json({ kind: 'experiment', title: '实验回执摘要', text: '实验完整正文输出', start: 0, end: 8, offset_unit: 'characters' });
+    }
+    return Response.json({});
+  }));
+  const user = userEvent.setup();
+  const writeText = vi.spyOn(navigator.clipboard, 'writeText');
+  render(<MemoryRouter><EmbeddedResearchDeliveries task={task} onChanged={vi.fn()} /></MemoryRouter>);
+
+  expect(await screen.findByText(/1 条证据摘录/)).toBeVisible();
+  expect(screen.queryByText(/3 条证据摘录/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/原依据无法读取/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/打开固定证据/)).not.toBeInTheDocument();
+
+  const excerptBtn = screen.getByRole('button', { name: /实验回执摘要.*1 条/ });
+  expect(excerptBtn).toBeEnabled();
+  await user.click(excerptBtn);
+  expect(await screen.findByText('实验完整正文输出')).toBeVisible();
+
+  await user.click(screen.getByRole('button', { name: '复制 Markdown' }));
+  await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+  const copied = writeText.mock.calls[0][0];
+  expect(copied).toContain('[实验回执摘要](/research/task/evidence/exp-1)');
+  expect(copied).not.toContain('原依据不可读取');
+});
+
+it('filters retired evidence from commit map, snapshot diff, and cross-branch adoption views', () => {
+  const activeExcerpt = {
+    id: 'exp-1',
+    title: '实验回执摘要',
+    quote: '命中率提升',
+    available: true,
+    url: '/research/task/evidence/exp-1',
+  };
+  const retired = {
+    id: 'old-ev-1',
+    title: undefined,
+    quote: '',
+    available: false,
+    url: null,
+  };
+  const mixedNode = { ...node, evidence: [activeExcerpt, retired] };
+  const mixedMap: ResearchMap = { ...map, nodes: [mixedNode] };
+  const diff: MapComparison = {
+    before: { ...map, revision_id: 'rev-1', number: 1, nodes: [{ ...mixedNode, conclusion: '旧结论' }] },
+    after: { ...map, revision_id: 'rev-2', number: 2, nodes: [{ ...mixedNode, conclusion: '新结论' }] },
+    changes: [{ id: mixedNode.id, types: ['conclusion'] }],
+  };
+  const groups = buildDiffGroups({ map: diff, brief_diff: [], assets: [] });
+  const adoption: AdoptionPreview = {
+    source_revision_id: 'rev-2',
+    target_revision_id: 'rev-1',
+    node_id: mixedNode.id,
+    before: { ...mixedNode, conclusion: '旧结论' },
+    after: { ...mixedNode, conclusion: '新结论' },
+    preview_hash: 'h1',
+    evidence: [activeExcerpt, retired],
+  };
+
+  render(
+    <MemoryRouter>
+      <div data-testid="commit-map">
+        <ResearchCommitMap map={mixedMap} taskTitle={task.title} />
+      </div>
+      <div data-testid="snapshot-diff">
+        <SplitDiff groups={groups} onlyChanges />
+      </div>
+      <div data-testid="adoption-details">
+        <AdoptionDetails preview={adoption} />
+      </div>
+    </MemoryRouter>,
+  );
+
+  for (const testId of ['commit-map', 'snapshot-diff', 'adoption-details']) {
+    const scope = within(screen.getByTestId(testId));
+    expect(scope.queryByText(/固定证据暂不可读取/)).not.toBeInTheDocument();
+    expect(scope.queryByText(/原依据无法读取/)).not.toBeInTheDocument();
+    const links = scope.getAllByRole('link', { name: '实验回执摘要' });
+    expect(links.length).toBeGreaterThanOrEqual(1);
+    for (const link of links) {
+      expect(link).toHaveAttribute('href', '/research/task/evidence/exp-1');
+    }
+  }
 });

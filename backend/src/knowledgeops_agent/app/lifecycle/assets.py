@@ -41,10 +41,7 @@ def _remove_version(session, version):
             raise ValueError("source original is outside its content-addressed storage")
         original = [version.storage_key, digest]
     segments = select(db.SourceSegment.id).where(db.SourceSegment.source_version_id == version.id)
-    evidences = select(db.Evidence.id).where(db.Evidence.source_segment_id.in_(segments))
-    # 严格按非级联外键序：citations -> evidence -> source_search_chunks -> source_segments -> run_artifacts -> source_versions
-    session.execute(delete(db.Citation).where(db.Citation.evidence_id.in_(evidences)))
-    session.execute(delete(db.Evidence).where(db.Evidence.source_segment_id.in_(segments)))
+    # 严格按非级联外键序：source_search_chunks -> source_segments -> run_artifacts -> source_versions
     session.execute(delete(db.SourceSearchChunk).where(db.SourceSearchChunk.segment_id.in_(segments)))
     session.execute(delete(db.SourceSegment).where(db.SourceSegment.source_version_id == version.id))
     session.execute(
@@ -84,11 +81,7 @@ def remove_knowledge_version(session, doc, row) -> dict | None:
         if row.body_storage_key != expected or session.info.get("file_store") is None:
             raise ValueError("invalid fixed knowledge storage")
         file_entry = {"key": expected, "sha256": _digest(row.body_sha256), "working": False}
-    evidence = select(db.Evidence.id).where(db.Evidence.knowledge_version_id == row.id)
-    # 非级联外键序：citations -> evidence -> knowledge_relations -> search_entries -> knowledge_search_chunks -> learning_units
-    session.execute(delete(db.Citation).where(db.Citation.evidence_id.in_(evidence)))
-    session.execute(delete(db.Citation).where(db.Citation.version_id == row.id))
-    session.execute(delete(db.Evidence).where(db.Evidence.knowledge_version_id == row.id))
+    # 非级联外键序：knowledge_relations -> search_entries -> knowledge_search_chunks -> learning_units
     session.execute(delete(db.KnowledgeRelation).where(db.KnowledgeRelation.version_id == row.id))
     session.execute(delete(db.SearchEntry).where(db.SearchEntry.version_id == row.id))
     session.execute(delete(db.KnowledgeSearchChunk).where(db.KnowledgeSearchChunk.version_id == row.id))

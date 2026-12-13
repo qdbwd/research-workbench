@@ -67,12 +67,6 @@ from knowledgeops_agent.harness.tools.catalog import (
     role_tool_names,
 )
 from knowledgeops_agent.harness.tools.discovery import build_discovery
-from knowledgeops_agent.knowledge.citations import (
-    citation_placeholders,
-    evidence_ids,
-    render_answer_citations,
-    render_citation_markers,
-)
 from knowledgeops_agent.knowledge.files import sync_knowledge_files
 from knowledgeops_agent.knowledge.policy import KnowledgePolicy
 from knowledgeops_agent.knowledge.tools import (
@@ -109,7 +103,6 @@ from knowledgeops_agent.retrieval.tools import search_references
 from knowledgeops_agent.sources.tools import (
     batch_search_web,
     inspect_material,
-    list_evidence,
     list_materials,
     read_source,
     read_web,
@@ -151,7 +144,6 @@ LOCAL_TOOLS = {
         knowledge_history,
         read_knowledge,
         list_materials,
-        list_evidence,
         inspect_material,
         read_source,
         read_tool_result,
@@ -336,35 +328,9 @@ def build_agent(context: RunContext, *, checkpointer):
 
 
 def _history_response_matches(context: RunContext, response: dict, item: dict) -> bool:
-    """可见回复可由已验证引用渲染产生，按同一真实证据规范化匹配原协议响应。"""
-    original = response.get("content")
-    if original == item["content"]:
-        return True
-    if not isinstance(original, str):
-        return False
-    marker_ids = {
-        evidence_id
-        for marker in citation_placeholders(original)
-        for evidence_id in evidence_ids(marker)
-    }
-    verified = set()
-    for evidence_id in evidence_ids(original):
-        try:
-            evidence = context.sources.get_evidence(evidence_id)
-            if evidence_id in marker_ids and evidence["root_id"] != item["run_id"]:
-                return False
-            verified.add(evidence_id)
-        except (ValueError, KeyError):
-            return False
-    try:
-        # 旧交付只渲染标记；新交付还可能补充证据入口。两者都从原响应和
-        # 已验证ID确定性重建，不依据近似文本猜测供应商的附属协议字段。
-        return item["content"] in (
-            render_citation_markers(original, verified),
-            render_answer_citations(original, verified),
-        )
-    except ValueError:
-        return False
+    """仅当可见回复与原始响应正文完全一致时复用原协议响应。"""
+    del context
+    return response.get("content") == item["content"]
 
 
 def initial_messages(context: RunContext) -> list:

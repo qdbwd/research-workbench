@@ -262,7 +262,7 @@ class LearningCollaborationService:
                 "reader_questions": readers,
                 "draft": {"id": draft_id, "revision": revision, "operations": frozen.operations},
                 "knowledge_rules": manifest.get("policy", {}),
-                "evidence": context.sources.evidence_catalog(context.root_id),
+                "evidence": [],
             }
             material = json.dumps(input_data, ensure_ascii=False, sort_keys=True)
             identifier = new_id()

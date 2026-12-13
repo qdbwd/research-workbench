@@ -3,11 +3,9 @@
 import json
 
 import pytest
-from fixtures.legacy_reads import legacy_read
 from sqlalchemy import select
 
 from knowledgeops_agent.app.lifecycle.legacy_html import LegacyHtmlCleaner
-from knowledgeops_agent.app.runs.service import RunService
 from knowledgeops_agent.persistence import models as db
 from knowledgeops_agent.persistence.backup import file_hash
 from knowledgeops_agent.persistence.files import FileStore
@@ -52,18 +50,14 @@ def proof(tmp_path, cleaner, items):
     return root
 
 
-def test_preview_is_read_only_and_cleanup_keeps_body_ids_and_citations(html_case, tmp_path):
+def test_preview_is_read_only_and_cleanup_keeps_body_ids(html_case, tmp_path):
     cleaner, sources, store = html_case
     item = old_web(html_case, body="第一段。" * 1000)
-    runs = RunService(cleaner.sessions)
-    chat = runs.create_conversation("保留引用")
-    run = runs.enqueue(chat["id"], "读取", request_key=db.new_id())
-    evidence = legacy_read(sources, item["segments"][1]["id"], root_id=run["id"])
     with cleaner.sessions() as session:
         before = dict(session.execute(db.SourceVersion.__table__.select()).mappings().one())
     preview = cleaner.preview()
     entry = preview["items"][0]
-    assert entry["eligible"] and entry["evidence_count"] == 1
+    assert entry["eligible"]
     with cleaner.sessions() as session:
         assert dict(session.execute(db.SourceVersion.__table__.select()).mappings().one()) == before
         assert session.scalar(select(db.CleanupJob.id)) is None
@@ -76,7 +70,6 @@ def test_preview_is_read_only_and_cleanup_keeps_body_ids_and_citations(html_case
     assert cleaner.step(identity=job["id"])["status"] == "completed"
     assert not store.path(entry["storage_key"]).exists()
     assert sources.full_content(item["version_id"])["text"] == "第一段。" * 1000
-    assert sources.get_evidence(evidence["id"]) == evidence
     with cleaner.sessions() as session:
         after = dict(session.execute(db.SourceVersion.__table__.select()).mappings().one())
         for key in before.keys() - {"storage_key", "body_hash", "body_format", "original_hash"}:
@@ -139,35 +132,16 @@ def test_preview_rejects_non_regular_original_without_reading_it(html_case, kind
     assert original.lstat()
 
 
-def test_backup_verifier_checks_citation_text_not_only_existence(html_case):
-    from scripts.backup_fixture import verify_citations
-
-    cleaner, _, _ = html_case
-    item = old_web(html_case, body="第一句。第二句。")
-    with cleaner.sessions.begin() as session:
-        evidence = db.Evidence(root_id="old", source_segment_id=item["segments"][0]["id"],
-                               start_offset=4, end_offset=8, quote="第二句。")
-        session.add(evidence)
-        session.flush()
-        assert verify_citations(session) == [evidence.id]
-        evidence.quote = "不同原文"
-        with pytest.raises(ValueError, match="citation does not match"):
-            verify_citations(session)
-
-
-def test_body_gap_corruption_and_invalid_citation_are_reported(html_case):
+def test_body_gap_and_original_corruption_are_reported(html_case):
     cleaner, _, store = html_case
     a = old_web(html_case, origin="gap")
-    b = old_web(html_case, origin="citation", html=b"<html>second</html>")
     c = old_web(html_case, origin="file", html=b"<html>third</html>")
     with cleaner.sessions.begin() as session:
         session.get(db.SourceSegment, a["segments"][0]["id"]).end_offset += 1
-        session.add(db.Evidence(root_id="old", source_segment_id=b["segments"][0]["id"],
-                                start_offset=0, end_offset=1, quote="错误"))
         key = session.get(db.SourceVersion, c["version_id"]).storage_key
     store.path(key).write_text("changed original")
     preview = cleaner.preview()
-    assert len(preview["items"]) == 3
+    assert len(preview["items"]) == 2
     assert all(not row["eligible"] and row["reason"] for row in preview["items"])
     assert store.path(key).exists()
 

@@ -20,11 +20,10 @@ export function useNarrowChatPane() {
 }
 
 export type PreviewActions = {
-  openEvidence: (id: string, label: string, trigger: HTMLAnchorElement) => void;
   openFile: (href: string, label: string, trigger: HTMLAnchorElement) => void;
 };
 
-export function PreviewPane({ tabs, active, narrow, activate, close, collapse, renderDomain, openEvidence, openFile, backLabel = '返回会话', embedded = false }: {
+export function PreviewPane({ tabs, active, narrow, activate, close, collapse, renderDomain, openFile, backLabel = '返回会话', embedded = false }: {
   tabs: PreviewTabSpec[];
   active: PreviewTabSpec;
   narrow: boolean;
@@ -32,7 +31,6 @@ export function PreviewPane({ tabs, active, narrow, activate, close, collapse, r
   close: (id: string) => void;
   collapse: () => void;
   renderDomain?: (spec: PreviewTabSpec, actions?: PreviewActions) => ReactNode;
-  openEvidence?: (id: string, label: string, trigger: HTMLAnchorElement) => void;
   openFile?: (href: string, label: string, trigger: HTMLAnchorElement) => void;
   embedded?: boolean;
   backLabel?: string;
@@ -95,7 +93,7 @@ export function PreviewPane({ tabs, active, narrow, activate, close, collapse, r
     </div>
     <div key={active.id} id={panelId} role="tabpanel" aria-labelledby={tabId(active)} tabIndex={0}
       className="preview-body scrollbar-subtle min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain px-[18px] py-4 [overflow-wrap:anywhere]">
-      {active.kind === 'web_snapshot' ? <WebSnapshotPreview endpoint={active.endpoint} /> : renderDomain?.(active, openEvidence && openFile ? { openEvidence, openFile } : undefined) ?? <GenericPreview spec={active} onOpenFile={openFile} onOpenEvidence={openEvidence} />}
+      {active.kind === 'web_snapshot' ? <WebSnapshotPreview endpoint={active.endpoint} /> : renderDomain?.(active, openFile ? { openFile } : undefined) ?? <GenericPreview spec={active} onOpenFile={openFile} />}
     </div>
   </section>;
 }

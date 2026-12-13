@@ -47,7 +47,11 @@ def test_sealed_conversation_cannot_receive_material_or_late_reads(business_sess
     with pytest.raises(ValueError, match="会话"):
         sources.read_segment(saved["segments"][0]["id"], root_id=run["id"])
     with business_sessions() as session:
-        assert session.scalar(select(db.Evidence.id)) is None
+        assert not list(
+            session.scalars(
+                select(db.RunEvent).where(db.RunEvent.run_id == run["id"], db.RunEvent.kind == "source_read")
+            )
+        )
 
 
 def test_legacy_ownership_is_not_inferred_from_origin_or_filename(business_sessions, tmp_path):

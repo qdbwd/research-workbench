@@ -64,7 +64,7 @@ def test_optional_background_shrinks_first_keeps_requirements_and_reuses_readabl
     message = HumanMessage("", additional_kwargs={"knowledgeops_context_data": layout})
     body = {"current_task": "真实当前任务", "user_guidance": [{"id": "original", "text": "旧但有效的要求"}],
             "preferences": [{"id": "p", "value": "简洁"}] * 2,
-            "evidence_catalog": [{"id": str(i), "title": "冗长目录" * 300} for i in range(20)]}
+            "inherited_materials": [{"id": str(i), "title": "冗长目录" * 300} for i in range(20)]}
     if layout == "tail":
         body["controls"] = {
             "models_remaining": 2, "finalize_now": True, "revision_instruction": "直接回答",
@@ -79,9 +79,9 @@ def test_optional_background_shrinks_first_keeps_requirements_and_reuses_readabl
     for key in ("controls", "learning", "research"):
         assert data.get(key) == body.get(key)
     assert len(data["preferences"]) == 1
-    assert len(data["evidence_catalog"]) < 20
+    assert len(data["inherited_materials"]) < 20
     assert data["background_omitted"]["artifact_id"] == "artifact"
-    assert len(json.loads(saved[0])["evidence_catalog"]) == 20
+    assert len(json.loads(saved[0])["inherited_materials"]) == 20
     fit_background(context, update, [message], True, measured)
     assert len(saved) == 1
     assert message.content == with_background(message, body).content
@@ -93,7 +93,7 @@ def test_model_gateway_component_sum_matches_complete_input(runtime_services, la
     background = with_background(
         HumanMessage("", additional_kwargs={"knowledgeops_context_data": layout}),
         {"current_task": "本次请求", "user_guidance": ["有效修订"],
-         "preferences": [{"text": "详略习惯"}], "evidence_catalog": [{"id": "e1"}]},
+         "preferences": [{"text": "详略习惯"}], "inherited_materials": [{"id": "m1"}]},
     )
     history = [HumanMessage("用户问题"), AIMessage("已经回答"), HumanMessage("继续")]
     messages = [SystemMessage("权限和系统规则"), *assemble_messages([background], history)]

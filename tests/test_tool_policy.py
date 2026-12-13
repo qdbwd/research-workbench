@@ -70,7 +70,6 @@ def test_main_group_null_empty_and_explicit_selection_have_distinct_meaning(clie
     ).json()
     assert set(grouped["resolved_main_tools"]) == {
         "builtin:list_materials",
-        "builtin:list_evidence",
         "builtin:inspect_material",
         "builtin:read_source",
         "builtin:read_tool_result",

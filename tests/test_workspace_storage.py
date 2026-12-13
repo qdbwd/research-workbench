@@ -22,7 +22,7 @@ def test_published_body_is_file_backed_and_indexes_exports_still_work(business_s
     business_sessions.configure(info={"file_store": store})
     sources = SourceService(business_sessions, tmp_path / "uploads/originals")
     knowledge = KnowledgeService(business_sessions)
-    _, _, article = publish_article(knowledge, sources)
+    _, evidence, article = publish_article(knowledge, sources)
     with business_sessions() as session:
         row = session.get(KnowledgeVersion, article["version_id"])
         assert row._body == ""
@@ -31,7 +31,8 @@ def test_published_body_is_file_backed_and_indexes_exports_still_work(business_s
     assert knowledge.search("并发修改")
     with zipfile.ZipFile(io.BytesIO(export_markdown(business_sessions))) as archive:
         body = archive.read(f"documents/{article['document_id']}.md").decode()
-        assert "../sources/" in body
+        assert evidence["object_link"] in body
+        assert "/api/evidence/" not in body
     manifest = json.loads(store.path("knowledge/current/manifest.json").read_text())
     assert manifest["documents"][0]["version_id"] == article["version_id"]
     for path in manifest["managed_files"]:
@@ -55,7 +56,7 @@ def test_nonempty_legacy_migration_preserves_ids_and_is_repeatable(business_sess
     assert migrate_content(business_sessions, legacy_source_root=old)["knowledge_versions"] == 0
     assert knowledge.get_document(article["id"])["body"] == article["body"]
     assert knowledge.search("并发") == expected
-    assert sources.get_evidence(evidence["id"])["id"] == evidence["id"]
+    assert sources.full_content(evidence["source_version_id"])["text"] == evidence["text"]
     assert jobs.read_artifact(artifact_id, root_id=run["id"])["text"] == "完整输出" * 100
     assert jobs.save_artifact(run["id"], "tool_result", "完整输出" * 100) == artifact_id
     with business_sessions() as session:

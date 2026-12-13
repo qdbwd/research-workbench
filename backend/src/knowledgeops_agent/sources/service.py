@@ -1,4 +1,4 @@
-"""原始材料与不可变解析版本。运行内读取只登记版本身份，历史证据保留兼容读。"""
+"""原始材料与不可变解析版本。运行内读取只登记轻量已读事件。"""
 
 from __future__ import annotations
 
@@ -8,15 +8,12 @@ from contextlib import nullcontext
 from datetime import timedelta
 from pathlib import Path
 
-from sqlalchemy import case, func, literal, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from knowledgeops_agent.app.runs.control import lock_control
 from knowledgeops_agent.persistence.files import FileStore
 from knowledgeops_agent.persistence.models import (
-    Evidence,
-    KnowledgeDocument,
-    KnowledgeVersion,
     Run,
     Source,
     SourceSearchChunk,
@@ -535,130 +532,6 @@ class SourceService:
                 "status": segment.status,
                 "error": segment.error,
             }
-
-    def evidence_page(self, root_id: str, *, query: str = "", current_source_ids=(),
-                      used_ids=(), offset: int = 0, limit: int = 40,
-                      deduplicate: bool = True) -> dict:
-        """分页选择实际已读固定证据，不增加引用权限，不受旧200项注入上限限制。
-
-        同版本同范围的重复读取合并；已使用的引用优先，再考虑当前材料、关键词
-        与读取时间。不同版本/片段不合并，以免丢掉真实定位。检索只在本根任务范围。
-        """
-        if not 0 <= offset or not 1 <= limit <= 200:
-            raise ValueError("证据目录分页参数无效")
-        from knowledgeops_agent.vendor.deerflow.history_terms import terms as query_terms
-
-        terms = query_terms(query[:256])[:8]
-        used = case((Evidence.id.in_(tuple(used_ids)), 1), else_=0)
-        current = case((Source.id.in_(tuple(current_source_ids)), 1), else_=0)
-        title = func.coalesce(Source.title, KnowledgeVersion.title, "")
-        relevant = sum((case((or_(title.icontains(term, autoescape=True),
-                                  Evidence.quote.icontains(term, autoescape=True)), 1), else_=0)
-                        for term in terms), start=literal(0))
-        ranked = select(
-            Evidence.id.label("id"),
-            func.row_number().over(
-                partition_by=(Evidence.source_segment_id, Evidence.knowledge_version_id,
-                              Evidence.start_offset, Evidence.end_offset),
-                order_by=(used.desc(), Evidence.created_at.desc(), Evidence.id.desc()),
-            ).label("duplicate_position"),
-        ).where(Evidence.root_id == root_id).subquery()
-        selection = (select(Evidence.id)
-                     .join(ranked, ranked.c.id == Evidence.id)
-                     .outerjoin(SourceSegment, SourceSegment.id == Evidence.source_segment_id)
-                     .outerjoin(SourceVersion, SourceVersion.id == SourceSegment.source_version_id)
-                     .outerjoin(Source, Source.id == SourceVersion.source_id)
-                     .outerjoin(KnowledgeVersion, KnowledgeVersion.id == Evidence.knowledge_version_id)
-                     .where(ranked.c.duplicate_position == 1 if deduplicate else literal(True)))
-        with self.sessions() as session:
-            total = int(session.scalar(select(func.count()).select_from(selection.subquery())) or 0)
-            ids = list(session.scalars(selection.order_by(used.desc(), current.desc(), relevant.desc(),
-                                                           Evidence.created_at.desc(), Evidence.id.desc())
-                                      .offset(offset).limit(limit)))
-        catalog = []
-        for evidence_id in ids:
-            row = self.get_evidence(evidence_id)
-            entry = {key: row[key] for key in ("id", "title", "citation")}
-            entry["observed_range"] = {"start": row["start"], "end": row["end"]}
-            if "segment_id" in row:
-                entry["read_tool"] = "read_source"
-                entry["read_args"] = {"segment_id": row["segment_id"]}
-            else:
-                entry["read_tool"] = "read_knowledge"
-                entry["read_args"] = {
-                    "document_id": row["document_id"],
-                    "version_id": row["knowledge_version_id"],
-                    "start": row["start"],
-                }
-            catalog.append(entry)
-        return {"items": catalog, "total": total, "next_offset": offset + len(catalog)
-                if offset + len(catalog) < total else None, "deduplicated": deduplicate}
-
-    def evidence_catalog(self, root_id: str) -> list[dict]:
-        """保留旧内部调用合同；新模型上下文用有排序和分页入口的 evidence_page。"""
-        return self.evidence_page(root_id, limit=200, deduplicate=False)["items"]
-
-    def get_evidence(self, evidence_id: str, *, session=None) -> dict:
-        """历史引用直接解析固定版本，不追随文档的当前版本指针。"""
-        with (self.sessions() if session is None else nullcontext(session)) as session:
-            evidence = session.get(Evidence, evidence_id)
-            if evidence is None:
-                raise KeyError("evidence not found")
-            result = {
-                "id": evidence.id,
-                "evidence_id": evidence.id,
-                "root_id": evidence.root_id,
-                "text": evidence.quote,
-                "start": evidence.start_offset,
-                "end": evidence.end_offset,
-            }
-            if evidence.source_segment_id:
-                segment = session.get(SourceSegment, evidence.source_segment_id)
-                version = session.get(SourceVersion, segment.source_version_id)
-                source = session.get(Source, version.source_id)
-                workspace_path = (
-                    f"uploads/originals/{version.storage_key}"
-                    if source.kind != "web" and version.storage_key
-                    else None
-                )
-                result.update(
-                    {
-                        "title": source.title,
-                        "source_id": source.id,
-                        "source_version_id": version.id,
-                        "segment_id": segment.id,
-                        "page": segment.page,
-                        "origin": source.origin,
-                        "workspace_path": workspace_path,
-                    }
-                )
-            else:
-                version = session.get(KnowledgeVersion, evidence.knowledge_version_id)
-                document = session.get(KnowledgeDocument, version.document_id)
-                workspace_path = (
-                    document.workspace_path
-                    if document
-                    and document.current_version_id == version.id
-                    and document.workspace_path
-                    else version.body_storage_key
-                )
-                result.update(
-                    {
-                        "title": version.title,
-                        "document_id": version.document_id,
-                        "knowledge_version_id": version.id,
-                        "version": version.number,
-                        "workspace_path": workspace_path,
-                    }
-                )
-            fallback = "资料" if evidence.source_segment_id else "知识文档"
-            label = re.sub(r"[\r\n]+", " ", result["title"] or "").replace("[", "（").replace("]", "）")
-            label = re.sub(r"[\s\\]+$", "", label).strip() or fallback
-            path = (f"/sources/{source.id}?version={version.id}" if evidence.source_segment_id
-                    else f"/knowledge/{version.document_id}")
-            result["object_link"] = f"[{label}]({path})"
-            result["citation"] = f"[{label}](/api/evidence/{evidence.id})"
-            return result
 
     def original(self, version_id: str) -> tuple[bytes, str]:
         """供下载/来源查看读取内容寻址对象，并验证磁盘文件未被篡改。"""

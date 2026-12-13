@@ -137,7 +137,7 @@ test('compact tool settings retain conflict edits, empty selections, groups, and
   await page.getByRole('button', { name: '选择工具组' }).click();
   await page.getByRole('button', { name: '查看材料读取详情' }).click();
   const group = page.getByRole('dialog', { name: '材料读取', exact: true });
-  await expect(group.getByRole('listitem')).toHaveCount(4);
+  await expect(group.getByRole('listitem')).toHaveCount(3);
   await expect(group).toContainText('读取材料正文');
   await group.getByRole('button', { name: '关闭材料读取' }).click();
   await page.getByRole('checkbox', { name: '材料读取', exact: true }).check();
@@ -148,7 +148,6 @@ test('compact tool settings retain conflict edits, empty selections, groups, and
   const grouped = await (await page.request.get('/api/tools/policy')).json();
   expect(grouped.resolved_main_tools).toEqual([
     'builtin:list_materials',
-    'builtin:list_evidence',
     'builtin:inspect_material',
     'builtin:read_source',
   ]);
@@ -201,7 +200,7 @@ test('role selections use the same picker and old preview URLs open the precise 
   expect(created).toMatchObject({
     tools: [],
     tool_groups: ['materials_read'],
-    resolved_tools: ['list_materials', 'list_evidence', 'inspect_material', 'read_source'],
+    resolved_tools: ['list_materials', 'inspect_material', 'read_source'],
   });
   const card = page.getByRole('region', { name: '工具组核对员', exact: true });
   await card.getByRole('link', { name: '编辑配置', exact: true }).click();

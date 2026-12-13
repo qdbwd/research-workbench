@@ -6,10 +6,9 @@ import { Markdown, type OpenMarkdownFile } from './components';
 export function DocumentReader({
   text,
   markdown = false,
-  line, onOpenFile, onOpenEvidence,
+  line, onOpenFile,
 }: {
   onOpenFile?: OpenMarkdownFile;
-  onOpenEvidence?: OpenMarkdownFile;
   text: string;
   markdown?: boolean;
   line?: number;
@@ -56,7 +55,7 @@ export function DocumentReader({
           </code>
         </pre>
       ) : (
-        <Markdown text={text} onOpenFile={onOpenFile} onOpenEvidence={onOpenEvidence} />
+        <Markdown text={text} onOpenFile={onOpenFile} />
       )}
     </div>
   );

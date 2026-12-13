@@ -113,7 +113,6 @@ export type Knowledge = {
   tags: string[];
   archived: boolean;
   relations?: { target_id: string; label: string }[];
-  citation_ids?: string[];
   snippet?: string;
 };
 export type Change = {
@@ -172,23 +171,6 @@ export type SourceDetail = Source & {
     method: string;
     error?: string;
   }[];
-};
-export type Evidence = {
-  id: string;
-  title: string;
-  text: string;
-  start: number;
-  end: number;
-  source_id?: string;
-  source_version_id?: string;
-  segment_id?: string;
-  knowledge_version_id?: string;
-  document_id?: string;
-  version?: number;
-  page?: number;
-  origin?: string;
-  workspace_path?: string | null;
-  citation: string;
 };
 export type ModelRecord = {
   id: string;

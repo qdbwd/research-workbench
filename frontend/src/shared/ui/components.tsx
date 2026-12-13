@@ -6,24 +6,12 @@ import type { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Link } from 'react-router-dom';
 import { AlertCircle, ArrowRight, FileText, LoaderCircle } from 'lucide-react';
-import { messageOf, statusText, useResource } from '../api/api';
-import type { Change, ChangeSet, Evidence, Knowledge } from '../types/types';
-import { ChatCitationLink, EvidenceLink } from './EvidenceLink';
+import { messageOf, statusText } from '../api/api';
+import type { Change, ChangeSet, Knowledge } from '../types/types';
 import { Dialog } from './Dialog';
 
-type OpenEvidence = (id: string, label: string, trigger: HTMLAnchorElement) => void;
 export type OpenMarkdownFile = (href: string, label: string, trigger: HTMLAnchorElement) => void;
-const MarkdownLinks = createContext<{ embeddedEvidence: boolean; onOpenEvidence?: OpenEvidence; onOpenFile?: OpenMarkdownFile }>({
-  embeddedEvidence: false,
-});
-
-function EmbeddedCitation({ id, children }: { id: string; children: ReactNode }) {
-  const bare = typeof children === 'string' && children.trim().toLowerCase() === 'citation';
-  const evidence = useResource<Evidence>(bare ? '/api/evidence/' + encodeURIComponent(id) : null);
-  return <a className="chat-citation" href={'#evidence-' + id}>
-    <FileText size={14} aria-hidden="true" />{bare ? evidence.data?.title ?? '引用资料' : children}
-  </a>;
-}
+const MarkdownLinks = createContext<{ onOpenFile?: OpenMarkdownFile }>({});
 
 export function ObjectLink({ href, children, onOpenFile }: {
   href: string; children: ReactNode; onOpenFile?: OpenMarkdownFile;
@@ -36,7 +24,7 @@ export function ObjectLink({ href, children, onOpenFile }: {
 }
 
 const MarkdownAnchor: NonNullable<Components['a']> = ({ href, children }) => {
-  const { embeddedEvidence, onOpenEvidence, onOpenFile } = useContext(MarkdownLinks);
+  const { onOpenFile } = useContext(MarkdownLinks);
   const delivery = href?.match(/^\/api\/deliveries\/([a-f0-9-]+)\/(?:download|preview)(#L\d+)?$/);
   // 交付文件先进入全文阅读器；下载按钮在阅读器中仍走原 HTTP 接口。
   const file = delivery ? `/deliveries/${delivery[1]}${delivery[2] ?? ''}`
@@ -52,15 +40,6 @@ const MarkdownAnchor: NonNullable<Components['a']> = ({ href, children }) => {
   if (href && /^\/(?:sources|knowledge|api\/web-snapshots)\/[\w-]+(?:[?#].*)?$/.test(href)
       && !/^\/knowledge\/reviews(?:[?#]|$)/.test(href)) {
     return <ObjectLink href={href} onOpenFile={onOpenFile}>{children}</ObjectLink>;
-  }
-  const citation = href?.match(/^\/api\/evidence\/([\w-]+)$/);
-  if (citation) {
-    const id = citation[1];
-    if (embeddedEvidence) return <EmbeddedCitation id={id}>{children}</EmbeddedCitation>;
-    if (onOpenEvidence) {
-      return <ChatCitationLink id={id} onOpenEvidence={onOpenEvidence}>{children}</ChatCitationLink>;
-    }
-    return <EvidenceLink id={id}>{children}</EvidenceLink>;
   }
   return href?.startsWith('/') ? <Link to={href}>{children}</Link>
     : <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>;
@@ -90,28 +69,17 @@ function isolateBareUrls(source: string): string {
     .join('');
 }
 
-/** 保留正文内联引用和独立阅读入口；材料中的原始 HTML 不执行。 */
+/** 保留正文对象链接和独立阅读入口；材料中的原始 HTML 不执行。 */
 export function Markdown({
   text,
-  embeddedEvidence = false,
-  onOpenEvidence,
   onOpenFile,
-  streaming = false,
 }: {
   text: string;
-  embeddedEvidence?: boolean;
-  onOpenEvidence?: OpenEvidence;
   onOpenFile?: OpenMarkdownFile;
   streaming?: boolean;
 }) {
-  // 流式占位符完整闭合后才交给 Markdown，保留代码中的字面量。
-  const marker = streaming ? text.match(/\[citation(?:\s*:[^\]\n]*|\]\(\/api\/evidence\/[^)\n]*)$/i) : null;
-  const prefix = marker ? text.slice(0, marker.index) : text;
-  const inCode = (prefix.match(/^ {0,3}(?:`{3,}|~{3,})/gm)?.length ?? 0) % 2 === 1
-    || (prefix.split('\n').at(-1)?.match(/`/g)?.length ?? 0) % 2 === 1;
-  const visible = marker && !inCode ? prefix : text;
   return (
-    <MarkdownLinks.Provider value={{ embeddedEvidence, onOpenEvidence, onOpenFile }}><div className="markdown">
+    <MarkdownLinks.Provider value={{ onOpenFile }}><div className="markdown">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         skipHtml
@@ -125,7 +93,7 @@ export function Markdown({
           ),
         }}
       >
-        {isolateBareUrls(visible)}
+        {isolateBareUrls(text)}
       </ReactMarkdown>
     </div></MarkdownLinks.Provider>
   );

@@ -49,12 +49,7 @@ class AssetCleaner:
             return runs.where(db.Run.conversation_id == conversation_id)
         conv_ids = [use.owner_id for use in uses if use.owner_kind == "conversation"]
         run_ids = [use.owner_id for use in uses if use.owner_kind == "run"]
-        # 材料归属与运行依赖是两件事。普通选材和只读证据沿其持久事实保护在途运行。
-        evidence_roots = select(db.Evidence.root_id).join(
-            db.SourceSegment, db.SourceSegment.id == db.Evidence.source_segment_id,
-        ).join(db.SourceVersion, db.SourceVersion.id == db.SourceSegment.source_version_id).where(
-            db.SourceVersion.source_id == row.id,
-        )
+        # 材料归属与运行依赖是两件事。普通选材和只读事件沿其持久事实保护在途运行。
         read_by_root = select(db.RunEvent.run_id).where(
             db.RunEvent.kind == "source_read",
             db.RunEvent.data["source_id"].as_string() == row.id,
@@ -65,7 +60,6 @@ class AssetCleaner:
         ).correlate(db.Run).exists()
         predicates = [
             db.Run.id.in_(read_by_root),
-            db.Run.id.in_(evidence_roots),
             db.Run.input_data["source_ids"].contains([row.id]),
             pinned_material,
         ]

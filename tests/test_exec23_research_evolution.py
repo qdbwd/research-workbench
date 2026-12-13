@@ -7,7 +7,6 @@ from zipfile import ZipFile
 import pytest
 from alembic import command
 from alembic.config import Config
-from fixtures.legacy_reads import legacy_read
 from sqlalchemy import event, select, text
 from sqlalchemy.exc import IntegrityError
 from test_api_worker import client as api_client
@@ -266,8 +265,6 @@ def test_background_outline_and_handoff_keep_research_prefix_stable(client, serv
 def test_commit_adoption_clone_and_replace_write_independent_lineage(client, services):
     from knowledgeops_agent.app.conversations import fingerprint
     from knowledgeops_agent.persistence.models import (
-        KnowledgeDocument,
-        KnowledgeVersion,
         ResearchBranch,
         ResearchMap,
         ResearchRevision,
@@ -278,12 +275,11 @@ def test_commit_adoption_clone_and_replace_write_independent_lineage(client, ser
     chat, task, base = _start(client)
     main = f"{base}/branches/{task['main_branch_id']}"
     run = submit(client, chat["id"])
-    with services.sessions.begin() as session:
-        session.add(KnowledgeDocument(id="exec23-evidence"))
-        session.flush()
-        session.add(KnowledgeVersion(id="exec23-version", document_id="exec23-evidence", root_id=run["id"],
-                                     number=1, category="工程", title="样本", body="基线样本用于复核", action="create"))
-    evidence = legacy_read(services.knowledge, "exec23-evidence", version_id="exec23-version", root_id=run["id"])
+    import json
+    excerpt_id = services.jobs.save_artifact(run["id"], "research_excerpt", json.dumps({
+        "kind": "workspace", "title": "样本", "text": "基线样本用于复核",
+        "start": 0, "end": 8, "offset_unit": "characters",
+    }, ensure_ascii=False))
     parent_change = update_node(client, _current(client, base), "parent", {"question": "比较候选排序差异"})
     parent = parent_change.json()["map"]["nodes"][0]
     first = update_node(client, parent_change.json()["task"], "original", {
@@ -302,7 +298,7 @@ def test_commit_adoption_clone_and_replace_write_independent_lineage(client, ser
                             parent=head, reason="已有来源", origin="map_adopt").id
     explored = update_node(client, first["task"], "exploration", {
         "id": original["id"], "question": original["question"], "parent_id": parent["id"],
-        "ruled_out": "排除单一样本", "evidence_ids": [evidence["id"]],
+        "ruled_out": "排除单一样本", "evidence_ids": [excerpt_id],
     })
     assert explored.status_code == 200, explored.text
     exploration = _save(client, main, "探索记录")
@@ -327,14 +323,14 @@ def test_commit_adoption_clone_and_replace_write_independent_lineage(client, ser
     assert cloned_id != original["id"] and target_nodes[original["id"]]["ruled_out"] == "旧记录"
     cloned = target_nodes[cloned_id]
     assert cloned["conclusion"] == "" and cloned["ruled_out"] == "排除单一样本"
-    assert (cloned["parent_id"], cloned["status"], cloned["evidence_ids"]) == (parent["id"], "needs_review", [evidence["id"]])
+    assert (cloned["parent_id"], cloned["status"], cloned["evidence_ids"]) == (parent["id"], "needs_review", [excerpt_id])
     links = applied["map"]["node_adoptions"]
     assert links[original["id"]] == lineage and links[cloned_id]["target_node_id"] == cloned_id
     assert links[cloned_id]["node_id"] == original["id"]
     target_id = applied["map"]["revision_id"]
     decided = update_node(client, explored.json()["task"], "decision", {
         "id": original["id"], "question": original["question"], "parent_id": parent["id"],
-        "conclusion": "分段取样", "ruled_out": "排除固定窗口", "evidence_ids": [evidence["id"]],
+        "conclusion": "分段取样", "ruled_out": "排除固定窗口", "evidence_ids": [excerpt_id],
     })
     assert decided.status_code == 200, decided.text
     source = _save(client, main, "固定结论")
@@ -693,11 +689,9 @@ def test_readonly_research_conversation_blocks_resume_compaction_and_queued_edit
 def test_round2_p2_skill_review_steer_replay_and_knowledge_export(client, services):
     from knowledgeops_agent.evolution.skill_review import _deliveries
     from knowledgeops_agent.persistence.models import (
-        Evidence,
-        KnowledgeDocument,
-        KnowledgeVersion,
         ResearchDelivery,
         Run,
+        RunArtifact,
         new_id,
         utcnow,
     )
@@ -738,34 +732,21 @@ def test_round2_p2_skill_review_steer_replay_and_knowledge_export(client, servic
     fresh_steer = client.post(f"/api/conversations/{chat['id']}/steer", json={**steer_body, "request_key": "new-steer-key"})
     assert fresh_steer.status_code == 409 and fresh_steer.json()["code"] == "research_history_conversation_readonly"
 
-    # export._evidence_notes 对已软删知识文档及缺失正文文件优雅降级，不 500。
-    ev_deleted, ev_missing = new_id(), new_id()
+    # export._evidence_notes 对已过期运行产物及缺失文件优雅降级，不 500。
+    art_expired, art_missing = new_id(), new_id()
     with services.sessions.begin() as session:
-        session.add(KnowledgeDocument(id="p2-doc-deleted", deleted_at=utcnow()))
-        session.add(KnowledgeDocument(id="p2-doc-missing"))
-        session.flush()
-        session.add(KnowledgeVersion(
-            id="p2-ver-deleted", document_id="p2-doc-deleted", root_id=run["id"],
-            number=1, category="工程", title="已删知识", body="旧文", action="create",
+        session.add(RunArtifact(
+            id=art_expired, run_id=run["id"], kind="research_excerpt",
+            content_hash="a" * 64, _content="{}", expired_at=utcnow(),
         ))
-        session.add(KnowledgeVersion(
-            id="p2-ver-missing", document_id="p2-doc-missing", root_id=run["id"],
-            number=1, category="工程", title="缺文件知识", body="",
-            body_storage_key="knowledge/versions/does-not-exist.md", action="create",
-        ))
-        session.flush()
-        session.add(Evidence(
-            id=ev_deleted, root_id=run["id"], knowledge_version_id="p2-ver-deleted",
-            start_offset=0, end_offset=2, quote="旧文",
-        ))
-        session.add(Evidence(
-            id=ev_missing, root_id=run["id"], knowledge_version_id="p2-ver-missing",
-            start_offset=0, end_offset=2, quote="缺文",
+        session.add(RunArtifact(
+            id=art_missing, run_id=run["id"], kind="research_excerpt",
+            content_hash="b" * 64, _content="", content_storage_key="artifacts/does-not-exist.txt",
         ))
         assert session.get(Run, run["id"]) is not None
     with services.sessions() as session:
-        notes = list(_evidence_notes(session, [{"evidence_id": ev_deleted}, {"evidence_id": ev_missing}]))
-    assert any(ev_deleted in line and "知识版本已删除或不可用" in line for line in notes)
-    assert any(ev_missing in line and "知识正文文件缺失" in line for line in notes)
+        notes = list(_evidence_notes(session, [{"artifact_id": art_expired}, {"artifact_id": art_missing}]))
+    assert any(art_expired in line and "运行产物已过期或不可用" in line for line in notes)
+    assert any(art_missing in line and "运行产物文件缺失" in line for line in notes)
 
 

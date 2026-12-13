@@ -3,7 +3,6 @@
 import json
 
 import pytest
-from fixtures.legacy_reads import legacy_read
 from langchain_core.messages import AIMessageChunk
 from langgraph.checkpoint.memory import InMemorySaver
 from test_research_autonomy import authorize
@@ -308,13 +307,13 @@ def test_bounded_chat_summary_does_not_append_fixed_citations(client, services):
     root = submit(client, chat)
     assert services.jobs.claim("delivery", run_id=root["id"], generation=root["generation"])
     source = services.sources.import_text("固定离线材料", "核对固定压测事实。", conversation_id=chat)
-    observed = legacy_read(services.sources, source["segments"][0]["id"], root_id=root["id"])
-    citation = f"[citation](/api/evidence/{observed['id']})"
+    observed = services.sources.read_segment(source["segments"][0]["id"], root_id=root["id"])
+    citation = observed["object_link"]
     prepared = submit_delivery(services.jobs, root["id"], "delivery", "prepare", {
         "title": "核对压测结论",
         "diagnosis": "核心诊断第一条。\n\n```text\n" + "诊" * 850 + "\n```\n\n" + citation + "诊" * 850,
         "recommendations": "落地建议第一条。" + "建" * 900,
-        "limitations": "固定离线样本", "evidence_ids": [observed["id"]],
+        "limitations": "固定离线样本", "source_version_ids": [source["version_id"]],
     })
     services.jobs.finish(root["id"], "delivery")
     messages = client.get(f"/api/conversations/{chat}/messages").json()
@@ -356,8 +355,8 @@ def test_material_scope_cross_run_draft_map_links_and_bulk_outputs(client, servi
     }).json()
     base = f"/api/research-tasks/{task['id']}"
     older = send_research(client, chat, "older-reads")
-    historical_read = legacy_read(services.sources, historical["segments"][0]["id"], root_id=older["id"])
-    legacy_read(services.sources, deleted["segments"][0]["id"], root_id=older["id"])
+    services.sources.read_segment(historical["segments"][0]["id"], root_id=older["id"])
+    services.sources.read_segment(deleted["segments"][0]["id"], root_id=older["id"])
     excerpt_id = services.jobs.save_artifact(older["id"], "research_excerpt", json.dumps({
         "kind": "workspace", "title": "固定摘录", "text": "摘录正文", "start": 0, "end": 4, "offset_unit": "characters",
     }, ensure_ascii=False))
@@ -367,7 +366,7 @@ def test_material_scope_cross_run_draft_map_links_and_bulk_outputs(client, servi
     assert services.jobs.cancel(older["id"])["status"] == "cancelled"
     live = send_research(client, chat, "delivery-scope")
     assert services.jobs.claim("delivery-scope", run_id=live["id"], generation=live["generation"])
-    current_read = legacy_read(services.sources, current["segments"][0]["id"], root_id=live["id"])
+    services.sources.read_segment(current["segments"][0]["id"], root_id=live["id"])
     with services.sessions.begin() as session:
         session.get(Source, deleted["id"]).deleted_at = utcnow()
         doc = KnowledgeDocument(id=new_id())
@@ -382,19 +381,16 @@ def test_material_scope_cross_run_draft_map_links_and_bulk_outputs(client, servi
 
     content = {
         "title": "固定诊断",
-        "diagnosis": (
-            f"**核对**三类来源：[Citation: {excerpt_id}]、[citation : {excerpt_id} ]、"
-            f"[固定参考](/api/evidence/{excerpt_id})、裸地址 /api/evidence/{excerpt_id}。"
-        ),
+        "diagnosis": f"**核对**摘录回执：[固定摘录](/research/{task['id']}/evidence/{excerpt_id})。",
         "recommendations": "保留引用",
-        "limitations": "离线固定样例", "evidence_ids": [current_read["id"], historical_read["id"], excerpt_id, unnamed_excerpt],
+        "limitations": "离线固定样例", "evidence_ids": [excerpt_id, unnamed_excerpt],
     }
-    bad = [wrong_version, current_read["id"], current["id"], unread["version_id"], deleted["version_id"]]
+    bad = [wrong_version, current["id"], unread["version_id"], deleted["version_id"]]
     with pytest.raises(ValueError) as failure:
         submit_delivery(services.jobs, live["id"], "delivery-scope", "bad", {**content, "source_version_ids": bad})
     for identifier in [*bad, initial["version_id"], historical["version_id"], current["version_id"]]:
         assert identifier in str(failure.value)
-    for label in ("knowledge_version", "evidence_id", "source_id", "已删除", "当前分支可用"):
+    for label in ("knowledge_version", "source_id", "已删除", "当前分支可用"):
         assert label in str(failure.value)
 
     from knowledgeops_agent.app.runs.control import lock_control
@@ -409,8 +405,8 @@ def test_material_scope_cross_run_draft_map_links_and_bulk_outputs(client, servi
         binding = row.input_data["research"]
         branch = session.get(ResearchBranch, binding["branch_id"])
         saved = apply(session, session.get(ResearchTask, task["id"]), branch, SaveResearchNode(action="save", node={
-            "question": "固定证据支持哪项结论？", "criteria": "核对历史已读证据",
-            "evidence_ids": [historical_read["id"]],
+            "question": "固定摘录支持哪项结论？", "criteria": "核对历史研究摘录",
+            "evidence_ids": [excerpt_id],
         }), "", actor="assistant", run_id=row.id)
         node = saved["map"]["nodes"][0]
         row.input_data = {**row.input_data, "research": {**binding, "research_revision_id": saved["map"]["revision_id"]}}
@@ -419,7 +415,7 @@ def test_material_scope_cross_run_draft_map_links_and_bulk_outputs(client, servi
             id=experiment_id, branch_id=branch.id, source_revision_id=saved["map"]["revision_id"],
             source_control_version=binding["control_version"], propose_run_id=live["id"],
             specification={"question": "验证固定样本", "script": "fixed-offline-suite"},
-            status="completed", evidence_id=historical_read["id"],
+            status="completed", evidence_id=excerpt_id,
         ))
     ids = [initial["version_id"], current["version_id"], historical["version_id"]]
     prepared = submit_delivery(

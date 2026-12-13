@@ -52,7 +52,7 @@ def test_empty_database_enables_extension_and_builds_bm25_indexes():
 
 def test_joint_search_migration_preserves_source_evidence_and_frozen_tool_policy(tmp_path):
     from knowledgeops_agent.harness.tools.policy import ToolPolicyService
-    from knowledgeops_agent.persistence.models import Evidence, SourceSegment, SourceVersion
+    from knowledgeops_agent.persistence.models import SourceSegment, SourceVersion
     from knowledgeops_agent.sources.service import SourceService
 
     engine = create_engine(os.environ["TEST_DATABASE_URL"])
@@ -83,10 +83,10 @@ def test_joint_search_migration_preserves_source_evidence_and_frozen_tool_policy
                     start_offset=0, end_offset=len(quote), text=quote,
                 ))
                 session.flush()
-                session.add(Evidence(
-                    id="original-citation", root_id="finished-run", source_segment_id="segment",
-                    start_offset=0, end_offset=len(quote), quote=quote,
-                ))
+            connection.execute(text("""
+                INSERT INTO evidence (id, root_id, source_segment_id, start_offset, end_offset, quote, created_at)
+                VALUES ('original-citation', 'finished-run', 'segment', 0, :end, :quote, now())
+            """), {"end": len(quote), "quote": quote})
             command.upgrade(config, "0053")
             policy = ToolPolicyService(sessions)
             frozen = policy.update(expected_revision=policy.get()["revision"], main_tools=["builtin:read_knowledge"])
@@ -106,12 +106,12 @@ def test_joint_search_migration_preserves_source_evidence_and_frozen_tool_policy
             command.downgrade(config, "0052")
             assert connection.scalar(text("SELECT quote FROM evidence WHERE id = 'original-citation'")) == quote
 
-            # 再从 0052 完整升至 head，确认当前运行时 SourceService 可检索旧材料且保留原引用。
+            # 再从 0052 完整升至 head，确认当前运行时 SourceService 可检索旧材料且 0072 已清退 evidence 表。
             command.upgrade(config, "head")
             sources = SourceService(sessions, tmp_path)
             [hit] = sources.search("紧急变更 负责人")
             assert (hit["segment_id"], hit["version_id"], hit["snippet"]) == ("segment", "version", quote)
-            assert sources.get_evidence("original-citation")["text"] == quote
+            assert connection.scalar(text("SELECT to_regclass('evidence')")) is None
             connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
     finally:
         engine.dispose()

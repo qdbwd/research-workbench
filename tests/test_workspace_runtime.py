@@ -103,7 +103,7 @@ def test_real_graph_writes_edits_executes_presents_and_imports(runtime_services,
     assert (context.workspace_root / "outputs/result.txt").read_text() == "脚本产物"
     assert "/api/deliveries/" in result["messages"][-1].text
     assert context.jobs.get_run(run["id"])["tool_calls"] == 7
-    assert context.sources.evidence_catalog(context.root_id)
+    assert any(event["kind"] == "source_read" for event in context.jobs.events(context.root_id))
 
 
 def test_old_snapshot_does_not_gain_workspace_and_live_disable_hides_tools(

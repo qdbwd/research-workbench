@@ -343,9 +343,9 @@ describe('EXEC-25 F3–F4: 多分支工作台、防串态、Commit 术语与成�
                 ],
               },
               evidence: [
-                { id: 'ev-1', title: '压测报告', quote: '3500 QPS 下吞吐倒挂至 1890', available: true, source_version_id: 'sv-1' },
-                { id: 'ev-2', title: '压测报告', quote: 'UNKNOWN 占比 21.70%', available: true, source_version_id: 'sv-1' },
-                { id: 'ev-3', title: '限流规范 V2', quote: '未知态严禁切换渠道', available: true, source_version_id: 'sv-2' },
+                { id: 'ev-1', title: '压测报告', quote: '3500 QPS 下吞吐倒挂至 1890', available: true, url: '/research/task-1/evidence/ev-1', source_version_id: 'sv-1' },
+                { id: 'ev-2', title: '压测报告', quote: 'UNKNOWN 占比 21.70%', available: true, url: '/research/task-1/evidence/ev-2', source_version_id: 'sv-1' },
+                { id: 'ev-3', title: '限流规范 V2', quote: '未知态严禁切换渠道', available: true, url: '/research/task-1/evidence/ev-3', source_version_id: 'sv-2' },
               ],
               blockers: [],
             }],

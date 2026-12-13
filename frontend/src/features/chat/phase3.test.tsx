@@ -22,7 +22,7 @@ it('keeps ChatShell and ThreadStore free from domain imports', () => {
 });
 
 it('groups consecutive process steps and splits them at an applied steer', () => {
-  render(<MemoryRouter><TurnView anchor={null} onOpenEvidence={() => {}} onFork={async () => {}}
+  render(<MemoryRouter><TurnView anchor={null} onFork={async () => {}}
     forkBusy={false} turn={{ id: 'turn', status: 'completed', created_at: '', finished_at: null,
       outcome: {}, cancel_requested: false, stop_reason: null, items: [
       { id: 'one', kind: 'reasoning', content: '开始检查' },
@@ -42,7 +42,7 @@ it('groups consecutive process steps and splits them at an applied steer', () =>
 });
 
 it('keeps the historical research goal and hides its empty assistant turn', () => {
-  render(<MemoryRouter><TurnView anchor={null} onOpenEvidence={() => {}} onFork={async () => {}}
+  render(<MemoryRouter><TurnView anchor={null} onFork={async () => {}}
     forkBusy={false} turn={{ id: 'legacy', kind: 'research_start', status: 'completed', created_at: '', finished_at: null,
       outcome: {}, cancel_requested: false, stop_reason: null, items: [],
       user_message: { id: 'goal', run_id: 'legacy', role: 'user', content: '历史研发目标', created_at: '' },
@@ -58,7 +58,7 @@ it('shows pending tool output and resets copy feedback after 1.5 seconds', async
   const previous = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
   Object.defineProperty(navigator, 'clipboard', { value: { writeText: clipboard }, configurable: true });
   try {
-    render(<MemoryRouter><TurnView anchor={null} onOpenEvidence={() => {}} onFork={async () => {}}
+    render(<MemoryRouter><TurnView anchor={null} onFork={async () => {}}
       forkBusy={false} turn={{ id: 'turn', status: 'running', created_at: '', finished_at: null,
         outcome: {}, cancel_requested: false, stop_reason: null, items: [
           { id: 'one', kind: 'tool_call', name: '核对参数', status: 'running' },

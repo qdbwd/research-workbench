@@ -37,7 +37,7 @@ export function renderDomainPreview(spec: PreviewTabSpec, actions?: PreviewActio
       return <PreviewResource<Knowledge> asset="knowledge" endpoint={spec.endpoint}>{(document) => <>
           <PreviewTitle>{document.title}</PreviewTitle>
           <p className="mt-0 text-xs text-control">版本 {document.version}</p>
-          <Markdown text={document.body} onOpenEvidence={actions?.openEvidence} onOpenFile={actions?.openFile} />
+          <Markdown text={document.body} onOpenFile={actions?.openFile} />
         </>}</PreviewResource>;
     case 'research_delivery':
       return <PreviewResource<ResearchDelivery> endpoint={spec.endpoint}>{({ content }) => <>
@@ -45,7 +45,7 @@ export function renderDomainPreview(spec: PreviewTabSpec, actions?: PreviewActio
         {([['核心诊断', content.diagnosis], ['落地建议', content.recommendations],
           ['已知局限与二期延伸方向', content.limitations]] as const).map(([name, value]) => value && <section key={name}>
           <h3 className="mb-1 text-sm font-semibold">{name}</h3>
-          <Markdown text={value} onOpenEvidence={actions?.openEvidence} onOpenFile={actions?.openFile} />
+          <Markdown text={value} onOpenFile={actions?.openFile} />
         </section>)}
       </>}</PreviewResource>;
     case 'research_experiment':

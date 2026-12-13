@@ -3,7 +3,6 @@
 import json
 
 import pytest
-from fixtures.legacy_reads import legacy_read
 from fixtures.prompt_layout import tool_result
 from fixtures.research_revisions import append_legacy_brief
 from langchain_core.messages import AIMessageChunk, ToolMessage
@@ -15,7 +14,7 @@ from test_research_execution import services as research_services
 
 from knowledgeops_agent.app.runs.worker import execute_run
 from knowledgeops_agent.harness.tools.policy import ToolPolicyService
-from knowledgeops_agent.persistence.models import Evidence, KnowledgeDocument, KnowledgeVersion
+from knowledgeops_agent.persistence.models import RunArtifact, utcnow
 
 client = research_client
 services = research_services
@@ -108,16 +107,14 @@ def test_adopt_new_node_from_fixed_commit_into_explicit_branch(client, services)
         return response.json()
 
     run = submit(client, chat)
-    draft = services.knowledge.create_draft("seed", [
-        {"action": "create", "title": "最终上下文摘录", "body": "窗口截断移除了现行手册。"},
-    ])
-    services.knowledge.approve(draft["id"])
-    [document_id] = services.knowledge.publish(draft["id"], idempotency_key="manual")["document_ids"]
-    read = legacy_read(services.knowledge, document_id, root_id=run["id"])
+    excerpt_id = services.jobs.save_artifact(run["id"], "research_excerpt", json.dumps({
+        "kind": "workspace", "title": "最终上下文摘录", "text": "窗口截断移除了现行手册。",
+        "start": 0, "end": 12, "offset_unit": "characters",
+    }, ensure_ascii=False))
     latest = client.get(root).json()
     parent_save = update_node(client, latest, "parent", {
         "question": "材料是否支持进入试点？", "criteria": "核对可用材料",
-        "status": "resolved", "conclusion": "已确认材料范围。", "reason": "核对试点材料", "evidence_ids": [read["id"]],
+        "status": "resolved", "conclusion": "已确认材料范围。", "reason": "核对试点材料", "evidence_ids": [excerpt_id],
     })
     assert parent_save.status_code == 200, parent_save.text
     parent = parent_save.json()["map"]["nodes"][0]
@@ -129,7 +126,7 @@ def test_adopt_new_node_from_fixed_commit_into_explicit_branch(client, services)
     result = update_node(client, latest, "new-point", {
         "question": "现行手册在哪一步丢失？", "criteria": "核对最终上下文",
         "parent_id": parent["id"], "status": "resolved", "conclusion": "在上下文窗口被截断。",
-        "reason": "最终上下文摘录确认", "evidence_ids": [read["id"]],
+        "reason": "最终上下文摘录确认", "evidence_ids": [excerpt_id],
         "related": [{"target_id": parent["id"], "description": "辅助解释手册覆盖范围"}],
     })
     assert result.status_code == 200, result.text
@@ -150,7 +147,7 @@ def test_adopt_new_node_from_fixed_commit_into_explicit_branch(client, services)
     assert plan["after"]["status"] == "needs_review"
     assert plan["after"]["parent_id"] == parent["id"]
     assert plan["after"]["related"] == []
-    assert plan["evidence"][0]["id"] == read["id"]
+    assert plan["evidence"][0]["id"] == excerpt_id
     assert plan["reopened_ancestors"] == [{"id": parent["id"], "question": parent["question"]}]
 
     # 预览后目标简报变化也会阻止写入。
@@ -164,15 +161,15 @@ def test_adopt_new_node_from_fixed_commit_into_explicit_branch(client, services)
     assert preview.status_code == 200, preview.text
     command["preview_hash"] = preview.json()["preview_hash"]
     with services.sessions.begin() as session:
-        session.get(KnowledgeDocument, document_id).deleted_at = utcnow()
+        session.get(RunArtifact, excerpt_id).expired_at = utcnow()
     applied = client.post(adopt_route, json=command)
     assert applied.status_code == 200, applied.text
     assert client.post(adopt_route, json=command).json() == applied.json()
     [selected] = [row for row in applied.json()["map"]["nodes"] if row["id"] == node["id"]]
-    assert selected["evidence"][0]["id"] == read["id"]
+    assert selected["evidence"][0]["id"] == excerpt_id
     assert not selected["evidence"][0]["available"] and not selected["evidence"][0]["quote"]
     with services.sessions.begin() as session:
-        session.get(KnowledgeDocument, document_id).deleted_at = None
+        session.get(RunArtifact, excerpt_id).expired_at = None
     assert selected["status"] == "needs_review"
     revision = applied.json()["map"]["revision_id"]
     fixed = client.get(fork_path + "/revisions/" + revision).json()
@@ -187,26 +184,21 @@ def test_adopt_new_node_from_fixed_commit_into_explicit_branch(client, services)
 def test_history_preserves_evidence_and_adopts_only_confirmed_conclusion(client, services):
     chat, task = create_task(client)
     run = submit(client, chat)
-    with services.sessions.begin() as session:
-        article = KnowledgeDocument(id="test-doc")
-        session.add(article)
-        session.flush()
-        version = KnowledgeVersion(id="test-version", document_id=article.id, number=1, title="上下文样本",
-                                   category="工程", body="正确候选确实进入了最终上下文。",
-                                   action="create", root_id=run["id"])
-        session.add(version)
-    read = legacy_read(services.knowledge, "test-doc", version_id="test-version", root_id=run["id"])
+    excerpt_id = services.jobs.save_artifact(run["id"], "research_excerpt", json.dumps({
+        "kind": "workspace", "title": "上下文样本", "text": "正确候选确实进入了最终上下文。",
+        "start": 0, "end": 15, "offset_unit": "characters",
+    }, ensure_ascii=False))
     current = client.get(f"/api/research-tasks/{task['id']}").json()
     node = {
         "question": "正确候选是否进入最终上下文？", "status": "resolved",
         "criteria": "核对候选 ID 和最终上下文采样", "reason": "对照固定样本",
-        "conclusion": "已进入", "evidence_ids": [read["id"]],
+        "conclusion": "已进入", "evidence_ids": [excerpt_id],
     }
     added = update_node(client, current, "new", node)
     assert added.status_code == 200, added.text
     old = added.json()
     [original] = old["map"]["nodes"]
-    assert original["evidence"][0]["url"] == "/evidence/" + read["id"]
+    assert original["evidence"][0]["url"] == f"/research/{task['id']}/evidence/{excerpt_id}"
 
     changed_node = {**node, "id": original["id"], "conclusion": "已进入，需要修正指令理解"}
     changed = update_node(client, old["task"], "change", changed_node)
@@ -238,18 +230,15 @@ def test_history_preserves_evidence_and_adopts_only_confirmed_conclusion(client,
 
 def test_other_research_cannot_attach_an_unrelated_evidence_id(client, services):
     _, task = create_task(client)
-    with services.sessions.begin() as session:
-        session.add(KnowledgeDocument(id="unrelated-doc"))
-        session.flush()
-        session.add(KnowledgeVersion(id="unrelated-version", document_id="unrelated-doc", number=1,
-                                     title="另一项研究", category="工程", body="属于另一会话。",
-                                     action="create", root_id="different-root"))
-        session.flush()
-        session.add(Evidence(id="unrelated", root_id="different-root", knowledge_version_id="unrelated-version",
-                             start_offset=0, end_offset=7, quote="属于另一会话。"))
+    other_chat = services.jobs.create_conversation("其他研究")
+    other_run = services.jobs.enqueue(other_chat["id"], "其他任务", request_key="unrelated-excerpt")
+    unrelated_id = services.jobs.save_artifact(other_run["id"], "research_excerpt", json.dumps({
+        "kind": "workspace", "title": "另一项研究", "text": "属于另一会话。",
+        "start": 0, "end": 7, "offset_unit": "characters",
+    }, ensure_ascii=False))
     response = update_node(client, task, "unrelated", {
         "question": "需要判断什么？", "status": "investigating",
-        "criteria": "核对原文", "evidence_ids": ["unrelated"],
+        "criteria": "核对原文", "evidence_ids": [unrelated_id],
     })
     assert response.status_code == 200, response.text
     assert response.json()["map"]["nodes"][0]["evidence"] == []
@@ -364,8 +353,10 @@ def test_research_run_pins_read_history_and_updates_its_map(client, services):
 def test_optional_map_reason_preserves_cycle_and_required_child_validation(client, services):
     chat, task = create_task(client)
     run = submit(client, chat)
-    source = services.sources.import_text("依据", "这是完整的固定证据。", conversation_id=chat)
-    evidence = legacy_read(services.sources, source["segments"][0]["id"], root_id=run["id"])
+    excerpt_id = services.jobs.save_artifact(run["id"], "research_excerpt", json.dumps({
+        "kind": "workspace", "title": "依据", "text": "这是完整的固定摘录。",
+        "start": 0, "end": 10, "offset_unit": "characters",
+    }, ensure_ascii=False))
     current = client.get(f"/api/research-tasks/{task['id']}").json()
     fields = {"question": "根问题是否满足目标", "criteria": "核对固定证据"}
     parent = update_node(client, current, "parent", fields)
@@ -384,7 +375,7 @@ def test_optional_map_reason_preserves_cycle_and_required_child_validation(clien
     assert missing.status_code == 404
     unresolved = update_node(client, state, "unresolved", {
         **fields, "id": root["id"], "status": "resolved", "reason": "依据有效",
-        "conclusion": "找到原文。", "evidence_ids": [evidence["id"]],
+        "conclusion": "找到原文。", "evidence_ids": [excerpt_id],
     })
     assert unresolved.status_code == 409 and "必要子主题" in unresolved.json()["detail"]
 
@@ -405,16 +396,18 @@ def test_resolve_and_reopen_with_missing_reference(client):
 def test_edit_after_historical_read_disappears(client, services):
     chat, task = create_task(client)
     run = submit(client, chat)
-    source = services.sources.import_text("历史材料", "已归档版本", conversation_id=chat)
-    old = legacy_read(services.sources, source["segments"][0]["id"], root_id=run["id"])
+    old_id = services.jobs.save_artifact(run["id"], "research_excerpt", json.dumps({
+        "kind": "workspace", "title": "历史摘录", "text": "已归档版本",
+        "start": 0, "end": 5, "offset_unit": "characters",
+    }, ensure_ascii=False))
     task = client.get(f"/api/research-tasks/{task['id']}").json()
-    fields = dict(question="历史决策", reason="核对历史结果", conclusion="旧结论", status="resolved", evidence_ids=[old["id"]])
+    fields = dict(question="历史决策", reason="核对历史结果", conclusion="旧结论", status="resolved", evidence_ids=[old_id])
     response = update_node(client, task, "initial", fields)
     assert response.is_success, response.text
     [saved] = response.json()["map"]["nodes"]
     assert saved["evidence"][0]["available"]
     with services.sessions.begin() as session:
-        session.delete(session.get(Evidence, old["id"]))
+        session.get(RunArtifact, old_id).expired_at = utcnow()
     for status in ("resolved", "needs_review"):
         fields.update(id=saved["id"], conclusion="修订后", status=status)
         response = update_node(client, response.json()["task"], status, fields)

@@ -177,9 +177,11 @@ function NodeValues({ node, nodes }: { node: ResearchNode; nodes: ResearchNode[]
     {node.details && <p className="m-0 whitespace-pre-wrap text-control">{node.details}</p>}
     {node.related.map((edge) => <p key={edge.target_id} className="m-0 text-control">
       关联 · {nodes.find((related) => related.id === edge.target_id)?.question ?? '固定议题'} · {edge.description}</p>)}
-    {node.evidence.map((entry) => entry.url
-      ? <Link key={entry.id} to={entry.url} target="_blank" rel="noreferrer">{entry.title ?? '打开固定证据'}</Link>
-      : <span key={entry.id} className="text-muted">固定证据暂不可读取</span>)}
+    {node.evidence
+      .filter((entry) => entry.available && Boolean(entry.url))
+      .map((entry) => (
+        <Link key={entry.id} to={entry.url!} target="_blank" rel="noreferrer">{entry.title ?? '查看摘录'}</Link>
+      ))}
   </div>;
 }
 

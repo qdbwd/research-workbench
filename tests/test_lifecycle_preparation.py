@@ -2,7 +2,6 @@
 
 from datetime import UTC, datetime, timedelta
 
-from fixtures.legacy_reads import legacy_read
 from langchain_core.messages import AIMessage, HumanMessage
 from sqlalchemy import select
 from test_runtime import runtime_services as _runtime_services
@@ -16,16 +15,12 @@ from knowledgeops_agent.persistence import models as db
 runtime_services = _runtime_services
 
 
-def test_citation_rendering_keeps_exact_protocol_without_hidden_text_in_chat(runtime_services):
+def test_object_link_answer_keeps_exact_protocol_without_hidden_text_in_chat(runtime_services):
     _, context, run = setup_run(runtime_services)
     source = context.sources.import_text("来源", "已经核对的事实")
-    evidence = legacy_read(context.sources, source["segments"][0]["id"], root_id=run["id"])
-    identity = evidence["evidence_id"]
-    from knowledgeops_agent.knowledge.citations import render_answer_citations
-
-    original = f"已经核对的事实 [citation:{identity}]"
-    answer = render_answer_citations(original, {identity})
-    state = {"messages": [HumanMessage("原问题"), AIMessage(original, additional_kwargs={"reasoning_content": "真实附属协议"})]}
+    evidence = context.sources.read_segment(source["segments"][0]["id"], root_id=run["id"])
+    answer = f"已经核对的事实 {evidence['object_link']}"
+    state = {"messages": [HumanMessage("原问题"), AIMessage(answer, additional_kwargs={"reasoning_content": "真实附属协议"})]}
     context.jobs.finish(run["id"], context.worker_id, outcome={"answer": answer}, continuation=from_state(context, state))
     with context.jobs.sessions() as session:
         message = session.scalar(select(db.ChatMessage).where(db.ChatMessage.run_id == run["id"], db.ChatMessage.role == "assistant"))

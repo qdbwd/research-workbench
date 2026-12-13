@@ -29,21 +29,6 @@
       text-decoration: underline;
       text-underline-offset: 3px;
     }
-    & a.chat-citation {
-      color: #2563a0;
-      text-decoration: none;
-      & svg {
-        display: inline-block;
-        width: 0.9em;
-        height: 0.9em;
-        margin-inline-end: 0.25em;
-        vertical-align: -0.08em;
-      }
-      &:hover,
-      &:focus-visible {
-        text-decoration: underline;
-      }
-    }
     & blockquote {
       border-left: 3px solid #9cb8ae;
       margin: 20px 0;

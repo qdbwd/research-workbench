@@ -6,16 +6,9 @@ from sqlalchemy import select
 
 from knowledgeops_agent.persistence.models import (
     ChatMessage,
-    Evidence,
-    KnowledgeDocument,
-    KnowledgeVersion,
     Run,
     RunArtifact,
-    Source,
-    SourceSegment,
-    SourceVersion,
 )
-from knowledgeops_agent.sources.service import SourceService
 
 _EXCERPT = "research_excerpt"
 
@@ -100,69 +93,29 @@ def compatible_refs(session, identifiers, branch, pinned=()):
         if identifier in pinned:
             result.append(identifier)
             continue
-        record = session.get(Evidence, identifier)
-        artifact = None if record else _excerpt(session, identifier)
-        owner = record.root_id if record else artifact.run_id if artifact else None
-        if owner and _bound_to(session, owner, branch):
+        artifact = _excerpt(session, identifier)
+        if artifact and _bound_to(session, artifact.run_id, branch):
             result.append(identifier)
     return result
 
 
 def scope_checked(session, identifier, branch, already_pinned=()):
-    record = session.get(Evidence, identifier)
-    artifact = _excerpt(session, identifier) if record is None else None
-    if record is None and artifact is None:
+    artifact = _excerpt(session, identifier)
+    if artifact is None:
         raise ValueError("没有找到读取记录，请先补读原文。")
-    owner = record.root_id if record else artifact.run_id
-    if identifier not in already_pinned and not _bound_to(session, owner, branch):
+    if identifier not in already_pinned and not _bound_to(session, artifact.run_id, branch):
         raise ValueError("证据未在当前研究任务中读取或固定，请先补读原文。")
-    result = describe(session, record) if record else artifact_description(artifact, branch.task_id)
+    result = artifact_description(artifact, branch.task_id)
     if not result["available"]:
         raise ValueError("证据对应的固定内容已不可读，请重新核对。")
-    return result
-
-
-def describe(session, record):
-    result = {
-        "id": record.id, "start": record.start_offset, "end": record.end_offset,
-        "quote": record.quote[:220], "url": f"/evidence/{record.id}", "available": True,
-    }
-    try:
-        if record.source_segment_id:
-            segment = session.get(SourceSegment, record.source_segment_id)
-            version = session.get(SourceVersion, segment.source_version_id) if segment else None
-            source = session.get(Source, version.source_id) if version else None
-            if not source:
-                raise KeyError("历史材料已移除")
-            SourceService._verified_body(session, version)
-            result.update(
-                kind="material", title=source.title, source_version_id=version.id,
-                source_id=source.id, page=segment.page, available=version.status == "ready" and source.deleted_at is None,
-            )
-        else:
-            version = session.get(KnowledgeVersion, record.knowledge_version_id)
-            if not version:
-                raise KeyError("历史知识版本已移除")
-            result.update(kind="knowledge", title=version.title, knowledge_version_id=version.id,
-                          document_id=version.document_id, version=version.number)
-            expected = version.body[record.start_offset:record.end_offset]
-            doc = session.get(KnowledgeDocument, version.document_id)
-            result["available"] = bool(doc and not doc.deleted_at and expected == record.quote)
-    except (KeyError, OSError, ValueError):
-        result["available"] = False
-    if not result["available"]:
-        result.update(quote="", url=None)
     return result
 
 
 def views(session, identifiers, *, task_id):
     items = []
     for identifier in identifiers:
-        record = session.get(Evidence, identifier)
-        artifact = _excerpt(session, identifier) if record is None else None
-        if record:
-            items.append(describe(session, record))
-        elif artifact:
+        artifact = _excerpt(session, identifier)
+        if artifact:
             items.append(artifact_description(artifact, task_id))
         else:
             items.append({"id": identifier, "available": False, "url": None, "quote": ""})

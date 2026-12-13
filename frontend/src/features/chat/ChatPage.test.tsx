@@ -297,19 +297,17 @@ it('retries an assistant-message fork with the same key and opens the new conver
   ]);
 });
 
-it('opens a fixed citation alongside chat and returns focus without losing the draft', async () => {
+it('opens a fixed object link alongside chat and returns focus without losing the draft', async () => {
   configureFetch(async (url) => {
     if (url.endsWith('/snapshot')) return Response.json(testSnapshot('conversation', { turns: [
       testTurn({ id: 'citing-run', items: [
-        { id: 'item-answer', kind: 'assistant_text', message_id: 'answer', content: '请核对[当时的说明](/api/evidence/old)。' },
+        { id: 'item-answer', kind: 'assistant_text', message_id: 'answer', content: '请核对[当时的说明](/knowledge/procedure?version=version-old)。' },
       ] }),
     ] }));
-    if (url === '/api/evidence/old') return Response.json({
-      id: 'old', title: '历史规程', text: '需要审批', start: 2, end: 6,
-      document_id: 'procedure', knowledge_version_id: 'version-old', version: 2,
-      citation: '/api/evidence/old',
+    if (url === '/api/knowledge/procedure?version_id=version-old') return Response.json({
+      id: 'procedure', document_id: 'procedure', version_id: 'version-old', version: 2,
+      title: '历史规程', body: '📄先需要审批，然后登记。', summary: '', category: '', tags: [], archived: false,
     });
-    if (url === '/api/knowledge/procedure?version_id=version-old') return Response.json({ body: '📄先需要审批，然后登记。' });
     return Response.json(url.includes('/page') ? { items: [], next_cursor: null } : []);
   });
   const user = userEvent.setup();
@@ -326,9 +324,7 @@ it('opens a fixed citation alongside chat and returns focus without losing the d
   await user.type(input, '我还没写完');
   const citation = await screen.findByRole('link', { name: '当时的说明' });
   await user.click(citation);
-  const mark = await screen.findByText('需要审批');
-  expect(mark.tagName).toBe('MARK');
-  expect(mark.parentElement).toHaveTextContent('📄先需要审批，然后登记。');
+  expect(await screen.findByText('📄先需要审批，然后登记。')).toBeVisible();
   expect(screen.queryByText('已离开会话')).not.toBeInTheDocument();
   expect(input).toHaveValue('我还没写完');
   await user.click(screen.getByRole('button', { name: '关闭 当时的说明' }));

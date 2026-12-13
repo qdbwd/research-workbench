@@ -5,12 +5,10 @@ import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { Markdown, ChangeReview, KnowledgeEditor } from './components';
-import { clearEvidencePreviewCache } from './EvidenceLink';
 import type { ChangeSet, Knowledge } from '../types/types';
 
 afterEach(() => {
   cleanup();
-  clearEvidencePreviewCache();
   vi.unstubAllGlobals();
 });
 
@@ -36,14 +34,29 @@ describe('reading and review boundaries', () => {
     expect(link).not.toHaveAttribute('download');
     expect(link).toHaveAttribute('href', '/files?path=outputs%2Fnote.md');
   });
-  it('opens evidence in the source view and does not render embedded raw HTML', () => {
+  it('renders object links and treats unknown internal paths plainly without executing raw HTML', () => {
     const { container } = render(
       <MemoryRouter>
-        <Markdown text={'证据[原文](/api/evidence/abc)\n<script>window.bad=1</script>'} />
+        <Markdown text={'对象[材料](/sources/abc?version=v1)与[未知](/unknown/path)\n<script>window.bad=1</script>'} />
       </MemoryRouter>,
     );
-    expect(screen.getByRole('link', { name: '原文' })).toHaveAttribute('href', '/evidence/abc');
+    expect(screen.getByRole('link', { name: '材料' })).toHaveAttribute('href', '/sources/abc?version=v1');
+    expect(screen.getByRole('link', { name: '未知' })).toHaveAttribute('href', '/unknown/path');
     expect(container.querySelector('script')).toBeNull();
+  });
+
+  it('renders retired /api/evidence links as plain anchors without issuing any fetch requests (1B)', () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    render(
+      <MemoryRouter>
+        <Markdown text="历史遗留链接：[旧证据](/api/evidence/legacy-uuid)" />
+      </MemoryRouter>,
+    );
+    const link = screen.getByRole('link', { name: '旧证据' });
+    expect(link.tagName).toBe('A');
+    expect(link).toHaveAttribute('href', '/api/evidence/legacy-uuid');
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it('requires visible impact confirmation before publishing a structural change', async () => {
@@ -94,7 +107,6 @@ describe('reading and review boundaries', () => {
       summary: '',
       archived: false,
       relations: [],
-      citation_ids: [],
     };
     render(
       <MemoryRouter>
@@ -148,73 +160,5 @@ describe('reading and review boundaries', () => {
     const code = container.querySelector('pre code');
     expect(code?.textContent).toContain('https://example.com/in-tilde-fence（原文不变）');
     expect(code?.textContent).not.toContain('<https://example.com/in-tilde-fence>');
-  });
-
-  it('shows citation source address and excerpt on hover with cached lazy fetch', async () => {
-    const fetcher = vi.fn(async () =>
-      Response.json({
-        id: 'ev-hover-1',
-        title: '支付网关限流与熔断策略规范 V2',
-        text: '渠道 B 必须配置显式 read_timeout，禁止设为 0。',
-        start: 120,
-        end: 260,
-        source_id: 'src-pay-1',
-        source_version_id: 'ver-1',
-        origin: 'https://docs.example.com/pay-v2',
-        citation: '[支付网关限流与熔断策略规范 V2](/api/evidence/ev-hover-1)',
-      }),
-    );
-    vi.stubGlobal('fetch', fetcher);
-    const user = userEvent.setup();
-    render(
-      <MemoryRouter>
-        <Markdown text="详见[规范 V2](/api/evidence/ev-hover-1)" onOpenEvidence={() => {}} />
-      </MemoryRouter>,
-    );
-    expect(fetcher).not.toHaveBeenCalled();
-    const link = screen.getByRole('link', { name: '规范 V2' });
-    await user.hover(link);
-    const tip = await screen.findByRole('tooltip');
-    expect(tip).toHaveTextContent('支付网关限流与熔断策略规范 V2');
-    expect(tip).toHaveTextContent('https://docs.example.com/pay-v2');
-    expect(tip).toHaveTextContent('字符 120–260');
-    expect(tip).toHaveTextContent('禁止设为 0');
-    expect(fetcher).toHaveBeenCalledTimes(1);
-
-    await user.unhover(link);
-    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
-    // 再次悬停直接命中内存缓存，不重复发起请求
-    await user.hover(link);
-    expect(await screen.findByRole('tooltip')).toHaveTextContent('https://docs.example.com/pay-v2');
-    expect(fetcher).toHaveBeenCalledTimes(1);
-  });
-
-  it('shows real workspace file path on hover for local imported sources and knowledge docs', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () =>
-        Response.json({
-          id: 'ev-local-1',
-          title: '2026-10 支付渠道超时故障复盘报告',
-          text: '触发原因为渠道 B TLS 握手抖动。',
-          start: 0,
-          end: 80,
-          source_id: 'src-local-1',
-          source_version_id: 'ver-local-1',
-          origin: '',
-          workspace_path: 'uploads/originals/62/62dee7b08ba4a91c',
-          citation: '[复盘报告](/api/evidence/ev-local-1)',
-        }),
-      ),
-    );
-    const user = userEvent.setup();
-    render(
-      <MemoryRouter>
-        <Markdown text="详见[复盘报告](/api/evidence/ev-local-1)" onOpenEvidence={() => {}} />
-      </MemoryRouter>,
-    );
-    await user.hover(screen.getByRole('link', { name: '复盘报告' }));
-    const tip = await screen.findByRole('tooltip');
-    expect(tip).toHaveTextContent('data/agent-workspace/uploads/originals/62/62dee7b08ba4a91c');
   });
 });

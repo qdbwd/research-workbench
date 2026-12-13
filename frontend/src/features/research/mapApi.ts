@@ -10,11 +10,10 @@ export type MapEvidence = {
   page?: number | null;
 };
 
-export function visibleLegacyEvidence(node: ResearchNode) {
+export function visibleNodeExcerpts(node: ResearchNode) {
   const text = [node.conclusion, node.criteria, node.reason, node.ruled_out, node.details].join('\n');
-  const urls = new Set(Array.from(text.matchAll(/\]\(<?([^>\s)]+)>?(?:\s+"[^"]*")?\)/g), match =>
-    match[1].replace(/^\/api\/evidence\//, '/evidence/')));
-  return node.evidence.filter(item => !item.url || !urls.has(item.url.replace(/^\/api\/evidence\//, '/evidence/')));
+  const urls = new Set(Array.from(text.matchAll(/\]\(<?([^>\s)]+)>?(?:\s+"[^"]*")?\)/g), match => match[1]));
+  return node.evidence.filter(item => item.available && Boolean(item.url) && !urls.has(item.url!));
 }
 
 export const nodeStatuses = {

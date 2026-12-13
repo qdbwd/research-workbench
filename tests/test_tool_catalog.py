@@ -32,7 +32,6 @@ def test_role_options_describe_shared_groups_without_adding_write_tools():
         "knowledge_history",
         "read_knowledge",
         "list_materials",
-        "list_evidence",
         "inspect_material",
         "read_source",
         "read_tool_result",
@@ -50,7 +49,6 @@ def test_role_options_describe_shared_groups_without_adding_write_tools():
     groups = {row["id"]: row["tool_ids"] for row in result.get("tool_groups", [])}
     assert groups.get("materials_read") == [
         "builtin:list_materials",
-        "builtin:list_evidence",
         "builtin:inspect_material",
         "builtin:read_source",
     ]
@@ -73,7 +71,6 @@ def test_effective_catalog_covers_actual_graph_including_middleware(
     actual = graph.nodes["tools"].bound.tools_by_name
     described = {row["name"]: row for row in getattr(context, "tool_catalog", [])}
     expected = {
-        "list_evidence",
         "search_references",
         "tool_search",
         "search_knowledge",

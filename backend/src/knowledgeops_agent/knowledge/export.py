@@ -11,17 +11,12 @@ from typing import Any
 from sqlalchemy import select, text
 
 from knowledgeops_agent.persistence.models import (
-    Evidence,
     KnowledgeDocument,
     KnowledgeRelation,
     KnowledgeVersion,
-    Source,
-    SourceSegment,
-    SourceVersion,
     utcnow,
 )
 
-EVIDENCE_LINK = re.compile(r"/api/evidence/([a-fA-F0-9-]{36})")
 KNOWLEDGE_LINK = re.compile(r"/knowledge/([a-fA-F0-9-]{36})(?:\?version=([a-fA-F0-9-]{36}))?")
 
 
@@ -53,9 +48,7 @@ def export_markdown(sessions, *, include_archived: bool = False) -> bytes:
         }
         documents: dict[str, tuple[KnowledgeVersion, str, bool]] = {}
         deleted = set(session.scalars(select(KnowledgeDocument.id).where(KnowledgeDocument.deleted_at.is_not(None))))
-        evidence_ids: set[str] = set()
         written_documents: set[str] = set()
-        written_evidence: set[str] = set()
         for version in current.values():
             if version.document_id not in deleted and (include_archived or not version.archived):
                 documents[version.id] = (version, f"documents/{version.document_id}.md", False)
@@ -73,21 +66,13 @@ def export_markdown(sessions, *, include_archived: bool = False) -> bytes:
             return documents[version.id][1]
 
         def rewrite(body: str) -> str:
-            def evidence_link(match):
-                # 松耦合三层模型允许用户显式删除上游材料或证据；已删除证据保留原链接文本而不中断导出。
-                if session.get(Evidence, match[1]) is None:
-                    return match.group(0)
-                evidence_ids.add(match[1])
-                return f"../sources/{match[1]}.md"
-
             def knowledge_link(match):
                 target = document_path(match[1], match[2])
                 return "../" + target if target else match.group(0)
 
-            body = EVIDENCE_LINK.sub(evidence_link, body)
             return KNOWLEDGE_LINK.sub(knowledge_link, body)
 
-        while set(documents) - written_documents or evidence_ids - written_evidence:
+        while set(documents) - written_documents:
             for version_id in sorted(set(documents) - written_documents):
                 version, path, reference_only = documents[version_id]
                 body = rewrite(version.body)
@@ -121,48 +106,5 @@ def export_markdown(sessions, *, include_archived: bool = False) -> bytes:
                     }
                 )
                 written_documents.add(version_id)
-            for evidence_id in sorted(evidence_ids - written_evidence):
-                evidence = session.get(Evidence, evidence_id)
-                if evidence is None:
-                    written_evidence.add(evidence_id)
-                    continue
-                metadata = {
-                    "id": evidence.id,
-                    "start": evidence.start_offset,
-                    "end": evidence.end_offset,
-                }
-                if evidence.source_segment_id:
-                    segment = session.get(SourceSegment, evidence.source_segment_id)
-                    source_version = session.get(SourceVersion, segment.source_version_id)
-                    source = session.get(Source, source_version.source_id)
-                    metadata.update(
-                        {
-                            "source_id": source.id,
-                            "source_version_id": source_version.id,
-                            "title": source.title,
-                            "origin": source.origin,
-                            "page": segment.page,
-                            "content_hash": source_version.content_hash,
-                        }
-                    )
-                else:
-                    knowledge_version = session.get(KnowledgeVersion, evidence.knowledge_version_id)
-                    metadata.update(
-                        {
-                            "document_id": knowledge_version.document_id,
-                            "knowledge_version_id": knowledge_version.id,
-                            "title": knowledge_version.title,
-                            "version": knowledge_version.number,
-                        }
-                    )
-                description = "\n".join(
-                    f"- {key}: {value}" for key, value in metadata.items() if value is not None
-                )
-                archive.writestr(
-                    f"sources/{evidence_id}.md",
-                    f"# 来源证据\n\n{description}\n\n## 原文\n\n{rewrite(evidence.quote)}\n",
-                )
-                manifest["evidence"].append(metadata)
-                written_evidence.add(evidence_id)
         archive.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
     return stream.getvalue()

@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import type { AdoptionPreview, CommitAdoptionPreview } from './mapApi';
 
 export function AdoptionDetails({ preview }: { preview: AdoptionPreview | CommitAdoptionPreview }) {
+  const activeEvidence = preview.evidence.filter((row) => row.available && Boolean(row.url));
   return <>
     <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1">
       {([['当前结论', preview.before], ['将采纳的结论', preview.after]] as const).map(([label, node]) => (
@@ -18,9 +19,9 @@ export function AdoptionDetails({ preview }: { preview: AdoptionPreview | Commit
         </section>
       ))}
     </div>
-    {preview.evidence.length > 0 && <ul className="m-0 grid gap-1 text-sm">
-      {preview.evidence.map(row => <li key={row.id}>
-        {row.url ? <Link to={row.url} target="_blank" rel="noreferrer">{row.title ?? '查看固定证据'}</Link> : '原依据无法读取'}
+    {activeEvidence.length > 0 && <ul className="m-0 grid gap-1 text-sm">
+      {activeEvidence.map(row => <li key={row.id}>
+        <Link to={row.url!} target="_blank" rel="noreferrer">{row.title ?? '查看摘录'}</Link>
       </li>)}
     </ul>}
   </>;

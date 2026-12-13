@@ -9,7 +9,6 @@ import type { ThreadItem, ThreadTurn } from './threadStore';
 
 const miniButton = 'inline-flex h-7 min-w-7 shrink-0 cursor-pointer items-center justify-center rounded-[7px] border border-transparent px-1.5 text-muted hover:bg-[#f3f4f6] hover:text-ink hover:no-underline disabled:opacity-45';
 const timeLabel = (value: string) => new Date(value).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-type OpenEvidence = (id: string, label: string, trigger: HTMLAnchorElement) => void;
 type EditMessage = (id: string, text: string) => Promise<void>;
 export type TurnContent = Pick<ThreadTurn, 'id' | 'request_key' | 'status' | 'cancel_requested' | 'outcome' |
   'created_at' | 'finished_at' | 'stop_reason' | 'output_counts' | 'user_message' | 'items'> & { kind?: ThreadTurn['kind'] };
@@ -30,9 +29,9 @@ function CopyButton({ text, label, className = miniButton }: { text: string; lab
     }}>{copied ? <Check size={14} className="text-brand" aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}</button>;
 }
 
-function UserBubble({ message, anchor, pending = false, onOpenEvidence, onOpenFile, onEdit }: {
+function UserBubble({ message, anchor, pending = false, onOpenFile, onEdit }: {
   message: Pick<Message, 'content' | 'id' | 'created_at'>;
-  anchor: string | null; pending?: boolean; onOpenEvidence: OpenEvidence; onOpenFile?: OpenMarkdownFile; onEdit?: EditMessage;
+  anchor: string | null; pending?: boolean; onOpenFile?: OpenMarkdownFile; onEdit?: EditMessage;
 }) {
   const [edit, setEdit] = useState<string>();
   const [sending, setSending] = useState(false);
@@ -61,7 +60,7 @@ function UserBubble({ message, anchor, pending = false, onOpenEvidence, onOpenFi
       </div>
     </form> : <>
       <div className={`max-w-[82%] rounded-[20px] border px-4 py-2.5 text-sm leading-relaxed text-ink [overflow-wrap:anywhere] max-md:max-w-[92%] max-md:px-3.5 max-md:py-2 [&_.markdown]:text-sm [&_.markdown_p:last-child]:mb-0 ${pending ? 'border-dashed border-[#cde0d8] bg-[#eef5f2]' : 'border-line bg-[#fafafa] shadow-[0_1px_2px_rgba(15,23,42,0.03)]'}`}>
-        <Markdown text={message.content} onOpenEvidence={onOpenEvidence} onOpenFile={onOpenFile} />
+        <Markdown text={message.content} onOpenFile={onOpenFile} />
       </div>
       <div className="flex items-center gap-1.5 pr-1 text-[11px] text-muted">
         {pending && <span>等待当前步骤完成…</span>}
@@ -164,8 +163,8 @@ function ProcessGroup({ items, running }: { items: ThreadItem[]; running: boolea
 }
 
 /** 时间线条目和展开状态的身份来自持久 ID，结束事件只补齐对应条目。 */
-export function TurnView({ turn, anchor, onOpenEvidence, onOpenFile, onEdit, onFork, detailsState, forkBusy, forkError, footer }: {
-  turn: TurnContent; anchor: string | null; onOpenEvidence: OpenEvidence; onEdit?: EditMessage;
+export function TurnView({ turn, anchor, onOpenFile, onEdit, onFork, detailsState, forkBusy, forkError, footer }: {
+  turn: TurnContent; anchor: string | null; onEdit?: EditMessage;
   onOpenFile?: OpenMarkdownFile;
   onFork: (id: string) => Promise<void>; detailsState?: unknown; forkBusy: boolean;
   footer?: ReactNode;
@@ -186,7 +185,7 @@ export function TurnView({ turn, anchor, onOpenEvidence, onOpenFile, onEdit, onF
   const silentStart = turn.kind === 'research_start' && turn.status === 'completed'
     && !turn.items.length && !turn.stop_reason && !turn.outcome?.message;
   return <section className="flex flex-col gap-2.5" data-turn-id={turn.id}>
-    {turn.user_message && <UserBubble message={turn.user_message} anchor={anchor} onOpenEvidence={onOpenEvidence} onOpenFile={onOpenFile}
+    {turn.user_message && <UserBubble message={turn.user_message} anchor={anchor} onOpenFile={onOpenFile}
       onEdit={turn.status === 'optimistic' ? undefined : onEdit} />}
     {!silentStart && <div className="flex flex-col gap-[9px] pl-0.5">
       <div className="flex items-center gap-2">
@@ -205,12 +204,12 @@ export function TurnView({ turn, anchor, onOpenEvidence, onOpenFile, onEdit, onF
           if (item.status === 'stale') return null;
           return <UserBubble key={item.id} message={{ id: item.message_id ?? item.id, content: item.content ?? '', created_at: item.created_at ?? '' }}
             anchor={anchor} pending={item.status === 'pending'} onEdit={item.message_id ? onEdit : undefined}
-            onOpenEvidence={onOpenEvidence} onOpenFile={onOpenFile} />;
+            onOpenFile={onOpenFile} />;
         }
         if (item.kind === 'assistant_text' || item.kind === 'turn_attachment') {
           return <article key={item.id} className="text-[14.5px] leading-[1.82] [&_.markdown]:text-[14.5px] [&_.markdown_p:last-child]:mb-0"
             data-item-id={item.id} data-message-id={item.message_id} aria-label={item.message_id && anchor === item.message_id ? '搜索命中的消息' : undefined}>
-            <Markdown text={item.content ?? ''} onOpenEvidence={onOpenEvidence} onOpenFile={onOpenFile} />
+            <Markdown text={item.content ?? ''} onOpenFile={onOpenFile} />
           </article>;
         }
         return null;

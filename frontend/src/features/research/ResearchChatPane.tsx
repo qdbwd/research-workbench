@@ -29,7 +29,6 @@ export function ResearchChatPane({
   activeRun?: Run | null;
   onRunChanged?: () => void;
   onOpenChat?: () => void;
-  onOpenEvidence?: (id: string, label: string, trigger: HTMLAnchorElement) => void;
   requestedTopic?: TopicRequest;
 }) {
   const location = useLocation();

@@ -179,7 +179,6 @@ def test_restricted_tool_case_keeps_main_and_grouped_child_requests_separate(ser
         assert set(role["resolved_tools"]) == {
             "read_tool_result",
             "list_materials",
-            "list_evidence",
             "inspect_material",
             "read_source",
         }

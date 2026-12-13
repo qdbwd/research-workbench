@@ -63,15 +63,17 @@ def unavailable_tools(context, *, visible_packs_only: bool = False) -> dict[str,
         if frozen_tools is None
         else set()
     )
-    denied = {
-        item["name"]: "工具已关闭、未被角色选择或本运行的许可已撤回"
-        for item in tool_options()
+    denied: dict[str, str] = {}
+    for item in tool_options():
         if item["id"] not in allowed and (
             not visible_packs_only
             or (frozen_tools is None and item["id"] not in legacy_only_hidden)
             or (frozen_tools is not None and item["id"] in frozen_tools)
-        )
-    }
+        ):
+            denied[item["name"]] = "工具已关闭、未被角色选择或本运行的许可已撤回"
+        # 历史 Layout 0 冻结快照（7bef6bb）零查库静态键序兼容，保证三重 SHA-256 一致。
+        if frozen_tools is None and item["name"] == "list_materials" and "builtin:list_evidence" not in allowed:
+            denied["list_evidence"] = "工具已关闭、未被角色选择或本运行的许可已撤回"
     if not (context.resources or {}).get("browser", {}).get("enabled") or not context.jobs.browser_config.browser_enabled:
         denied.update(dict.fromkeys(BROWSER_NAMES, "部署或本次任务未启用受控动态浏览器取证"))
     bindings = {row["id"]: row for row in (context.resources or {}).get("mcp", [])}

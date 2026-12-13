@@ -14,7 +14,6 @@ from knowledgeops_agent.persistence.models import Base
 # 本地目录存在时照常执行，不能吞掉评估代码或依赖自身的导入错误。
 collect_ignore = [] if (Path(__file__).resolve().parents[1] / "evaluation").is_dir() else [
     "test_configured_delegation_evaluation.py",
-    "test_evaluation_delivery_citations.py",
     "test_evaluation_runner.py",
     "test_evidence_manifest.py",
     "test_optimization_runner.py",

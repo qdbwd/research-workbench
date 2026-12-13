@@ -1,6 +1,5 @@
 """RAG 工作台使用真实隔离 PostgreSQL 与确定性供应商替身。"""
 
-from fixtures.legacy_reads import legacy_read
 from fixtures.legacy_source import conversation_only
 from test_pgvector_retrieval import FakeEmbeddingProvider, _publish_doc
 from test_pgvector_retrieval import client as _client
@@ -16,10 +15,10 @@ def test_workbench_permissions_chunk_toggle_and_hit_test(client, services, busin
     from sqlalchemy import func, select
     from test_pgvector_retrieval import FakeRerankerProvider
 
-    from knowledgeops_agent.persistence.models import Evidence, Run
+    from knowledgeops_agent.persistence.models import Run
 
     with business_sessions() as session:
-        counts = (session.scalar(select(func.count(Evidence.id))), session.scalar(select(func.count(Run.id))))
+        counts = session.scalar(select(func.count(Run.id)))
     provider = FakeEmbeddingProvider()
     services.vector = vector = VectorRetrievalService(services.sessions, embedding_provider=provider)
     vector.update_settings(expected_revision=0, hybrid_enabled=True)
@@ -70,7 +69,7 @@ def test_workbench_permissions_chunk_toggle_and_hit_test(client, services, busin
     assert ranked["effective_mode"] == "hybrid_rerank" and ranked["hits"][0]["scores"]["rerank"] is not None
     assert all(hit["asset_id"] != private["id"] for hit in ranked["hits"])
     with business_sessions() as session:
-        assert (session.scalar(select(func.count(Evidence.id))), session.scalar(select(func.count(Run.id)))) == counts
+        assert session.scalar(select(func.count(Run.id))) == counts
     assert client.delete(path, params={"expected_revision": 2}).status_code == 200
     assert client.get(chunks_path).json()["items"][0]["vector_status"] == "ready"
 
@@ -314,9 +313,7 @@ def test_worker_lease_generation_retry_and_restart(client, services, business_se
 
 
 def test_message_mount_contract_and_evidence_recheck(client, services, business_sessions):
-    from sqlalchemy import select
-
-    from knowledgeops_agent.persistence.models import Evidence, Run
+    from knowledgeops_agent.persistence.models import Run, RunEvent
     from knowledgeops_agent.retrieval.collections import collection_scope
     from knowledgeops_agent.retrieval.references import search_references
     from knowledgeops_agent.retrieval.request_evidence import _current_reference, reference_digest
@@ -348,13 +345,36 @@ def test_message_mount_contract_and_evidence_recheck(client, services, business_
     hits = search_references(services.knowledge, services.sources, "回滚", root_id=root,
                              document_ids=docs, source_ids=sources)
     assert [hit["asset_id"] for hit in hits] == [first["id"]]
-    first_read = legacy_read(services.knowledge, first["id"], root_id=root)
-    second_read = legacy_read(services.knowledge, second["id"], root_id=root)
+    first_read = services.knowledge.read_document(first["id"], root_id=root)
+    second_read = services.knowledge.read_document(second["id"], root_id=root)
+    first_item = {
+        "kind": "knowledge",
+        "asset_id": first["id"],
+        "version_id": first_read["version_id"],
+        "text": first_read["text"],
+        "start": first_read["start"],
+        "end": first_read["end"],
+        "object_link": first_read["object_link"],
+    }
+    second_item = {
+        "kind": "knowledge",
+        "asset_id": second["id"],
+        "version_id": second_read["version_id"],
+        "text": second_read["text"],
+        "start": second_read["start"],
+        "end": second_read["end"],
+        "object_link": second_read["object_link"],
+    }
+    with business_sessions.begin() as session:
+        row = session.get(Run, root)
+        for item in (first_item, second_item):
+            row.event_sequence += 1
+            session.add(RunEvent(run_id=root, sequence=row.event_sequence, kind="reference_read",
+                                 data={"digest": reference_digest(item)}))
     with business_sessions() as session:
         row = session.get(Run, root)
-        assert _current_reference(session, row, {**first_read, "kind": "knowledge"}, verify_text=True)
-        assert not _current_reference(session, row, {**second_read, "kind": "knowledge"}, verify_text=True)
-        assert len(list(session.scalars(select(Evidence.id).where(Evidence.root_id == root)))) == 2
+        assert _current_reference(session, row, first_item, verify_text=True)
+        assert not _current_reference(session, row, second_item, verify_text=True)
 
     private = services.sources.import_text("历史材料", "固定的历史回滚操作", conversation_id=chat["id"])
     conversation_only(business_sessions, private, chat["id"])

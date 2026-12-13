@@ -123,9 +123,9 @@ def test_l1_explicit_delete_fk_order_shared_storage_key_and_404(services, client
         shared_key = v1.storage_key
         assert uploads.path(shared_key).exists()
 
-    # 2. 创建引用 s1 的 Evidence + KnowledgeDocument + KnowledgeRelation + LearningUnit.result_version_id
+    # 2. 创建引用 s1 的 KnowledgeDocument + KnowledgeRelation + LearningUnit.result_version_id
     ev = sources.read_segment(s1["segments"][0]["id"], root_id="manual")
-    d_target = knowledge.create_draft("manual", [{"action": "create", "title": "目标文档", "body": f"正文 [证据](/api/evidence/{ev['id']})"}])
+    d_target = knowledge.create_draft("manual", [{"action": "create", "title": "目标文档", "body": f"正文 {ev['object_link']}"}])
     knowledge.publish(d_target["id"], idempotency_key=db.new_id(), user_approval=True, expected_revision=d_target["revision"])
     doc_id = d_target["operations"][0]["document_id"]
     doc_detail = knowledge.get_document(doc_id)
@@ -157,7 +157,7 @@ def test_l1_explicit_delete_fk_order_shared_storage_key_and_404(services, client
         with pytest.raises(ValueError, match="published"):
             remove_draft(session, published_draft)
 
-    # 删除 s1（即使被 Citation/Evidence 引用仍按非级联 FK 序直删，且共享文件因 s2 仍存在不被删）
+    # 删除 s1（按非级联 FK 序直删，且共享文件因 s2 仍存在不被删）
     p1 = client.get(f"/api/assets/source/{s1['id']}/deletion-preview").json()
     assert p1["eligible"] and p1["counts"] == {"delete": 1, "keep": 0}
     j1 = client.post(f"/api/assets/source/{s1['id']}/deletion", json={"expected_version": p1["version"]}).json()

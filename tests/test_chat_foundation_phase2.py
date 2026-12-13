@@ -105,7 +105,8 @@ def test_plain_chat_freezes_only_core_pack(runtime_services):
     }
     build_agent(context, checkpointer=InMemorySaver())
     available = {row["name"] for row in context.tool_catalog}
-    assert {"list_materials", "inspect_material", "read_source", "list_evidence", "tool_search"} <= available
+    assert {"list_materials", "inspect_material", "read_source", "tool_search"} <= available
+    assert "list_evidence" not in available
     assert {"list_knowledge", "search_knowledge", "read_knowledge", "knowledge_history"} <= available
     denied = {"search_references", "prepare_changes", "publish_changes", "capture_conversation",
               "list_changesets", "read_changeset", "revise_changeset", "reject_changeset", "sync_knowledge_files"}
@@ -118,8 +119,6 @@ def test_plain_chat_freezes_only_core_pack(runtime_services):
 
 def test_core_reads_published_markdown_and_records_intervals(runtime_services, monkeypatch):
     from langchain.tools import ToolRuntime
-
-    from knowledgeops_agent.persistence.models import Evidence
 
     module, ctx, _ = setup_run(runtime_services, mode="ask")
     draft = ctx.knowledge.create_draft("seed", [{"action": "create", "title": "缓存策略", "body": "缓存过期时间为十秒。"}])
@@ -135,14 +134,9 @@ def test_core_reads_published_markdown_and_records_intervals(runtime_services, m
     assert hit["document_id"] == doc["id"]
     assert version["version_id"] == hit["version_id"] == doc["version_id"]
     read = tools["read_knowledge"].func(doc["id"], rt, version_id=hit["version_id"])
-    from sqlalchemy import select
-
-    from knowledgeops_agent.persistence.models import Citation
     events = [e["data"] for e in ctx.jobs.events(ctx.run_id) if e["kind"] == "knowledge_read"]
     assert events == [dict(document_id=doc["id"], version_id=hit["version_id"], start=0, end=len(read["text"]))]
     assert read["text"] == "缓存过期时间为十秒。"
-    with ctx.jobs.sessions() as session:
-        assert session.scalar(select(Evidence)) is None
     body = "[已删](/sources/gone) [文档](/knowledge/k) [旧](/api/evidence/11111111-1111-1111-1111-111111111111) [citation:fake]"
     op = dict(action="update", document_id=doc["id"], base_version_id=hit["version_id"], title="缓存策略", body=body)
     change = ctx.knowledge.create_draft(ctx.root_id, [op], require_prior_read=True)
@@ -152,10 +146,7 @@ def test_core_reads_published_markdown_and_records_intervals(runtime_services, m
     op["base_version_id"] = latest["version_id"]
     with pytest.raises(ValueError, match="entire base"):
         ctx.knowledge.create_draft(ctx.root_id, [op], require_prior_read=True)
-    with ctx.jobs.sessions.begin() as session:
-        assert session.scalar(select(Citation)) is None
-        session.add(Evidence(root_id=ctx.root_id, knowledge_version_id=latest["version_id"],
-                             start_offset=0, end_offset=len(body), quote=body))
+    tools["read_knowledge"].func(doc["id"], rt, version_id=latest["version_id"])
     assert ctx.knowledge.create_draft(ctx.root_id, [op], require_prior_read=True)["status"] == "draft"
 
 

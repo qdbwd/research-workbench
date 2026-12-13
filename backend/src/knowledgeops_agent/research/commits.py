@@ -9,8 +9,6 @@ from knowledgeops_agent.app.conversations import fingerprint
 from knowledgeops_agent.app.runs.children import HUMAN_WAIT, OPEN
 from knowledgeops_agent.app.runs.control import lock_control
 from knowledgeops_agent.persistence.models import (
-    Evidence,
-    KnowledgeVersion,
     OperationReceipt,
     ResearchBranch,
     ResearchCommit,
@@ -332,16 +330,6 @@ def _asset_snapshot(session, branch, revision):
             "created_at": row.created_at.isoformat(),
         })
     known = {item["knowledge_version_id"]: item for item in base.get("knowledge_refs", [])}
-    evidence_ids = [ref["evidence_id"] for ref in revision.state.get("provenance_refs", []) if ref.get("evidence_id")]
-    if evidence_ids:
-        versions = select(Evidence.knowledge_version_id).where(
-            Evidence.id.in_(evidence_ids), Evidence.knowledge_version_id.is_not(None),
-        )
-        for row in session.execute(
-            select(KnowledgeVersion.id, KnowledgeVersion.title, KnowledgeVersion.number)
-            .where(KnowledgeVersion.id.in_(versions)).order_by(KnowledgeVersion.title, KnowledgeVersion.id)
-        ):
-            known[row.id] = {"knowledge_version_id": row.id, "title": row.title, "version": row.number}
     return {"material_refs": revision.state.get("material_refs", []), "knowledge_refs": list(known.values()),
             "experiments": experiments, "deliveries": deliveries}
 

@@ -77,18 +77,15 @@ def test_material_candidate_read_creates_exact_evidence_and_rechecks_withdrawal(
     material = sources.import_text("故障手册", "紧急变更必须依规报批。" + "背景说明。" * 280)
     [hit] = sources.search("紧急变更")
     keys = {key: hit[key] for key in ("segment_id", "version_id", "start", "end")}
-    assert sources.evidence_catalog("root") == []
     evidence = sources.read_search_hit(root_id="root", **keys)
     assert evidence["text"] == hit["snippet"]
     assert evidence["source_version_id"] == hit["version_id"]
     assert evidence["end"] == hit["end"]
-    assert sources.evidence_catalog("root") == []
 
     with sessions.begin() as session:
         session.get(db.Source, material["id"]).deleted_at = db.utcnow()
     with pytest.raises(ValueError, match="候选已不可用"):
         sources.read_search_hit(root_id="root", **keys)
-    assert sources.evidence_catalog("root") == []
     assert evidence["object_link"].endswith(f"](/sources/{material['id']}?version={hit['version_id']})")
 
 
@@ -114,7 +111,6 @@ def test_joint_search_preserves_both_lanes_and_honors_narrower_scope(services):
     assert not search_references(
         knowledge, sources, "紧急变更", root_id="root", scope="material", source_ids=[],
     )
-    assert {item["id"] for item in sources.evidence_catalog("root")} == {example["id"]}
 
 
 def test_material_index_rebuild_restores_missing_chunks_without_changing_evidence(services):
@@ -138,7 +134,7 @@ def test_material_index_rebuild_restores_missing_chunks_without_changing_evidenc
         k: v for k, v in before[0].items() if k != "score"
     }
     assert after["score"] > 0
-    assert sources.get_evidence(evidence["id"]) == evidence
+    assert sources.full_content(material["version_id"])["text"] == "紧急变更由值班负责人审批。"
 
 
 def test_current_knowledge_candidate_cannot_read_superseded_version(services):

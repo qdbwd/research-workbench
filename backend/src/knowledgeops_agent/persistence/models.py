@@ -232,30 +232,6 @@ class KnowledgeVersion(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
-class Evidence(Base):
-    __tablename__ = "evidence"
-    __table_args__ = (
-        CheckConstraint(
-            "(source_segment_id IS NOT NULL)::int + (knowledge_version_id IS NOT NULL)::int = 1"
-        ),
-        CheckConstraint("start_offset >= 0 AND end_offset >= start_offset"),
-    )
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    root_id: Mapped[str] = mapped_column(String(120), index=True)
-    source_segment_id: Mapped[str | None] = mapped_column(ForeignKey("source_segments.id"))
-    knowledge_version_id: Mapped[str | None] = mapped_column(ForeignKey("knowledge_versions.id"))
-    start_offset: Mapped[int] = mapped_column(Integer)
-    end_offset: Mapped[int] = mapped_column(Integer)
-    quote: Mapped[str] = mapped_column(Text)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-
-
-class Citation(Base):
-    __tablename__ = "citations"
-    version_id: Mapped[str] = mapped_column(ForeignKey("knowledge_versions.id"), primary_key=True)
-    evidence_id: Mapped[str] = mapped_column(ForeignKey("evidence.id"), primary_key=True)
-
-
 class KnowledgeRelation(Base):
     __tablename__ = "knowledge_relations"
     version_id: Mapped[str] = mapped_column(ForeignKey("knowledge_versions.id"), primary_key=True)
@@ -326,7 +302,6 @@ class ChangeSet(Base):
     publication_root_id: Mapped[str | None] = mapped_column(
         String(120), default=lambda context: context.get_current_parameters().get("root_id")
     )
-    validated_evidence_ids: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
     # 旧草稿已丢失“未提供/明确清空”的差别；不能在升级后猜测原用户意图。
     operation_format: Mapped[int] = mapped_column(Integer, default=2, server_default="1")
     revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1")

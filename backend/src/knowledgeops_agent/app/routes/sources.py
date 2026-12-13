@@ -110,8 +110,3 @@ def delete_source(source_id: str, body: AssetDeletionInput, request: Request, co
 @router.get("/api/source-segments/{segment_id}")
 def source_segment(segment_id: str, request: Request):
     return svc(request).sources.get_segment(segment_id)
-
-
-@router.get("/api/evidence/{evidence_id}")
-def evidence(evidence_id: str, request: Request):
-    return svc(request).sources.get_evidence(evidence_id)

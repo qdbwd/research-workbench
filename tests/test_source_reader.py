@@ -31,7 +31,6 @@ def test_remove_source_blocks_active_run_then_deletes_directly_after_settled(bus
     sources.read_segment(source['segments'][0]['id'], root_id=run['id'])
     reads = [event["data"] for event in jobs.events(run["id"]) if event["kind"] == "source_read"]
     assert reads == [{"source_id": source["id"], "version_id": source["version_id"]}]
-    assert sources.evidence_catalog(run["id"]) == []
     cleaner = AssetCleaner(business_sessions, CleanupJobs(business_sessions))
     # 存在未结束运行使用该材料时，禁止删除
     blocked = cleaner.preview('source', source['id'])

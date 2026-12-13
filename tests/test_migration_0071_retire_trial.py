@@ -58,9 +58,15 @@ def test_0071_active_guard_cleanup_and_roundtrip(_test_database_admin):
                 s.flush()
                 s.add(db.SourceSegment(id=f"seg{i}", source_version_id=f"sv{i}", position=0, text="材料", end_offset=2))
                 s.add(db.SearchEntry(document_id=f"d{i}", version_id=f"v{i}", vector="abc", normalized_text="abc"))
-                s.add(db.Evidence(root_id="r", knowledge_version_id=f"v{i}", start_offset=0, end_offset=2, quote="内容"))
                 s.flush()
-                s.add(db.Evidence(root_id="r", source_segment_id=f"seg{i}", start_offset=0, end_offset=2, quote="材料"))
+                conn.execute(text(
+                    "INSERT INTO evidence(id,root_id,knowledge_version_id,start_offset,end_offset,quote,created_at) "
+                    "VALUES (:id,'r',:vid,0,2,'内容',now())"
+                ), {"id": f"evk{i}", "vid": f"v{i}"})
+                conn.execute(text(
+                    "INSERT INTO evidence(id,root_id,source_segment_id,start_offset,end_offset,quote,created_at) "
+                    "VALUES (:id,'r',:sid,0,2,'材料',now())"
+                ), {"id": f"evs{i}", "sid": f"seg{i}"})
                 s.add(db.KnowledgeSearchChunk(document_id=f"d{i}", version_id=f"v{i}", chunk_index=0, start=0,
                                                end=2, body_tokens="abc", title_tokens="abc", metadata_tokens=""))
                 s.add(db.SourceSearchChunk(segment_id=f"seg{i}", chunk_index=0, start=0, end=2, body_tokens="abc"))

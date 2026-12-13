@@ -15,7 +15,7 @@ afterEach(() => {
 it('withholds the finished footer during approval and retains the stop reason for unknown execution', () => {
   const renderTurn = (outcome: string, stop_reason: string) => <MemoryRouter><TurnView
     turn={testTurn({ id: 'run', status: 'interrupted', outcome: { kind: outcome }, stop_reason })}
-    anchor={null} onOpenEvidence={() => {}} onFork={async () => {}} forkBusy={false} /></MemoryRouter>;
+    anchor={null} onFork={async () => {}} forkBusy={false} /></MemoryRouter>;
   const view = render(renderTurn('waiting_approval', '尚未批准'));
   expect(screen.getByText('等待你的确认')).toBeVisible();
   expect(screen.queryByRole('link', { name: '任务详情' })).not.toBeInTheDocument();
@@ -30,7 +30,7 @@ it.each([
   ['failed', '执行失败', '模型返回了不可恢复的错误。'],
 ])('exposes the %s status and stop reason', (status, label, reason) => {
   render(<MemoryRouter><TurnView turn={testTurn({ id: 'stopped', status, stop_reason: reason })}
-    anchor={null} onOpenEvidence={() => {}} onFork={async () => {}} forkBusy={false} /></MemoryRouter>);
+    anchor={null} onFork={async () => {}} forkBusy={false} /></MemoryRouter>);
   expect(screen.getByText(label)).toBeVisible();
   expect(screen.getByText(reason)).toBeVisible();
 });

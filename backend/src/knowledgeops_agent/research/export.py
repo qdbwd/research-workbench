@@ -7,12 +7,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from sqlalchemy import text
 
 from knowledgeops_agent.persistence.models import (
-    Evidence,
-    KnowledgeDocument,
-    KnowledgeVersion,
     RunArtifact,
-    Source,
-    SourceSegment,
     SourceVersion,
 )
 from knowledgeops_agent.research import commits, maps
@@ -45,42 +40,17 @@ def _material_status(session, item):
 def _evidence_notes(session, references):
     for reference in references:
         identifier = reference.get("evidence_id") or reference["artifact_id"]
-        item = session.get(Evidence, identifier)
         unavailable = None
-        if item is None:
-            artifact = session.get(RunArtifact, identifier)
-            if not artifact or artifact.expired_at is not None:
-                unavailable = "运行产物已过期或不可用"
-            elif artifact.content_storage_key:
-                try:
-                    store = session.info.get("file_store")
-                    if not store or not store.path(artifact.content_storage_key).is_file():
-                        unavailable = "运行产物文件缺失"
-                except (OSError, ValueError):
-                    unavailable = "运行产物文件不可用"
-        elif item.source_segment_id:
-            segment = session.get(SourceSegment, item.source_segment_id)
-            version = session.get(SourceVersion, segment.source_version_id) if segment else None
-            source = session.get(Source, version.source_id) if version else None
-            status = _material_status(session, {
-                "available": source and source.deleted_at is None,
-                "source_id": source.id if source else None,
-                "source_version_id": version.id if version else None,
-            })
-            if status != "可用":
-                unavailable = status
-        elif item.knowledge_version_id:
-            version = session.get(KnowledgeVersion, item.knowledge_version_id)
-            document = session.get(KnowledgeDocument, version.document_id) if version else None
-            if version is None or document is None or document.deleted_at is not None:
-                unavailable = "知识版本已删除或不可用"
-            elif version.body_storage_key:
-                try:
-                    store = session.info.get("file_store")
-                    if not store or not store.path(version.body_storage_key).is_file():
-                        unavailable = "知识正文文件缺失"
-                except (OSError, ValueError):
-                    unavailable = "知识正文文件不可用"
+        artifact = session.get(RunArtifact, identifier)
+        if not artifact or artifact.expired_at is not None:
+            unavailable = "运行产物已过期或不可用"
+        elif artifact.content_storage_key:
+            try:
+                store = session.info.get("file_store")
+                if not store or not store.path(artifact.content_storage_key).is_file():
+                    unavailable = "运行产物文件缺失"
+            except (OSError, ValueError):
+                unavailable = "运行产物文件不可用"
         yield f"- `{identifier}`" + (f"（{unavailable}）" if unavailable else "")
 
 

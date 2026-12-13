@@ -20,7 +20,6 @@ TAIL_SEPARATOR = "\n\n应用附加状态：\n"
 TAIL_PREVIEW_LIMITS = {
     "inherited_materials": 8,
     "inherited_artifacts": 8,
-    "evidence_catalog": 12,
 }
 
 
@@ -163,7 +162,7 @@ def _measure_stages(stages, labels, measure, *, method: str) -> dict:
 def _candidates(optional: dict) -> list[tuple[str, str | None, object]]:
     """沿已有范围/相关性排序选择整项；完全相同项去重，不用年龄判定要求失效。"""
     priority = ("history_status", "background_omitted", "plan", "task_notes", "preferences",
-                "evidence_catalog", "inherited_materials", "inherited_artifacts")
+                "inherited_materials", "inherited_artifacts")
     ordered = [*priority, *(key for key in optional if key not in priority)]
     result: list[tuple[str, str | None, object]] = []
     seen: set[str] = set()

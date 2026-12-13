@@ -29,7 +29,7 @@ import type { useComposerDraft } from './useComposerDraft';
 import { ComposerRecovery } from './ComposerRecovery';
 import type { DraftData, FollowupAnchor, PendingSubmission } from './drafts/store';
 import { PreviewPane, useNarrowChatPane, type PreviewActions } from './preview/PreviewPane';
-import { evidencePreview, filePreview, type OpenPreview, type PreviewTabSpec } from './preview/spec';
+import { filePreview, type OpenPreview, type PreviewTabSpec } from './preview/spec';
 
 import { type useThreadStore, type QueueItem, type ThreadSettings, type ThreadSnapshot } from './thread/threadStore';
 import { TurnView, type TurnContent } from './thread/TurnView';
@@ -44,7 +44,6 @@ import './thread/composer.css';
 type WorkspaceView = {
   transcript: ReactNode;
   evidence: ReactNode;
-  openEvidence: (id: string, label: string, trigger: HTMLAnchorElement) => void;
   narrowEvidence: boolean;
 };
 
@@ -125,7 +124,6 @@ export function ChatShell({
         active: spec.id, visible: true };
     });
   };
-  const openEvidence = (id: string, label: string, trigger: HTMLAnchorElement) => openPreview(evidencePreview(id, label), trigger);
   const openFile = (href: string, label: string, trigger: HTMLAnchorElement) => {
     const spec = filePreview(href, label);
     if (spec) openPreview(spec, trigger);
@@ -614,7 +612,7 @@ export function ChatShell({
                   : <Empty title="这段对话还没有消息">{archived ? '恢复会话后可以继续对话。' : '在下方写下问题，或关联材料开始整理。'}</Empty>
             )}
             {(optimistic ? [...displayedTurns, optimistic] : displayedTurns).map((turn) => <TurnView
-              key={turn.request_key || turn.id} turn={turn} anchor={anchor} onOpenEvidence={openEvidence} onOpenFile={openFile}
+              key={turn.request_key || turn.id} turn={turn} anchor={anchor} onOpenFile={openFile}
               onEdit={archived || submission?.readOnly ? undefined : forkFromMessage} onFork={forkFromMessage}
               forkBusy={forking} forkError={forkError} detailsState={returnToChat} footer={turnFooterSlot?.(turn, openPreview)} />)}
             {snapshot?.newer_cursor && <div className="text-center"><Button className="button-quiet text-xs" disabled={thread.loading}
@@ -798,7 +796,7 @@ export function ChatShell({
   );
   const evidence = shownEvidence && currentEvidence ? <PreviewPane tabs={currentEvidence.tabs} active={shownEvidence} narrow={narrow}
     activate={(active) => setEvidenceView({ ...currentEvidence, active })} close={closeEvidence} renderDomain={previewSlot}
-    openEvidence={openEvidence} openFile={openFile}
+    openFile={openFile}
     collapse={() => {
       setEvidenceView({ ...currentEvidence, visible: false });
       restoreCitationFocus(shownEvidence.id);
@@ -808,6 +806,6 @@ export function ChatShell({
       onClick={() => setEvidenceView({ ...currentEvidence, visible: true })}>
       <PanelRightOpen size={14} aria-hidden="true" /><span>展开预览 ({currentEvidence.tabs.length})</span>
     </button>;
-  return workspaceViewSlot?.({ transcript, evidence, openEvidence, narrowEvidence: narrow && Boolean(shownEvidence) })
+  return workspaceViewSlot?.({ transcript, evidence, narrowEvidence: narrow && Boolean(shownEvidence) })
     ?? <div className="workspace-split relative flex min-h-0 w-full flex-1 overflow-hidden">{transcript}{evidence}</div>;
 }

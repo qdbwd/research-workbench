@@ -3,16 +3,15 @@ import { StatusPill } from '../../shared/ui/StatusPill';
 import { useFeatureGuide } from '../../shared/ui/FeatureGuide';
 import { Button } from '../../shared/ui/Button';
 import { useState } from 'react';
-import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { FileUp, FileText, ExternalLink, Search } from 'lucide-react';
 import { api, messageOf, send, useResource } from '../../shared/api/api';
 import { Badge, Empty, ErrorBox, Loading, PageTitle, ResourceUnavailable } from '../../shared/ui/components';
 import { Dialog } from '../../shared/ui/Dialog';
 import { BackLink } from '../../shared/ui/Workbench';
-import type { Evidence, Run, Source, SourceDetail } from '../../shared/types/types';
+import type { Run, Source, SourceDetail } from '../../shared/types/types';
 import { useWorkspace } from '../../shared/state/workspace';
 import { DocumentReader } from '../../shared/ui/DocumentReader';
-import { evidenceTarget } from '../../shared/ui/EvidenceLink';
 import { DeliveredFiles } from './DeliveredFiles';
 import { AssetDeletionDialog, AssetDeletionHistory } from './AssetDeletion';
 
@@ -278,8 +277,6 @@ export function SourcePage() {
   const { sourceId } = useParams();
   const { version: workspaceVersion } = useWorkspace();
   const [params] = useSearchParams();
-  const { state } = useLocation();
-  const citationFrom = typeof state?.citationFrom === 'string' && state.citationFrom.startsWith('/knowledge/') ? state.citationFrom : null;
   const version = params.get('version');
   const conversationId = params.get('conversation_id');
   const result = useResource<SourceDetail>(
@@ -290,8 +287,8 @@ export function SourcePage() {
   if (!result.data) {
     return (
       <>
-        <BackLink to={citationFrom ?? (conversationId ? `/sources?conversation_id=${encodeURIComponent(conversationId)}` : '/sources')}>
-          {citationFrom ? '返回知识正文' : conversationId ? '返回会话材料' : '返回材料与来源'}
+        <BackLink to={conversationId ? `/sources?conversation_id=${encodeURIComponent(conversationId)}` : '/sources'}>
+          {conversationId ? '返回会话材料' : '返回材料与来源'}
         </BackLink>
         <ResourceUnavailable status={result.errorStatus} message={result.error} />
       </>
@@ -300,8 +297,8 @@ export function SourcePage() {
   const source = result.data;
   return (
     <>
-      <BackLink to={citationFrom ?? (conversationId ? `/sources?conversation_id=${encodeURIComponent(conversationId)}` : '/sources')}>
-        {citationFrom ? '返回知识正文' : conversationId ? '返回会话材料' : '返回材料与来源'}
+      <BackLink to={conversationId ? `/sources?conversation_id=${encodeURIComponent(conversationId)}` : '/sources'}>
+        {conversationId ? '返回会话材料' : '返回材料与来源'}
       </BackLink>
       <PageTitle eyebrow={`版本 V${source.version}`} title={source.title}>
         <Badge status={source.status} />
@@ -353,44 +350,6 @@ export function SourcePage() {
         )}
         <SourceContent key={source.version_id} source={source} page={params.get('page')} />
       </div>
-    </>
-  );
-}
-
-export function EvidencePage() {
-  const { evidenceId } = useParams();
-  const { state } = useLocation();
-  const result = useResource<Evidence>(`/api/evidence/${evidenceId}`);
-  if (result.loading) return <Loading />;
-  if (!result.data) {
-    return (
-      <>
-        <BackLink to="/sources">返回材料与来源</BackLink>
-        <ResourceUnavailable status={result.errorStatus} message={result.error} />
-      </>
-    );
-  }
-  const evidence = result.data;
-  const target = evidenceTarget(evidence);
-  if (target && !/^https?:\/\//i.test(target)) return <Navigate to={target} state={state} replace />;
-  // 旧书签仍可访问。网页优先给原始链接，保存的完整快照作为可选回看入口。
-  return (
-    <>
-      <PageTitle eyebrow="SOURCE" title={evidence.title} />
-      {target && (
-        <a className="button" href={target} target="_blank" rel="noreferrer noopener">
-          打开原始网页 ↗
-        </a>
-      )}
-      {evidence.source_id && evidence.source_version_id && (
-        <Link
-          className="button secondary button-secondary"
-          to={`/sources/${evidence.source_id}?version=${encodeURIComponent(evidence.source_version_id)}`}
-        >
-          查看完整保存版本
-        </Link>
-      )}
-      {!target && <ErrorBox message="此引用没有可打开的完整来源。" />}
     </>
   );
 }

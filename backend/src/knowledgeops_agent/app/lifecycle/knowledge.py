@@ -237,7 +237,7 @@ class KnowledgeCleaner:
             if not identities or alive:
                 continue  # 合并/拆分的同一回执仍涉及其他未删除文章，不能局部破坏审阅。
             session.execute(delete(db.ChangeSetRevision).where(db.ChangeSetRevision.changeset_id == draft.id))
-            draft.operations, draft.workspace_paths, draft.validated_evidence_ids = [], {}, []
+            draft.operations, draft.workspace_paths = [], {}
             for receipt in session.scalars(select(db.OperationReceipt).where(
                 db.OperationReceipt.result["id"].astext == draft.id,
             )):

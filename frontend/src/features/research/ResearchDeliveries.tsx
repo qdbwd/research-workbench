@@ -50,9 +50,10 @@ const sections = (delivery: Delivery) => [
 function exportMarkdown(delivery: Delivery) {
   const body = sections(delivery).filter(([, value]) => value)
     .map(([label, value]) => '## ' + label + '\n\n' + value);
-  if (delivery.evidence.length) {
-    body.push('## 固定证据\n\n' + delivery.evidence.map((item) =>
-      item.url ? '- [' + (item.title ?? '固定证据').replace(/[[\]]/g, '') + '](' + item.url + ')' : '- 原依据不可读取',
+  const activeEvidence = delivery.evidence.filter((item) => item.available && Boolean(item.url));
+  if (activeEvidence.length) {
+    body.push('## 固定证据\n\n' + activeEvidence.map((item) =>
+      '- [' + (item.title ?? '固定证据').replace(/[[\]]/g, '') + '](' + item.url + ')',
     ).join('\n'));
   }
   return '# ' + delivery.content.title + '\n\n' + body.join('\n\n') + '\n';
@@ -249,13 +250,14 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, onSelectBranch, re
       ? 'C' + git.latest_commit_number
       : null;
 
-  // 按 source_version_id 严格去重锚定资料；按标题归组固定证据摘录避免同资料刷屏。
+  // 按 source_version_id 严格去重锚定资料；仅保留活跃且可读的固定证据摘录并按标题归组，避免已退役旧项刷屏。
   const uniqueMaterials = Array.from(
     new Map(selected.content.materials.map((item) => [item.source_version_id, item])).values(),
   );
+  const activeEvidence = selected.evidence.filter((item) => item.available && Boolean(item.url));
   const evidenceGroups = Array.from(
-    selected.evidence.reduce((map, item) => {
-      const title = item.title ?? '原依据无法读取';
+    activeEvidence.reduce((map, item) => {
+      const title = item.title ?? '固定证据';
       const list = map.get(title) ?? [];
       list.push(item);
       map.set(title, list);
@@ -274,7 +276,7 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, onSelectBranch, re
               {statuses[selected.status] ?? selected.status}{milestone && ' · 提交 ' + milestone}
             </span>
             <span className="rounded-full border border-line bg-canvas px-2.5 py-0.5">
-              分支 {selected.branch_name} · {uniqueMaterials.length} 份锚定资料{selected.evidence.length > 0 && <> · {selected.evidence.length} 条证据摘录</>}
+              分支 {selected.branch_name} · {uniqueMaterials.length} 份锚定资料{activeEvidence.length > 0 && <> · {activeEvidence.length} 条证据摘录</>}
             </span>
           </div>
           <h2 className="m-0 text-lg font-semibold [overflow-wrap:anywhere]">{selected.content.title}</h2>
@@ -325,7 +327,7 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, onSelectBranch, re
       className="min-w-0 rounded-xl border border-line bg-canvas p-3.5 md:p-4">
       <h3 className="m-0 flex items-center gap-2 text-[13.5px] font-semibold text-brand"><span className="size-2 rounded-full bg-brand" />{label}</h3>
       <div className="mt-2 [&_.markdown]:text-sm">
-        <Markdown text={value} onOpenEvidence={preview.openEvidence} onOpenFile={preview.openFile} />
+        <Markdown text={value} onOpenFile={preview.openFile} />
       </div>
     </section>)}
     {(evidenceGroups.length > 0 || uniqueMaterials.length > 0) && (
@@ -361,11 +363,11 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, onSelectBranch, re
                     variant="secondary"
                     compact
                     aria-expanded={single ? undefined : isOpen}
-                    disabled={single ? !single.available : false}
+                    disabled={single ? !(single.available && single.url) : false}
                     className={`rounded-full text-xs ${isOpen ? 'border-[#cde0d8] bg-[#eef5f2] text-brand' : ''}`}
                     onClick={event => {
                       if (single) {
-                        preview.openFile(single.url ?? '/evidence/' + single.id, title, event.currentTarget);
+                        if (single.url) preview.openFile(single.url, title, event.currentTarget);
                       } else {
                         setExpandedEvidenceGroup(isOpen ? null : title);
                       }
@@ -390,12 +392,14 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, onSelectBranch, re
                       type="button"
                       variant="secondary"
                       compact
-                      disabled={!item.available}
+                      disabled={!(item.available && item.url)}
                       className="justify-start text-left text-xs"
-                      onClick={event => preview.openFile(item.url ?? '/evidence/' + item.id, expandedEvidenceGroup, event.currentTarget)}
+                      onClick={event => {
+                        if (item.url) preview.openFile(item.url, expandedEvidenceGroup, event.currentTarget);
+                      }}
                     >
                       <span className="shrink-0 font-mono text-muted">#{idx + 1}</span>
-                      <span className="min-w-0 truncate">{item.quote || item.title || '打开固定证据'}</span>
+                      <span className="min-w-0 truncate">{item.quote || item.title || '查看摘录'}</span>
                     </Button>
                   ))}
                 </div>

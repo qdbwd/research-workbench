@@ -5,32 +5,13 @@ import hashlib
 from langchain_core.messages import AIMessage, message_to_dict, messages_from_dict
 from sqlalchemy import select
 
-from knowledgeops_agent.knowledge.citations import (
-    citation_placeholders,
-    evidence_ids,
-    render_answer_citations,
-    render_citation_markers,
-)
-from knowledgeops_agent.persistence.models import ChatMessage, ChildNotification, Evidence, Run
+from knowledgeops_agent.persistence.models import ChatMessage, ChildNotification, Run
 
 
 def matches_visible(session, run_id: str, original: str, answer: str) -> bool:
-    """只允许相同正文或已验证引用的确定性渲染，不能按相似度拼接模型协议。"""
-    if original == answer:
-        return True
-    if session is None:
-        return False
-    marker_ids = {identity for marker in citation_placeholders(original) for identity in evidence_ids(marker)}
-    verified = set()
-    for identity in evidence_ids(original):
-        row = session.get(Evidence, identity)
-        if row is None or (identity in marker_ids and row.root_id != run_id):
-            return False
-        verified.add(identity)
-    try:
-        return answer in (render_citation_markers(original, verified), render_answer_citations(original, verified))
-    except ValueError:
-        return False
+    """只允许相同正文绑定模型协议，不能按相似度拼接模型协议。"""
+    del session, run_id
+    return original == answer
 
 
 def message_payload(answer: str, continuation: dict | None, *, session=None, run_id: str = "") -> dict | None:

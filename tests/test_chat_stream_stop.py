@@ -294,14 +294,14 @@ def test_manual_stop_during_answer_repair_replaces_rejected_text(services):
         async def astream(self, messages, **kwargs):
             if self.first:
                 self.first = False
-                yield AIMessageChunk(content="规则[伪造](/api/evidence/not-a-real-id)")
+                yield AIMessageChunk(content="规则超长超过了五个字需要重写")
                 return
             async for chunk in super().astream(messages, **kwargs):
                 yield chunk
 
     jobs = services.jobs
     cid = jobs.create_conversation()["id"]
-    run = jobs.enqueue(cid, "核对规则", request_key="stop-during-repair")
+    run = jobs.enqueue(cid, "核对规则，最多5字", request_key="stop-during-repair")
     provider = RepairProvider()
     services.gateway.enabled, services.gateway.client = True, provider
     with ThreadPoolExecutor(max_workers=1) as workers:

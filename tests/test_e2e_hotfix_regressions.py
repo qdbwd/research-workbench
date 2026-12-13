@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 
 import pytest
-from fixtures.legacy_reads import legacy_read
 from fixtures.legacy_source import conversation_only
 from fixtures.prompt_layout import fixed_task_info, runtime_background, tool_result
 from langchain_core.messages import AIMessageChunk, ToolMessage
@@ -488,16 +487,13 @@ def test_protocol_repair_mixed_batch_not_executed_and_finalize_uses_wrapup(clien
 
 
 def test_disabled_chunk_no_evidence_leak_and_overlap_masking(client, services):
-    """P0-2：禁用分块不得写入 Evidence.quote、全排除知识文档不落脏证据、160 字重叠区同样脱敏。"""
+    """P0-2：禁用分块不得被检索召回、全排除知识文档零召回、160 字重叠区同样脱敏。"""
     from types import SimpleNamespace
-
-    from sqlalchemy import func, select
 
     from knowledgeops_agent.harness.runtime.state import RunContext
     from knowledgeops_agent.knowledge.tools import read_knowledge
-    from knowledgeops_agent.persistence.models import Evidence
     from knowledgeops_agent.retrieval.tools import search_references
-    from knowledgeops_agent.sources.tools import inspect_material, list_evidence, read_source
+    from knowledgeops_agent.sources.tools import inspect_material, read_source
 
     src = services.sources.import_text(
         "证据脱敏测试材料",
@@ -572,25 +568,21 @@ def test_disabled_chunk_no_evidence_leak_and_overlap_masking(client, services):
     )
     rt = SimpleNamespace(context=context, tool_call_id="ev-call-1", state={})
 
-    # 1. RAG 检索（search_references）绝不召回被排除的噪声块，也不将其写入 Evidence.quote
+    # 1. RAG 检索（search_references）绝不召回被排除的噪声块
     ref_noise = search_references.func(query="美式咖啡", scope="material", runtime=rt)
     assert all("美式咖啡" not in (ev.get("text", "") + ev.get("quote", "")) for ev in ref_noise["evidence"])
-    matched = list_evidence.func(query="美式咖啡", runtime=rt)
-    assert "美式咖啡" not in json.dumps(matched, ensure_ascii=False)
 
-    # 2. 全禁用知识文档：RAG 检索（search_references / search_knowledge）零召回该文档且零写入该文档 Evidence；
+    # 2. 全禁用知识文档：RAG 检索（search_references / search_knowledge）零召回该文档且零写入 reference_read；
     #    但已授权的直接读正文工具（read_source / read_knowledge）不受检索排除限制，不再抛 PermissionError。
     from knowledgeops_agent.knowledge.tools import search_knowledge
 
-    with services.sessions() as session:
-        before_count = session.scalar(select(func.count()).select_from(Evidence).where(Evidence.root_id == run["id"]))
+    before_events = len([e for e in services.jobs.events(run["id"]) if e["kind"] == "reference_read"])
     ref_full_disabled = search_references.func(query="ONLY_DISABLED", scope="knowledge", runtime=rt)
     assert ref_full_disabled["evidence"] == []
     kw_full_disabled = search_knowledge.func(query="ONLY_DISABLED", runtime=rt)
     assert kw_full_disabled == []
-    with services.sessions() as session:
-        after_count = session.scalar(select(func.count()).select_from(Evidence).where(Evidence.root_id == run["id"]))
-    assert after_count == before_count
+    after_events = len([e for e in services.jobs.events(run["id"]) if e["kind"] == "reference_read"])
+    assert after_events == before_events
 
     detail = inspect_material.func(source_id=src["id"], runtime=rt)
     direct_src_text = "\n".join(read_source.func(segment_id=seg["id"], runtime=rt)["text"] for seg in detail["segments"])
@@ -598,18 +590,13 @@ def test_disabled_chunk_no_evidence_leak_and_overlap_masking(client, services):
     direct_doc = read_knowledge.func(document_id=full_disabled_doc["id"], runtime=rt)
     assert "绝密单块内容_ONLY_DISABLED" in direct_doc["text"]
 
-    # 3. 重叠区间：search_references 与 search_knowledge 命中相邻启用块时，返回片段与落库 quote 均不可包含已禁用块的“重叠机密口令_XYZ_999”
+    # 3. 重叠区间：search_references 与 search_knowledge 命中相邻启用块时，返回片段均不可包含已禁用块的“重叠机密口令_XYZ_999”
     ref_res = search_references.func(query="核心检索定位词_OVERLAP_TEST", scope="knowledge", runtime=rt)
     assert ref_res["evidence"]
     for ev in ref_res["evidence"]:
         assert "重叠机密口令_XYZ_999" not in ev.get("text", "")
         assert "重叠机密口令_XYZ_999" not in ev.get("quote", "")
         assert "evidence_id" not in ev and ev["object_link"].endswith(f"](/knowledge/{ev['asset_id']})")
-        old = legacy_read(services.knowledge, ev["asset_id"], version_id=ev["version_id"], root_id=run["id"],
-                          start=ev["start"], length=ev["end"] - ev["start"], current_only=True)
-        api_ev = client.get(f"/api/evidence/{old['evidence_id']}").json()
-        assert api_ev["text"] == ev["text"]
-        assert "重叠机密口令_XYZ_999" not in api_ev["text"]
     kw_hits = search_knowledge.func(query="重叠机密口令_XYZ_999", runtime=rt)
     assert all("重叠机密口令_XYZ_999" not in hit["snippet"] for hit in kw_hits)
     kw_hits2 = search_knowledge.func(query="核心检索定位词_OVERLAP_TEST", runtime=rt)
@@ -1080,48 +1067,6 @@ def test_run_summary_includes_evolution_review_changes_inline(client, services):
     assert len(evo["changes"]) == 1
     assert evo["changes"][0]["target_id"] == "deep-research"
     assert evo["changes"][0]["applied_revision"] == 2
-
-
-def test_evidence_api_exposes_workspace_path_for_local_source_and_knowledge(client, services):
-    """GET /api/evidence/{id} 为本地导入材料与知识库文章返回工作区实际文件路径。"""
-    from sqlalchemy import update
-
-    from knowledgeops_agent.persistence.models import KnowledgeDocument, KnowledgeVersion
-
-    conv = services.jobs.create_conversation("引用工作区路径回归")
-    src = services.sources.import_text("本地故障复盘", "触发原因为渠道 B TLS 抖动。", conversation_id=conv["id"])
-    doc = _publish_doc(services, title="支付规范文档", body="必须设置显式 read_timeout。")
-    with services.sessions.begin() as session:
-        session.get(KnowledgeDocument, doc["id"]).workspace_path = f"knowledge/documents/{doc['id']}.md"
-
-    run = client.post(
-        f"/api/conversations/{conv['id']}/messages",
-        json={"content": "读取引用路径", "request_key": "evidence-path-1"},
-    ).json()
-    services.jobs.claim("evidence-path-worker", run_id=run["id"], generation=run["generation"])
-
-    detail = services.sources.get_source(src["id"], root_id=run["id"])
-    src_ev = legacy_read(services.sources, detail["segments"][0]["id"], root_id=run["id"])
-    src_ev_resp = client.get(f"/api/evidence/{src_ev['evidence_id']}")
-    assert src_ev_resp.status_code == 200, src_ev_resp.text
-    assert (src_ev_resp.json().get("workspace_path") or "").startswith("uploads/originals/")
-
-    kb_read = legacy_read(services.knowledge, doc["id"], root_id=run["id"])
-    kb_ev_resp = client.get(f"/api/evidence/{kb_read['evidence_id']}")
-    assert kb_ev_resp.status_code == 200, kb_ev_resp.text
-    assert kb_ev_resp.json().get("workspace_path") == f"knowledge/documents/{doc['id']}.md"
-
-    # 若工作区可编辑路径为空，则回退到不可变版本文件路径
-    with services.sessions.begin() as session:
-        session.get(KnowledgeDocument, doc["id"]).workspace_path = None
-        session.execute(
-            update(KnowledgeVersion)
-            .where(KnowledgeVersion.id == doc["version_id"])
-            .values(body_storage_key=f"knowledge/versions/{doc['version_id']}.md")
-        )
-    fallback_resp = client.get(f"/api/evidence/{kb_read['evidence_id']}")
-    assert fallback_resp.status_code == 200
-    assert fallback_resp.json().get("workspace_path") == f"knowledge/versions/{doc['version_id']}.md"
 
 
 def test_mounted_knowledge_instruction_allows_web_fallback_unless_knowledge_only(client, services):

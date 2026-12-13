@@ -118,7 +118,7 @@ def test_legacy_html_and_evidence_remain_immutable_when_new_body_is_imported(
     fresh, _ = web_service(sources, data).import_url("https://example.org/docs", refresh=True)
     assert fresh["version"] == 2
     assert sources.full_content(old_version)["text"] == "旧的已引用正文"
-    assert sources.get_evidence(evidence["id"])["text"] == "旧的已引用正文"
+    assert evidence["text"] == "旧的已引用正文"
     assert sources.original(old_version)[0] == data  # 迁移内部仍能核对，HTTP 不再下载 HTML。
 
 

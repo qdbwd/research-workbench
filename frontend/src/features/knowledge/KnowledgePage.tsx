@@ -299,7 +299,7 @@ function ArticleDetail() {
             ))}
             {item.archived && <span>已归档</span>}
           </div>
-          <Markdown text={item.body} onOpenFile={preview.openFile} onOpenEvidence={preview.openEvidence} />
+          <Markdown text={item.body} onOpenFile={preview.openFile} />
           {Boolean(item.relations?.length) && (
             <aside className="related mt-[25px] grid gap-1.5 border-t border-line pt-5 text-[13px] [&>h3]:mb-0">
               <h3>相关阅读</h3>

@@ -82,13 +82,11 @@ export function LiveRunPanel({
   initial,
   onChanged,
   onOpenChat,
-  onOpenEvidence,
   variant = 'card',
 }: {
   initial: Run;
   onChanged: () => void;
   onOpenChat?: () => void;
-  onOpenEvidence?: (id: string, label: string, trigger: HTMLAnchorElement) => void;
   variant?: 'inline' | 'card';
 }) {
   const [run, setRun] = useState(initial);
@@ -392,7 +390,7 @@ export function LiveRunPanel({
 
       {partial && (
         <div className="stream-preview mt-3.5 min-w-0 [&_pre]:overflow-x-auto">
-          <Markdown text={partial} onOpenEvidence={onOpenEvidence} streaming />
+          <Markdown text={partial} streaming />
           {run.status === 'running' && <span aria-hidden="true"
             className="mt-1 inline-block h-1 w-4 rounded-full bg-brand/50 motion-safe:animate-pulse" />}
         </div>

@@ -20,7 +20,7 @@ import { ConversationDirectory } from '../features/chat/ConversationDirectory';
 import { ConversationsPage } from '../features/chat/ConversationsPage';
 import { ArticlePage, KnowledgePage } from '../features/knowledge/KnowledgePage';
 import { ChangesPage, ChangePage } from '../features/changes/ChangesPage';
-import { SourcesPage, SourcePage, EvidencePage } from '../features/sources/SourcesPage';
+import { SourcesPage, SourcePage } from '../features/sources/SourcesPage';
 import { WorkspaceFilePage } from '../features/sources/WorkspaceFilePage';
 import { RunPage, RunArtifactPage } from '../features/runs/RunsPage';
 import { ActivityRunsPage } from '../features/activity/ActivityRunsPage';
@@ -185,7 +185,6 @@ export default function App() {
           <Route path="/workspace" element={<WorkspaceFilePage />} />
           <Route path="/deliveries/:deliveryId" element={<WorkspaceFilePage />} />
           <Route path="/sources/:sourceId" element={<SourcePage />} />
-          <Route path="/evidence/:evidenceId" element={<EvidencePage />} />
           <Route path="/knowledge/reviews" element={<ChangesPage />} />
           <Route path="/knowledge/reviews/:changesetId" element={<ChangePage />} />
           <Route path="/changes" element={<Navigate to="/knowledge/reviews" replace />} />

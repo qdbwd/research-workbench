@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { renderDomainPreview } from './DomainPreview';
 import { PreviewPane, useNarrowChatPane } from './PreviewPane';
-import { evidencePreview, filePreview, type PreviewTabSpec } from './spec';
+import { filePreview, type PreviewTabSpec } from './spec';
 
 type State = { entity: string; tabs: PreviewTabSpec[]; activeId?: string };
 
@@ -68,7 +68,6 @@ export function usePreviewTabs(entity: string) {
   }
   return { tabs, active, activeId, narrow, close, collapse, reset,
     activate: (id: string) => setState(prev => ({ ...prev, activeId: id })),
-    openEvidence: (id: string, label: string, from: HTMLElement) => open(evidencePreview(id, label), from),
     openFile: (href: string, label: string, from: HTMLElement) => open(filePreview(href, label), from),
   };
 }

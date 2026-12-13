@@ -1,6 +1,6 @@
 """历史网页原件的显式整理：只读影响报告 → 恢复证据 → 解除关联 → 精确回收。
 
-不在启动/迁移中自动接收任务；保留原正文、片段、Evidence和content_hash身份。
+不在启动/迁移中自动接收任务；保留原正文、片段和content_hash身份。
 预览兼容0030旧表，实际执行必须先完成计划内结构迁移。
 """
 
@@ -75,24 +75,13 @@ def inspect_version(session, store, identity):
         body_hash = hashlib.sha256(body.encode()).hexdigest()
         if version.get("body_hash") and body_hash != version["body_hash"]:
             raise ValueError("正文哈希不一致")
-        segments_by_id = {segment.id: segment for segment in segments}
-        evidence_hash = hashlib.sha256()
-        evidence_count = 0
-        for evidence in session.scalars(select(db.Evidence).where(db.Evidence.source_segment_id.in_(segments_by_id))
-                                       .order_by(db.Evidence.id)):
-            segment = segments_by_id[evidence.source_segment_id]
-            start, end = evidence.start_offset, evidence.end_offset
-            if not segment.start_offset <= start <= end <= segment.end_offset or body[start:end] != evidence.quote:
-                raise ValueError("已有引用与保留正文不一致")
-            evidence_hash.update(json.dumps([evidence.id, evidence.source_segment_id, start, end, evidence.quote]).encode())
-            evidence_count += 1
         digest = version.get("original_hash") or version["content_hash"]
         size = _original(store.root, version["storage_key"], digest)
         shared = list(session.execute(text("SELECT id FROM source_versions WHERE storage_key=:key AND id<>:id ORDER BY id"),
                                       {"key": version["storage_key"], "id": identity}).scalars())
         result.update(eligible=True, original_bytes=size, original_hash=digest, body_hash=body_hash,
-                      body_characters=len(body), evidence_count=evidence_count, shared_with=shared,
-                      evidence_fingerprint=evidence_hash.hexdigest(), content_hash=version["content_hash"],
+                      body_characters=len(body), shared_with=shared,
+                      content_hash=version["content_hash"],
                       parser=version["parser"], body_format=version.get("body_format") or "text")
     except (ValueError, OSError) as error:
         result["reason"] = str(error) if isinstance(error, ValueError) else type(error).__name__

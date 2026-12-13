@@ -9,7 +9,6 @@ import json
 from uuid import uuid4
 
 import pytest
-from fixtures.legacy_reads import legacy_read
 from fixtures.prompt_layout import runtime_background, tool_result
 from langchain_core.messages import (
     AIMessage,
@@ -405,7 +404,7 @@ def test_visible_answer_length_honors_explicit_limit_without_charging_urls():
     assert module.explicit_length_limit("请在80字之内回答，最多100字。") == 80
     assert module.explicit_length_limit("用200字以下说明。") == 200
     assert module.explicit_length_limit("保持简洁") is None
-    assert module.visible_length("**你好**[来源](/api/evidence/a-very-long-uuid)") == 4
+    assert module.visible_length("**你好**[来源](/sources/a-very-long-uuid)") == 4
 
 
 def test_unrepairable_final_answer_stops_after_two_counted_corrections(runtime_services):
@@ -416,7 +415,7 @@ def test_unrepairable_final_answer_stops_after_two_counted_corrections(runtime_s
             return self
 
         def stream(self, messages, **kwargs):
-            yield AIMessageChunk(content="[伪造](/api/evidence/unknown)")
+            yield AIMessageChunk(content="超过一个字的答复")
 
     context.gateway.client = InvalidProvider()
     graph = module.build_agent(context, checkpointer=InMemorySaver())
@@ -455,14 +454,14 @@ def test_new_task_history_recovers_provider_metadata_from_the_recorded_response(
     assert messages[-1].content == "继续提问"
 
 
-def test_normalized_final_citation_keeps_provider_metadata_in_next_user_turn(runtime_services):
-    """引用渲染后的可见正文仍须匹配原始响应，不能丢失DeepSeek协议字段。"""
+def test_object_link_answer_keeps_provider_metadata_in_next_user_turn(runtime_services):
+    """可见正文须匹配原始响应，不能丢失 DeepSeek 协议字段。"""
     from dataclasses import replace
 
     module, context, run = setup_run(runtime_services)
     source = context.sources.list_sources()[0]
     segment = context.sources.get_source(source["id"])["segments"][0]
-    evidence = legacy_read(context.sources, segment["id"], root_id=run["id"])
+    evidence = context.sources.read_segment(segment["id"], root_id=run["id"])
 
     class MarkerProvider:
         def bind_tools(self, tools):
@@ -470,7 +469,7 @@ def test_normalized_final_citation_keeps_provider_metadata_in_next_user_turn(run
 
         def stream(self, messages, **kwargs):
             yield AIMessageChunk(
-                content=f"结论[citation:{evidence['id']}]",
+                content=f"结论 {evidence['object_link']}",
                 additional_kwargs={"reasoning_content": "opaque-original"},
             )
 
@@ -482,7 +481,7 @@ def test_normalized_final_citation_keeps_provider_metadata_in_next_user_turn(run
         context=context,
     )
     answer = state["messages"][-1].text
-    assert "[citation:" in answer and evidence["id"] in answer
+    assert evidence["object_link"] in answer
     context.jobs.finish(run["id"], context.worker_id, outcome={"answer": answer})
     next_run = context.jobs.enqueue(run["conversation_id"], "继续", request_key=str(uuid4()))
     messages = module.initial_messages(
@@ -519,13 +518,13 @@ def test_queued_followup_includes_prior_answer_without_future_turns(runtime_serv
     assert text.index("上轮随后完成的答案") < text.index(followup["task"])
 
 
-def test_finalization_uses_real_evidence_catalog_and_reserves_last_requests(runtime_services):
+def test_finalization_reserves_last_requests_without_evidence_catalog(runtime_services):
     from types import SimpleNamespace
 
     module, context, run = setup_run(runtime_services, budgets={"model_requests": 2})
     source = context.sources.list_sources()[0]
     segment = context.sources.get_source(source["id"])["segments"][0]
-    evidence = legacy_read(context.sources, segment["id"], root_id=run["id"])
+    context.sources.read_segment(segment["id"], root_id=run["id"])
 
     class Request:
         runtime = SimpleNamespace(context=context)
@@ -540,13 +539,12 @@ def test_finalization_uses_real_evidence_catalog_and_reserves_last_requests(runt
     controls = module.RuntimeControlMiddleware().wrap_model_call(Request(), lambda value: value)
     assert controls["tools"] == []
     background = runtime_background(controls["messages"])
-    assert background["evidence_catalog"][0]["citation"] == evidence["citation"]
+    assert "evidence_catalog" not in background
     assert background["controls"]["finalize_now"] is True
-    assert "text" not in background["evidence_catalog"][0]
 
 
 def test_existing_reference_inside_inline_code_does_not_absorb_following_prose(runtime_services):
-    """归档回复可以说明原有链接，反引号和中文标点不应成为证据 ID 的一部分。"""
+    """归档回复可以说明原有链接，反引号和中文标点不应破坏原文。"""
     from types import SimpleNamespace
 
     from langchain_core.messages import AIMessage
@@ -554,14 +552,14 @@ def test_existing_reference_inside_inline_code_does_not_absorb_following_prose(r
     module, context, run = setup_run(runtime_services)
     source = context.sources.list_sources()[0]
     segment = context.sources.get_source(source["id"])["segments"][0]
-    evidence = legacy_read(context.sources, segment["id"], root_id=run["id"])
+    evidence = context.sources.read_segment(segment["id"], root_id=run["id"])
     state = {
-        "messages": [AIMessage(content=f"原链接 `/api/evidence/{evidence['id']}`（来源仍保留）。")]
+        "messages": [AIMessage(content=f"原链接 `{evidence['object_link']}`（来源仍保留）。")]
     }
     update = module.FinalAnswerValidation().after_model(state, SimpleNamespace(context=context))
     assert update["final_response_feedback"] == []
     assert "messages" not in update
-    assert state["messages"][0].text == f"原链接 `/api/evidence/{evidence['id']}`（来源仍保留）。"
+    assert state["messages"][0].text == f"原链接 `{evidence['object_link']}`（来源仍保留）。"
 
 
 def test_answer_repair_disables_further_tools_and_gives_explicit_revision_instruction(

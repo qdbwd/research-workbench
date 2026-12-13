@@ -23,8 +23,6 @@ from knowledgeops_agent.core.pagination import page_rows
 from knowledgeops_agent.persistence.models import (
     ChangeSet,
     ChangeSetRevision,
-    Citation,
-    Evidence,
     KnowledgeDocument,
     KnowledgeRelation,
     KnowledgeSearchChunk,
@@ -166,18 +164,6 @@ class KnowledgeService:
                 end = max(end, stop)
             return end >= len(version.body)
 
-        # 老运行可能在分页中途暂停，恢复后允许两种已读区间拼接。
-        if covered():
-            return
-        for start, stop in session.execute(select(Evidence.start_offset, Evidence.end_offset).where(
-            Evidence.root_id == root, Evidence.knowledge_version_id == version.id,
-        )):
-            if (
-                isinstance(start, int) and not isinstance(start, bool)
-                and isinstance(stop, int) and not isinstance(stop, bool)
-                and 0 <= start < stop
-            ):
-                ranges.append((start, stop))
         if not covered():
             raise ValueError("read the entire base version before modifying it")
 
@@ -278,7 +264,6 @@ class KnowledgeService:
                 learning_unit_id=run.learning_unit_id if run else None,
                 publication_root_id=root_id,
                 operations=[item.model_dump() for item in changes],
-                validated_evidence_ids=[],
                 operation_format=2,
                 proactive=proactive,
                 operation_key=operation_key,
@@ -535,7 +520,6 @@ class KnowledgeService:
             )
             draft.operations = [item.model_dump() for item in changes]
             draft.publication_root_id = actor_run_id
-            draft.validated_evidence_ids = []
             draft.operation_format = 2
             if workspace_paths is not None:
                 draft.workspace_paths = workspace_paths
@@ -924,11 +908,6 @@ class KnowledgeService:
                 raise KeyError("document version not found")
             result = self._version_view(version)
             result["deleted_at"] = doc.deleted_at.isoformat() if doc.deleted_at else None
-            result["citation_ids"] = list(
-                session.scalars(
-                    select(Citation.evidence_id).where(Citation.version_id == version.id)
-                )
-            )
             result["relations"] = [
                 {
                     "target_id": row.target_id,
@@ -1029,15 +1008,6 @@ class KnowledgeService:
                 "category": version.category,
                 "tags": version.tags,
                 "relations": self._relations(session, version.id),
-                # 复用发布事务维护的固定版本引用关系，不从旧链接猜测失效。
-                # 仅返回引用身份，不自动读取下游材料或登记为当前任务的新证据。
-                "citation_ids": list(
-                    session.scalars(
-                        select(Citation.evidence_id)
-                        .where(Citation.version_id == version.id)
-                        .order_by(Citation.evidence_id)
-                    )
-                ),
                 "start": start,
                 "end": end,
                 "total_length": len(version.body),

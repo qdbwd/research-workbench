@@ -84,7 +84,6 @@ def test_answer_reads_current_evidence_from_both_lanes_in_real_graph(runtime_ser
         config={"configurable": {"thread_id": run["checkpoint_id"]}},
         context=context,
     )
-    assert not sources.evidence_catalog(run["id"])
     answer = state["messages"][-1].content
     assert "/knowledge/" in answer and ("/sources/" in answer) != withdrawn
     delivered = jobs.finish(run["id"], "worker-test", outcome={"kind": "answered", "answer": answer})

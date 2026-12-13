@@ -1,11 +1,10 @@
 import { useEffect, useState, type ComponentProps } from 'react';
 import { Link } from 'react-router-dom';
 import { messageOf, send } from '../../../shared/api/api';
-import type { Evidence, SourceDetail } from '../../../shared/types/types';
+import type { SourceDetail } from '../../../shared/types/types';
 import { Button } from '../../../shared/ui/Button';
 import { DocumentReader } from '../../../shared/ui/DocumentReader';
 import { Empty, ErrorBox } from '../../../shared/ui/components';
-import { FixedPassage } from './FixedPassage';
 import { PreviewFailure, PreviewLoading, PreviewResource } from './PreviewResource';
 import type { PreviewTabSpec } from './spec';
 
@@ -13,7 +12,7 @@ export function PreviewTitle({ children }: { children: string }) {
   return <h2 className="mt-0 mb-2 text-base font-semibold [overflow-wrap:anywhere]">{children}</h2>;
 }
 
-type ReaderActions = Pick<ComponentProps<typeof DocumentReader>, 'onOpenFile' | 'onOpenEvidence'>;
+type ReaderActions = Pick<ComponentProps<typeof DocumentReader>, 'onOpenFile'>;
 
 function SourceText({ version, markdown, ...actions }: { version: string; markdown: boolean } & ReaderActions) {
   return <PreviewResource<{ text: string; segments?: { text: string }[] }>
@@ -84,11 +83,6 @@ export function GenericPreview({ spec, ...actions }: { spec: PreviewTabSpec } & 
       return <PreviewResource<{title: string; text: string}> endpoint={spec.endpoint}>{value => <>
         <PreviewTitle>{value.title}</PreviewTitle>
         <DocumentReader {...actions} text={value.text} markdown />
-      </>}</PreviewResource>;
-    case 'evidence':
-      return <PreviewResource<Evidence> endpoint={spec.endpoint}>{(value) => <>
-        <PreviewTitle>{value.title}</PreviewTitle>
-        <FixedPassage evidence={value} />
       </>}</PreviewResource>;
     case 'source':
       return <PreviewResource<SourceDetail> asset="source" endpoint={spec.endpoint}>{(value) => <>

@@ -14,7 +14,6 @@ from uuid import uuid4
 import uvicorn
 from alembic import command
 from alembic.config import Config
-from fixtures.legacy_reads import legacy_read
 from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import sessionmaker
 
@@ -127,7 +126,7 @@ def main():
                 publication_mode="preview",
             )
             jobs.claim("browser-seed", run_id=run["id"], generation=run["generation"])
-            evidence = legacy_read(sources, source["segments"][0]["id"], root_id=run["id"])
+            evidence = sources.read_segment(source["segments"][0]["id"], root_id=run["id"])
             draft = knowledge.create_draft(
                 run["id"],
                 [
@@ -199,7 +198,7 @@ def main():
                     },
                     "checks": {"fact": True},
                     "hard_checks": {"citation_resolves": True},
-                    "citations": [sources.get_evidence(evidence["id"])],
+                    "citations": [{"id": evidence["source_version_id"], "object_link": evidence["object_link"]}],
                     "drafts": [],
                     "children": [],
                     "models": [],
@@ -263,7 +262,7 @@ def main():
                     resolved = False
 
                     def stream(self, messages, **kwargs):
-                        if map_node_id and evidence_ids and not self.resolved:
+                        if map_node_id and (evidence_ids or version_ids) and not self.resolved:
                             self.resolved = True
                             yield AIMessageChunk("", tool_call_chunks=[{
                                 "name": "update_research_map", "id": "browser-fixed-map-node", "index": 0,
@@ -296,9 +295,9 @@ def main():
                 if with_evidence:
                     source = sources.import_text("固定压测样本", "生产前的固定压测数据显示：100ms 以内完成限流。",
                                                  conversation_id=run["conversation_id"])
-                    observed = legacy_read(sources, source["segments"][0]["id"], root_id=run["id"])
-                    evidence_ids.append(observed["id"])
-                    diagnosis = f"**固定压测结论**，原始来源 [citation](/api/evidence/{observed['id']})。"
+                    observed = sources.read_segment(source["segments"][0]["id"], root_id=run["id"])
+                    version_ids.append(observed["source_version_id"])
+                    diagnosis = f"**固定压测结论**，原始来源 {observed['object_link']}。"
                 services.gateway.client, services.gateway.enabled = DeliveryProvider(), True
                 try:
                     return execute_run(run_id, run["generation"], services=services, checkpointer=offline_saver,
@@ -703,14 +702,12 @@ def main():
                      "核对错误率和业务探针。"),
                 ]
                 citations = []
-                for title, body, quote in materials:
+                for title, body, _quote in materials:
                     material = sources.import_text(title, body)
-                    start = body.index(quote)
-                    evidence = legacy_read(sources,
-                        material["segments"][0]["id"], version_id=material["version_id"],
-                        start=start, end=start + len(quote), root_id=seeded["id"],
+                    observed = sources.read_segment(
+                        material["segments"][0]["id"], root_id=seeded["id"],
                     )
-                    citations.append(evidence["citation"])
+                    citations.append(observed["object_link"])
                 answer = "请核对" + "和".join(citations) + "。"
                 if preview_files:
                     files = DeliveryService(sessions, settings.workspace_root)

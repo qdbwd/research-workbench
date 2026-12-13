@@ -52,25 +52,6 @@ def list_materials(runtime: ToolRuntime[RunContext]) -> list[dict]:
 
 
 @tool
-def list_evidence(runtime: ToolRuntime[RunContext], query: str = "",
-                  offset: Annotated[int, Field(ge=0)] = 0,
-                  limit: Annotated[int, Field(ge=1, le=50)] = 30) -> dict:
-    """分页查询本根任务已经实际读取的引用目录，补足背景中未展示的目录项。
-
-    query用于按标题和已读原文关键词排序，offset用返回的next_offset继续。
-    重复读取同版本同范围会合并，不合并不同版本/片段。返回citation、read_tool、
-    read_args和observed_range；目录不代表新读取，不增加引用许可。需要核对原文时
-    按read_tool/read_args补读，不能把目录当作已看过全部来源内容。
-    """
-    context = runtime.context
-    root = context.jobs.get_run(context.root_id)
-    return context.sources.evidence_page(
-        context.root_id, query=query, current_source_ids=root["input"]["source_ids"],
-        offset=offset, limit=limit,
-    )
-
-
-@tool
 def inspect_material(source_id: str, runtime: ToolRuntime[RunContext]) -> dict:
     """获得材料版本、页码、解析状态和可读取片段 ID；没有读取正文的副作用。"""
     context = runtime.context

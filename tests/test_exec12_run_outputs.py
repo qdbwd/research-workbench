@@ -3,7 +3,6 @@
 from types import SimpleNamespace
 
 import pytest
-from fixtures.legacy_reads import legacy_read
 from langchain_core.messages import ToolMessage
 from test_api_worker import client as _client
 from test_api_worker import services as _services
@@ -88,9 +87,9 @@ def test_map_tool_normalizes_placeholders_and_uses_update_reason_when_resolving(
     [root] = client.get(route).json()["nodes"]
     assert root["parent_id"] is None
     source = services.sources.import_text("固定证据", "实测连接池不足。", conversation_id=cid)
-    observed = legacy_read(services.sources, source["segments"][0]["id"], root_id=run["id"])
+    observed = services.sources.read_segment(source["segments"][0]["id"], root_id=run["id"])
     tool(action="save", node_id=root["id"], reason="  已核对生产指标  ", node_reason=" ",
-         status="resolved", conclusion="连接池确实不足。", evidence_ids=[observed["id"]],
+         status="resolved", conclusion="连接池确实不足。" + observed["object_link"],
          runtime=SimpleNamespace(context=context, tool_call_id="resolve"))
     [node] = client.get(route).json()["nodes"]
     assert node["reason"] == "已核对生产指标"
@@ -109,8 +108,8 @@ def test_map_tool_normalizes_placeholders_and_uses_update_reason_when_resolving(
 def test_resolved_map_error_reports_which_field_is_missing(client, services, field, missing):
     cid, task, run, _ = _research_context(client, services)
     source = services.sources.import_text("固定证据", "实测连接池不足。", conversation_id=cid)
-    observed = legacy_read(services.sources, source["segments"][0]["id"], root_id=run["id"])
-    values = {"conclusion": "实测连接池不足", "node_reason": "对照生产指标", "evidence_ids": [observed["id"]]}
+    observed = services.sources.read_segment(source["segments"][0]["id"], root_id=run["id"])
+    values = {"conclusion": "实测连接池不足" + observed["object_link"], "node_reason": "对照生产指标"}
     values[field] = missing
     values["reason"] = values.pop("node_reason")
     base = f"/api/research-tasks/{task['id']}"

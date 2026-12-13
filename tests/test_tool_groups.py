@@ -317,5 +317,5 @@ def test_group_shrink_after_model_choice_blocks_real_tool_handler(runtime_servic
         {"configurable": {"thread_id": run["checkpoint_id"]}},
         context=context,
     )
-    assert context.sources.evidence_catalog(context.root_id) == []
+    assert not [e for e in context.jobs.events(run["id"]) if e["kind"] == "source_read"]
     assert context.resources["tool_policy"]["resolved_main_tools"] == ["builtin:read_source"]

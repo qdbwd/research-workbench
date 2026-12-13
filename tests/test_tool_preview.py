@@ -126,7 +126,6 @@ def test_child_groups_ignore_main_selection_but_respect_global_and_task_limits(c
     result = preview(client, role_id=role["id"], knowledge_only=True)
     assert {row["name"] for row in result["tools"] if row["available"]} == {
         "list_materials",
-        "list_evidence",
         "read_source",
     }
     assert result["role"]["revision"] == role["revision"]

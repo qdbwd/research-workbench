@@ -174,7 +174,7 @@ def test_stale_link_preserves_working_file_and_publication(
     assert "/api/evidence/00000000-0000-0000-0000-000000000001" in body
     [doc] = context.knowledge.list_documents()
     published = context.knowledge.get_document(doc["id"])
-    assert published["body"] == body and published["citation_ids"] == []
+    assert published["body"] == body and "citation_ids" not in published
 
 
 def test_external_edit_can_be_explicitly_synchronized_without_duplicate_revision(

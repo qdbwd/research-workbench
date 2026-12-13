@@ -12,7 +12,7 @@ test('split preview keeps file and citation tabs across resizing, retries and co
   await input.fill('继续核对发布参数');
   await page.getByRole('link', { name: '紧急变更规程' }).click();
   const pane = page.getByRole('region', { name: '资料查看器' });
-  await expect(pane.locator('mark')).toHaveText('当班负责人必须事前批准。');
+  await expect(pane.getByText('当班负责人必须事前批准。')).toBeVisible();
   await page.getByRole('link', { name: '固定交付' }).click();
   await expect(pane.getByRole('heading', { name: '核对记录' })).toBeVisible();
   let allowRetry = false;
@@ -31,7 +31,7 @@ test('split preview keeps file and citation tabs across resizing, retries and co
   await page.screenshot({ path: `${screenshots}/split-preview-1440.png`, animations: 'disabled' });
   await pane.getByRole('tab', { name: '工作区原文' }).focus();
   await page.keyboard.press('Home');
-  await expect(pane.locator('mark')).toBeVisible();
+  await expect(pane.getByText('当班负责人必须事前批准。')).toBeVisible();
   await page.keyboard.press('End');
   await expect(pane.getByRole('tab', { name: '工作区原文' })).toBeFocused();
   await pane.getByRole('button', { name: '收起右侧分栏' }).click();

@@ -148,7 +148,7 @@ export function useResearchChat({
     <span>研发模式</span> <X size={13} aria-hidden="true" />
   </Button> : null;
 
-  const workspaceViewSlot: ChatSlots['workspaceViewSlot'] = ({ transcript, evidence, openEvidence, narrowEvidence }) => (
+  const workspaceViewSlot: ChatSlots['workspaceViewSlot'] = ({ transcript, evidence, narrowEvidence }) => (
     <div className="flex min-h-0 w-full flex-1 flex-col overflow-hidden">
     {hasResearchTab && <div className="flex shrink-0 gap-1 border-b border-line bg-white px-3 py-1.5" role="tablist" aria-label="工作区标签页"
       inert={narrowEvidence}
@@ -188,7 +188,6 @@ export function useResearchChat({
         activeRun={active}
         onRunChanged={refreshResearch}
         onOpenChat={() => selectResearchTab(false)}
-        onOpenEvidence={openEvidence}
         requestedTopic={requestedTopic}
       />
     </div>}

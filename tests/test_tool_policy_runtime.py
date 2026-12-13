@@ -116,7 +116,7 @@ def test_withdraw_after_model_choice_blocks_original_handler(runtime_services, n
         {"configurable": {"thread_id": run["checkpoint_id"]}},
         context=context,
     )
-    assert context.sources.evidence_catalog(context.root_id) == []
+    assert not [e for e in context.jobs.events(run["id"]) if e["kind"] == "source_read"]
     assert not [r for r in context.jobs.list_runs(root_id=run["id"]) if r["parent_id"]]
     assert not [e for e in context.jobs.events(run["id"]) if e["kind"] == "skill_read"]
 
@@ -163,7 +163,7 @@ def test_pending_checkpoint_tool_is_denied_after_rebuild(runtime_services):
     result = graph.invoke(None, config, context=context)
     receipt = next(m for m in result["messages"] if isinstance(m, ToolMessage))
     assert receipt.tool_call_id == "pending-read" and receipt.status == "error"
-    assert context.sources.evidence_catalog(context.root_id) == []
+    assert not [e for e in context.jobs.events(run["id"]) if e["kind"] == "source_read"]
 
 
 def test_main_selection_and_child_groups_share_global_ceiling(runtime_services):
@@ -200,7 +200,7 @@ def test_main_selection_and_child_groups_share_global_ceiling(runtime_services):
             is_child = "GROUP-READER" in str(messages[0].content)
             observations = [m for m in messages if isinstance(m, ToolMessage)]
             # 子角色只得到所选材料组内仍开启的读工具。
-            assert self.names == ({"list_materials", "read_source", "list_evidence"} if is_child else {"task"})
+            assert self.names == ({"list_materials", "read_source"} if is_child else {"task"})
             if observations:
                 if is_child:
                     evidence = tool_result(observations[-1])

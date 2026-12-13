@@ -24,7 +24,6 @@ def test_role_group_expands_without_replacing_explicit_tools_and_shrink_revokes(
     assert set(first["resolved_tools"]) == {
         "read_tool_result",
         "list_materials",
-        "list_evidence",
         "inspect_material",
         "read_source",
     }

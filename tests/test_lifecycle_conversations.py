@@ -3,7 +3,6 @@
 import json
 
 import pytest
-from fixtures.legacy_reads import legacy_read
 from langchain_core.messages import HumanMessage
 from sqlalchemy import select
 from test_api_worker import client as _edit_client
@@ -223,10 +222,9 @@ def test_published_body_draft_profile_and_search_survive_deletion(conversation_c
     cleaner, _, run, chat, store = conversation_case
     sources, knowledge = SourceService(cleaner.sessions, store.root / "uploads/originals"), KnowledgeService(cleaner.sessions)
     source = sources.import_text("清理所有权", "知识是独立资产，不随聊天清理。")
-    evidence = legacy_read(sources, source["segments"][0]["id"], root_id=run["id"])
-    evidence_before = sources.get_evidence(evidence["id"])
+    evidence = sources.read_segment(source["segments"][0]["id"], root_id=run["id"])
     draft = knowledge.create_draft(run["id"], [{"action": "create", "title": "独立知识资产",
-        "body": "# 独立知识资产\n知识拥有独立生命周期。" + evidence["citation"]}])
+        "body": "# 独立知识资产\n知识拥有独立生命周期。" + evidence["object_link"]}])
     published = knowledge.publish(draft["id"], idempotency_key="lifecycle-preserve", user_approval=True,
                                   expected_revision=draft["revision"])
     document = knowledge.get_document(published["document_ids"][0])
@@ -244,12 +242,11 @@ def test_published_body_draft_profile_and_search_survive_deletion(conversation_c
     assert knowledge.get_draft(draft["id"]) == draft_before
     assert profile_service.by_id(profile["id"]) == profile
     assert knowledge.search("独立知识资产")
-    assert sources.get_evidence(evidence["id"]) == evidence_before
+    assert sources.full_content(source["version_id"])["text"] == "知识是独立资产，不随聊天清理。"
     assert files and all(hashlib.sha256((store.root / key).read_bytes()).hexdigest() == value for key, value in files.items())
 
 
-def test_edit_after_conversation_and_evidence_cleanup(conversation_case, edit_client, services):
-    from sqlalchemy import delete
+def test_edit_after_conversation_deletion_keeps_document_editable(conversation_case, edit_client, services):
     from test_knowledge_service import publish_article
 
     cleaner, _, run, chat, _ = conversation_case
@@ -258,10 +255,6 @@ def test_edit_after_conversation_and_evidence_cleanup(conversation_case, edit_cl
     preview = cleaner.preview(chat["id"])
     job = cleaner.admit(chat["id"], expected_version=preview["version"])
     assert drain_conversation(cleaner, job["id"])["status"] == "completed"
-    # 聊天清理保留独立资产，另模拟历史来源被回收后证据缺行。
-    with cleaner.sessions.begin() as session:
-        session.execute(delete(db.Citation).where(db.Citation.evidence_id == evidence["id"]))
-        session.execute(delete(db.Evidence).where(db.Evidence.id == evidence["id"]))
 
     def edit(extra):
         return edit_client.post(f"/api/knowledge/{doc['id']}/edits", json={
@@ -273,13 +266,13 @@ def test_edit_after_conversation_and_evidence_cleanup(conversation_case, edit_cl
     response = edit("\n补充")
     assert response.status_code == 200, response.text
     doc = knowledge.get_document(doc["id"])
-    assert doc["body"].endswith(evidence["citation"] + "\n补充")
-    assert doc["citation_ids"] == []
+    assert doc["body"].endswith(evidence["object_link"] + "\n补充")
+    assert "citation_ids" not in doc
     links = f"\n/api/evidence/{db.new_id()} [citation:fake] [已删](/sources/gone) [文章](/knowledge/k)"
     assert edit(links).status_code == 200
     assert edit(links).status_code == 409
     doc = knowledge.get_document(doc["id"])
-    assert doc["body"].endswith(links) and doc["citation_ids"] == []
+    assert doc["body"].endswith(links) and "citation_ids" not in doc
     draft = knowledge.create_draft("new", [{"action": "create", "title": "新建", "body": "初稿"}])
     updated = edit_client.put(f"/api/changesets/{draft['id']}", json={
         "expected_revision": draft["revision"],
@@ -293,4 +286,4 @@ def test_edit_after_conversation_and_evidence_cleanup(conversation_case, edit_cl
     knowledge.publish(restore["id"], idempotency_key="restore", user_approval=True,
                       expected_revision=restore["revision"])
     restored = knowledge.get_document(doc["id"])
-    assert restored["body"] == original["body"] and restored["citation_ids"] == []
+    assert restored["body"] == original["body"] and "citation_ids" not in restored

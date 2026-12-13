@@ -497,7 +497,7 @@ class WebResearchService:
         time_range: SearchTimeRange | None = None,
         focus: SearchFocus | None = None,
     ) -> list[dict]:
-        """返回经去重、过滤黑名单与权威分级后的发现摘要，不创建 Source/Evidence。"""
+        """返回经去重、过滤黑名单与权威分级后的发现摘要，不创建持久化 Source。"""
         if not query.strip() or len(query) > 500:
             raise ValueError("search query must contain 1-500 characters")
         effective_count = self.search_config.max_results if count is None else count

@@ -19,7 +19,6 @@ from knowledgeops_agent.persistence.models import (
     ChangeSet,
     ContinuationSnapshot,
     Conversation,
-    Evidence,
     MessageDelivery,
     Run,
     RunArtifact,
@@ -143,19 +142,6 @@ def save_snapshot(session, run: Run, data: dict | None) -> str | None:
         )
     )
     references = list(prior.get("material_refs", []))
-    for evidence in session.scalars(select(Evidence).where(Evidence.root_id == run.id)):
-        reference = (
-            {"kind": "source_segment", "id": evidence.source_segment_id}
-            if evidence.source_segment_id
-            else {
-                "kind": "knowledge_version",
-                "id": evidence.knowledge_version_id,
-                "start": evidence.start_offset,
-                "end": evidence.end_offset,
-            }
-        )
-        if reference not in references:
-            references.append(reference)
     draft_refs = list(prior.get("draft_refs", []))
     for draft in session.scalars(
         select(ChangeSet).where(

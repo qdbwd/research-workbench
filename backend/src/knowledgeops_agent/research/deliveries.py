@@ -11,7 +11,6 @@ from knowledgeops_agent.app.runs.control import lock_control
 from knowledgeops_agent.persistence.models import (
     ChatMessage,
     CommandExecution,
-    Evidence,
     FileOperation,
     KnowledgeVersion,
     MCPCall,
@@ -25,7 +24,6 @@ from knowledgeops_agent.persistence.models import (
     Run,
     RunEvent,
     Source,
-    SourceSegment,
     SourceVersion,
     WebSearchSnapshot,
     new_id,
@@ -125,22 +123,12 @@ def pending_for_run(session, root):
 
 
 def _materials(session, head, branch, evidence_ids, requested_ids):
+    del evidence_ids
     if not requested_ids:
         return []
     index = {item["source_version_id"]: item for item in head.state.get("material_refs", [])}
     binding = Run.input_data["research"]
     seen_versions = (
-        select(SourceSegment.source_version_id)
-        .join(Evidence, Evidence.source_segment_id == SourceSegment.id)
-        .join(Run, Run.id == Evidence.root_id)
-        .where(or_(
-            Evidence.id.in_(evidence_ids),
-            (binding["task_id"].as_string() == branch.task_id)
-            & (binding["branch_id"].as_string() == branch.id),
-        ))
-    )
-    # 新运行以已读事件约束显式锚定，历史版本沿用旧分支归属。
-    seen_versions = seen_versions.union(
         select(RunEvent.data["version_id"].as_string()).join(Run, Run.id == RunEvent.run_id).where(
             RunEvent.kind == "source_read", binding["task_id"].as_string() == branch.task_id,
             binding["branch_id"].as_string() == branch.id,
@@ -163,8 +151,6 @@ def _materials(session, head, branch, evidence_ids, requested_ids):
             continue
         if session.get(KnowledgeVersion, identifier):
             why = "知识库版本 (knowledge_version)，请在正文使用 object_link"
-        elif session.get(Evidence, identifier):
-            why = "证据记录 (evidence_id)，请使用固定的资料版本 ID"
         elif session.get(Source, identifier):
             why = "材料主 ID (source_id)，请使用固定的资料版本 ID"
         elif session.get(SourceVersion, identifier):
@@ -364,7 +350,9 @@ def submit(jobs, run_id, worker_id, call_id, content):
         )
         previous_refs = head.state.get("provenance_refs", [])
         pinned = {ref.get("evidence_id") or ref.get("artifact_id") for ref in previous_refs}
-        identifiers = evidence.compatible_refs(session, normalized_content["evidence_ids"], branch, pinned)
+        identifiers = evidence.compatible_refs(
+            session, normalized_content.get("evidence_ids") or [], branch, pinned
+        )
         temp_state = {**head.state, "material_refs": updated_material_refs}
         head_for_check = ResearchRevision(
             id=head.id, branch_id=head.branch_id, number=head.number, state=temp_state
