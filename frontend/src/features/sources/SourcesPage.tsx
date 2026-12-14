@@ -82,14 +82,18 @@ export function SourcesPage() {
         <label className="upload-zone relative mb-5.5 min-h-[285px] cursor-pointer items-center justify-center gap-[15px] rounded-[10px] border border-dashed border-line bg-canvas text-control max-md:min-h-[200px] [&>span]:text-[11px] [&>span]:text-muted [&>input]:max-w-[90%] [&>input]:border-0 [&>input]:bg-transparent [&>input]:p-[5px] [&>input]:text-[11px]">
           <FileUp size={27} />
           <strong>{busy ? '正在导入…' : '上传学习材料'}</strong>
-          <span>Markdown / TXT / PDF · 最大 10 MiB</span>
+          <span>Markdown / TXT / PDF / Word / PPT / Excel · 最大 10 MiB</span>
           <span>PDF 后台解析，最多 40 页，支持普通中英文扫描页。</span>
           <input
             aria-label="上传材料文件"
             type="file"
-            accept=".md,.txt,.pdf"
+            accept=".md,.txt,.pdf,.docx,.pptx,.xlsx"
             disabled={busy}
-            onChange={(e) => void upload(e.target.files?.[0])}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              void upload(file);
+            }}
           />
         </label>}
         {importKind === 'text' && <form
@@ -346,7 +350,9 @@ export function SourcePage() {
               className="button secondary button-secondary"
             >
               <FileText size={16} />
-              查看原件
+              {source.mime_type?.startsWith('application/vnd.openxmlformats-officedocument.')
+                ? '下载原件'
+                : '查看原件'}
             </a>
           )}
           {source.origin && /^https?:\/\//i.test(source.origin) && (

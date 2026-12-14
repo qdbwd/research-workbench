@@ -134,3 +134,124 @@ it('opens the full cited source version through direct navigation', async () => 
     '/api/source-versions/version-old/original',
   );
 });
+
+it('F1: uploads Office files as Markdown and keeps the original Office download', async () => {
+  const file = new File(['sample'], '材料报告.docx', {
+    type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  });
+  const source = {
+    id: 'office',
+    version_id: 'office-v1',
+    version: 1,
+    title: file.name,
+    kind: 'file',
+    origin: null,
+    mime_type: file.type,
+    status: 'ready',
+    body_format: 'markdown',
+    original_available: true,
+    segments: [],
+  };
+  const upload = vi.fn();
+  vi.stubGlobal('fetch', async (url: string, options?: RequestInit) => {
+    if (url === '/api/sources/upload' && options?.method === 'POST') {
+      upload((options.body as FormData).get('file'));
+      return Response.json(source, { status: 201 });
+    }
+    if (url === '/api/sources/office') return Response.json(source);
+    if (url === '/api/source-versions/office-v1/content') {
+      return Response.json({ text: '## 材料摘要\n\n| 项目 | 数量 |\n| --- | --- |\n| 验收 | 12 |', segments: [] });
+    }
+    if (['/api/sources', '/api/deliveries', '/api/asset-deletions'].includes(url)) return Response.json([]);
+    return Response.json({ detail: 'unexpected URL' }, { status: 404 });
+  });
+  render(
+    <MemoryRouter initialEntries={['/sources']}>
+      <Routes>
+        <Route path="/sources" element={<SourcesPage />} />
+        <Route path="/sources/:sourceId" element={<SourcePage />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+  await userEvent.click(screen.getByRole('button', { name: '导入材料' }));
+  const input = screen.getByLabelText('上传材料文件');
+  expect(input).toHaveAttribute('accept', '.md,.txt,.pdf,.docx,.pptx,.xlsx');
+  expect(screen.getByText('Markdown / TXT / PDF / Word / PPT / Excel · 最大 10 MiB')).toBeVisible();
+  expect(screen.getByText('PDF 后台解析，最多 40 页，支持普通中英文扫描页。')).toBeVisible();
+  await userEvent.upload(input, file);
+  expect(await screen.findByRole('heading', { name: '材料摘要' })).toBeVisible();
+  expect(upload).toHaveBeenCalledExactlyOnceWith(file);
+  expect(screen.getByRole('table')).toHaveTextContent('验收');
+  expect(screen.getByRole('link', { name: '下载原件' })).toHaveAttribute(
+    'href',
+    '/api/source-versions/office-v1/original',
+  );
+});
+
+it('clears the file input value after selection so the same filename can be re-uploaded after an error', async () => {
+  const first = new File(['bad'], '修正重传.docx', {
+    type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  });
+  const second = new File(['good'], '修正重传.docx', {
+    type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  });
+  let attempts = 0;
+  vi.stubGlobal('fetch', async (url: string, options?: RequestInit) => {
+    if (url === '/api/sources/upload' && options?.method === 'POST') {
+      attempts += 1;
+      if (attempts === 1) {
+        return Response.json({ detail: '文件已损坏' }, { status: 422 });
+      }
+      return Response.json(
+        {
+          id: 'office-retry',
+          version_id: 'office-retry-v1',
+          version: 1,
+          title: '修正重传.docx',
+          kind: 'file',
+          origin: null,
+          status: 'ready',
+          body_format: 'markdown',
+          original_available: true,
+          segments: [],
+        },
+        { status: 201 },
+      );
+    }
+    if (url === '/api/sources/office-retry') {
+      return Response.json({
+        id: 'office-retry',
+        version_id: 'office-retry-v1',
+        version: 1,
+        title: '修正重传.docx',
+        kind: 'file',
+        origin: null,
+        status: 'ready',
+        body_format: 'markdown',
+        original_available: true,
+        segments: [],
+      });
+    }
+    if (url === '/api/source-versions/office-retry-v1/content') {
+      return Response.json({ text: '重试成功正文', segments: [] });
+    }
+    if (['/api/sources', '/api/deliveries', '/api/asset-deletions'].includes(url)) return Response.json([]);
+    return Response.json({ detail: 'unexpected URL' }, { status: 404 });
+  });
+  render(
+    <MemoryRouter initialEntries={['/sources']}>
+      <Routes>
+        <Route path="/sources" element={<SourcesPage />} />
+        <Route path="/sources/:sourceId" element={<SourcePage />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+  await userEvent.click(screen.getByRole('button', { name: '导入材料' }));
+  const input = screen.getByLabelText('上传材料文件') as HTMLInputElement;
+  await userEvent.upload(input, first);
+  expect(await screen.findByText('文件已损坏')).toBeVisible();
+  expect(input.value).toBe('');
+  await userEvent.upload(input, second);
+  expect(await screen.findByText('重试成功正文')).toBeVisible();
+  expect(attempts).toBe(2);
+});

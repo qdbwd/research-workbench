@@ -243,17 +243,21 @@ export function MaterialPickerDialog({
               <strong className="text-sm font-semibold text-ink">
                 {importBusy ? '正在上传并导入…' : '点击选择本地文件'}
               </strong>
-              <span className="text-muted">Markdown / TXT / PDF · 最大 10 MiB</span>
+              <span className="text-muted">Markdown / TXT / PDF / Word / PPT / Excel · 最大 10 MiB</span>
               <span className="text-[11px] text-muted">
                 导入后留在当前对话并自动勾选，不跳离页面
               </span>
               <input
                 aria-label="选择本地材料文件"
                 type="file"
-                accept=".md,.txt,.pdf"
+                accept=".md,.txt,.pdf,.docx,.pptx,.xlsx"
                 disabled={importBusy}
                 className="sr-only"
-                onChange={(event) => void uploadFile(event.target.files?.[0])}
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = '';
+                  void uploadFile(file);
+                }}
               />
             </label>
           )}
