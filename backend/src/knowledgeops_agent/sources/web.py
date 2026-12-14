@@ -56,6 +56,74 @@ SCANNED_PDF_UNSUPPORTED_MESSAGE = (
 )
 
 
+def _strip_leading_yaml_frontmatter(text: str) -> tuple[str, str | None]:
+    """仅检查 Markdown 开头的有限窗口；不加载 YAML，也不改动正文的缩进与换行。"""
+    offset = 0
+    opened = has_key = False
+    title = None
+    # 多读一字，避免恰好把超长行截成合法分隔符。
+    for number, raw_line in enumerate(text[:8001].splitlines(keepends=True), 1):
+        offset += len(raw_line)
+        if number > 100 or offset > 8000:
+            break
+        line = raw_line.rstrip()
+        if number == 1:
+            line = line.removeprefix("\ufeff")
+        if not line:
+            continue
+        if not opened:
+            if line != "---":
+                break
+            opened = True
+            continue
+        if line in {"---", "..."}:
+            if not has_key:
+                break
+            # 只移除分隔符后的完整空行，保留首行代码的缩进。
+            while blank := _BLANK_MARKDOWN_LINE.match(text, offset):
+                offset = blank.end()
+            body = text[offset:]
+            if len(body.strip()) >= 60:
+                return body, title
+            break
+        stripped = line.lstrip()
+        if (not has_key and stripped.startswith(("~~~", "```", "# "))) or line.startswith(("~~~", "```")):
+            break
+        key = re.match(r"([A-Za-z0-9_.-]+)[ \t]*:(?=[ \t]|$)", line)
+        if key:
+            has_key = True
+            if key[1] == "title":
+                value = line[key.end():].strip()
+                if len(value) >= 2 and value[0] in "\"'" and value[-1] == value[0]:
+                    value = value[1:-1].strip()
+                if value and value not in {"|", ">", "|-", ">-", "|+", ">+"}:
+                    title = value[:500]
+    return text, None
+
+
+_BLANK_MARKDOWN_LINE = re.compile(r"[ \t]*(?:\r\n?|\n)")
+
+
+def _markdown_heading(text: str) -> str | None:
+    """优先选正文首个一级标题，不把围栏中的注释当作文档标题。"""
+    fence = ""
+    for raw_line in text.removeprefix("\ufeff").splitlines():
+        line = raw_line.lstrip(" ")
+        if len(raw_line) - len(line) > 3:
+            continue
+        if fence:
+            if line.startswith(fence) and not line.rstrip().strip(fence[0]):
+                fence = ""
+            continue
+        if line.startswith(("```", "~~~")):
+            marker = line[:len(line) - len(line.lstrip(line[0]))]
+            if marker[0] != "`" or "`" not in line[len(marker):]:
+                fence = marker
+        elif line.startswith(("# ", "#\t")) and (heading := line[1:].strip()):
+            return heading[:500]
+    return None
+
+
 def public_url(value: str) -> httpx.URL:
     """仅允许标准端口的公开 HTTP(S) 页面，不接受凭据、文件路径或本地协议。"""
     if len(value) > 4096:
@@ -604,6 +672,9 @@ class WebResearchService:
             body = snapshot.data.decode("utf-8", errors="replace").replace("\x00", "")
             if snapshot.mime_type == "text/plain":
                 body = body.strip()
+            else:
+                body, frontmatter_title = _strip_leading_yaml_frontmatter(body)
+                title = frontmatter_title or _markdown_heading(body) or snapshot.url
             body_format = "markdown" if snapshot.mime_type == "text/markdown" else "text"
             parser = "text-v1"
             content_kind = "html"

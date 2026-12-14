@@ -63,17 +63,13 @@ def save_changeset(changeset_id: str, body: RevisionInput, request: Request):
 @router.post("/api/changesets/{changeset_id}/publish")
 def publish(changeset_id: str, body: PublishInput, request: Request):
     service = svc(request).knowledge
-    draft = service.get_draft(changeset_id)
-    if draft["status"] != "published":
-        service.approve(
-            changeset_id,
-            confirm_impact=body.confirm_impact,
-            expected_revision=body.expected_revision,
-        )
+    # 审批与发布共用一个事务；版本冲突时不能留下可被后续请求消费的授权。
     return service.publish(
         changeset_id,
         idempotency_key=f"publish:{changeset_id}",
         expected_revision=body.expected_revision,
+        user_approval=True,
+        confirm_impact=body.confirm_impact,
     )
 
 

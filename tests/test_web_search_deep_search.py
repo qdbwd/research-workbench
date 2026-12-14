@@ -7,7 +7,7 @@
 4. 在线纯文本 PDF 零 OCR 与扫描件提示 / 魔数 / 体积 / SSRF 校验 + 动态页原子无头降级隔离 + 中英双语片段定位；
 5. 程序化计划门控（未批拦截、confirm 批准 / steer 微调 / fallback_light 降级、skip 零中断、普通聊天禁擅自升级、研发自动开关、重启不误杀）；
 6. 内置只读搜索子 Agent（不写用户表、白名单不含写/浏览器工具、单根 2 并发硬上限、共享根预算）；
-7. L3 临时网页快照零污染 L1、批量幂等保留 + 知识集入队 + 研发锚定、24h 清理与活跃 Run 保护、410 带外链、删会话不删 L1、研发交付自动固化防 24h 断链。
+7. L3 临时网页快照零污染 L1、批量幂等保留 + 知识集入队 + 研发锚定、24h 清理与活跃 Run 保护、410 带外链、删会话不删 L1、研发交付不自动入库，过期后回退原外链。
 """
 
 from __future__ import annotations
@@ -70,6 +70,8 @@ from knowledgeops_agent.persistence.models import (
     RunQuestion,
     RunResourceSnapshot,
     Source,
+    SourceUse,
+    SourceVersion,
     SubagentDefinition,
     WebSearchSnapshot,
     utcnow,
@@ -1405,7 +1407,7 @@ def test_builtin_deep_search_worker_manifest_limits_and_budget(services):
 
 
 # ---------------------------------------------------------------------------
-# 7. L3 快照零污染 L1、批量幂等保留、24h 清理、410、删会话方案 B 与研发交付自动固化（1A+2A）
+# 7. L3 快照零污染 L1、批量幂等保留、24h 清理、410、删会话方案 B 与研发交付仅手动保留（ADR 0044）
 # ---------------------------------------------------------------------------
 
 
@@ -1580,8 +1582,9 @@ def test_l3_snapshot_lifecycle_retain_expire_and_conversation_deletion(client, s
         assert kept_src is not None and kept_src.deleted_at is None
 
 
-def test_research_delivery_auto_promotes_referenced_web_snapshots_2a(client, services):
-    """2A 闭环：submit_research_delivery 自动固化正文引用的临时快照至 L1 + 锚定分支，24h 后验收与转草稿永不断链。"""
+@pytest.mark.parametrize("reference", ["explicit", "internal", "external"])
+def test_research_delivery_snapshots_stay_temporary_until_manual_retention(client, services, reference):
+    """C1/C2/C4：仅凭本分支快照可交付，引用不入库；过期后可验收和转知识草稿。"""
     now_box = [utcnow()]
     snap_svc = WebSnapshotService(services.sessions, now=lambda: now_box[0])
 
@@ -1613,9 +1616,14 @@ def test_research_delivery_auto_promotes_referenced_web_snapshots_2a(client, ser
         run_id=claimed["id"],
     )
 
-    # 交付前 L1 无此网页来源
-    assert all(s["origin"] != cited["url"] for s in services.sources.list_sources())
-
+    # 无源材料和其他依据，分别仅用显式 ID、站内链接或外链提交。
+    target = f"/api/web-snapshots/{cited['id']}"
+    diagnosis = {
+        "explicit": "主备切换可自动同步槽位。",
+        "internal": f"依据 [PG 17 Logical Replication]({target}) 判断。",
+        "external": f"依据 [PG 17 Logical Replication]({cited['url']}?utm_source=trial#slot \"文档\") 判断。",
+    }[reference]
+    assert services.sources.list_sources() == []
     submit_res = research_deliveries.submit(
         services.jobs,
         claimed["id"],
@@ -1623,43 +1631,54 @@ def test_research_delivery_auto_promotes_referenced_web_snapshots_2a(client, ser
         "call-delivery-2a",
         {
             "title": "PostgreSQL 17 逻辑复制高可用调研报告",
-            "diagnosis": f"依据官方文档 [PG 17 Logical Replication](/api/web-snapshots/{cited['id']})，主备切换可自动同步槽位。",
+            "diagnosis": diagnosis,
             "recommendations": "升级至 PG 17 并开启 sync_replication_slots。",
             "limitations": "",
             "source_version_ids": [],
             "evidence_ids": [],
+            "web_snapshot_ids": [cited["id"]] if reference == "explicit" else [],
         },
     )
-    assert len(submit_res["auto_promoted_web_sources"]) == 1
-    promoted_info = submit_res["auto_promoted_web_sources"][0]
-    assert promoted_info["snapshot_id"] == cited["id"]
-
-    # 核验：cited 已升格为 L1 并锚定进分支 material_refs；unused 仍为 L3 active
+    assert "auto_promoted_web_sources" not in submit_res
+    assert submit_res["web_snapshots"] == [{
+        "snapshot_id": cited["id"], "title": cited["title"], "url": cited["url"],
+        "target_url": target, "status": "active", "promoted_source_id": None, "promoted_version_id": None,
+    }]
     with services.sessions() as session:
-        assert session.get(WebSearchSnapshot, cited["id"]).status == "promoted"
+        for model in (Source, SourceVersion, SourceUse, RagIndexJob):
+            assert session.scalar(select(model).limit(1)) is None
+        assert session.get(WebSearchSnapshot, cited["id"]).status == "active"
         assert session.get(WebSearchSnapshot, unused["id"]).status == "active"
         branch = session.get(ResearchBranch, task["write_branch_id"])
         head = session.get(ResearchRevision, branch.head_revision_id)
-        assert any(
-            ref["source_version_id"] == promoted_info["source_version_id"]
-            for ref in head.state.get("material_refs", [])
-        )
+        assert not head.state.get("material_refs")
+        delivery = session.get(ResearchDelivery, submit_res["delivery_id"])
+        assert delivery.content["web_snapshots"] == submit_res["web_snapshots"]
+        assert delivery.content["auto_promoted_web_sources"] == []
+        assert delivery.content["source_version_ids"] == []
+        if reference == "external":
+            assert delivery.content["diagnosis"] == f'依据 [PG 17 Logical Replication]({target} "文档") 判断。'
+        else:
+            assert delivery.content["diagnosis"] == diagnosis
+    assert client.get(target).status_code == 200
 
     # 完成主运行推进交付进入 submitted
     services.jobs.finish(claimed["id"], "w-deliv-2a", status="completed", outcome={"kind": "answered", "answer": "done"})
 
-    # 推进时间超过 24 小时执行过期清理：unused 被过期清空，cited 保持 promoted 完好
+    # 推进超过 24 小时：已引用和未引用的临时快照一视同仁，旧引用可回到原网页。
     now_box[0] = now_box[0] + timedelta(hours=25)
     WebSnapshotService(services.sessions, now=lambda: now_box[0]).expire_due(limit=50)
     with services.sessions() as session:
         assert session.get(WebSearchSnapshot, unused["id"]).status == "expired"
-        assert session.get(WebSearchSnapshot, cited["id"]).status == "promoted"
+        assert session.get(WebSearchSnapshot, cited["id"]).status == "expired"
         delivery = session.get(ResearchDelivery, submit_res["delivery_id"])
         assert delivery.status == "submitted"
         task_row = session.get(ResearchBranch, delivery.branch_id)
         assert task_row is not None
 
-    # 24 小时后依然可以正常验收通过并转为知识库草稿，永不断链
+    expired = client.get(target)
+    assert expired.status_code == 410 and expired.json()["meta"]["url"] == cited["url"]
+    # 已有过期弱引用不阻塞成果验收与转知识库草稿。
     with services.sessions() as session:
         from knowledgeops_agent.persistence.models import ResearchTask
 
@@ -1677,7 +1696,7 @@ def test_research_delivery_auto_promotes_referenced_web_snapshots_2a(client, ser
             expected_control_version=cv,
             source_revision_id=src_rev,
             action="accept",
-            reason="外部引用已固化，验收通过",
+            reason="外部引用已核对，验收通过",
         ),
     )
     assert reviewed["delivery"]["status"] == "accepted"
@@ -1689,11 +1708,37 @@ def test_research_delivery_auto_promotes_referenced_web_snapshots_2a(client, ser
         DeliveryToKnowledgeDraft(operation_id="draft-2a-1", category="database", tags=["pg17"]),
     )
     assert draft_res["draft"]["id"]
-    # 已固化快照 24h 后依然可读 200
-    snap_after = WebSnapshotService(services.sessions, now=lambda: now_box[0]).read_page(
-        cited["id"], sources=services.sources
+    body = draft_res["draft"]["operations"][0]["body"]
+    assert "## 外部参考网页" in body and "已固化" not in body and "已保留" not in body
+    assert f"- [{cited['title']}]({target})（原链接：{cited['url']}）" in body
+    assert services.sources.list_sources() == []
+
+
+def test_delivery_invalid_version_has_no_uncommitted_candidates(client, services):
+    """C3：校验失败不应在候选 ID 中留下事务回滚后不存在的版本。"""
+    conv, task = create_task(client)
+    run = services.jobs.enqueue(conv, "核查候选版本", request_key="delivery-ghost")
+    claimed = services.jobs.claim("w-ghost", run_id=run["id"], generation=run["generation"])
+    source = services.sources.import_text("已读", "唯一真实已读版本", conversation_id=conv)
+    services.sources.read_segment(source["segments"][0]["id"], root_id=claimed["id"])
+    snap = WebSnapshotService(services.sessions).save_snapshot(
+        conversation_id=conv, url="https://example.org/docs", title="交付依据",
+        content_text="临时网页研究材料", authority_tier="primary", content_kind="html",
     )
-    assert snap_after["promoted_source_id"] == promoted_info["source_id"]
+    with services.sessions() as session:
+        old_head = session.get(ResearchBranch, task["write_branch_id"]).head_revision_id
+    with pytest.raises(ValueError, match="材料主 ID") as error:
+        research_deliveries.submit(services.jobs, claimed["id"], "w-ghost", "invalid-version", {
+            "title": "候选校验", "diagnosis": "正文", "recommendations": "建议", "limitations": "",
+            "source_version_ids": [source["id"]], "web_snapshot_ids": [snap["id"]],
+        })
+    assert str(error.value).endswith(f"当前分支可用的 source_version_ids：{source['version_id']}。")
+    with services.sessions() as session:
+        assert list(session.scalars(select(SourceVersion.id))) == [source["version_id"]]
+        assert session.get(WebSearchSnapshot, snap["id"]).status == "active"
+        branch = session.get(ResearchBranch, task["write_branch_id"])
+        assert branch.head_revision_id == old_head and branch.pending_delivery_id is None
+        assert session.scalar(select(ResearchDelivery)) is None
 
 
 # ---------------------------------------------------------------------------
@@ -1702,7 +1747,7 @@ def test_research_delivery_auto_promotes_referenced_web_snapshots_2a(client, ser
 
 
 def test_r1_p0_1_delivery_2a_rewrite_cross_branch_expired(client, services):
-    """P0-1：2A 交付改写为永久 L1 链接、删原会话不 404、禁跨分支串用、拒过期快照。"""
+    """P0-1/C2：仅手动保留的永久材料可跨会话存续；跨分支、过期、已删 L1 必须拒绝。"""
     from knowledgeops_agent.persistence.models import (
         ChangeSet,
         Conversation,
@@ -1824,7 +1869,34 @@ def test_r1_p0_1_delivery_2a_rewrite_cross_branch_expired(client, services):
             },
         )
 
-    # 3. 合法 2A 提交 -> 交付正文改写为永久 L1 链接，不再残留 /api/web-snapshots/
+    # 已手动保留的 L1 若被删除，旧快照绝不允许借交付复活。
+    dead = snap_svc.save_snapshot(
+        conversation_id=conv_id, url="https://example.org/deleted", title="已删除资料",
+        content_text="删除后不复活", authority_tier="primary", content_kind="html",
+    )
+    retained = client.post("/api/web-snapshots/retain", json={"snapshot_ids": [dead["id"]]})
+    dead_source_id = retained.json()["retained"][0]["source_id"]
+    with services.sessions.begin() as session:
+        session.get(Source, dead_source_id).deleted_at = now_box[0]
+    with pytest.raises(ValueError, match="过期"):
+        research_deliveries.submit(services.jobs, claimed["id"], "w-p0-1", "dead-version", {
+            "title": "旧保留", "diagnosis": "不可复活", "recommendations": "另选",
+            "limitations": "", "web_snapshot_ids": [dead["id"]],
+        })
+    with services.sessions() as session:
+        assert session.get(Source, dead_source_id).deleted_at is not None
+
+    # 3. 唯有用户显式保留后，交付中使用固定材料预览路径，删原会话不受影响。
+    retained = client.post("/api/web-snapshots/retain", json={"snapshot_ids": [cited["id"]]})
+    assert retained.status_code == 200
+    promoted = retained.json()["retained"][0]
+    perm_link = f"/sources/{promoted['source_id']}?version={promoted['version_id']}"
+    internal = f"/api/web-snapshots/{cited['id']}"
+    external = f"[PG 17 WAL Intro]({cited['url']})"
+    untouched = (
+        f"`{external}`\n```text\n[例](/api/web-snapshots/missing)\n```\n"
+        f"~~~\n{external}\n~~~\n[无关](https://example.org/unmatched)"
+    )
     submit_res = research_deliveries.submit(
         services.jobs,
         claimed["id"],
@@ -1832,21 +1904,23 @@ def test_r1_p0_1_delivery_2a_rewrite_cross_branch_expired(client, services):
         "call-p0-1-ok",
         {
             "title": "PG 17 WAL 调研",
-            "diagnosis": f"依据 [PG 17 WAL Intro](/api/web-snapshots/{cited['id']}) 分析结论。",
-            "recommendations": f"详情见 /api/web-snapshots/{cited['id']} 配置项。",
-            "limitations": "",
+            "diagnosis": f"依据 [PG 17 WAL Intro]({internal}) 分析结论。",
+            "recommendations": f"详情见 {external} 配置项。",
+            "limitations": untouched,
             "source_version_ids": [],
             "evidence_ids": [],
         },
     )
-    promoted = submit_res["auto_promoted_web_sources"][0]
-    perm_link = f"/api/source-versions/{promoted['source_version_id']}/content"
+    assert len(submit_res["web_snapshots"]) == 1
+    assert submit_res["web_snapshots"][0]["target_url"] == perm_link
+    assert submit_res["web_snapshots"][0]["promoted_version_id"] == promoted["version_id"]
     with services.sessions() as session:
         deliv = session.get(ResearchDelivery, submit_res["delivery_id"])
         assert "/api/web-snapshots/" not in deliv.content["diagnosis"]
         assert "/api/web-snapshots/" not in deliv.content["recommendations"]
         assert perm_link in deliv.content["diagnosis"]
         assert perm_link in deliv.content["recommendations"]
+        assert deliv.content["limitations"] == untouched
 
     # 完成运行、验收、转知识草稿
     services.jobs.finish(claimed["id"], "w-p0-1", status="completed", outcome={"kind": "answered", "answer": "ok"})
@@ -1877,9 +1951,36 @@ def test_r1_p0_1_delivery_2a_rewrite_cross_branch_expired(client, services):
     with services.sessions() as session:
         cs = session.get(ChangeSet, draft_id)
         draft_body = cs.operations[0]["body"]
-        assert "/api/web-snapshots/" not in draft_body
+        assert internal not in draft_body
+        assert untouched in draft_body
+        assert "已保留" in draft_body and "已固化" not in draft_body
         assert perm_link in draft_body
         assert "PG 17 WAL Intro" in draft_body
+
+    # C4：真实历史 2A 字段可能已把诊断改成旧内容 API，仍须转成可在侧栏预览的永久链接。
+    legacy = f"/api/source-versions/{promoted['version_id']}/content"
+    with services.sessions.begin() as session:
+        row = session.get(ResearchDelivery, submit_res["delivery_id"])
+        original = row.content
+        row.content = {
+            **row.content, "diagnosis": f"[旧内容]({legacy})", "recommendations": f"[旧快照]({internal})",
+            "web_snapshots": [],
+            "auto_promoted_web_sources": [{
+                "snapshot_id": cited["id"], "title": cited["title"], "url": cited["url"],
+                "source_id": promoted["source_id"], "source_version_id": promoted["version_id"],
+                "permanent_url": legacy, "already_promoted": False,
+            }],
+        }
+    old_draft = research_deliveries.knowledge_draft(
+        services.knowledge, task["id"], submit_res["delivery_id"],
+        DeliveryToKnowledgeDraft(operation_id="pre-0044-draft", title="旧版成果", category="db", tags=["pg"]),
+    )
+    old_body = old_draft["draft"]["operations"][0]["body"]
+    assert f"[旧内容]({perm_link})" in old_body and f"[旧快照]({perm_link})" in old_body
+    assert legacy not in old_body and "已固化" in old_body
+
+    with services.sessions.begin() as session:
+        session.get(ResearchDelivery, submit_res["delivery_id"]).content = original
 
     # 4. 删除原研发会话 -> 永久 L1 材料、交付与知识草稿 100% 正常可读无 404 死链
     preview = client.get(f"/api/conversations/{conv_id}/deletion-preview").json()
@@ -1894,7 +1995,7 @@ def test_r1_p0_1_delivery_2a_rewrite_cross_branch_expired(client, services):
             break
     assert services.lifecycle.conversations.jobs.get(del_job_id)["status"] == "completed"
     # L1 永久内容接口 200 可读
-    perm_res = client.get(perm_link)
+    perm_res = client.get(f"/api/source-versions/{promoted['version_id']}/content")
     assert perm_res.status_code == 200
     assert "Write-Ahead Logging" in perm_res.json()["text"]
 
@@ -2766,3 +2867,299 @@ def test_r1_p2_bundle_edge_cases(client, services):
         WebSearchConfigV2(),
     )
     assert allowed_ro is False and state_ro == "not_needed"
+
+
+def test_exec36_r1_p1_1_inline_triple_backticks_do_not_bypass_validation_or_blank_excerpt(client, services):
+    """EXEC-36 R1 P1-1：行首行内三反引号（info string 含反引号）不是围栏，不得吞噬后文绕过快照校验或截空摘要。"""
+    from knowledgeops_agent.persistence.models import (
+        Conversation,
+        ResearchBranchConversation,
+        new_id,
+    )
+
+    now_box = [utcnow()]
+    snap_svc = WebSnapshotService(services.sessions, now=lambda: now_box[0])
+    conv_id, task = create_task(client)
+    run = services.jobs.enqueue(conv_id, "执行研发交付围栏校验", request_key="exec36-p1-1-run")
+    claimed = services.jobs.claim("w-e36-p1-1", run_id=run["id"], generation=run["generation"])
+
+    # 构造过期快照与跨分支快照
+    expired_snap = snap_svc.save_snapshot(
+        conversation_id=conv_id,
+        url="https://example.org/e36-expired",
+        title="Expired Snap",
+        content_text="Temporary expired page content for fence bypass check. " * 4,
+        authority_tier="community",
+        content_kind="html",
+    )
+    with services.sessions.begin() as session:
+        exp_row = session.get(WebSearchSnapshot, expired_snap["id"])
+        exp_row.status = "expired"
+        exp_row.content_text = ""
+        exp_row.expired_at = now_box[0]
+
+    with services.sessions.begin() as session:
+        other_conv = Conversation(title="P1-1另一分支会话")
+        session.add(other_conv)
+        session.flush()
+        other_branch_id, other_rev_id = new_id(), new_id()
+        session.add(ResearchBranch(id=other_branch_id, task_id=task["id"], name="side-p1-1", head_revision_id=other_rev_id))
+        session.flush()
+        session.add(
+            ResearchRevision(
+                id=other_rev_id, branch_id=other_branch_id, number=1, schema_version=1,
+                state={"brief": {"goal": "side"}, "material_refs": []}, content_hash="c" * 64,
+                actor="user", origin="fork", reason="side",
+            )
+        )
+        session.flush()
+        session.add(ResearchBranchConversation(research_task_id=task["id"], branch_id=other_branch_id, conversation_id=other_conv.id))
+        other_conv_id = other_conv.id
+    cross_snap = snap_svc.save_snapshot(
+        conversation_id=other_conv_id,
+        url="https://example.org/e36-cross",
+        title="Cross Branch Snap",
+        content_text="Cross branch content must not bypass validation via inline triple backticks. " * 4,
+        authority_tier="primary",
+        content_kind="html",
+    )
+
+    # 行首行内三反引号后的过期/跨分支快照必须被拦截（即使填写了局限说明也不得绕过）
+    with pytest.raises(ValueError, match="过期"):
+        research_deliveries.submit(
+            services.jobs, claimed["id"], "w-e36-p1-1", "e36-p1-1-exp",
+            {
+                "title": "行首行内三反引号过期校验",
+                "diagnosis": f"```foo``` 是命令，参考 [Expired](/api/web-snapshots/{expired_snap['id']})",
+                "recommendations": "无", "limitations": "已有局限说明", "source_version_ids": [], "evidence_ids": [],
+            },
+        )
+    with pytest.raises(ValueError, match="不属于当前"):
+        research_deliveries.submit(
+            services.jobs, claimed["id"], "w-e36-p1-1", "e36-p1-1-cross",
+            {
+                "title": "行首行内三反引号跨分支校验",
+                "diagnosis": f"```foo``` 是命令，参考 [Cross](/api/web-snapshots/{cross_snap['id']})",
+                "recommendations": "无", "limitations": "已有局限说明", "source_version_ids": [], "evidence_ids": [],
+            },
+        )
+
+    # _chat_excerpt 不得把行首行内三反引号当成未闭合围栏而截空成 "…"
+    sample = "```foo``` 是命令，参考 [文档](https://example.com) 的详细说明。"
+    excerpt = research_deliveries._chat_excerpt(sample, 1200)
+    assert excerpt == sample and excerpt != "…"
+
+
+def test_exec36_r1_p1_2_stray_backticks_across_paragraphs_do_not_mask_links(client, services):
+    """EXEC-36 R1 P1-2：跨空行的孤立反引号不得遮蔽中间段落的跨分支快照或合法外链改写。"""
+    from knowledgeops_agent.persistence.models import (
+        Conversation,
+        ResearchBranchConversation,
+        new_id,
+    )
+
+    snap_svc = WebSnapshotService(services.sessions)
+    conv_id, task = create_task(client)
+    run = services.jobs.enqueue(conv_id, "执行跨段孤立反引号测试", request_key="exec36-p1-2-run")
+    claimed = services.jobs.claim("w-e36-p1-2", run_id=run["id"], generation=run["generation"])
+
+    valid_snap = snap_svc.save_snapshot(
+        conversation_id=conv_id,
+        url="https://docs.python.org/3/library/itertools.html",
+        title="Itertools Docs",
+        content_text="Functions creating iterators for efficient looping. " * 6,
+        authority_tier="primary",
+        content_kind="html",
+        root_run_id=claimed["id"],
+        run_id=claimed["id"],
+    )
+    with services.sessions.begin() as session:
+        other_conv = Conversation(title="P1-2另一分支会话")
+        session.add(other_conv)
+        session.flush()
+        other_branch_id, other_rev_id = new_id(), new_id()
+        session.add(ResearchBranch(id=other_branch_id, task_id=task["id"], name="side-p1-2", head_revision_id=other_rev_id))
+        session.flush()
+        session.add(
+            ResearchRevision(
+                id=other_rev_id, branch_id=other_branch_id, number=1, schema_version=1,
+                state={"brief": {"goal": "side"}, "material_refs": []}, content_hash="d" * 64,
+                actor="user", origin="fork", reason="side",
+            )
+        )
+        session.flush()
+        session.add(ResearchBranchConversation(research_task_id=task["id"], branch_id=other_branch_id, conversation_id=other_conv.id))
+        other_conv_id = other_conv.id
+    cross_snap = snap_svc.save_snapshot(
+        conversation_id=other_conv_id,
+        url="https://docs.python.org/3/library/functools.html",
+        title="Functools Docs",
+        content_text="Higher-order functions and operations on callable objects. " * 6,
+        authority_tier="primary",
+        content_kind="html",
+    )
+
+    # 1. 跨空行孤立反引号夹着跨分支快照 -> 必须拦截（即使填写了局限说明也不得绕过）
+    with pytest.raises(ValueError, match="不属于当前"):
+        research_deliveries.submit(
+            services.jobs, claimed["id"], "w-e36-p1-2", "e36-p1-2-cross",
+            {
+                "title": "跨段反引号跨分支校验",
+                "diagnosis": f"首段误留孤立反引号 `\n\n中间段引用 [Cross](/api/web-snapshots/{cross_snap['id']})\n\n尾段再出现反引号 `",
+                "recommendations": "无", "limitations": "已有局限说明", "source_version_ids": [], "evidence_ids": [],
+            },
+        )
+
+    # 2. 跨空行孤立反引号夹着合法外链 -> 必须正常改写为站内快照链接
+    res = research_deliveries.submit(
+        services.jobs, claimed["id"], "w-e36-p1-2", "e36-p1-2-ok",
+        {
+            "title": "跨段反引号合法外链改写",
+            "diagnosis": f"首段孤立反引号 `\n\n请参考 [Itertools]({valid_snap['url']})\n\n尾段孤立反引号 `",
+            "recommendations": "保持段落边界校验。",
+            "limitations": "", "source_version_ids": [], "evidence_ids": [],
+        },
+    )
+    with services.sessions() as session:
+        deliv = session.get(ResearchDelivery, res["delivery_id"])
+        assert f"[Itertools](/api/web-snapshots/{valid_snap['id']})" in deliv.content["diagnosis"]
+
+
+def test_exec36_r1_p2_2_retained_snapshot_query_fragment_and_bare_path_rewrite(client, services):
+    """EXEC-36 R1 P2-2：已手动保留快照带 ?query/#fragment 的 Markdown 链接与正文裸路径均改写为永久 L1 链接。"""
+    snap_svc = WebSnapshotService(services.sessions)
+    conv_id, _ = create_task(client)
+    run = services.jobs.enqueue(conv_id, "执行已保留快照多形态改写", request_key="exec36-p2-2-run")
+    claimed = services.jobs.claim("w-e36-p2-2", run_id=run["id"], generation=run["generation"])
+
+    snap = snap_svc.save_snapshot(
+        conversation_id=conv_id,
+        url="https://docs.python.org/3/library/collections.html",
+        title="Collections Docs",
+        content_text="Container datatypes providing alternatives to Python general purpose built-in containers. " * 6,
+        authority_tier="primary",
+        content_kind="html",
+        root_run_id=claimed["id"],
+        run_id=claimed["id"],
+    )
+    retained = client.post("/api/web-snapshots/retain", json={"snapshot_ids": [snap["id"]]}).json()["retained"][0]
+    perm_link = f"/sources/{retained['source_id']}?version={retained['version_id']}"
+    code_sample = f"`/api/web-snapshots/{snap['id']}`"
+
+    res = research_deliveries.submit(
+        services.jobs, claimed["id"], "w-e36-p2-2", "e36-p2-2-ok",
+        {
+            "title": "多形态已保留链接改写",
+            "diagnosis": (
+                f"见 [Collections](/api/web-snapshots/{snap['id']}?start=0#sec-1) "
+                f"以及直接粘贴的 /api/web-snapshots/{snap['id']}。"
+            ),
+            "recommendations": f"带参裸路径 /api/web-snapshots/{snap['id']}?start=10，示例 {code_sample} 保持原样。",
+            "limitations": "", "source_version_ids": [], "evidence_ids": [],
+        },
+    )
+    with services.sessions() as session:
+        deliv = session.get(ResearchDelivery, res["delivery_id"])
+        assert f"[Collections]({perm_link})" in deliv.content["diagnosis"]
+        assert f"直接粘贴的 {perm_link}。" in deliv.content["diagnosis"]
+        assert "/api/web-snapshots/" not in deliv.content["diagnosis"]
+        assert f"带参裸路径 {perm_link}，示例 {code_sample} 保持原样。" == deliv.content["recommendations"]
+
+
+def test_exec36_r1_p2_3_knowledge_draft_upgrades_post_submit_retained_snapshots(client, services):
+    """EXEC-36 R1 P2-3：提交时为 active、提交后手动保留的快照转知识草稿时同步升级为永久链接；已过期或已删 L1 静默沿用冻结元数据。"""
+    from knowledgeops_agent.persistence.models import ChangeSet, ResearchTask
+
+    now_box = [utcnow()]
+    snap_svc = WebSnapshotService(services.sessions, now=lambda: now_box[0])
+    conv_id, task = create_task(client)
+    run = services.jobs.enqueue(conv_id, "执行交付后保留再转草稿", request_key="exec36-p2-3-run")
+    claimed = services.jobs.claim("w-e36-p2-3", run_id=run["id"], generation=run["generation"])
+
+    snap_later_retained = snap_svc.save_snapshot(
+        conversation_id=conv_id,
+        url="https://docs.python.org/3/library/sqlite3.html",
+        title="SQLite3 Docs",
+        content_text="DB-API 2.0 interface for SQLite databases in Python standard library. " * 6,
+        authority_tier="primary",
+        content_kind="html",
+        root_run_id=claimed["id"],
+        run_id=claimed["id"],
+    )
+    snap_later_expired = snap_svc.save_snapshot(
+        conversation_id=conv_id,
+        url="https://example.org/ephemeral-note",
+        title="Ephemeral Note",
+        content_text="Temporary web note that expires before drafting knowledge. " * 6,
+        authority_tier="community",
+        content_kind="html",
+        root_run_id=claimed["id"],
+        run_id=claimed["id"],
+    )
+    snap_retained_then_deleted = snap_svc.save_snapshot(
+        conversation_id=conv_id,
+        url="https://example.org/deleted-after-retain",
+        title="Deleted Retained Note",
+        content_text="Web note retained then soft-deleted before drafting knowledge. " * 6,
+        authority_tier="community",
+        content_kind="html",
+        root_run_id=claimed["id"],
+        run_id=claimed["id"],
+    )
+
+    submit_res = research_deliveries.submit(
+        services.jobs, claimed["id"], "w-e36-p2-3", "e36-p2-3-submit",
+        {
+            "title": "交付后保留同步测试",
+            "diagnosis": (
+                f"依据 [SQLite3](/api/web-snapshots/{snap_later_retained['id']}?start=0) "
+                f"与裸路径 /api/web-snapshots/{snap_later_retained['id']}。"
+            ),
+            "recommendations": (
+                f"另见 [Ephemeral](/api/web-snapshots/{snap_later_expired['id']}) "
+                f"和 [Deleted](/api/web-snapshots/{snap_retained_then_deleted['id']})。"
+            ),
+            "limitations": "", "source_version_ids": [], "evidence_ids": [],
+        },
+    )
+    services.jobs.finish(claimed["id"], "w-e36-p2-3", status="completed", outcome={"kind": "answered", "answer": "ok"})
+    with services.sessions() as session:
+        t_row = session.get(ResearchTask, task["id"])
+        d_row = session.get(ResearchDelivery, submit_res["delivery_id"])
+        cv, src_rev = t_row.control_version, d_row.source_revision_id
+    research_deliveries.review(
+        services.sessions, task["id"], submit_res["delivery_id"],
+        ReviewDelivery(
+            operation_id="e36-p2-3-acc", expected_control_version=cv, source_revision_id=src_rev,
+            action="accept", reason="验收通过",
+        ),
+    )
+
+    # 验收之后：手动保留第 1 条与第 3 条，软删第 3 条 L1，并将第 2 条标过期
+    ret_ok = client.post("/api/web-snapshots/retain", json={"snapshot_ids": [snap_later_retained["id"]]}).json()["retained"][0]
+    perm_link = f"/sources/{ret_ok['source_id']}?version={ret_ok['version_id']}"
+    ret_del = client.post("/api/web-snapshots/retain", json={"snapshot_ids": [snap_retained_then_deleted["id"]]}).json()["retained"][0]
+    with services.sessions.begin() as session:
+        session.get(Source, ret_del["source_id"]).deleted_at = now_box[0]
+        exp_row = session.get(WebSearchSnapshot, snap_later_expired["id"])
+        exp_row.status = "expired"
+        exp_row.content_text = ""
+        exp_row.expired_at = now_box[0]
+
+    # 转知识草稿：不阻塞，第 1 条正文与参考列表同步升级为永久链接并标已保留，第 2/3 条沿用冻结快照链接
+    draft_res = research_deliveries.knowledge_draft(
+        services.knowledge, task["id"], submit_res["delivery_id"],
+        DeliveryToKnowledgeDraft(operation_id="e36-p2-3-draft", category="db", tags=["sqlite"]),
+    )
+    with services.sessions() as session:
+        draft_body = session.get(ChangeSet, draft_res["draft"]["id"]).operations[0]["body"]
+        assert f"[SQLite3]({perm_link})" in draft_body
+        assert f"裸路径 {perm_link}。" in draft_body
+        assert f"/api/web-snapshots/{snap_later_retained['id']}" not in draft_body
+        assert f"[SQLite3 Docs]({perm_link})（原链接：{snap_later_retained['url']}）（已保留）" in draft_body
+        assert f"[Ephemeral Note](/api/web-snapshots/{snap_later_expired['id']})（原链接：{snap_later_expired['url']}）\n" in draft_body or (
+            f"[Ephemeral Note](/api/web-snapshots/{snap_later_expired['id']})（原链接：{snap_later_expired['url']}）" in draft_body
+            and f"[Ephemeral Note](/api/web-snapshots/{snap_later_expired['id']})（原链接：{snap_later_expired['url']}）（已保留）" not in draft_body
+        )
+        assert f"[Deleted Retained Note](/api/web-snapshots/{snap_retained_then_deleted['id']})（原链接：{snap_retained_then_deleted['url']}）" in draft_body
+        assert f"/sources/{ret_del['source_id']}" not in draft_body

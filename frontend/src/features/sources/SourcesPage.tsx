@@ -79,16 +79,20 @@ export function SourcesPage() {
       <ErrorBox message={error} />
       {conversationId && <p className="text-sm text-control">材料将直接保存到材料库并关联到本会话，可跨会话复用；删除本会话不会删除该材料。</p>}
       {importKind === 'file' &&
-        <label className="upload-zone relative mb-5.5 min-h-[285px] cursor-pointer items-center justify-center gap-[15px] rounded-[10px] border border-dashed border-line bg-canvas text-control max-md:min-h-[200px] [&>span]:text-[11px] [&>span]:text-muted [&>input]:max-w-[90%] [&>input]:border-0 [&>input]:bg-transparent [&>input]:p-[5px] [&>input]:text-[11px]">
-          <FileUp size={27} />
-          <strong>{busy ? '正在导入…' : '上传学习材料'}</strong>
-          <span>Markdown / TXT / PDF / Word / PPT / Excel · 最大 10 MiB</span>
-          <span>PDF 后台解析，最多 40 页，支持普通中英文扫描页。</span>
+        <label className="upload-zone relative mb-5.5 flex min-h-[285px] cursor-pointer flex-col items-center justify-center gap-3 rounded-[10px] border border-dashed border-line bg-canvas px-4 py-6 text-center text-control transition-colors hover:border-brand hover:bg-[#eef5f2] focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[#b7d4c9] max-md:min-h-[200px]">
+          <FileUp size={27} aria-hidden="true" />
+          <strong className="text-sm font-semibold text-ink">{busy ? '正在导入…' : '上传学习材料'}</strong>
+          <span className="text-xs text-muted">Markdown / TXT / PDF / Word / PPT / Excel · 最大 10 MiB</span>
+          <span className="text-[11px] text-muted">PDF 后台解析，最多 40 页，支持普通中英文扫描页。</span>
+          <span className="button button-secondary button-compact pointer-events-none mt-1 text-xs">
+            {busy ? '正在导入…' : '选择本地文件'}
+          </span>
           <input
             aria-label="上传材料文件"
             type="file"
             accept=".md,.txt,.pdf,.docx,.pptx,.xlsx"
             disabled={busy}
+            className="sr-only"
             onChange={(e) => {
               const file = e.target.files?.[0];
               e.target.value = '';

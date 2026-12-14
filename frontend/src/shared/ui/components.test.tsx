@@ -13,6 +13,45 @@ afterEach(() => {
 });
 
 describe('reading and review boundaries', () => {
+  it('distinguishes article, source, snapshot and external icons without changing links or previews', async () => {
+    const user = userEvent.setup();
+    const open = vi.fn();
+    render(
+      <MemoryRouter>
+        <Markdown onOpenFile={open} text={[
+          '[文章](/knowledge/doc-1)', '[资料](/sources/src-1)', '[快照](/api/web-snapshots/snap-1)',
+          '[外站](https://example.com)', '[网页](http://example.org)', '[锚点](#section)', '[站内](/runs/run-1)',
+        ].join(' ')} />
+      </MemoryRouter>,
+    );
+    for (const [name, path, icon] of [
+      ['文章', '/knowledge/doc-1', 'lucide-book-open'],
+      ['资料', '/sources/src-1', 'lucide-file-text'],
+      ['快照', '/api/web-snapshots/snap-1', 'lucide-globe'],
+    ]) {
+      const link = screen.getByRole('link', { name });
+      const svg = link.querySelector('svg');
+      expect(svg).toHaveClass('inline-obj-icon', icon);
+      expect(svg).toHaveAttribute('aria-hidden', 'true');
+      expect(svg).toHaveAttribute('width', '13');
+      expect(link).toHaveAttribute('href', path);
+      await user.click(link);
+      expect(open).toHaveBeenLastCalledWith(path, name, link);
+    }
+    for (const [name, url] of [['外站', 'https://example.com'], ['网页', 'http://example.org']]) {
+      const link = screen.getByRole('link', { name });
+      expect(link).toHaveAttribute('href', url);
+      expect(link).toHaveAttribute('target', '_blank');
+      expect(link).toHaveAttribute('rel', 'noreferrer noopener');
+      expect(link.lastElementChild).not.toHaveClass('inline-obj-icon');
+      expect(link.lastElementChild).toHaveClass('lucide-arrow-up-right', 'inline-block', 'align-[-0.12em]', 'ml-0.5', 'shrink-0');
+      expect(link.lastElementChild).toHaveAttribute('aria-hidden', 'true');
+      expect(link.lastElementChild).toHaveAttribute('width', '12');
+      expect(link.lastElementChild).toHaveAttribute('height', '12');
+    }
+    for (const name of ['锚点', '站内']) expect(screen.getByRole('link', { name }).querySelector('svg')).toBeNull();
+  });
+
   it('opens immutable deliveries in their independent reader', () => {
     render(
       <MemoryRouter>

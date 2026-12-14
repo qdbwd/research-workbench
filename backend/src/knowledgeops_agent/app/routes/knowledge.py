@@ -58,10 +58,11 @@ def edit_document(document_id: str, body: EditInput, request: Request):
         "document_id": document_id,
     }
     draft = service.create_draft(root_id, [operation], operation_key=root_id, independently_saved=True)
-    if draft["status"] != "published":
-        service.approve(draft["id"], expected_revision=draft["revision"])
     return service.publish(
-        draft["id"], idempotency_key=root_id, expected_revision=draft["revision"]
+        draft["id"],
+        idempotency_key=root_id,
+        expected_revision=draft["revision"],
+        user_approval=True,
     )
 
 

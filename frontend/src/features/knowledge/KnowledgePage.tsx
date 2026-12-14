@@ -2,9 +2,9 @@ import { DeleteRecord, VersionNotice } from '../../shared/ui/VersionActions';
 import { PreviewSplit, usePreviewTabs } from '../chat/preview/usePreviewTabs';
 import { Select } from '../../shared/ui/Select';
 import { Button } from '../../shared/ui/Button';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowUpRight, Download, History, Search, Pencil, Trash2 } from 'lucide-react';
+import { Archive, ArchiveRestore, ArrowUpRight, Download, History, Search, Pencil, Trash2 } from 'lucide-react';
 import { BackLink } from '../../shared/ui/Workbench';
 import { Dialog } from '../../shared/ui/Dialog';
 import { messageOf, send, useResource } from '../../shared/api/api';
@@ -29,6 +29,10 @@ export function KnowledgePage() {
   const [search, setSearch] = useState('');
   const [archived, setArchived] = useState(false);
   const [deleting, setDeleting] = useState<Knowledge | null>(null);
+  const [actionError, setActionError] = useState('');
+  useEffect(() => {
+    setActionError('');
+  }, [search, archived, version]);
   const result = useResource<Knowledge[]>(
     `/api/knowledge?query=${encodeURIComponent(search)}&include_archived=${archived}`,
     version,
@@ -76,6 +80,7 @@ export function KnowledgePage() {
         </p>
       )}
       <ErrorBox message={result.error} />
+      <ErrorBox message={actionError} />
       {result.error ? null : result.loading ? (
         <Loading />
       ) : result.data?.length ? (
@@ -96,6 +101,7 @@ export function KnowledgePage() {
               </div>
               <div className="flex flex-wrap items-center gap-2">
               <Link className="button button-secondary text-xs" to={`/knowledge/${item.id || item.document_id}`} aria-label={`阅读文章：${item.title}`}>阅读文章</Link>
+              <ArticleLifecycleButton item={item} onError={setActionError} />
               <Button
                 className="button-quiet text-danger"
                 aria-label={`删除文章：${item.title}`}
@@ -127,6 +133,49 @@ export function KnowledgePage() {
         />
       )}
     </>
+  );
+}
+
+function ArticleLifecycleButton({ item, onError }: { item: Knowledge; onError: (message: string) => void }) {
+  const { refresh } = useWorkspace();
+  const navigate = useNavigate();
+  const docId = item.id || item.document_id;
+  const [busy, setBusy] = useState(false);
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => request.current?.abort(), []);
+
+  async function propose() {
+    if (!docId || !item.version_id || request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setBusy(true);
+    onError('');
+    try {
+      const draft = await send<ChangeSet>(`/api/knowledge/${docId}/actions`, {
+        action: item.archived ? 'restore' : 'archive',
+        request_key: crypto.randomUUID(),
+        base_version_id: item.version_id,
+        restore_version_id: item.archived ? item.version_id : null,
+      }, 'POST', controller.signal);
+      if (controller.signal.aborted) return;
+      refresh();
+      navigate(`/knowledge/reviews/${draft.id}`);
+    } catch (error) {
+      if (!controller.signal.aborted) onError(messageOf(error));
+    } finally {
+      request.current = null;
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  }
+
+  const label = item.archived ? '恢复' : '归档';
+  const Icon = item.archived ? ArchiveRestore : Archive;
+  return (
+    <Button type="button" className="button-quiet text-xs" aria-label={`${label}文章：${item.title}`}
+      disabled={!docId || !item.version_id || busy} onClick={propose}>
+      <Icon size={15} aria-hidden="true" />
+      {label}
+    </Button>
   );
 }
 

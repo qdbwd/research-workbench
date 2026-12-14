@@ -16,7 +16,7 @@
    - **D5 `docs/decisions/NNNN-*.md`（ADR）**：重大不可逆或高成本架构取舍（只增不改旧号）；**引入新子系统/核心依赖、变更存储/并发/隔离/安全边界或废弃核心能力时必增**。
    - **D6 `docs/progress.md`**：里程碑一句话结论与成果报告索引（细碎改动靠中文 `git commit`）；**阶段验收或正式库迁移时追加**。
    - **`artifacts/` 精简三目录规范**：`artifacts/backups/` 滚动仅留最新 1–2 份正式库升级前 SQL 备份；`artifacts/reports/` 仅放跨阶段长期成果报告与试跑手册；`artifacts/verification/current/` 仅暂存**当前未封板批次**的原始机器产物与截图用于 `[V1]` 核验，封板推送后下轮开工清空覆盖，**严禁堆积历史 `execNN/` 过程目录与一次性审查流水文档**。
-   - *说明*：`docs/architecture.md` 仅在大里程碑封箱（如 Sprint 4）时一次性重写精简版；接口契约以代码 Schema 为准，不手写维护独立接口文档。
+   - *说明*：不维护独立长篇架构文档（职责已拆入 D2、D5、`docs/product/README.md` 与前后端 `README.md`）；接口契约以代码 Schema 为准，不手写维护独立接口文档。
 3. **文档与 Git 边界**：
    - 根 `docs/` 与 `artifacts/` 仅本地维护，**永久不提交 Git**。在 `.gitignore` 中忽略根目录的运行时产物目录时，路径开头必须加斜杠（如写 `/runs/`，避免写成 `runs/` 误把 `backend/.../app/runs/` 源码一起忽略）。
    - `*.source.md` 与 `docs/history/` 仅为历史参考资料，不构成新的执行授权。

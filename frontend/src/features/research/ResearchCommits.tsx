@@ -230,8 +230,8 @@ function CompareCommits({ base, branches, branch, initial, refresh, onAdopt }: {
     </>}
   </div>;
 }
-function BranchLifecycleDialog({ action, task, branch, onClose, onChanged, onRefresh, onDeleted }: {
-  onDeleted: () => void;
+function BranchLifecycleDialog({ action, task, branch, onClose, onChanged, onRefresh, onReturnToMain }: {
+  onReturnToMain: () => void;
   action: 'archive' | 'unarchive' | 'restart' | 'delete'; task: ResearchTask; branch: ResearchBranch;
   onClose: () => void; onChanged: (task: ResearchTask) => void; onRefresh: () => void;
 }) {
@@ -243,6 +243,8 @@ function BranchLifecycleDialog({ action, task, branch, onClose, onChanged, onRef
   const removing = action === 'delete';
   const archive = action === 'archive';
   const unarchive = action === 'unarchive';
+  const releasesWriter = (archive || removing) && (task.status === 'completed' || task.status === 'closed')
+    && branch.id === task.write_branch_id && branch.id !== task.main_branch_id;
   const base = researchApi(task.id);
 
   async function submit() {
@@ -258,13 +260,18 @@ function BranchLifecycleDialog({ action, task, branch, onClose, onChanged, onRef
           operation_id: operation.current, expected_revision_id: branch.head.id,
         });
         if (!receipt.deleted || receipt.id !== branch.id || receipt.task_id !== task.id) throw new Error('删除回执与当前分支不一致，请刷新确认。');
-        onDeleted();
+        onReturnToMain();
         onClose();
         return;
       } else if (archive || unarchive) {
         await send(`${branchPath(base, branch.id)}/${archive ? 'archive' : 'unarchive'}`, {
           operation_id: operation.current, expected_revision_id: branch.head.id,
         });
+        if (releasesWriter) {
+          onReturnToMain();
+          onClose();
+          return;
+        }
       } else {
         const updated = await send<ResearchTask>(`${branchPath(base, branch.id)}/restart`, {
           operation_id: operation.current, expected_control_version: version,
@@ -303,6 +310,7 @@ function BranchLifecycleDialog({ action, task, branch, onClose, onChanged, onRef
         : unarchive
           ? ' 将恢复为活跃分支，可重新切换为写入分支；不会自动改变当前会话写入分支，也不会复活已结束的旧授权或实验。'
           : ' 将承接固定提交并成为后续消息的写入分支。重开后将为该分支新开干净会话继续推进（原会话保留只读历史）。'}
+      {releasesWriter && '将自动把任务默认入口切回 main 分支。'}
     </p>
     <ErrorBox message={error} />
   </Dialog>;
@@ -338,8 +346,9 @@ export function ResearchCommits({ task, onChanged, onRefresh, onSelectBranch, on
   const fixed = useResource<ResearchCommit>(activeCommit ? `${branch}/commits/${encodeURIComponent(activeCommit)}` : null, changeKey);
   const working = useResource<WorkingDiff>(`${branch}/working-diff`, changeKey);
   const writingId = task.write_branch_id ?? task.main_branch_id;
-  const ended = task.status === 'closed' || task.status === 'completed';
-  const canReopen = ended && viewed?.id !== writingId && Boolean(viewed?.fork_commit_id && viewed.head?.number === 1);
+  const isTerminalTask = task.status === 'completed' || task.status === 'closed';
+  const canManageCurrentBranch = viewed && (viewed.id !== writingId || (isTerminalTask && viewed.id !== task.main_branch_id));
+  const canReopen = isTerminalTask && viewed?.id !== writingId && Boolean(viewed?.fork_commit_id && viewed.head?.number === 1);
   const canBindConversation = viewed && !viewed.archived_at
     && (task.status === 'open' || (viewed.id === writingId && !['awaiting_acceptance', 'completed'].includes(task.status)) || canReopen);
   const difference = working.data?.difference;
@@ -414,7 +423,7 @@ export function ResearchCommits({ task, onChanged, onRefresh, onSelectBranch, on
       <LockKeyhole size={15} className="shrink-0" aria-hidden="true" />
       <span><strong>已归档分支（严格只读）</strong> · 可浏览历史提交、对比、分叉和导出 Markdown (.zip)。</span>
     </p>}
-    {viewed && (viewed.id !== writingId || viewed.archived_at) && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-white px-4 py-2.5 text-xs">
+    {viewed && (canManageCurrentBranch || viewed.archived_at) && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-white px-4 py-2.5 text-xs">
       <span className="text-muted">当前正在浏览分支 <strong className="text-ink">{viewed.name}</strong>
         {task.home_conversation_id && `（默认主入口：${task.write_branch_name ?? 'main'}）`}</span>
       <div className="flex flex-wrap gap-2">
@@ -422,11 +431,11 @@ export function ResearchCommits({ task, onChanged, onRefresh, onSelectBranch, on
           onClick={() => setWriteTarget(viewed)}>切换为此工作分支</Button>}
         {!viewed.archived_at && task.home_conversation_id && canReopen &&
           <Button type="button" variant="secondary" className={compact} onClick={() => setLifecycle({ action: 'restart', branch: viewed })}>在此分支开始新一轮</Button>}
-        {!viewed.archived_at && viewed.id !== writingId &&
+        {!viewed.archived_at && Boolean(canManageCurrentBranch) &&
           <Button type="button" variant="secondary" className={compact} onClick={() => setLifecycle({ action: 'archive', branch: viewed })}>归档此分支</Button>}
         {viewed.archived_at &&
           <Button type="button" variant="secondary" className={compact} onClick={() => setLifecycle({ action: 'unarchive', branch: viewed })}>恢复为活跃分支</Button>}
-        {viewed.id !== task.main_branch_id && viewed.id !== writingId &&
+        {viewed.id !== task.main_branch_id && Boolean(canManageCurrentBranch) &&
           <Button type="button" variant="secondary" className={compact + ' text-danger'}
             onClick={() => setLifecycle({ action: 'delete', branch: viewed })}>删除分支</Button>}
       </div>
@@ -540,15 +549,15 @@ export function ResearchCommits({ task, onChanged, onRefresh, onSelectBranch, on
       }} />}
     {writeTarget && <WriteBranchDialog task={task} branch={writeTarget} onClose={() => setWriteTarget(null)} onChanged={onChanged} onRefresh={onRefresh} />}
     {lifecycle && <BranchLifecycleDialog task={task} {...lifecycle} onChanged={onChanged}
-      onDeleted={() => {
+      onReturnToMain={() => {
         switchBranch(task.main_branch_id);
         notifyConversationDirectory();
-        onDeleted?.(lifecycle.branch.name);
+        if (lifecycle.action === 'delete') onDeleted?.(lifecycle.branch.name);
         // 详情页切换 URL 后自动重新读取任务与分支，不能刷新已删除的旧地址。
         if (!onSelectBranch) {
           refreshView();
           onRefresh?.();
-          setNotice('已删除分支「' + lifecycle.branch.name + '」。');
+          setNotice((lifecycle.action === 'delete' ? '已删除分支「' : '已归档分支「') + lifecycle.branch.name + '」。');
         }
       }}
       onRefresh={() => { refreshView(); onRefresh?.(); }} onClose={() => setLifecycle(null)} />}

@@ -256,3 +256,35 @@ it('shows distinct plain-language notices when discarding uncommitted changes ve
     '已将旧提交 #abc1234 的内容恢复到当前工作区；核对下方差异后可点击「提交当前变更」固定为新提交，或点击「丢弃未提交改动」撤销。',
   );
 });
+
+it.each([
+  ['completed', 'archive', '归档此分支', '归档研发分支', '确认归档'],
+  ['closed', 'archive', '归档此分支', '归档研发分支', '确认归档'],
+  ['completed', 'delete', '删除分支', '删除分支？', '确认删除分支'],
+  ['closed', 'delete', '删除分支', '删除分支？', '确认删除分支'],
+])('F4: terminal writer %s permits %s and selects main after confirmation', async (status, action, control, title, confirm) => {
+  const { user, fetch, onRefresh } = scenario(false, { ...task, status, write_branch_id: 'alt' });
+  await user.click(await screen.findByRole('button', { name: control }));
+  const dialog = screen.getByRole('dialog', { name: title });
+  expect(dialog).toHaveTextContent('将自动把任务默认入口切回 main 分支');
+  expect(onRefresh).not.toHaveBeenCalled();
+  await user.click(within(dialog).getByRole('button', { name: confirm }));
+  await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1));
+  expect(await screen.findByRole('heading', { name: /提交历史 · main/ })).toBeVisible();
+  const posts = fetch.mock.calls.filter(([, options]) => options?.method === 'POST');
+  expect(posts).toHaveLength(1);
+  expect(posts[0][0]).toBe('/api/research-tasks/task/branches/alt/' + action);
+  expect(JSON.parse(String(posts[0][1]?.body))).toEqual({
+    operation_id: expect.any(String), expected_revision_id: 'rev',
+  });
+});
+
+it.each([
+  ['open', 'alt'], ['paused', 'alt'], ['awaiting_acceptance', 'alt'],
+  ['completed', 'main'], ['closed', 'main'],
+])('F4: keeps the current %s / %s branch protected', async (status, writerId) => {
+  scenario(false, { ...task, status, write_branch_id: writerId });
+  await waitFor(() => expect(screen.getByRole('combobox', { name: '选择查看分支' })).toBeEnabled());
+  expect(screen.queryByRole('button', { name: '归档此分支' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '删除分支' })).toBeNull();
+});

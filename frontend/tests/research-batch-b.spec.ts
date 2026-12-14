@@ -172,8 +172,8 @@ for (const width of [1440, 390]) {
     await expect(reply.getByText('固定压测结论', { exact: true })).toBeVisible();
     await expect(reply.getByText('复核候选与最终上下文，再决定是否重排。', { exact: true })).toBeVisible();
     await expect(reply.getByRole('link', { name: '固定压测样本' })).toBeVisible();
-    await expect(reply.getByRole('link', { name: '查看研发成果', exact: true })).toBeVisible();
-    await expect(reply.getByRole('link', { name: '固定研究版本', exact: true })).toBeVisible();
+    await expect(reply.getByRole('link', { name: '查看研发成果', exact: true })).toHaveCount(0);
+    await expect(reply.getByRole('link', { name: '固定研究版本', exact: true })).toHaveCount(0);
     if (width === 390) await reply.getByText('核心诊断精要', { exact: true })
       .evaluate((element) => element.scrollIntoView({ block: 'start', behavior: 'instant' }));
     await capture(page, 'chat-delivery-conclusions', width);

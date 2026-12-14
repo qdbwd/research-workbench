@@ -1,7 +1,6 @@
 """提交固定成果，再由运行控制确认收尾，最终由用户验收。"""
 
 import re
-from pathlib import Path
 
 from sqlalchemy import or_, select
 
@@ -43,7 +42,12 @@ _STOPPABLE = ("queued", "running", "paused", "waiting_input", "waiting_children"
 _CHAT_DELIVERY_LIMIT = 1200
 _MARKDOWN_LINK = re.compile(r"\[[^\]\n]*\]\([^\s)]+\)")
 _MARKDOWN_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})([^\n]*)", re.MULTILINE)
-_WEB_SNAPSHOT_URL = re.compile(r"/api/web-snapshots/([A-Za-z0-9_-]+)")
+_WEB_SNAPSHOT_URL = re.compile(r"(?<![a-zA-Z0-9_/:.-])/api/web-snapshots/([A-Za-z0-9_-]+)")
+_WEB_SNAPSHOT_LINK_TARGET = re.compile(r"/api/web-snapshots/([A-Za-z0-9_-]+)(?:[?#][^\s)]*)?$")
+_BARE_WEB_SNAPSHOT_URL = re.compile(
+    r"(?<![a-zA-Z0-9_/:.-])/api/web-snapshots/([A-Za-z0-9_-]+)(?!/)"
+    r"(?:[?#][A-Za-z0-9_./~:@!$&'*+,;=%?#-]+)?"
+)
 _INLINE_OBJECT_PATH = re.compile(r"/(knowledge|sources)/([A-Za-z0-9_-]+)(?:\?version=([A-Za-z0-9_-]+))?")
 
 
@@ -167,21 +171,184 @@ def _materials(session, head, branch, evidence_ids, requested_ids):
     return [materials[identifier] for identifier in dict.fromkeys(requested_ids)]
 
 
-def _collect_delivery_snapshot_ids(content: dict) -> list[str]:
-    """合并显式传入的 web_snapshot_ids 与交付正文里引用的 /api/web-snapshots/{id} 链接。"""
-    found: list[str] = list(content.get("web_snapshot_ids") or [])
-    for field in ("diagnosis", "recommendations", "limitations"):
-        text = content.get(field) or ""
-        if isinstance(text, str) and "/api/web-snapshots/" in text:
-            found.extend(_WEB_SNAPSHOT_URL.findall(text))
-    return list(dict.fromkeys(item.strip() for item in found if isinstance(item, str) and item.strip()))
+_DELIVERY_FIELDS = ("diagnosis", "recommendations", "limitations")
+# 单独捕获目标位置，只替换 URL；标题、标签、尖括号、引号及原有空白均保留。
+_DELIVERY_LINK = re.compile(
+    r'(?<![!\\])\[(?:\\.|[^\[\]\\\n]|\[[^\[\]\n]*\])*\]\([ \t]*'
+    r'(?P<target><[^<>\n]+>|(?:\\.|[^\s()\\<>]|\([^\s()]*\))+)'
+    r'''(?:[ \t]+(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\([^()\n]*\)))?[ \t]*\)'''
+)
+_INLINE_CODE = re.compile(
+    r"(?<![\\`])(`+)(?!`)(?:(?!\r?\n[ \t]*\r?\n).)*?(?<!`)\1(?!`)",
+    re.DOTALL,
+)
 
 
-def _rewrite_snapshot_links(text: str, rewrite_map: dict[str, str]) -> str:
-    """将正文里已被 2A 固化的 /api/web-snapshots/{id} 确定性改写为永久 L1 材料内容链接。"""
-    if not text or not rewrite_map or "/api/web-snapshots/" not in text:
-        return text
-    return _WEB_SNAPSHOT_URL.sub(lambda match: rewrite_map.get(match.group(1), match.group(0)), text)
+def _visible_prose(text: str) -> str:
+    """遮住 Markdown 示例，保持字符串偏移不变；未闭合围栏保护到文末。"""
+    parts = []
+    start = 0
+    opening = None
+    for fence in _MARKDOWN_FENCE.finditer(text):
+        if opening is None:
+            # CommonMark 4.5：反引号围栏的 info string 不能包含反引号，避免行首行内代码被误判为开围栏。
+            if fence[1][0] == "`" and "`" in fence[2]:
+                continue
+            parts.append(_INLINE_CODE.sub(lambda m: " " * len(m[0]), text[start:fence.start()]))
+            opening = fence
+        elif fence[1][0] == opening[1][0] and len(fence[1]) >= len(opening[1]) and not fence[2].strip():
+            start = fence.end()
+            parts.append(" " * (start - opening.start()))
+            opening = None
+    if opening is None:
+        parts.append(_INLINE_CODE.sub(lambda m: " " * len(m[0]), text[start:]))
+    else:
+        parts.append(" " * (len(text) - opening.start()))
+    return "".join(parts)
+
+
+def _canonical_web_url(url: str) -> str:
+    from knowledgeops_agent.sources.ranking import canonicalize_url
+
+    try:
+        return canonicalize_url(url)
+    except ValueError:
+        # 不规范的外部链接不参与匹配，也不阻止提交其余材料。
+        return url
+
+
+def _delivery_references(content):
+    """显式 ID 和正文中的站内路径须逐一验证；外链只在分支内存在对应快照时采用。"""
+    ids = [sid.strip() for sid in content.get("web_snapshot_ids") or [] if sid.strip()]
+    urls = set()
+    for field in _DELIVERY_FIELDS:
+        prose = _visible_prose(content.get(field) or "")
+        # 兼容直接粘贴的站内路径，但不要把其他站点上的同名路径识别为本站快照。
+        ids.extend(_WEB_SNAPSHOT_URL.findall(prose))
+        for match in _DELIVERY_LINK.finditer(prose):
+            target = match["target"].removeprefix("<").removesuffix(">")
+            if target.lower().startswith(("https://", "http://")):
+                urls.update((target, _canonical_web_url(target)))
+    return list(dict.fromkeys(ids)), urls
+
+
+def _validate_delivery_snapshots(session, root, branch, snapshot_ids, *, urls=()):
+    """控制事务内只查元数据，不导入材料、不写文件；同一网址取分支内最新可用快照。"""
+    if not snapshot_ids and not urls:
+        return {}, {}
+    from sqlalchemy.orm import defer
+
+    from knowledgeops_agent.sources.snapshots import snapshot_is_expired
+
+    allowed_conversations = select(ResearchBranchConversation.conversation_id).where(
+        ResearchBranchConversation.branch_id == branch.id
+    )
+    snap = WebSearchSnapshot
+    candidates = session.scalars(
+        select(snap)
+        .options(defer(snap.content_text))
+        .where(
+            or_(snap.conversation_id == root.conversation_id, snap.conversation_id.in_(allowed_conversations)),
+            or_(
+                snap.id.in_(snapshot_ids),
+                snap.status.in_(("active", "promoted"))
+                & (snap.canonical_url.in_(urls) | snap.url.in_(urls)),
+            ),
+        )
+        .order_by(snap.created_at.desc(), snap.id.desc())
+    )
+    by_id, by_url, expired = {}, {}, {}
+    for row in candidates:
+        if snapshot_is_expired(session, row):
+            expired[row.id] = row.url
+            continue
+        if row.status == "promoted":
+            # snapshot_is_expired 已检查 L1 软删和版本可读性；还必须是同一份材料的版本。
+            version = session.get(SourceVersion, row.promoted_version_id)
+            if version.source_id != row.promoted_source_id:
+                expired[row.id] = row.url
+                continue
+            target = f"/sources/{row.promoted_source_id}?version={row.promoted_version_id}"
+        elif row.status == "active":
+            target = f"/api/web-snapshots/{row.id}"
+        else:
+            continue
+        item = {
+            "snapshot_id": row.id, "title": row.title, "url": row.url, "target_url": target,
+            "status": row.status, "promoted_source_id": row.promoted_source_id,
+            "promoted_version_id": row.promoted_version_id,
+        }
+        by_id[row.id] = item
+        newest = by_url.setdefault(row.canonical_url, item)
+        by_url.setdefault(row.url, newest)
+    for sid in snapshot_ids:
+        if sid in expired:
+            raise ValueError(f"交付引用的临时网页快照已过期清理：{sid}（{expired[sid]}）")
+        if sid not in by_id:
+            raise ValueError(f"交付引用的临时网页快照不可用或不属于当前研发分支：{sid}")
+    return by_id, by_url
+
+
+def _trim_bare_snapshot_end(text: str, start: int, end: int) -> int:
+    """剥离裸快照路径可选查询串/锚点尾部的英文句末标点，保留正文本身标点。"""
+    if "?" not in text[start:end] and "#" not in text[start:end]:
+        return end
+    while end > start and text[end - 1] in ".,;:!?'\"])":
+        if text[end - 1] == ")" and text[start:end].count("(") >= text[start:end].count(")"):
+            break
+        if text[end - 1] == "]" and text[start:end].count("[") >= text[start:end].count("]"):
+            break
+        end -= 1
+    return end
+
+
+def _rewrite_delivery_web_links(text, snapshot_id_to_target, url_to_target):
+    """定点替换标准 Markdown 链接与正文裸快照路径，返回实际命中的快照 ID。"""
+    prose = _visible_prose(text)
+    parts, referenced = [], []
+    emitted = 0
+    cursor = 0
+
+    def _rewrite_bare_segment(seg_start: int, seg_end: int) -> None:
+        nonlocal emitted
+        for bare in _BARE_WEB_SNAPSHOT_URL.finditer(prose, seg_start, seg_end):
+            sid = bare[1]
+            item = snapshot_id_to_target.get(sid)
+            if not item:
+                continue
+            referenced.append(item["snapshot_id"])
+            if item["target_url"] != f"/api/web-snapshots/{sid}":
+                b_end = _trim_bare_snapshot_end(text, bare.start(), bare.end())
+                parts.extend((text[emitted:bare.start()], item["target_url"]))
+                emitted = b_end
+
+    for match in _DELIVERY_LINK.finditer(prose):
+        _rewrite_bare_segment(cursor, match.start())
+        begin, end = match.span("target")
+        if text[begin] == "<":
+            begin, end = begin + 1, end - 1
+        url = text[begin:end]
+        snapshot = _WEB_SNAPSHOT_LINK_TARGET.fullmatch(url)
+        if snapshot:
+            sid = snapshot[1]
+            item = snapshot_id_to_target.get(sid)
+            if item:
+                referenced.append(item["snapshot_id"])
+                if item["target_url"] != f"/api/web-snapshots/{sid}":
+                    parts.extend((text[emitted:begin], item["target_url"]))
+                    emitted = end
+        else:
+            item = url_to_target.get(url)
+            if item is None and url.lower().startswith(("https://", "http://")):
+                item = url_to_target.get(_canonical_web_url(url))
+            if item:
+                parts.extend((text[emitted:begin], item["target_url"]))
+                emitted = end
+                referenced.append(item["snapshot_id"])
+        cursor = match.end()
+    _rewrite_bare_segment(cursor, len(prose))
+    parts.append(text[emitted:])
+    return "".join(parts), referenced
 
 
 def _has_verified_inline_basis(session, branch, root, rewritten_content: dict) -> bool:
@@ -236,77 +403,9 @@ def _has_verified_inline_basis(session, branch, root, rewritten_content: dict) -
     ) is not None
 
 
-def _auto_promote_delivery_snapshots(
-    session, source_service, root, branch, head, snapshot_ids: list[str]
-):
-    """2A 自动固化：在交付控制事务内幂等将引用的临时网页快照升格为 L1 并锚定当前分支。"""
-    if not snapshot_ids:
-        return [], list(head.state.get("material_refs", [])), []
-    from knowledgeops_agent.sources.snapshots import (
-        WebSnapshotExpired,
-        promote_snapshot_in_session,
-        snapshot_is_expired,
-    )
-
-    # 严格限定仅允许当前分支关联会话与当前运行会话的临时快照，禁止多分支研发跨分支串用。
-    allowed_conversations = {
-        cid
-        for cid in (
-            root.conversation_id,
-            *session.scalars(
-                select(ResearchBranchConversation.conversation_id).where(
-                    ResearchBranchConversation.branch_id == branch.id
-                )
-            ),
-        )
-        if cid
-    }
-
-    material_refs = list(head.state.get("material_refs", []))
-    seen_versions = {item.get("source_version_id") for item in material_refs}
-    promoted_records: list[dict] = []
-    extra_version_ids: list[str] = []
-
-    for sid in snapshot_ids:
-        snap = session.get(WebSearchSnapshot, sid, with_for_update=True)
-        if snap is None or snap.conversation_id not in allowed_conversations:
-            raise ValueError(f"交付引用的临时网页快照不可用或不属于当前研发分支：{sid}")
-        if snapshot_is_expired(session, snap):
-            raise ValueError(f"交付引用的临时网页快照已过期清理：{sid}（{snap.url}）")
-        try:
-            source_id, version_id, already = promote_snapshot_in_session(
-                session,
-                snap,
-                sources=source_service,
-                root_id=root.id,
-                record_run_capture=True,
-            )
-        except WebSnapshotExpired:
-            raise ValueError(f"交付引用的临时网页快照已过期清理：{sid}（{snap.url}）") from None
-        if version_id not in seen_versions:
-            material_refs.append(
-                {"source_id": source_id, "source_version_id": version_id, "title": snap.title}
-            )
-            seen_versions.add(version_id)
-        extra_version_ids.append(version_id)
-        promoted_records.append(
-            {
-                "snapshot_id": snap.id,
-                "source_id": source_id,
-                "source_version_id": version_id,
-                "permanent_url": f"/api/source-versions/{version_id}/content",
-                "title": snap.title,
-                "url": snap.url,
-                "already_promoted": already,
-            }
-        )
-    return promoted_records, material_refs, extra_version_ids
-
-
 def submit(jobs, run_id, worker_id, call_id, content):
     from knowledgeops_agent.research.execution import active_binding
     from knowledgeops_agent.research.experiments import cancel_branch
-    from knowledgeops_agent.sources.service import SourceService
 
     normalized_content = {**content, "source_version_ids": content.get("source_version_ids") or []}
     fingerprint_payload = dict(normalized_content)
@@ -314,13 +413,7 @@ def submit(jobs, run_id, worker_id, call_id, content):
         fingerprint_payload.pop("web_snapshot_ids", None)
     key = "research:delivery:" + fingerprint([run_id, call_id])
     request_hash = fingerprint(fingerprint_payload)
-    # 在进入 lock_control 写事务之前初始化 SourceService，避免持锁期间执行目录 mkdir。
-    snapshot_ids = _collect_delivery_snapshot_ids(normalized_content)
-    source_service = None
-    if snapshot_ids:
-        store = jobs.sessions.kw.get("info", {}).get("source_store")
-        storage_root = store.root if store is not None else Path("/tmp/knowledgeops-sources")
-        source_service = SourceService(jobs.sessions, storage_root)
+    snapshot_ids, urls = _delivery_references(normalized_content)
     with jobs.sessions.begin() as session:
         lock_control(session)
         prior = _read_receipt(session, key, request_hash)
@@ -333,38 +426,26 @@ def submit(jobs, run_id, worker_id, call_id, content):
         branch = active_binding(session, binding)
         head = session.get(ResearchRevision, branch.head_revision_id)
         task = session.get(ResearchTask, branch.task_id)
-        auto_promoted, updated_material_refs, promoted_version_ids = _auto_promote_delivery_snapshots(
-            session, source_service, root, branch, head, snapshot_ids
-        )
-        rewrite_map = {
-            item["snapshot_id"]: item["permanent_url"]
-            for item in auto_promoted
-        }
-        rewritten_content = {
-            **normalized_content,
-            "diagnosis": _rewrite_snapshot_links(normalized_content.get("diagnosis") or "", rewrite_map),
-            "recommendations": _rewrite_snapshot_links(
-                normalized_content.get("recommendations") or "", rewrite_map
-            ),
-            "limitations": _rewrite_snapshot_links(normalized_content.get("limitations") or "", rewrite_map),
-        }
-        combined_source_version_ids = list(
-            dict.fromkeys([*normalized_content["source_version_ids"], *promoted_version_ids])
-        )
+        by_id, by_url = _validate_delivery_snapshots(session, root, branch, snapshot_ids, urls=urls)
+        rewritten_content = dict(normalized_content)
+        referenced = dict.fromkeys(snapshot_ids)
+        for field in _DELIVERY_FIELDS:
+            rewritten_content[field], matched = _rewrite_delivery_web_links(
+                normalized_content.get(field) or "", by_id, by_url
+            )
+            referenced.update(dict.fromkeys(matched))
+        validated_snapshots = [by_id[sid] for sid in referenced]
+        source_version_ids = list(dict.fromkeys(normalized_content["source_version_ids"]))
         previous_refs = head.state.get("provenance_refs", [])
         pinned = {ref.get("evidence_id") or ref.get("artifact_id") for ref in previous_refs}
         identifiers = evidence.compatible_refs(
             session, normalized_content.get("evidence_ids") or [], branch, pinned
         )
-        temp_state = {**head.state, "material_refs": updated_material_refs}
-        head_for_check = ResearchRevision(
-            id=head.id, branch_id=head.branch_id, number=head.number, state=temp_state
-        )
-        materials = _materials(session, head_for_check, branch, identifiers, combined_source_version_ids)
+        materials = _materials(session, head, branch, identifiers, source_version_ids)
         if (
             not materials
             and not identifiers
-            and not auto_promoted
+            and not validated_snapshots
             and not normalized_content["limitations"]
             and not _has_verified_inline_basis(session, branch, root, rewritten_content)
         ):
@@ -372,9 +453,9 @@ def submit(jobs, run_id, worker_id, call_id, content):
         delivery_id = new_id()
         from knowledgeops_agent.research.docs import sync_handoff_md
 
-        synced_handoff = sync_handoff_md(session, task, branch, temp_state)
+        synced_handoff = sync_handoff_md(session, task, branch, head.state)
         head = _append(session, branch, {
-            **temp_state,
+            **head.state,
             "handoff_md": synced_handoff,
             "deliveries": [*head.state.get("deliveries", []), delivery_id],
             "provenance_refs": [
@@ -393,10 +474,11 @@ def submit(jobs, run_id, worker_id, call_id, content):
             submit_run_id=root.id,
             content={
                 **rewritten_content,
-                "source_version_ids": combined_source_version_ids,
+                "source_version_ids": source_version_ids,
                 "materials": materials,
                 "evidence_ids": identifiers,
-                "auto_promoted_web_sources": auto_promoted,
+                "web_snapshots": validated_snapshots,
+                "auto_promoted_web_sources": [],
             },
         )
         session.add(row)
@@ -416,7 +498,7 @@ def submit(jobs, run_id, worker_id, call_id, content):
             "delivery_id": row.id,
             "source_revision_id": head.id,
             "status": "finalizing",
-            **({"auto_promoted_web_sources": auto_promoted} if auto_promoted else {}),
+            **({"web_snapshots": validated_snapshots} if validated_snapshots else {}),
         })
 
 
@@ -450,6 +532,8 @@ def _chat_excerpt(text, limit):
     opening = None
     for fence in _MARKDOWN_FENCE.finditer(excerpt):
         if opening is None:
+            if fence[1][0] == "`" and "`" in fence[2]:
+                continue
             opening = fence
         elif fence[1][0] == opening[1][0] and len(fence[1]) >= len(opening[1]) and not fence[2].strip():
             opening = None
@@ -457,18 +541,15 @@ def _chat_excerpt(text, limit):
 
 
 def _chat_delivery(session, task, row, answer):
-    workbench = f"/research/{task.id}"
     diagnosis, recommendations = (row.content.get(key, "").strip() for key in ("diagnosis", "recommendations"))
     diagnosis_heading = "\n\n**核心诊断精要**\n\n"
     recommendations_heading = "\n\n**落地建议精要**\n\n"
-    revision = f"{workbench}/branches/{row.branch_id}/revisions/{row.source_revision_id}"
-    footer = f"\n\n[查看研发成果]({workbench}?delivery={row.id}) · [固定研究版本]({revision})"
-    budget = _CHAT_DELIVERY_LIMIT - len(answer + diagnosis_heading + recommendations_heading + footer)
+    budget = _CHAT_DELIVERY_LIMIT - len(answer + diagnosis_heading + recommendations_heading)
     # 为两节都保留阅读空间，较短的一节用不完的字数交给另一节。
     recommendation_budget = min(len(recommendations), budget - min(len(diagnosis), budget * 3 // 5))
     diagnosis = _chat_excerpt(diagnosis, budget - recommendation_budget)
     recommendations = _chat_excerpt(recommendations, recommendation_budget)
-    text = answer + diagnosis_heading + diagnosis + recommendations_heading + recommendations + footer
+    text = answer + diagnosis_heading + diagnosis + recommendations_heading + recommendations
     return text, []
 
 
@@ -594,6 +675,75 @@ def latest_for_branch(session, branch_id):
 
 
 
+def _resolve_live_promoted_target(session, snapshot_id: str) -> str | None:
+    """只读检查交付后用户是否已手动保留为存活就绪的 L1 材料；过期/已删静默返回 None。"""
+    if session is None or not snapshot_id:
+        return None
+    from sqlalchemy.orm import defer
+
+    snap = session.scalar(
+        select(WebSearchSnapshot)
+        .options(defer(WebSearchSnapshot.content_text))
+        .where(WebSearchSnapshot.id == snapshot_id)
+    )
+    if snap is None or snap.status != "promoted":
+        return None
+    if not snap.promoted_source_id or not snap.promoted_version_id:
+        return None
+    source = session.get(Source, snap.promoted_source_id)
+    if source is None or source.deleted_at is not None:
+        return None
+    version = session.get(SourceVersion, snap.promoted_version_id)
+    if version is None or version.source_id != source.id or version.status != "ready":
+        return None
+    return f"/sources/{source.id}?version={version.id}"
+
+
+def _draft_web_references(markdown, content, *, session=None):
+    """保留交付当时的弱引用；提交后已手动保留的存活 L1 同步升级为永久链接，过期/已删绝不阻塞转草稿。"""
+    legacy = content.get("auto_promoted_web_sources") or []
+    records = legacy or content.get("web_snapshots") or []
+    by_id, by_url, lines = {}, {}, []
+    for item in records:
+        if not isinstance(item, dict):
+            continue
+        status = item.get("status")
+        if legacy:
+            version_id = item.get("source_version_id")
+            if not version_id:
+                continue
+            source_id = item.get("source_id")
+            old = f"/api/source-versions/{version_id}/content"
+            target = f"/sources/{source_id}?version={version_id}" if source_id else old
+            record = {"snapshot_id": item.get("snapshot_id"), "target_url": target}
+            by_url[old] = record
+            if item.get("snapshot_id"):
+                by_id[item["snapshot_id"]] = record
+        else:
+            target = item.get("target_url")
+            if not target:
+                continue
+            snapshot_id = item.get("snapshot_id")
+            if status == "active" and snapshot_id:
+                promoted_target = _resolve_live_promoted_target(session, snapshot_id)
+                if promoted_target:
+                    target = promoted_target
+                    status = "promoted"
+                    by_id[snapshot_id] = {"snapshot_id": snapshot_id, "target_url": promoted_target}
+        title = " ".join((item.get("title") or "").splitlines()).strip() or "外部参考资料"
+        label = re.sub(r"([\\\[\]])", r"\\\1", title)
+        origin = " ".join((item.get("url") or "").splitlines()).strip()
+        suffix = f"（原链接：{origin}）" if origin else ""
+        retained = "（已保留）" if not legacy and status == "promoted" else ""
+        lines.append(f"- [{label}]({target}){suffix}{retained}")
+    if not lines:
+        return markdown
+    if by_id or by_url:
+        markdown, _ = _rewrite_delivery_web_links(markdown, by_id, by_url)
+    heading = "外部参考资料（已固化）" if legacy else "外部参考网页"
+    return markdown + f"\n\n## {heading}\n\n" + "\n".join(lines)
+
+
 def knowledge_draft(knowledge, task_id, delivery_id, body):
     key = "research:delivery-draft:" + fingerprint([task_id, delivery_id, body.operation_id])
     request_hash = fingerprint(body.model_dump(exclude={"operation_id"}))
@@ -616,30 +766,7 @@ def knowledge_draft(knowledge, task_id, delivery_id, body):
             f"## 核心诊断\n\n{content['diagnosis']}\n\n## 落地建议\n\n{content['recommendations']}\n\n"
             f"## 已知局限\n\n{content['limitations'] or '未记录额外局限。'}"
         )
-        auto_promoted_web = [
-            item for item in (content.get("auto_promoted_web_sources") or []) if isinstance(item, dict)
-        ]
-        web_rewrite_map = {
-            item["snapshot_id"]: item.get("permanent_url")
-            or f"/api/source-versions/{item['source_version_id']}/content"
-            for item in auto_promoted_web
-            if item.get("snapshot_id") and item.get("source_version_id")
-        }
-        markdown = _rewrite_snapshot_links(markdown, web_rewrite_map)
-        if auto_promoted_web:
-            promoted_lines = []
-            for item in auto_promoted_web:
-                ver_id = item.get("source_version_id")
-                if not ver_id:
-                    continue
-                perm_url = item.get("permanent_url") or f"/api/source-versions/{ver_id}/content"
-                raw_title = " ".join((item.get("title") or "").splitlines()).strip() or "外部参考资料"
-                safe_label = re.sub(r"([\\\[\]])", r"\\\1", raw_title)
-                origin_url = (item.get("url") or "").strip()
-                suffix = f"（原链接：{origin_url}）" if origin_url else ""
-                promoted_lines.append(f"- [{safe_label}]({perm_url}){suffix}")
-            if promoted_lines:
-                markdown += "\n\n## 外部参考资料（已固化）\n\n" + "\n".join(promoted_lines)
+        markdown = _draft_web_references(markdown, content, session=session)
         draft = knowledge.create_draft(
             root_id=row.submit_run_id, operations=[{
                 "action": "create", "title": body.title or content["title"], "body": markdown,

@@ -325,8 +325,9 @@ def test_bounded_chat_summary_does_not_append_fixed_citations(client, services):
     assert "核心诊断精要" in body and "核心诊断第一条。" in body
     assert "落地建议精要" in body and "落地建议第一条。" in body
     assert citation not in body and "固定证据：" not in body
-    assert f"[查看研发成果](/research/{task['id']}?delivery={entry['id']})" in body
-    assert "[固定研究版本](" in body
+    assert "[查看研发成果](" not in body and "[固定研究版本](" not in body
+    assert body.startswith("已提交研发成果《核对压测结论》，待验收。")
+    assert client.get(f"/api/research-tasks/{task['id']}/deliveries/{entry['id']}").status_code == 200
 
 
 def test_material_scope_cross_run_draft_map_links_and_bulk_outputs(client, services):

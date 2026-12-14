@@ -216,7 +216,9 @@ def submit_research_delivery(
 
     直接传平铺参数（title、diagnosis、recommendations、limitations、source_version_ids、web_snapshot_ids），
     切勿外包一层 delivery 嵌套对象。diagnosis 与 recommendations 保持精炼结构化（建议各在千字内），
-    详细推导留在研究地图中，在 diagnosis、recommendations 中自然引用 object_link。交付正文引用的临时网页快照会自动固化为 L1 资料并锚定分支。
+    详细推导留在研究地图中，在 diagnosis、recommendations 中自然引用 object_link。
+    提交交付不会自动将临时网页快照写入材料库；引用临时网页时传入 web_snapshot_ids 或在正文
+    使用 /api/web-snapshots/{id} 即可，是否永久保留到材料库由用户决定。
     交付触发收尾并停止自主推进；只在约定成果准备好时使用，不适用于阶段性进展或普通答复。
     """
     from knowledgeops_agent.research.deliveries import submit

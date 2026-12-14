@@ -152,6 +152,49 @@ def require_fresh_fork(session, task, branch, head):
         raise ResearchConflict("branch_not_new", "请从要继承的固定提交创建一个新分支。")
 
 
+def _protect_writing_branch(task, branch, message):
+    # 保持原有拒绝优先级：待验收写分支不能因存在待处理成果而被误报为普通繁忙分支。
+    if branch.id == task.writing_branch_id and (
+        task.status not in {"completed", "closed"} or branch.id == task.main_branch_id
+    ):
+        raise ResearchConflict("branch_in_use", message)
+
+
+def _release_terminal_writing_branch(session, task, branch) -> set[str]:
+    """持有控制锁且所有依赖校验通过后，原子释放终态任务的非 main 写入口。"""
+    from knowledgeops_agent.persistence.models import Conversation
+
+    if branch.id != task.writing_branch_id:
+        return set()
+    _protect_writing_branch(task, branch, "请先切换写入分支。")
+    main = session.get(ResearchBranch, task.main_branch_id)
+    if main is None or main.task_id != task.id or main.archived_at is not None:
+        raise ResearchConflict("branch_in_use", "主分支 main 当前已归档，请先恢复 main 分支后再操作。")
+    old_home = task.home_conversation_id
+    link = branch_conversations.active_for(session, main.id)
+    home = session.get(Conversation, link.conversation_id) if link and link.research_task_id == task.id else None
+    task.home_conversation_id = (
+        home.id if home and home.deletion_state == "active" and home.archived_at is None else None
+    )
+    task.write_branch_id = None
+    task.write_version += 1
+    task.control_version += 1
+    session.flush()  # 删除分支行之前先释放写分支外键。
+    return {old_home, task.home_conversation_id} - {None}
+
+
+def _notify_writer_released(session, task, affected):
+    from knowledgeops_agent.app.runs.conversation_events import append_conversation_event
+
+    if not affected:
+        return
+    main = session.get(ResearchBranch, task.main_branch_id)
+    for cid in sorted(affected):
+        append_conversation_event(session, cid, "research_state_changed", {
+            "task_id": task.id, "branch_id": main.id, "revision_id": main.head_revision_id,
+        }, bridge=session.info.get("conversation_event_bridge"))
+
+
 def delete_branch(sessions, task_id, branch_id, body):
     """先核验回执与完整依赖，再在同一控制事务内拆除分支私有记录。"""
     key = "research:delete-branch:" + fingerprint([task_id, branch_id, body.operation_id])
@@ -165,8 +208,7 @@ def delete_branch(sessions, task_id, branch_id, body):
         branch = _branch(session, task, branch_id)
         if branch_id == task.main_branch_id:
             raise ResearchConflict("main_branch_delete_forbidden", "主分支 main 不允许删除。")
-        if branch_id == task.writing_branch_id:
-            raise ResearchConflict("branch_in_use", "当前写入分支不允许删除，请先切换写入分支。")
+        _protect_writing_branch(task, branch, "当前写入分支不允许删除，请先切换写入分支。")
         commits = select(ResearchCommit.id).where(ResearchCommit.branch_id == branch_id)
         child = select(ResearchBranch.id).where(
             ResearchBranch.id != branch_id, ResearchBranch.fork_commit_id.in_(commits))
@@ -187,6 +229,7 @@ def delete_branch(sessions, task_id, branch_id, body):
         if branch.head_revision_id != body.expected_revision_id:
             raise ResearchConflict("branch_conflict", "该分支进展已变化，请刷新确认后再删除。", task=task, branch=branch)
 
+        affected = _release_terminal_writing_branch(session, task, branch)
         session.execute(delete(ResearchPermit).where(ResearchPermit.branch_id == branch_id))
         experiments = select(ResearchExperiment.id).where(ResearchExperiment.branch_id == branch_id)
         session.execute(update(ResearchExperiment).where(
@@ -204,7 +247,9 @@ def delete_branch(sessions, task_id, branch_id, body):
         session.execute(delete(ResearchRevision).where(ResearchRevision.branch_id == branch_id))
         session.delete(branch)
         session.flush()
-        return _save_receipt(session, key, request_hash, {"id": branch_id, "deleted": True, "task_id": task.id})
+        result = _save_receipt(session, key, request_hash, {"id": branch_id, "deleted": True, "task_id": task.id})
+        _notify_writer_released(session, task, affected)
+        return result
 
 
 def archive(sessions, task_id, branch_id, body):
@@ -219,15 +264,17 @@ def archive(sessions, task_id, branch_id, body):
         branch = _branch(session, task, branch_id)
         if branch.head_revision_id != body.expected_revision_id:
             raise ResearchConflict("branch_conflict", "该分支进展已变化，请重新核对后归档。", task=task, branch=branch)
-        if task.writing_branch_id == branch.id:
-            raise ResearchConflict("branch_in_use", "该分支用于后续会话写入，请先切换写入分支。")
+        _protect_writing_branch(task, branch, "该分支用于后续会话写入，请先切换写入分支。")
         if branch.pending_delivery_id or _unsettled(session, task_id, branch.id) or experiment_service.blockers(session, branch.id):
             raise ResearchConflict("branch_busy", "该分支仍有运行、实验或成果在收尾，请处理后再归档。")
+        affected = _release_terminal_writing_branch(session, task, branch)
         if branch.archived_at is None:
             branch.archived_at = utcnow()
             experiment_service.cancel_branch(session, branch.id, "研发分支已归档。")
             autonomy.invalidate(session, task.id, "研发分支已归档。", branch_id=branch.id)
-        return _save_receipt(session, key, request_hash, _branch_view(session, branch))
+        result = _save_receipt(session, key, request_hash, _branch_view(session, branch))
+        _notify_writer_released(session, task, affected)
+        return result
 
 
 def unarchive(sessions, task_id, branch_id, body):

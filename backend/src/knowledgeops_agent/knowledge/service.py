@@ -915,9 +915,9 @@ class KnowledgeService:
             row = session.get(ChangeSet, changeset_id, with_for_update=True)
             if row is None:
                 raise KeyError("审阅记录不存在。")
-            if row.status not in ("draft", "review", "published", "rejected"):
+            if row.status not in ("draft", "review", "approved", "published", "rejected"):
                 raise ValueError("当前状态不允许删除，请先完成审阅。")
-            if row.status in ("draft", "review") and session.scalar(select(db.Run.id).where(
+            if row.status in ("draft", "review", "approved") and session.scalar(select(db.Run.id).where(
                 db.Run.root_id.in_([row.root_id, row.publication_root_id]), db.Run.status.not_in(SETTLED)
             ).limit(1)):
                 raise ValueError("运行仍在使用此草稿，请稍后再试。")

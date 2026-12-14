@@ -5,7 +5,7 @@ import ReactMarkdown from 'react-markdown';
 import type { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Link } from 'react-router-dom';
-import { AlertCircle, ArrowRight, FileText, LoaderCircle } from 'lucide-react';
+import { AlertCircle, ArrowRight, ArrowUpRight, BookOpen, FileText, Globe, LoaderCircle } from 'lucide-react';
 import { messageOf, statusText } from '../api/api';
 import type { Change, ChangeSet, Knowledge } from '../types/types';
 import { Dialog } from './Dialog';
@@ -57,11 +57,13 @@ const SafeMarkdownImage: NonNullable<Components['img']> = ({ src, alt }) => {
 export function ObjectLink({ href, children, onOpenFile }: {
   href: string; children: ReactNode; onOpenFile?: OpenMarkdownFile;
 }) {
+  const Icon = href.startsWith('/knowledge/') ? BookOpen
+    : href.startsWith('/api/web-snapshots/') ? Globe : FileText;
   return <Link to={href} reloadDocument={href.startsWith('/api/')} className="inline-obj-link" onClick={event => {
     if (!onOpenFile || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
     event.preventDefault();
     onOpenFile(href, event.currentTarget.textContent?.trim() || '资料', event.currentTarget);
-  }}><FileText className="inline-obj-icon" size={13} aria-hidden="true" />{children}</Link>;
+  }}><Icon className="inline-obj-icon" size={13} aria-hidden="true" />{children}</Link>;
 }
 
 const MarkdownAnchor: NonNullable<Components['a']> = ({ href, children: content }) => {
@@ -84,7 +86,12 @@ const MarkdownAnchor: NonNullable<Components['a']> = ({ href, children: content 
     return <ObjectLink href={href} onOpenFile={onOpenFile}>{children}</ObjectLink>;
   }
   return href?.startsWith('/') ? <Link to={href}>{children}</Link>
-    : <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>;
+    : <a href={href} target="_blank" rel="noreferrer noopener">
+        {children}
+        {href && /^https?:\/\//i.test(href) && (
+          <ArrowUpRight className="inline-block align-[-0.12em] ml-0.5 shrink-0" size={12} aria-hidden="true" />
+        )}
+      </a>;
 };
 
 function wrapPlainBareUrls(part: string): string {

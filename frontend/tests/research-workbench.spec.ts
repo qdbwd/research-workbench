@@ -58,7 +58,13 @@ test('fixed research delivery stays visible after requesting a revision', async 
   const execution = await page.request.post(`/api/__offline/research-delivery/${run.id}`);
   expect((await execution.json()).outcome?.kind).toBe('research_delivery');
   await page.goto(`/chat/${id}`);
-  await page.getByRole('link', { name: '查看研发成果' }).click();
+  const card = page.getByRole('region', { name: '本次产出与变更' }).last();
+  await expect(page.getByRole('link', { name: '查看研发成果', exact: true })).toHaveCount(0);
+  await card.getByRole('button', { name: '展开', exact: true }).click();
+  await card.getByRole('link', { name: '查看成果', exact: true }).click();
+  const preview = page.getByRole('region', { name: '资料查看器' });
+  await expect(preview.getByRole('heading', { name: '定位检索与生成故障' })).toBeVisible();
+  await preview.getByRole('link', { name: '全屏打开' }).click();
   const report = page.getByRole('article').filter({ has: page.getByRole('heading', { name: '定位检索与生成故障' }) });
   await expect(report.getByText('待验收', { exact: true })).toBeVisible();
   await expect(report.getByText('复核候选与最终上下文，再决定是否重排。')).toBeVisible();

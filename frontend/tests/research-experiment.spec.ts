@@ -97,8 +97,16 @@ test('research diagnoses two failures with a real isolated experiment and submit
   await expect(page.getByRole('link', { name: '固定问答故障样本' })).toBeVisible();
   await expect(page.getByRole('link', { name: attempt.question })).toBeVisible();
   await page.goto(`/chat/${id}`);
-  await page.getByRole('link', { name: '查看研发成果' }).click();
-  const review = page.getByRole('dialog', { name: '研发成果' });
+  const card = page.getByRole('region', { name: '本次产出与变更' }).last();
+  await expect(page.getByRole('link', { name: '查看研发成果', exact: true })).toHaveCount(0);
+  await card.getByRole('button', { name: '展开', exact: true }).click();
+  await card.getByRole('link', { name: '查看成果', exact: true }).click();
+  const preview = page.getByRole('region', { name: '资料查看器' });
+  await expect(preview.getByRole('heading', { name: '定位检索与生成故障' })).toBeVisible();
+  await preview.getByRole('link', { name: '全屏打开' }).click();
+  const review = page.getByRole('article').filter({
+    has: page.getByRole('heading', { name: '定位检索与生成故障' }),
+  });
   await expect(review.getByText('待验收', { exact: true })).toBeVisible();
   await expect(review.getByText(/夹具只改变排序/)).toBeVisible();
   await review.getByRole('button', { name: '通过验收', exact: true }).click();
