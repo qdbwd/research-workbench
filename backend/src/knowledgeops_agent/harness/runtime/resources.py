@@ -117,6 +117,7 @@ class ResourceService:
 
     def __init__(self, sessions):
         self.sessions = sessions
+        self.budget_root_id = None
 
     def ensure(self, context) -> dict:
         from knowledgeops_agent.app.runs.control import lock_control
@@ -127,6 +128,13 @@ class ResourceService:
             root = session.scalar(select(Run).where(Run.id == context.root_id).with_for_update())
             if root is None:
                 raise KeyError("root not found")
+            binding = root.input_data.get("research", {})
+            # 两个身份字段必须配对；任一出现即复核授权，不允许残缺绑定降级为普通根。
+            self.budget_root_id = None
+            if "experiment_series_id" in binding or "experiment_budget_root_id" in binding:
+                from knowledgeops_agent.research.experiment_loop import validate_agent
+
+                self.budget_root_id = validate_agent(session, root)
             if root.format_version != FORMAT_VERSION:
                 raise ResourceUnavailable(
                     "旧格式运行缺少可信资源快照；请保留成果并作为新任务继续。"
@@ -495,4 +503,5 @@ def prepare_resources(context) -> dict:
         capacity=ModelCapacity.from_snapshot(manifest["model"]["capacity"]),
     )
     context.gateway.attempt_guard = current.attempt_guard
+    context.gateway.budget_root_id = service.budget_root_id
     return manifest

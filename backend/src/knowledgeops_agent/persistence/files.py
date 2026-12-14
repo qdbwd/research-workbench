@@ -6,9 +6,11 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import stat
+from contextlib import ExitStack
 from pathlib import Path, PurePosixPath
 
 from sqlalchemy.orm import object_session
@@ -38,6 +40,9 @@ class FileStore:
     def put_bytes(self, key: str, data: bytes, *, session=None, purpose=None) -> str:
         """受管正文/原件显式传用途和事务，普通用户工作文件不自动纳入回收。"""
         digest = hashlib.sha256(data).hexdigest()
+        if purpose == "research_experiment_asset":
+            self._put_experiment_asset(session, key, data, digest)
+            return digest
         if session is not None:
             from knowledgeops_agent.persistence.installations import record_installation
 
@@ -62,6 +67,51 @@ class FileStore:
                 if hashlib.sha256(target.read_bytes()).hexdigest() != digest:
                     raise ValueError("immutable workspace file content mismatch") from None
         return digest
+
+    def _put_experiment_asset(self, session, key, data, digest):
+        """不信任工作区已有路径；逐级拒绝链接，硬链原子安装后同步父目录。"""
+        from knowledgeops_agent.persistence.installations import record_installation, validate
+
+        purpose = "research_experiment_asset"
+        if session is None or not session.in_transaction():
+            raise ValueError("实验资产需要受管安装事务。")
+        validate(purpose, key, digest)
+        *parts, name = key.split("/")
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        try:
+            with ExitStack() as stack:
+                directory = os.open(self.root, flags)
+                stack.callback(os.close, directory)
+                for part in parts:
+                    try:
+                        os.mkdir(part, mode=0o700, dir_fd=directory)
+                    except FileExistsError:
+                        pass
+                    else:
+                        os.fsync(directory)
+                    directory = os.open(part, flags, dir_fd=directory)
+                    stack.callback(os.close, directory)
+                record_installation(session, self, purpose, key, digest, parent_fd=directory)
+                with ManagedTemporary(self.root, kind="atomic") as temporary:
+                    if temporary.stream.write(data) != len(data):
+                        raise OSError("实验资产写入不完整。")
+                    temporary.stream.flush()
+                    os.fsync(temporary.stream.fileno())
+                    try:
+                        os.link(temporary.path, name, dst_dir_fd=directory, follow_symlinks=False)
+                    except FileExistsError:
+                        # 只允许内容完全一致的幂等安装，不覆盖已有文件。
+                        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+                        with os.fdopen(fd, "rb") as stream:
+                            info = os.fstat(fd)
+                            if (not stat.S_ISREG(info.st_mode) or info.st_size != len(data)
+                                    or hashlib.file_digest(stream, "sha256").hexdigest() != digest):
+                                raise ValueError("实验资产已存在且内容不匹配。") from None
+                    os.fsync(directory)
+        except OSError as exc:
+            if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+                raise ValueError("实验资产路径不能包含符号链接或非法目录。") from exc
+            raise
 
     def replace(self, key: str, data: bytes) -> None:
         """原子替换工作文件/可重建视图，保留权限；不可变正文必须调用 put。"""

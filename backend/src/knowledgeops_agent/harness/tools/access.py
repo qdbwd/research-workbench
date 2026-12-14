@@ -38,7 +38,7 @@ def allowed_local_ids(context, *, is_root: bool | None = None) -> set[str]:
     if inputs.get("knowledge_only"):
         allowed.discard("middleware:execute")
     if inputs.get("research"):
-        # 专用实验入口接通前，研发只读材料并维护运行计划，不能借 Shell/文件/MCP 代跑实验。
+        # 实验只走专用研发工具；不能借 Shell、文件写入或 MCP 代跑。
         allowed &= {
             item["id"] for item in tool_options()
             if item["effect"] in {"read", "delegate"} or item["condition"] == "research" or item["name"] in {
@@ -59,12 +59,18 @@ def unavailable_tools(context, *, visible_packs_only: bool = False) -> dict[str,
     frozen_tools = (context.resources or {}).get("feature_tool_ids")
     # 缺少功能包清单的历史请求不能看到此后只随新研发功能包装配的工具。
     legacy_only_hidden = (
-        {"builtin:update_research_docs", "builtin:batch_search_web", "builtin:submit_search_plan"}
+        {
+            "builtin:update_research_docs", "builtin:batch_search_web", "builtin:submit_search_plan",
+            "builtin:create_experiment_series", "builtin:propose_experiment_run", "builtin:read_experiment_series",
+        }
         if frozen_tools is None
         else set()
     )
     denied: dict[str, str] = {}
     for item in tool_options():
+        # 仅在旧 Layout 0 的禁用项原位置保留名称，绝不注册旧提案 handler 或授予许可。
+        if frozen_tools is None and item["name"] == "read_research_experiment":
+            denied["propose_research_experiment"] = "工具已关闭、未被角色选择或本运行的许可已撤回"
         if item["id"] not in allowed and (
             not visible_packs_only
             or (frozen_tools is None and item["id"] not in legacy_only_hidden)

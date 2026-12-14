@@ -88,20 +88,68 @@ def _deliveries(session, items):
         yield f"deliveries/{index:02d}-{_slug(item['id'][:8], 'id')}-{_slug(title, 'delivery')}.md", "\n\n".join(sections)
 
 
-def _experiments(session, items):
+_VERDICTS = {"keep": "采纳", "discard": "舍弃", "crash": "报错", "needs_review": "待复核"}
+
+
+def _cell(value):
+    if value is None:
+        return "—"
+    return " ".join(str(value).splitlines()).replace("\\", "\\\\").replace("|", "\\|")
+
+
+def _metric_table(items, series):
+    """只读固定快照中的结构化判分，不从当前系列反查覆盖旧提交。"""
+    primary = series.get("metric_spec", {}).get("primary_metric")
+    lines = [
+        "| 轮次 | 主指标 | 数值 | 相对基线 Δ | 全部指标 | 硬约束 | 耗时（ms） | 判定 |",
+        "| --- | --- | ---: | ---: | --- | --- | ---: | --- |",
+    ]
+    for item in sorted(items, key=lambda row: row.get("iteration_no") or 0):
+        metrics = item.get("metrics") or {}
+        values = "，".join(f"{key}={value}" for key, value in sorted((metrics.get("values") or {}).items()))
+        verdict = _VERDICTS.get(item.get("verdict"))
+        if verdict and item["id"] == series.get("baseline_experiment_id"):
+            verdict += "（当前基线）"
+        cells = (
+            item.get("iteration_no"), primary, metrics.get("primary_value"), metrics.get("delta_vs_baseline"),
+            values or None, {True: "通过", False: "未通过"}.get(metrics.get("constraints_passed")),
+            item.get("duration_ms"), verdict,
+        )
+        lines.append("| " + " | ".join(_cell(value) for value in cells) + " |")
+    return "\n".join(lines)
+
+
+def _experiments(session, items, series=()):
     if not items:
         yield "experiments/README.md", "# 独立实验\n\n该固定视图暂无实验。"
+    by_id = {entry["id"]: entry for entry in series}
+    grouped = {}
+    for item in items:
+        if item.get("series_id"):
+            grouped.setdefault(item["series_id"], []).append(item)
+    if grouped:
+        sections = ["# 实验系列指标榜单"]
+        for identifier, runs in grouped.items():
+            group = by_id.get(identifier, {})
+            title = group.get("title") or "实验系列"
+            sections.extend([f"## {_cell(title)}（{identifier}）", _metric_table(runs, group)])
+        yield "experiments/INDEX.md", "\n\n".join(sections)
+
     for index, item in enumerate(items, 1):
-        title = item["specification"]["question"]
+        group = by_id.get(item.get("series_id"), {})
+        title = item.get("specification", {}).get("question") or group.get("title") or "独立实验"
         evidence = list(item.get("evidence", []))
         if item.get("evidence_id"):
             evidence.append({"evidence_id": item["evidence_id"]})
-        receipt = item.get("receipt") or {}
-        metrics = receipt.get("metrics")
         sections = [f"# {title}", f"状态：{item['status']}", item.get("reason") or ""]
-        if isinstance(metrics, dict):
-            sections.extend(f"- {key}：{value}" for key, value in metrics.items()
-                            if isinstance(value, (float, int, bool)))
+        if item.get("series_id"):
+            sections.extend(["## 本轮指标", _metric_table([item], group)])
+        else:
+            # 0052 历史提交的回执没有标准判定，不把缺失数据填成零分。
+            metrics = (item.get("receipt") or {}).get("metrics")
+            if isinstance(metrics, dict):
+                sections.extend(f"- {key}：{value}" for key, value in metrics.items()
+                                if isinstance(value, (float, int, bool)))
         sections.extend(["## 固定证据", *_evidence_notes(session, evidence)])
         yield f"experiments/{index:02d}-{_slug(item['id'][:8], 'id')}-{_slug(title, 'experiment')}.md", "\n\n".join(sections)
 
@@ -141,7 +189,7 @@ def _entries(session, revision, assets):
         )
     yield "materials/INDEX.md", "\n".join(material_lines)
     yield from _deliveries(session, assets.get("deliveries", []))
-    yield from _experiments(session, assets.get("experiments", []))
+    yield from _experiments(session, assets.get("experiments", []), assets.get("experiment_series", []))
 
 
 def branch_zip(sessions, task_id, branch_id, *, revision_id=None, commit_id=None):
@@ -160,7 +208,7 @@ def branch_zip(sessions, task_id, branch_id, *, revision_id=None, commit_id=None
                 # 指定修订时不混入此修订以后才产生的交付或实验。
                 cutoff = revision.created_at.isoformat()
                 assets = {**assets, **{
-                    key: [item for item in assets[key] if item["created_at"] <= cutoff]
-                    for key in ("deliveries", "experiments")
+                    key: [item for item in assets.get(key, []) if item["created_at"] <= cutoff]
+                    for key in ("deliveries", "experiments", "experiment_series")
                 }}
         return _pack(_entries(session, revision, assets)), _slug(branch.name, "branch") + ".zip"

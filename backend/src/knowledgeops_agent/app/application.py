@@ -65,8 +65,6 @@ def create_app(*, services: Services | None = None, publish_jobs: bool = True) -
         stop = asyncio.Event()
 
         async def publish_loop():
-            from knowledgeops_agent.research.experiments import tick as tick_experiments
-
             queue = create_queue(dependencies.settings.celery_broker_url)
             publisher = OutboxPublisher(dependencies.sessions, queue)
             mcp_publisher = MCPPreparationPublisher(dependencies.sessions, queue)
@@ -89,11 +87,6 @@ def create_app(*, services: Services | None = None, publish_jobs: bool = True) -
                     await asyncio.to_thread(rag_publisher.publish_due)
                 except Exception as exc:
                     logger.warning("RAG index publisher unavailable (%s)", type(exc).__name__)
-                if dependencies.settings.research_experiment_exchange:
-                    try:
-                        await asyncio.to_thread(tick_experiments, dependencies.jobs)
-                    except Exception as exc:
-                        logger.warning("research experiment exchange unavailable (%s)", type(exc).__name__)
                 try:
                     result = await asyncio.to_thread(dependencies.lifecycle.tick)
                     if (result.get("scan") or {}).get("error"):
@@ -165,6 +158,12 @@ def create_app(*, services: Services | None = None, publish_jobs: bool = True) -
         if request.url.path.startswith('/api/mcp/'):
             return failure(request, 422, 'MCP请求格式无效，请检查字段和参数类型',
                            'invalid_request', '按提示修正字段后重新提交')
+        # 实验控制参数非法（含额度越界）是 400；状态冲突仍交给 ResearchConflict 映射为 409。
+        if request.scope.get("endpoint") in (
+            research_routes.control_experiment_auto_loop, research_routes.control_experiment,
+        ):
+            return failure(request, 400, "实验控制参数无效，请核对操作与额度范围。",
+                           "invalid_request", "按提示修正字段后重新提交")
         return await request_validation_exception_handler(request, error)
 
     @app.middleware("http")
@@ -270,7 +269,7 @@ def create_app(*, services: Services | None = None, publish_jobs: bool = True) -
     app.include_router(system_router)
     app.include_router(retrieval_router)
     app.include_router(activity_router)
-    from knowledgeops_agent.app.routes.research import router as research_router
+    from knowledgeops_agent.app.routes import research as research_routes
     from knowledgeops_agent.research.service import ResearchConflict
 
     @app.exception_handler(ResearchConflict)
@@ -280,7 +279,7 @@ def create_app(*, services: Services | None = None, publish_jobs: bool = True) -
             content={"detail": str(exc), "code": exc.code, "request_id": request.state.request_id, **exc.latest},
         )
 
-    app.include_router(research_router)
+    app.include_router(research_routes.router)
     app.include_router(conversations_router)
     app.include_router(tools_router)
     app.include_router(skills_router)

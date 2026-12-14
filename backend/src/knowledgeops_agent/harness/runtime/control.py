@@ -48,7 +48,10 @@ _SUMMARY_KEYS = {
     **dict.fromkeys(("read_source", "inspect_material"), ("source_id", "segment_id")),
     **dict.fromkeys(("prepare_changes", "publish_changes", "read_changeset", "revise_changeset", "reject_changeset"), ("changeset_id",)),
     **dict.fromkeys(("read_research_map", "update_research_map", "set_research_focus", "submit_research_delivery",
-                     "propose_research_experiment"), ("focus", "node_id", "title", "summary")),
+                     "create_experiment_series"), ("focus", "node_id", "title", "summary")),
+    "propose_experiment_run": ("hypothesis_delta", "series_id"),
+    "read_experiment_series": ("series_id",),
+    "read_research_experiment": ("attempt_id",),
     "execute": ("command",),
     "read_web": ("url",),
     "batch_search_web": ("focus",),
@@ -508,8 +511,12 @@ class RuntimeControlMiddleware(AgentMiddleware):
         root = context.jobs.guard(context.run_id, worker_id=context.worker_id)
         if context.resources is not None:
             ResourceService(context.jobs.sessions).validate(context, context.resources)
-        used = context.gateway.ledger.summary(context.root_id)
-        remaining = max(0, root["budgets"]["model_requests"] - used["root_used"])
+        # 与网关预占使用同一已验证的预算根；运行状态、工具权限仍检查本轮控制根。
+        budget_root = context.gateway.budget_root_id or context.root_id
+        used = context.gateway.ledger.summary(budget_root)
+        model_limit = root["budgets"]["model_requests"]
+        effective_limit = min(model_limit, used["root_limit"] or model_limit)
+        remaining = max(0, effective_limit - used["root_used"])
         finalize = remaining <= 2
         feedback = request.state.get("final_response_feedback", [])
         from knowledgeops_agent.harness.models.validation import is_protocol_repair_feedback

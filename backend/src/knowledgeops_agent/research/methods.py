@@ -16,6 +16,18 @@ PHASE_LABELS = dict(zip(PHASES, ("探索澄清", "调研拆解", "验证核查",
 LEGACY_METHODS = {"common", "exploration", *CAPABILITIES}
 STAGE_METHODS = {"common", *PHASES}
 
+EXPERIMENT_GUIDANCE = (
+    "仅在实测会改变选择时，调用 create_experiment_series 为当前节点起草实验系列。"
+    "设计客观只读裁判，固定随机种子、输入材料、主指标方向和硬约束。"
+    "两阶段隔离：experiment.py 读取 input/manifest.json 的 seed 与 files，只把候选结果写到 work/；"
+    "verifier.py 在独立进程读取只读 input/ 与 work/，不得导入 experiment，须校验候选数据并独立算分，"
+    "仅由裁判把数值指标写入 out/metrics.json。"
+    "等用户锁定裁判后用 propose_experiment_run 提交本轮假设改动与脚本；"
+    "未获有效有界自动迭代许可时逐轮等待人工批准，不得绕行 Shell。"
+    "以 read_experiment_series 的指标榜单和 read_research_experiment 的实测指标、"
+    "代码差异与 traceback 核对改进、诊断报错；未执行或待复核的结果不能当作已采纳结论。"
+)
+
 RESEARCH_DUTIES = (
     "本次消息属于已登记的研发任务。承接研发简报与当前目标，根据证据推进研究。"
     "区分用户给定的线索、读取的事实、未经验证的假设及结论。按当前阶段使用已提供的专业方法，"
@@ -36,9 +48,8 @@ RESEARCH_DUTIES = (
     "应用附加状态.research 的末尾动态块包含本分支 RESEARCH_RULES.md、交接上下文 HANDOFF.md 和 map_outline。"
     "全程遵守本分支工作守则。用户要求定制守则、发起交接换班，或完成重要阶段与正式交付前，先补齐研究地图与简报遗漏，"
     "保留已排除方向和踩坑记录，顺手单独调用 update_research_docs 补充 HANDOFF.md 中的隐性上下文与建议首步，并在对话汇报接续要点。"
-    "仅当观察结果会改变判断并且已准备好固定数据时，尝试提出独立实验。"
-    "等待人工审批，之后用 read_research_experiment 核对真实回执及证据 ID，再修订建议。"
-    "普通答复结束不代表整体研发任务已经验收。"
+    "实验以 create_experiment_series 起草，只在用户锁定裁判后提出运行。固定随机种子，不改只读裁判。"
+    "核对真实指标榜单、回执和 traceback 后再修订建议；普通答复结束不代表整体研发任务已经验收。"
 )
 
 
@@ -65,19 +76,21 @@ def deployment_bundle():
 
 
 def settings_view(session):
-    defaults = deployment_bundle()["methods"]
+    # 0073 初始模板与历史方法包都是恢复合同。仅扩展内置默认，绝不回写数据库或覆盖用户定制。
+    template = deployment_bundle()["methods"]
+    defaults = {**template, "validation": template["validation"] + "\n\n实验核验规则：" + EXPERIMENT_GUIDANCE}
     row = session.get(ResearchMethodSettings, "default")
+    builtin = row is None or (row.revision == 1 and row.methods == template)
     return {
         "revision": row.revision if row else 1,
-        "methods": row.methods if row else defaults,
+        "methods": defaults if builtin else row.methods,
         "defaults": defaults,
         "updated_at": row.updated_at.isoformat() if row else None,
     }
 
 
 def freeze(session, custom_methods=None) -> str:
-    row = session.get(ResearchMethodSettings, "default")
-    base = row.methods if row else deployment_bundle()["methods"]
+    base = settings_view(session)["methods"]
     texts = {**base, **(custom_methods or {})}
     if texts.keys() != STAGE_METHODS or any(not t.strip() or len(t) > 10000 for t in texts.values()):
         raise ValueError("阶段提示词不完整或超出容量。")

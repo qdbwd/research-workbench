@@ -10,6 +10,7 @@ from knowledgeops_agent.persistence.models import (
     Conversation,
     ResearchBranch,
     ResearchDelivery,
+    ResearchExperimentSeries,
     ResearchRevision,
     ResearchTask,
     Run,
@@ -76,7 +77,46 @@ def admit(session, conversation_id: str):
     return binding
 
 
-def active_binding(session, binding):
+def _rebase_agent(session, binding, branch, run):
+    """只有原分支的当前续跑可跨无关修订；不复用已失效的代理或历史授权。"""
+    from knowledgeops_agent.research import maps
+    from knowledgeops_agent.research.experiment_loop import validate_agent
+    from knowledgeops_agent.research.experiment_scope import (
+        compute_ancestor_digest,
+        compute_brief_digest,
+    )
+    from knowledgeops_agent.research.service import ResearchConflict
+
+    stale = "实验目标、祖先前提或简报已变化，请核对后重新开启。"
+    sid = binding.get("experiment_series_id")
+    series = session.get(ResearchExperimentSeries, sid) if sid else None
+    if (not series or series.status != "locked" or series.branch_id != branch.id
+            or not series.auto_loop_config.get("enabled")):
+        raise RunStopped(stale)
+    if run is None:
+        # 只读动态背景没有携带 ORM 对象，仍须比对当前授权运行的真实绑定。
+        agent_id = series.auto_loop_config.get("agent_run_id")
+        run = session.get(Run, agent_id) if agent_id else None
+        if run is None or run.input_data.get("research") != binding:
+            raise RunStopped(stale)
+        validate_agent(session, run)
+    previous = session.get(ResearchRevision, binding["research_revision_id"])
+    head = session.get(ResearchRevision, branch.head_revision_id)
+    if (not previous or not head or previous.branch_id != branch.id or head.branch_id != branch.id
+            or previous.number >= head.number or compute_brief_digest(previous.state) != compute_brief_digest(head.state)):
+        raise RunStopped(stale)
+    target = series.target_node_id
+    try:
+        before, after = maps.load(session, previous), maps.load(session, head)
+        if (not maps.researchable_node(after, target)
+                or compute_ancestor_digest(before, target) != compute_ancestor_digest(after, target)):
+            raise RunStopped(stale)
+    except (ResearchConflict, ValueError, KeyError) as exc:
+        raise RunStopped(stale) from exc
+    run.input_data = {**run.input_data, "research": {**binding, "research_revision_id": head.id}}
+
+
+def active_binding(session, binding, *, run=None):
     """重新核对真实任务与活动 head；已过时的 Run 不能更换目标后继续。"""
     task = session.get(ResearchTask, binding["task_id"])
     if task is None or task.deleted_at is not None or task.status == "closed":
@@ -86,17 +126,23 @@ def active_binding(session, binding):
     if (
         task.status not in expected or task.control_version != binding["control_version"]
         or branch is None or branch.task_id != task.id or branch.archived_at is not None
-        or branch.head_revision_id != binding["research_revision_id"]
     ):
         raise RunStopped("研发状态或研究简报已变化，请在新版本下继续。")
     if branch.pending_delivery_id:
         raise RunStopped("研发成果已提交，等待执行收尾。")
+    if branch.head_revision_id != binding["research_revision_id"]:
+        if not binding.get("experiment_series_id"):
+            raise RunStopped("研发状态或研究简报已变化，请在新版本下继续。")
+        _rebase_agent(session, binding, branch, run)
     return branch
 
 
 def guard(session, root, active_ms=None, *, check_permit=True):
     if binding := root.input_data.get("research"):
-        active_binding(session, binding)
+        from knowledgeops_agent.research.experiment_loop import validate_agent
+
+        validate_agent(session, root)
+        active_binding(session, binding, run=root)
         if check_permit:
             from knowledgeops_agent.research.autonomy import active_permit
 
@@ -105,9 +151,11 @@ def guard(session, root, active_ms=None, *, check_permit=True):
 
 def check_resume_binding(session, jobs, run):
     from knowledgeops_agent.research import autonomy
+    from knowledgeops_agent.research.experiment_loop import validate_agent
 
     binding = run.input_data["research"]
-    branch = active_binding(session, binding)
+    validate_agent(session, run)
+    branch = active_binding(session, binding, run=run)
     permit = autonomy.active_permit(session, run, jobs._active_ms(run))
     if permit and (
         permit.task_id != branch.task_id or permit.branch_id != branch.id
@@ -219,7 +267,8 @@ def apply_control(session, jobs, task, action):
     ).order_by(Run.id)).all()
     for run in runs:
         # 已提交成果的图只需要停止。让它进入可恢复暂停会卡住自己的收尾屏障。
-        if action == "cancel" or run.id in withdrawn_runs:
+        if (action == "cancel" or run.id in withdrawn_runs
+                or (action == "pause" and "experiment_series_id" in run.input_data["research"])):
             jobs.cancel(run.id, session=session)
         elif action == "pause":
             if run.status != "interrupted":
@@ -257,6 +306,7 @@ def background(session, binding):
     from knowledgeops_agent.research import branch_conversations
     from knowledgeops_agent.research.autonomy import view
     from knowledgeops_agent.research.deliveries import latest_for_branch
+    from knowledgeops_agent.research.experiment_loop import background as loop_background
     from knowledgeops_agent.research.focus_skills import available
     from knowledgeops_agent.research.maps import load
 
@@ -279,6 +329,7 @@ def background(session, binding):
     ).order_by(ResearchExperiment.created_at.desc(), ResearchExperiment.id.desc()).limit(6))
     return {
         **binding,
+        "research_revision_id": revision.id,
         "research_rules_md": (docs["research_rules_md"] or DEFAULT_RESEARCH_RULES_MD)[:8000],
         **({"handoff_md": handoff[:8000]} if handoff and conversation and conversation.user_sequence <= 2 else {}),
         "map_outline": outline,
@@ -297,10 +348,13 @@ def background(session, binding):
         "methods": methods.for_state(session, state) if state["method_bundle_ref"] else {},
         "autonomy": view(permit),
         "experiments": {
-            "enabled": session.info.get("research_experiment_exchange") is not None,
+            "enabled": bool(session.info.get("sandbox_enabled")),
+            **loop_background(session, binding),
             "recent": [
-                {"id": row.id, "status": row.status, "question": row.specification["question"],
-                 "evidence_id": row.evidence_id} for row in attempts
+                {"id": row.id, "status": row.status,
+                 "question": row.specification.get("question") or row.hypothesis_delta or "",
+                 "evidence_id": row.evidence_id, "series_id": row.series_id, "verdict": row.verdict,
+                 "metrics": row.metrics} for row in attempts
             ],
         },
         "latest_delivery": {

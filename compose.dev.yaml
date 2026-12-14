@@ -26,13 +26,15 @@ services:
       WEB_SEARCH_EXTERNAL_ENABLED: "false"
   dev:
     <<: *development
-    # 日常开发与 VS Code 启动仅拉起 postgres/redis/dev 三容器，不每次重跑 init（uv sync / npm ci / 自动迁移）。
+    networks: !override [app_net, sandbox_net]
+    # 开发端直连计算内网，无须经过 API 代理。仍不自动运行 init 或迁移。
     # 首次初始化或依赖变更时显式执行：docker compose -f compose.yaml -f compose.dev.yaml run --rm init
     depends_on: !override
+      sandbox: {condition: service_started}
       postgres: {condition: service_healthy}
       redis: {condition: service_healthy}
     # 不能继承生产 env_file/环境快照，否则 .env 修改后进程重启仍会读旧值。
-    # 这里只保留非业务的开发环境标志；应用/测试连接由 dev.py 启动时生成。
+    # dev.py 每次启动读取 .env；沙箱服务自己的令牌变更后单独重建 sandbox。
     env_file: !reset []
     environment: !override
       KNOWLEDGEOPS_DEV_CONTAINER: "1"

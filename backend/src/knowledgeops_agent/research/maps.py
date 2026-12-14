@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import aliased
 
@@ -13,6 +13,7 @@ from knowledgeops_agent.persistence.models import (
     ResearchCommit,
     ResearchDelivery,
     ResearchExperiment,
+    ResearchExperimentSeries,
     ResearchMap,
     ResearchRevision,
     Run,
@@ -21,6 +22,11 @@ from knowledgeops_agent.persistence.models import (
 )
 from knowledgeops_agent.research import evidence
 from knowledgeops_agent.research.deliveries import for_task
+from knowledgeops_agent.research.experiment_scope import (
+    PREMISE_LOCK_STATES,
+    compute_ancestor_digest,
+    premise_chain,
+)
 from knowledgeops_agent.research.service import (
     ResearchConflict,
     _append,
@@ -100,16 +106,65 @@ def baseline(session, branch, head):
     return None, first, "first_revision" if first else "none"
 
 
+def _empty_summary():
+    return {
+        "series_count": 0, "total_runs": 0, "active_runs": 0, "best_metric": None,
+        "best_value": None, "best_delta": None, "best_verdict": None,
+    }
+
+
+def _experiment_summaries(session, branch_id):
+    """每系列只取一行统计，避免随地图反复读取脚本、日志和历史回执。"""
+    series, run = ResearchExperimentSeries, ResearchExperiment
+    best = aliased(ResearchExperiment)
+    query = (
+        select(
+            series.target_node_id,
+            series.metric_spec["primary_metric"].as_string().label("metric"),
+            func.count(run.id).label("total"),
+            func.count(run.id).filter(run.status.in_(PREMISE_LOCK_STATES)).label("active"),
+            best.metrics["primary_value"].label("best_value"),
+            best.metrics["delta_vs_baseline"].label("best_delta"),
+            best.verdict,
+        )
+        .select_from(series)
+        .outerjoin(run, (run.series_id == series.id) & (run.branch_id == series.branch_id))
+        .outerjoin(best, (best.id == series.baseline_experiment_id) & (best.series_id == series.id)
+                   & (best.branch_id == series.branch_id) & (best.verdict == "keep"))
+        .where(series.branch_id == branch_id)
+        .group_by(series.id, best.id)
+        .order_by(best.finished_at.desc().nulls_last(), best.created_at.desc().nulls_last(), best.id)
+    )
+    summaries = {}
+    for row in session.execute(query):
+        summary = summaries.setdefault(row.target_node_id, _empty_summary())
+        summary["series_count"] += 1
+        summary["total_runs"] += row.total
+        summary["active_runs"] += row.active
+        # 不同系列的裁判和指标可能完全不同，展示最近达成的基线，绝不跨系列比大小。
+        if row.verdict and summary["best_verdict"] is None:
+            summary.update(best_metric=row.metric, best_value=row.best_value,
+                           best_delta=row.best_delta, best_verdict=row.verdict)
+    return summaries
+
+
 def _workbench_map(session, branch, head):
     result = _map_view(session, head)
     commit, revision, kind = baseline(session, branch, head)
     old_nodes = load(session, revision) if revision else {}
+    summaries = _experiment_summaries(session, branch.id)
     experiment_links = {}
-    for row in session.scalars(select(ResearchExperiment).where(
-        ResearchExperiment.branch_id == branch.id, ResearchExperiment.evidence_id.is_not(None),
-    ).order_by(ResearchExperiment.created_at.desc(), ResearchExperiment.id)):
+    linked_ids = {identity for node in result["nodes"] for identity in node["evidence_ids"]}
+    links = select(
+        ResearchExperiment.id, ResearchExperiment.status,
+        ResearchExperiment.specification["question"].as_string().label("question"),
+        ResearchExperiment.evidence_id, ResearchExperiment.created_at,
+    ).where(
+        ResearchExperiment.branch_id == branch.id, ResearchExperiment.evidence_id.in_(linked_ids),
+    ).order_by(ResearchExperiment.created_at.desc(), ResearchExperiment.id)
+    for row in session.execute(links) if linked_ids else ():
         experiment_links.setdefault(row.evidence_id, []).append({
-            "id": row.id, "status": row.status, "question": row.specification["question"],
+            "id": row.id, "status": row.status, "question": row.question or "独立实验",
             "evidence_id": row.evidence_id, "created_at": row.created_at.isoformat(),
         })
     delivery_rows = list(session.execute(select(ResearchDelivery, ResearchRevision.state["map_ref"].as_string())
@@ -123,6 +178,7 @@ def _workbench_map(session, branch, head):
     for node in result["nodes"]:
         identity = node["id"]
         identifiers = set(node["evidence_ids"])
+        node["experiment_summary"] = summaries.get(identity, _empty_summary())
         node["linked_experiments"] = [item for key in node["evidence_ids"] for item in experiment_links.get(key, [])]
         node["linked_deliveries"] = [
             {"id": row.id, "title": row.content["title"], "status": row.status,
@@ -219,10 +275,60 @@ def _validate(nodes, edited_id):
                 missing.append(parent)
 
 
-def _write(session, task, branch, head, nodes, reason, *, actor, origin, adoption=None, run_change=None):
+def _guard_experiment_premises(session, branch_id, original, identifier, replacement):
+    """持控制锁检查原地图，优先于删除父节点/移动成环等常规结构校验。"""
+    previous = original.get(identifier)
+    if previous is None or (replacement is not None and all(
+        previous.get(field, "") == replacement.get(field, "")
+        for field in ("question", "criteria", "parent_id")
+    )):
+        return
+    targets = select(ResearchExperiment.target_node_id).where(
+        ResearchExperiment.branch_id == branch_id,
+        ResearchExperiment.target_node_id.is_not(None),
+        ResearchExperiment.status.in_(PREMISE_LOCK_STATES),
+    ).distinct()
+    for target in session.scalars(targets):
+        if any(node_id == identifier for node_id, *_ in premise_chain(original, target)):
+            raise ResearchConflict("experiment_premise_locked", "节点存在在途实验，请等待完成或先取消。")
+
+
+def _freeze_map(session, nodes):
     content = {"schema_version": 1, "nodes": nodes}
     identity = fingerprint(content)
     session.execute(insert(ResearchMap).values(id=identity, content=content).on_conflict_do_nothing())
+    return identity
+
+
+def record_ruled_out(session, task, branch, row, reason=None) -> ResearchRevision:
+    """在实验动作的控制事务中追加教训。回执与末尾会话事件由调用方统一写入。"""
+    require_writable_branch(branch)
+    if task.status != "open" or branch.pending_delivery_id:
+        raise ResearchConflict("map_unavailable", "当前研发状态暂不能修改研究地图。")
+    if (branch.task_id != task.id or row.branch_id != branch.id or not row.series_id
+            or row.verdict not in {"discard", "crash"}):
+        raise ResearchConflict("experiment_not_ruled_out", "仅可记录当前分支中已舍弃或报错的实验。")
+    head = _fixed(session, branch, branch.head_revision_id)
+    nodes = deepcopy(load(session, head))
+    if compute_ancestor_digest(nodes, row.target_node_id) != row.ancestor_digest:
+        raise ResearchConflict("experiment_premise_changed", "目标节点前提已变化，请核对后手动补充教训。")
+    node = nodes[row.target_node_id]
+    label = "舍弃" if row.verdict == "discard" else "报错"
+    fallback = "未提升基线或未满足约束" if row.verdict == "discard" else "本轮运行失败"
+    text = " ".join((reason or row.reason or fallback).split())[:300]
+    lesson = f"实验第 {row.iteration_no} 轮（{label}，{row.id[:8]}）：{text}"
+    prior = node.get("ruled_out", "")
+    combined = f"{prior}\n{lesson}" if prior else lesson
+    if len(combined) > 2000:
+        raise ResearchConflict("experiment_ruled_out_full", "追加后超过 2000 字，请先精简该节点的踩坑记录。")
+    node["ruled_out"] = combined
+    # 仅替换地图指针，保留原有摘录、采纳记录与并行实验收录的引用。
+    state = {**head.state, "map_ref": _freeze_map(session, nodes)}
+    return _append(session, branch, state, parent=head, reason=lesson, origin="experiment_ruled_out")
+
+
+def _write(session, task, branch, head, nodes, reason, *, actor, origin, adoption=None, run_change=None):
+    identity = _freeze_map(session, nodes)
     references = sorted({identifier for node in nodes.values() for identifier in node["evidence_ids"]})
     preserved = [ref for ref in head.state.get("provenance_refs", []) if ref.get("kind") != "map_evidence"]
     state = {
@@ -250,7 +356,8 @@ def _write(session, task, branch, head, nodes, reason, *, actor, origin, adoptio
 
 def apply(session, task, branch, operation, reason, *, actor, run_id=None):
     head = _fixed(session, branch, branch.head_revision_id)
-    nodes = deepcopy(load(session, head))
+    original = load(session, head)
+    nodes = deepcopy(original)
     if operation.action == "remove":
         identifier = operation.node_id
         if identifier not in nodes:
@@ -269,6 +376,7 @@ def apply(session, task, branch, operation, reason, *, actor, run_id=None):
         requested = node["evidence_ids"] if "evidence_ids" in operation.node.model_fields_set else previous
         node["evidence_ids"] = evidence.compatible_refs(session, requested, branch, previous)
         nodes[identifier] = node
+    _guard_experiment_premises(session, branch.id, original, identifier, nodes.get(identifier))
     _validate(nodes, identifier)
     action = "移除" if operation.action == "remove" else "保存"
     reason = reason or f"{action}研究主题：{node['question']}"

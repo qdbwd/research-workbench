@@ -978,6 +978,7 @@ class RunService:
                 if frozen is not None and "feature_packs" not in frozen.content:
                     run.status, run.stop_reason = "interrupted", "旧运行资源快照可供查阅。请发送新消息继续。"
                     self._event(session, run, "interrupted", {"reason": run.stop_reason})
+                    self.adapters.research.on_agent_stopped(session, run)
                     return None
             if run.parent_id is not None:
                 root = self._locked(session, run.root_id)
@@ -1008,10 +1009,11 @@ class RunService:
                 if run.origin == "automatic":
                     if run.input_data.get("research"):
                         try:
-                            self.adapters.research.guard(session, run, self._active_ms(run))
+                            self.adapters.research.on_claim(session, self, run)
                         except RunStopped as exc:
                             run.status, run.stop_reason = "interrupted", str(exc)
                             self._event(session, run, "interrupted", {"reason": run.stop_reason})
+                            self.adapters.research.on_agent_stopped(session, run)
                             return None
                     elif not self.adapters.learning.automatic_binding_valid(session, run, conversation):
                         run.status, run.stop_reason = "interrupted", "学习任务未启用，等待用户恢复"
@@ -1535,6 +1537,7 @@ class RunService:
                 run.status, run.stop_reason = "cancelled", stop_reason or "用户取消任务，已执行结果保留"
                 run.outcome = {**run.outcome, "kind": "partial"}
                 run.finished_at = self.now()
+                self.adapters.research.on_agent_stopped(session, run)
                 if run.learning_unit_id and not run.parent_id:
                     self.adapters.learning.on_turn_finished(session, run)
             if run.kind == "evolution_review" and run.status == "cancelled":

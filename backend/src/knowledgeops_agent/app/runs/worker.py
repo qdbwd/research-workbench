@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import os
 import signal
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from threading import Event, Semaphore, Thread
 from time import monotonic
@@ -52,6 +53,8 @@ _services: Services | None = None
 _worker_id = "worker-" + uuid4().hex
 _lease_connection = None
 _rag_index_slot = Semaphore(1)
+_experiment_slot = Semaphore(2)
+_experiment_pool: ThreadPoolExecutor | None = None
 
 
 @contextmanager
@@ -418,11 +421,67 @@ def index_rag_asset(job_id: str, generation: int, *, services: Services | None =
         _rag_index_slot.release()
 
 
+def execute_research_experiment(attempt_id: str, *, services: Services | None = None,
+                                runner=None, slot: Semaphore | None = None):
+    """Celery 通知只负责把实验交给独立线程池，不占主聊天消费者线程。"""
+    services = services or _services
+    if services is None:
+        raise RuntimeError("start the worker entry point before executing experiments")
+    injected = runner is not None
+    if not injected and not services.settings.sandbox_available:
+        return None
+    slot = slot or _experiment_slot
+    if not slot.acquire(blocking=False):
+        # 保留数据库中的 approved，Worker 的只读补投会再次通知。
+        return None
+
+    def consume():
+        try:
+            services.check_maintenance()
+            if _lease_connection is not None:
+                _lease_connection.check()
+            return services.execute_sandbox_experiment(attempt_id, runner=runner)
+        finally:
+            slot.release()
+
+    if _experiment_pool is None or injected:
+        return consume()
+    try:
+        future = _experiment_pool.submit(consume)
+    except BaseException:
+        slot.release()
+        raise
+
+    def log_failure(done):
+        if exc := done.exception():
+            logger.error("research experiment consumer failed (%s)", type(exc).__name__)
+
+    future.add_done_callback(log_failure)
+    return None
+
+
+def _retry_experiment_dispatches(services: Services) -> None:
+    """只读补投未领取通知；不扫磁盘、不持控制锁、不重跑未知实验。"""
+    from sqlalchemy import select
+
+    from knowledgeops_agent.persistence.models import ResearchExperiment
+
+    with services.sessions() as session:
+        ids = list(session.scalars(
+            select(ResearchExperiment.id)
+            .where(ResearchExperiment.status == "approved", ResearchExperiment.series_id.is_not(None))
+            .order_by(ResearchExperiment.created_at, ResearchExperiment.id)
+            .limit(services.settings.sandbox_max_concurrency * 2)
+        ))
+    for attempt_id in ids:
+        services.dispatch_research_experiment(attempt_id)
+
+
 def main() -> None:
     """先取得独占租约并中断遗留运行，再启动一个根任务消费者。"""
     from knowledgeops_agent.retrieval.indexing import recover_interrupted_rag_jobs
 
-    global _services, _lease_connection
+    global _services, _lease_connection, _experiment_pool, _experiment_slot
     _services = create_services(get_settings())
     try:
         with worker_lease(_services.engine) as lease:
@@ -434,13 +493,18 @@ def main() -> None:
             _services.jobs.live_check = check_live
             count = _services.jobs.recover_on_startup()
             interrupted = recover_interrupted_rag_jobs(_services.sessions)
+            _services.recover_sandbox_experiments()
+            if _services.settings.sandbox_available:
+                slots = _services.settings.sandbox_max_concurrency
+                _experiment_slot = Semaphore(slots)
+                _experiment_pool = ThreadPoolExecutor(max_workers=slots, thread_name_prefix="research-experiment")
             logger.warning("worker startup: %s interrupted RAG jobs await manual retry", interrupted)
             logger.warning("worker startup: %s unfinished runs await explicit resume", count)
             # 顶层 -m 薄入口调用本模块 main；显式注册这里已初始化依赖的函数，
             # 避免入口包装或另一种导入路径意外取得独立的 worker 实例。
             app = create_queue(
                 _services.settings.celery_broker_url, handler=execute_run, mcp_handler=prepare_mcp,
-                rag_index_handler=index_rag_asset,
+                rag_index_handler=index_rag_asset, experiment_handler=execute_research_experiment,
             )
             stop_watchdog = Event()
 
@@ -454,6 +518,19 @@ def main() -> None:
                         logger.error("worker lease lost; stopping this consumer")
                         os.kill(os.getpid(), signal.SIGTERM)
                         return
+
+            def republish_experiments():
+                while not stop_watchdog.wait(5):
+                    try:
+                        check_live()
+                        _retry_experiment_dispatches(_services)
+                    except Exception as exc:
+                        logger.warning("research experiment dispatch unavailable (%s)", type(exc).__name__)
+
+            republisher = None
+            if _experiment_pool is not None:
+                republisher = Thread(target=republish_experiments, name="experiment-dispatch", daemon=True)
+                republisher.start()
 
             watcher = Thread(target=watch_lease, name="worker-lease", daemon=True)
             watcher.start()
@@ -471,7 +548,16 @@ def main() -> None:
             finally:
                 stop_watchdog.set()
                 watcher.join(timeout=5)
+                if republisher is not None:
+                    republisher.join(timeout=10)
+                # Let bounded jobs settle while the exclusive worker lease is still held.
+                if _experiment_pool is not None:
+                    _experiment_pool.shutdown(wait=True)
+                    _experiment_pool = None
     finally:
+        if _experiment_pool is not None:
+            _experiment_pool.shutdown(wait=True)
+            _experiment_pool = None
         _lease_connection = None
         _services.close()
 

@@ -28,6 +28,10 @@ PATTERNS = {
     "profile_import": rf"profiles/imports/{_ID}\.md",
     "collaboration": rf"learning/collaboration/{_ID}\.json",
     "file_operation": rf"artifacts/file-operations/{_ID}/content",
+    "research_experiment_asset": (
+        rf"research/experiments/{_ID}/(?:verifier\.py|inputs/{_SHA}|runs/{_ID}/"
+        rf"(?:experiment\.py|stdout\.log|stderr\.log|metrics\.json|{_SHA}\.(?:png|csv|txt|json)))"
+    ),
 }
 
 
@@ -38,6 +42,11 @@ def validate(kind, key, digest):
         raise ValueError("content installation is outside its managed identity")
     if kind in {"source", "delivery"} and key.split("/")[-2:] != [digest[:2], digest]:
         raise ValueError("content installation hash differs from its address")
+    if kind == "research_experiment_asset":
+        # 固定脚本、日志与 metrics 用约定名称，其余输入和输出只能使用内容摘要寻址。
+        stem = key.rsplit("/", 1)[1].split(".", 1)[0]
+        if len(stem) == 64 and stem != digest:
+            raise ValueError("experiment asset hash differs from its address")
     suffix = {"artifact": ".txt", "browser_screenshot": ".png"}.get(kind)
     if suffix and not key.endswith(f"/{digest}{suffix}"):
         raise ValueError("artifact installation hash differs from its address")
@@ -81,13 +90,22 @@ class InstallationLease:
             os.close(self.directory)
             raise
 
-    def record(self, kind, key, digest):
+    def record(self, kind, key, digest, *, parent_fd=None):
         validate(kind, key, digest)
         if (kind, key) in self.seen:
             return
         # 已存在且没有日志的旧文件不能仅因这次复用便获得自动删除资格。
         # 即使复用仍持共享锁，保护旧失败安装的日志不会在本事务提交前被回收。
-        if (self.store.root / key).exists() or (self.store.root / key).is_symlink():
+        if parent_fd is None:
+            existing = (self.store.root / key).exists() or (self.store.root / key).is_symlink()
+        else:
+            # 实验资产已逐级打开受控目录，登记时不得重新沿相对路径跟随链接。
+            try:
+                os.stat(key.rsplit("/", 1)[-1], dir_fd=parent_fd, follow_symlinks=False)
+                existing = True
+            except FileNotFoundError:
+                existing = False
+        if existing:
             self.seen.add((kind, key))
             return
         name = uuid4().hex + ".json"
@@ -113,7 +131,7 @@ class InstallationLease:
         self.close()
 
 
-def record_installation(session, store, kind, key, digest):
+def record_installation(session, store, kind, key, digest, *, parent_fd=None):
     """按根事务持有租约；回滚/Session关闭也释放，日志留给下一轮实际DB核对。"""
     if not session.in_transaction():
         raise RuntimeError("content installation requires a database transaction")
@@ -121,7 +139,7 @@ def record_installation(session, store, kind, key, digest):
     root = str(store.root)
     if root not in leases:
         leases[root] = InstallationLease(store)
-    leases[root].record(kind, key, digest)
+    leases[root].record(kind, key, digest, parent_fd=parent_fd)
 
 
 @event.listens_for(Session, "after_transaction_end")

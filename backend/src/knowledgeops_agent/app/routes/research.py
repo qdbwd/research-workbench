@@ -21,6 +21,7 @@ from knowledgeops_agent.research.contracts import (
     AdoptFromResearchCommit,
     AdoptResearchConclusion,
     ArchiveResearchBranch,
+    AutoLoopControlInput,
     BindResearchConversation,
     CommitAdoptionPreview,
     ControlAutonomy,
@@ -30,16 +31,25 @@ from knowledgeops_agent.research.contracts import (
     DeliveryToKnowledgeDraft,
     EditResearchMap,
     ExperimentAction,
+    ExperimentArtifactView,
+    ExperimentNodeId,
+    ExperimentRunDetailView,
+    ExperimentRunListView,
+    ExperimentRunView,
+    ExperimentSeriesDetailView,
+    ExperimentSeriesView,
     ForkResearchCommit,
     GoalText,
     Identity,
     Input,
+    LockExperimentSeriesInput,
     MapAdoptionPreview,
     MethodSettingsView,
     OperationId,
     RenameResearchBranch,
     ResearchCommand,
     ResearchCommandView,
+    ResearchMapView,
     RestoreResearchCommit,
     ReviewDelivery,
     SaveResearchCommit,
@@ -153,7 +163,9 @@ def control_autonomy(task_id: str, body: ControlAutonomy, request: Request):
     return autonomy.control(dependencies.sessions, dependencies.jobs, task_id, body)
 
 
-@router.get("/api/research-tasks/{task_id}/map")
+@router.get(
+    "/api/research-tasks/{task_id}/map", response_model=ResearchMapView, response_model_exclude_unset=True,
+)
 def research_map(
     task_id: str,
     request: Request,
@@ -219,20 +231,84 @@ def research_delivery(task_id: str, delivery_id: Identity, request: Request):
     return deliveries.get_delivery(svc(request).sessions, task_id, delivery_id)
 
 
-@router.get("/api/research-tasks/{task_id}/experiments")
-def research_experiments(task_id: str, request: Request, branch_id: Identity | None = None):
-    return experiments.list_attempts(svc(request).sessions, task_id, branch_id=branch_id)
+@router.get("/api/research-tasks/{task_id}/experiment-series", response_model=list[ExperimentSeriesView])
+def research_experiment_series(
+    task_id: str, request: Request, branch_id: Identity | None = None, target_node_id: ExperimentNodeId | None = None,
+):
+    return experiments.list_series(svc(request).sessions, task_id, branch_id=branch_id, target_node_id=target_node_id)
 
 
-@router.get("/api/research-tasks/{task_id}/experiments/{attempt_id}")
-def research_experiment(task_id: str, attempt_id: Identity, request: Request):
-    return experiments.get_attempt(svc(request).sessions, task_id, attempt_id)
+@router.get("/api/research-tasks/{task_id}/experiment-series/{series_id}", response_model=ExperimentSeriesDetailView)
+def research_experiment_series_detail(task_id: str, series_id: Identity, request: Request):
+    return experiments.get_series(svc(request).sessions, task_id, series_id)
 
 
-@router.post("/api/research-tasks/{task_id}/experiments/{attempt_id}")
+@router.post("/api/research-tasks/{task_id}/experiment-series/{series_id}/lock", response_model=ExperimentSeriesView)
+def lock_experiment_series(task_id: str, series_id: Identity, body: LockExperimentSeriesInput, request: Request):
+    dependencies = svc(request)
+    return experiments.lock_series(dependencies.sessions, task_id, series_id, body, jobs=dependencies.jobs)
+
+
+@router.post("/api/research-tasks/{task_id}/experiment-series/{series_id}/auto-loop", response_model=ExperimentSeriesView)
+def control_experiment_auto_loop(task_id: str, series_id: Identity, body: AutoLoopControlInput, request: Request):
+    dependencies = svc(request)
+    try:
+        return experiments.auto_loop(dependencies.sessions, task_id, series_id, body, jobs=dependencies.jobs)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+@router.get("/api/research-tasks/{task_id}/experiments", response_model=ExperimentRunListView)
+def research_experiments(
+    task_id: str, request: Request, branch_id: Identity | None = None, series_id: Identity | None = None,
+    target_node_id: ExperimentNodeId | None = None,
+):
+    return experiments.list_attempts(
+        svc(request).sessions, task_id, branch_id=branch_id, series_id=series_id, target_node_id=target_node_id,
+    )
+
+
+@router.get("/api/research-tasks/{task_id}/experiments/{attempt_id}", response_model=ExperimentRunDetailView)
+def research_experiment(task_id: str, attempt_id: Identity, request: Request, diff_against: Identity | None = None):
+    return experiments.get_attempt(svc(request).sessions, task_id, attempt_id, diff_against=diff_against)
+
+
+@router.post("/api/research-tasks/{task_id}/experiments/{attempt_id}", response_model=ExperimentRunView)
 def control_experiment(task_id: str, attempt_id: Identity, body: ExperimentAction, request: Request):
     dependencies = svc(request)
-    return experiments.act(dependencies.sessions, task_id, attempt_id, body, jobs=dependencies.jobs)
+    try:
+        return experiments.act(dependencies.sessions, task_id, attempt_id, body, jobs=dependencies.jobs)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+_ARTIFACT_MEDIA_TYPES = ("application/json", "text/plain", "text/csv", "image/png")
+
+
+@router.get(
+    "/api/research-tasks/{task_id}/experiments/{attempt_id}/artifacts/{name}",
+    response_model=ExperimentArtifactView, response_class=Response,
+    responses={200: {"content": {
+        mime: {"schema": {"type": "string", "format": "binary"}} for mime in _ARTIFACT_MEDIA_TYPES
+    }}},
+)
+def research_experiment_artifact(task_id: str, attempt_id: Identity, name: str, request: Request):
+    # 文件名只是清单索引，绝不拼接用户路径。领域层校验任务、完整性、PNG 魔数和类型。
+    try:
+        data, mime = experiments.get_artifact(svc(request).sessions, task_id, attempt_id, name)
+    except OSError:
+        raise HTTPException(404, "实验产物不可用。") from None
+    except ValueError:
+        raise HTTPException(400, "实验产物名称、类型或内容校验失败。") from None
+    if mime not in _ARTIFACT_MEDIA_TYPES:
+        raise HTTPException(400, "不支持的实验产物类型。")
+    # 直接返回原始字节，不能由框架当作 JSON 串；文件名仅允许 RFC 5987 编码形式。
+    return Response(content=ExperimentArtifactView(data).root, media_type=mime, headers={
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(name, safe='')}",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+    })
 
 
 @router.post("/api/research-tasks/{task_id}/deliveries/{delivery_id}/refresh")

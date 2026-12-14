@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import BaseModel, ConfigDict, Field, RootModel, StringConstraints, model_validator
 
 Identity = Annotated[str, Field(min_length=1, max_length=36)]
 OperationId = Annotated[str, Field(min_length=1, max_length=200)]
@@ -274,43 +274,190 @@ class DeliveryToKnowledgeDraft(Input):
     tags: list[str] = Field(default_factory=list, max_length=30)
 
 
-ExperimentKey = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]+$", min_length=1, max_length=64)]
-ExperimentText = Annotated[str, Field(min_length=1, max_length=6000)]
+# 实验工具不得接收任务、分支、批准人或路径；文件输入只有稳定版本号与内联数据。
+ExperimentNodeId = Annotated[str, Field(min_length=1, max_length=64)]
+MetricName = Annotated[str, Field(min_length=1, max_length=100)]
 
 
-class RetrievalCase(Input):
-    id: ExperimentKey
-    question: ExperimentText
-    gold_id: ExperimentKey
-    candidate_ids: Annotated[list[ExperimentKey], Field(min_length=1, max_length=32)]
-    observed_context: Annotated[list[ExperimentKey], Field(max_length=32)]
-    observed_answer: Annotated[str, Field(max_length=4000)]
-    expected_answer: ExperimentText
+class ExperimentConstraint(Input):
+    metric: MetricName
+    op: Literal["<=", ">=", "<", ">", "=="]
+    value: Annotated[float, Field(strict=True, allow_inf_nan=False)]
 
 
-class RetrievalDataset(Input):
-    context_limit: Annotated[int, Field(strict=True, ge=1, le=32)]
-    documents: Annotated[dict[ExperimentKey, ExperimentText], Field(min_length=1, max_length=48)]
-    cases: Annotated[list[RetrievalCase], Field(min_length=1, max_length=24)]
+class ExperimentMetricSpec(Input):
+    primary_metric: MetricName
+    direction: Literal["maximize", "minimize"]
+    constraints: list[ExperimentConstraint] = Field(default_factory=list, max_length=64)
+    seed: Annotated[int, Field(strict=True, ge=0, le=4294967295)] = 0
+
+
+class ExperimentInputFile(BaseModel):
+    # 内联数据须逐字保留：不能沿用一般输入的 str_strip_whitespace。
+    model_config = ConfigDict(extra="forbid")
+
+    name: Annotated[str, Field(min_length=1, max_length=200)]
+    kind: Literal["source_body", "source_original", "knowledge_body", "inline_text", "inline_json"]
+    version_id: Identity | None = None
+    content: str | list | dict | int | float | bool | None = None
+
+
+class LockExperimentSeriesInput(ResearchCommand):
+    """仅人工可按控制版本锁定；不接收任何改写裁判、输入或指标的参数。"""
+
+
+class AutoLoopControlInput(Input):
+    operation_id: OperationId
+    action: Literal["start", "stop"]
+    max_valid_runs: int = Field(3, strict=True, ge=1, le=5)
+    max_total_executions: int = Field(8, strict=True, ge=1, le=8)
+    max_crash_retries_per_step: int = Field(2, strict=True, ge=0, le=2)
+    early_stop_no_improve: int = Field(2, strict=True, ge=1, le=3)
+
+
+class ExperimentAction(Input):
+    operation_id: OperationId
+    action: Literal[
+        "approve", "reject", "cancel", "reproduce", "review_verdict", "record_ruled_out", "acknowledge_stop",
+    ]
+    reason: BriefText = ""
+    verdict_choice: Literal["keep", "discard"] | None = None
+    # 旧 Tab 3 仍传这两个版本；一旦提供就必须由服务核对，不能静默忽略。
+    expected_revision_id: Identity | None = None
+    expected_control_version: Annotated[int, Field(strict=True, ge=1)] | None = None
 
     @model_validator(mode="after")
-    def fixed_references(self):
-        if len({case.id for case in self.cases}) != len(self.cases):
-            raise ValueError("Each question must have a distinct case ID")
-        for case in self.cases:
-            candidates = set(case.candidate_ids)
-            if (len(candidates) != len(case.candidate_ids) or case.gold_id not in self.documents
-                    or not candidates <= self.documents.keys()
-                    or not set(case.observed_context) <= candidates
-                    or len(case.observed_context) > self.context_limit):
-                raise ValueError("候选、最终上下文和正确片段必须引用有效的固定材料。")
+    def matching_verdict(self):
+        if (self.action == "review_verdict") != (self.verdict_choice is not None):
+            raise ValueError("仅在人工复核时选择采纳或舍弃。")
         return self
 
 
-class ExperimentAction(ResearchCommand):
-    expected_revision_id: Identity
-    action: Literal["approve", "cancel", "reproduce", "acknowledge_stop"]
-    reason: BriefText = ""
+class ExperimentSeriesView(BaseModel):
+    id: str
+    branch_id: str
+    target_node_id: str
+    title: str
+    goal: str
+    runner_kind: Literal["python-sandbox-v1"]
+    status: Literal["draft", "locked", "archived"]
+    verifier_sha256: str
+    input_manifest: list[dict]
+    metric_spec: dict
+    timeout_seconds: int
+    baseline_experiment_id: str | None
+    auto_loop_config: dict
+    run_counts: dict[str, int]
+    best_summary: dict | None
+    locked_at: str | None
+    created_at: str
+
+
+class ExperimentRunView(BaseModel):
+    id: str
+    branch_id: str
+    legacy: bool
+    series_id: str | None
+    target_node_id: str | None
+    iteration_no: int | None
+    parent_experiment_id: str | None
+    hypothesis_delta: str | None
+    status: str
+    verdict: Literal["keep", "discard", "crash", "needs_review"] | None
+    metrics: dict | None
+    artifacts: list[dict]
+    duration_ms: int | None
+    exit_code: int | None
+    started_at: str | None
+    finished_at: str | None
+    reason: str | None
+    evidence_id: str | None
+    created_at: str
+    script_key: str | None
+    ancestor_digest: str | None
+    brief_digest: str | None
+    # 保留既有展示/复现字段；新指标不冒充旧版问答 result.cases。
+    source_revision_id: str
+    reproduced_from: str | None
+    question: str
+    hypothesis: str
+    evidence_ids: list[str]
+    image: str
+    script_sha256: str
+    input_sha256: str
+    timeout_seconds: int
+    case_count: int
+    result: dict | None
+
+
+class ExperimentRunListView(BaseModel):
+    """既有前端按 enabled/items 读取；实际列表及每个元素仍有完整类型。"""
+
+    enabled: bool
+    items: list[ExperimentRunView]
+
+
+class ExperimentSeriesDetailView(ExperimentSeriesView):
+    verifier_script: str
+    leaderboard: list[ExperimentRunView]
+
+
+class ExperimentRunDetailView(ExperimentRunView):
+    dataset: dict
+    experiment_script: str | None
+    diff_against_id: str | None
+    unified_diff: str | None
+    stdout_preview: str | None
+    stderr_preview: str | None
+
+
+class ExperimentArtifactView(RootModel[bytes]):
+    """原始文件字节，不把 PNG 或日志编码成 JSON。"""
+
+    model_config = ConfigDict(strict=True, json_schema_extra={"format": "binary"})
+
+
+class ExperimentSummaryView(BaseModel):
+    series_count: int
+    total_runs: int
+    active_runs: int
+    best_metric: str | None
+    best_value: float | None
+    best_delta: float | None
+    best_verdict: str | None
+
+
+class ResearchMapNodeView(BaseModel):
+    # 旧修订的可选字段原样输出，不用输入模型裁剪、清洗或补写历史正文。
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    parent_id: str | None = None
+    required: bool = True
+    question: str
+    status: str
+    criteria: str
+    ruled_out: str
+    reason: str = ""
+    conclusion: str = ""
+    details: str = ""
+    evidence_ids: list[str]
+    related: list[dict] = Field(default_factory=list)
+    evidence: list[dict]
+    linked_experiments: list[dict]
+    linked_deliveries: list[dict]
+    diff_vs_baseline: Literal["added", "modified", "unchanged"]
+    experiment_summary: ExperimentSummaryView
+
+
+class ResearchMapView(BaseModel):
+    revision_id: str
+    branch_id: str
+    number: int
+    node_adoptions: dict
+    nodes: list[ResearchMapNodeView]
+    baseline_commit: dict | None
+    baseline_kind: Literal["commit", "first_revision", "none"]
 
 
 NodeStatus = Literal["open", "investigating", "blocked", "resolved", "deferred", "needs_review"]

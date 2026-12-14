@@ -18,6 +18,7 @@ from knowledgeops_agent.persistence.models import Run, RunDispatch, utcnow
 TASK_NAME = "knowledgeops.execute_run"
 MCP_PREPARE_TASK = "knowledgeops.prepare_mcp"
 RAG_INDEX_TASK = "knowledgeops.index_rag_asset"
+RESEARCH_EXPERIMENT_TASK = "knowledgeops.execute_research_experiment"
 
 
 def _execute_run(run_id: str, generation: int):
@@ -39,9 +40,16 @@ def _index_rag_asset(job_id: str, generation: int):
     return index_rag_asset(job_id, generation)
 
 
+def _execute_research_experiment(attempt_id: str):
+    from knowledgeops_agent.app.runs.worker import execute_research_experiment
+
+    return execute_research_experiment(attempt_id)
+
+
 def create_queue(
     broker_url: str, *, handler: Callable | None = None, queue_name: str = "knowledgeops.agent",
     mcp_handler: Callable | None = None, rag_index_handler: Callable | None = None,
+    experiment_handler: Callable | None = None,
 ) -> Celery:
     """构造生产者/worker 共用配置；创建实例本身不连接 broker 或调用模型。"""
     app = Celery("knowledgeops", broker=broker_url)
@@ -74,6 +82,9 @@ def create_queue(
     app.task(name=TASK_NAME, shared=False, ignore_result=True)(handler or _execute_run)
     app.task(name=MCP_PREPARE_TASK, shared=False, ignore_result=True)(mcp_handler or _prepare_mcp)
     app.task(name=RAG_INDEX_TASK, shared=False, ignore_result=True)(rag_index_handler or _index_rag_asset)
+    app.task(name=RESEARCH_EXPERIMENT_TASK, shared=False, ignore_result=True)(
+        experiment_handler or _execute_research_experiment
+    )
     return app
 
 

@@ -26,6 +26,10 @@ FEATURE_DEFAULT_IDS = frozenset({
     "builtin:search_references",
     "middleware:tool_search",
     "builtin:update_research_docs",
+    "builtin:create_experiment_series",
+    "builtin:propose_experiment_run",
+    "builtin:read_experiment_series",
+    "builtin:read_research_experiment",
     "builtin:batch_search_web",
     "builtin:submit_search_plan",
 })

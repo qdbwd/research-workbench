@@ -373,3 +373,41 @@ def test_provider_preserves_reasoning_across_real_tool_roundtrip(stream_tool_tur
             [*messages, final, HumanMessage("解释已读取的片段"), followup, HumanMessage("继续")]
         )
         assert "reasoning_content" not in seen[3]["messages"][-2]
+
+
+def test_research_sandbox_disabled_without_secret_and_rejects_unsafe_endpoint(monkeypatch):
+    config = importlib.import_module("knowledgeops_agent.core.config")
+    for name in ("ENABLED", "URL", "TOKEN", "MAX_CONCURRENCY", "DEFAULT_TIMEOUT_SECONDS"):
+        monkeypatch.delenv("SANDBOX_" + name, raising=False)
+    settings = config.Settings(_env_file=None, model_calls_enabled=False)
+    assert not settings.sandbox_enabled and not settings.sandbox_available
+    assert (settings.sandbox_url, settings.sandbox_max_concurrency,
+            settings.sandbox_default_timeout_seconds) == ("http://sandbox:8090", 2, 30)
+    assert not config.Settings(_env_file=None, sandbox_enabled=True).sandbox_available
+    token = "synthetic-sandbox-key-for-unit-test"
+    configured = config.Settings(_env_file=None, sandbox_enabled=True, sandbox_token=token)
+    assert configured.sandbox_available
+    assert token not in repr(configured)
+    with pytest.raises(ValidationError, match="SANDBOX_URL"):
+        config.Settings(_env_file=None, sandbox_url="http://example.test/path?token=fictional")
+    with pytest.raises(ValidationError, match="sandbox_max_concurrency"):
+        config.Settings(_env_file=None, sandbox_max_concurrency=3)
+
+def test_sandbox_token_is_redacted_by_the_model_gateway_and_task_is_registered(monkeypatch):
+    config = importlib.import_module("knowledgeops_agent.core.config")
+    accounting = importlib.import_module("knowledgeops_agent.harness.models.gateway")
+    queue = importlib.import_module("knowledgeops_agent.app.runs.queue")
+    monkeypatch.setattr(accounting, "prepare_accounting", lambda engine: None)
+    synthetic = "fictional-random-sandbox-secret"
+    settings = config.Settings(_env_file=None, accounting_database_url="sqlite://",
+                               model_calls_enabled=False, sandbox_token=synthetic)
+    gateway = config.create_gateway(settings)
+    try:
+        assert gateway._redact({"message": "received " + synthetic}) == {"message": "received [REDACTED]"}
+    finally:
+        gateway.ledger.engine.dispose()
+    def echo_attempt(attempt_id):
+        return attempt_id
+
+    broker = queue.create_queue("memory://", experiment_handler=echo_attempt)
+    assert broker.tasks[queue.RESEARCH_EXPERIMENT_TASK]("fixture-id") == "fixture-id"

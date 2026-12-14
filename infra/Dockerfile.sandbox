@@ -1,0 +1,16 @@
+FROM python:3.12-slim
+
+# 科学计算栈只属于此镜像。由系统 libseccomp 解析系统调用，禁止以缺包为由静默降级。
+RUN if ! python -c 'import ctypes; ctypes.CDLL("libseccomp.so.2")' 2>/dev/null; then \
+      apt-get update && apt-get install -y --no-install-recommends libseccomp2 && \
+      rm -rf /var/lib/apt/lists/*; \
+    fi && \
+    python -m pip install --no-cache-dir --only-binary=:all: \
+      numpy==2.3.5 scipy==1.16.3 pandas==2.3.3 matplotlib==3.10.7 && \
+    python -m pip check
+
+ENV MPLBACKEND=Agg OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+WORKDIR /opt/sandbox
+COPY --chmod=0444 sandbox/*.py ./
+USER 65534:65534
+CMD ["python", "-B", "-u", "server.py"]

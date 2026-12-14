@@ -14,6 +14,7 @@
 
 services:
   tei-embedding:
+    networks: [app_net]
     profiles: [embedding]
     image: ${TEI_EMBEDDING_IMAGE:-ghcr.io/huggingface/text-embeddings-inference:120-1.9}
     command:
@@ -55,6 +56,7 @@ services:
       start_period: 60s
 
   tei-reranker:
+    networks: [app_net]
     profiles: [rerank]
     image: ${TEI_RERANKER_IMAGE:-ghcr.io/huggingface/text-embeddings-inference:120-1.9}
     command:

@@ -1,181 +1,310 @@
-"""实验审批、交换目录投递与结果收录。应用只处理数据和回执。"""
+"""实验系列、用户授权与执行收口。先安装文件，短事务中复查身份；执行器永不持有业务事务。"""
 
-import hashlib
-import json
-import os
-from datetime import timedelta
-from tempfile import NamedTemporaryFile
+import logging
+from concurrent.futures import ThreadPoolExecutor, wait
 
-from sqlalchemy import case, or_, select
+from sqlalchemy import func, select
 
 from knowledgeops_agent.app.conversations import fingerprint
 from knowledgeops_agent.app.runs.control import lock_control
-from knowledgeops_agent.core.resources import bundled_resource
+from knowledgeops_agent.app.runs.conversation_events import append_conversation_event
 from knowledgeops_agent.persistence.models import (
     ResearchBranch,
     ResearchDelivery,
     ResearchExperiment,
+    ResearchExperimentSeries,
     ResearchRevision,
     ResearchTask,
     Run,
     new_id,
+    utcnow,
 )
-from knowledgeops_agent.research import evidence
-from knowledgeops_agent.research.deliveries import for_task
+from knowledgeops_agent.research import experiment_assets as assets
+from knowledgeops_agent.research import experiment_loop as loop
+from knowledgeops_agent.research import experiment_metrics as metrics
+from knowledgeops_agent.research import maps
+from knowledgeops_agent.research.experiment_scope import (
+    compute_ancestor_digest,
+    compute_brief_digest,
+)
+from knowledgeops_agent.research.experiment_views import (
+    approval_expired,
+    attempt_for,
+    get_artifact,
+    get_attempt,
+    get_series,
+    list_attempts,
+    list_series,
+    series_for,
+    series_view,
+    view,
+)
+from knowledgeops_agent.research.runners import ExperimentRunner, RunnerResult, RunnerUnavailable
 from knowledgeops_agent.research.service import (
     ResearchConflict,
     _append,
     _read_receipt,
     _save_receipt,
+    notify_revision,
     require_writable_branch,
 )
 
+__all__ = [
+    "act", "auto_loop", "awaits_experiment", "blockers", "cancel_branch", "create_series",
+    "execute", "get_artifact", "get_attempt", "get_series", "list_attempts", "list_series",
+    "lock_series", "propose_run", "recover", "view",
+]
+
+logger = logging.getLogger(__name__)
+
 IN_FLIGHT = ("dispatched", "running", "cancel_requested", "unknown")
 PENDING = ("awaiting_approval", "approved")
-MAX_INPUT = 128 * 1024
-MAX_RECEIPT = 68 * 1024
 
 
-def canonical(value):
-    return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
+def _conflict(message):
+    raise ResearchConflict("experiment_conflict", message)
 
 
-def _digest(value):
-    return hashlib.sha256(canonical(value)).hexdigest()
+def _enabled(jobs):
+    if not getattr(jobs, "sandbox_enabled", False):
+        raise ResearchConflict("experiment_unavailable", "当前部署没有启用隔离实验执行器。")
 
 
-def bundled_script(specification):
-    """只从受信项目资源读取该类型脚本；旧实验仅在摘要吻合时可补齐。"""
-    if specification.get("kind") != "reranker-check-v1":
-        return None
-    script = bundled_resource("scripts/research-experiments/reranker_check.py")
-    if not script.is_file():
-        return None
-    data = script.read_bytes()
-    return data.decode("utf-8") if hashlib.sha256(data).hexdigest() == specification["script_sha256"] else None
+def _emit(session, task, branch, series, row=None):
+    chat_id = loop.active_chat(session, task, branch)
+    if chat_id:
+        append_conversation_event(session, chat_id, "research_experiment_updated", {
+            "task_id": task.id, "branch_id": branch.id, "series_id": series.id if series else None,
+            "attempt_id": row.id if row else None, "experiment_id": row.id if row else None,
+            "status": row.status if row else series.status, "verdict": row.verdict if row else None,
+            "auto_loop_status": series.auto_loop_config.get("status") if series else None,
+        }, bridge=session.info.get("conversation_event_bridge"))
 
 
-def _exchange(session):
-    return session.info.get("research_experiment_exchange")
+def _writable(task, branch):
+    require_writable_branch(branch)
+    if task.deleted_at or task.status != "open" or branch.pending_delivery_id:
+        _conflict("研发任务未开放或分支正在交付。")
 
 
-def _revision_refs(session, revision_id):
-    revision = session.get(ResearchRevision, revision_id)
-    return {ref.get("evidence_id") or ref.get("artifact_id") for ref in revision.state.get("provenance_refs", [])}
+def _scope(session, branch, node):
+    revision = session.get(ResearchRevision, branch.head_revision_id)
+    return compute_ancestor_digest(maps.load(session, revision), node), compute_brief_digest(revision.state)
 
 
-def _visible(session, branch, attempt_id):
-    row = session.get(ResearchExperiment, attempt_id)
-    if row is None or row.branch_id != branch.id:
-        raise KeyError("没有找到当前研发的实验尝试。")
+def _main(session, jobs, run_id, worker_id):
+    from knowledgeops_agent.research.execution import active_binding
+
+    root, current = jobs.execution_guard(session, run_id, worker_id)
+    binding = root.input_data.get("research")
+    if root.id != current.id or not binding or binding.get("review_only"):
+        raise PermissionError("仅当前研发主运行可提出实验。")
+    branch = active_binding(session, binding)
+    task = session.get(ResearchTask, branch.task_id)
+    _writable(task, branch)
+    return root, task, branch
+
+
+def _payload(value):
+    return value.model_dump(mode="json") if hasattr(value, "model_dump") else value
+
+
+def create_series(jobs, run_id, worker_id, call_id, target_node_id, title, goal, verifier_script,
+                  metric_spec, inputs=None, timeout_seconds=None):
+    _enabled(jobs)
+    spec = metrics.validate_spec(_payload(metric_spec))
+    items = [_payload(item) for item in inputs] if inputs is not None else []
+    timeout = jobs.sandbox_default_timeout_seconds if timeout_seconds is None else timeout_seconds
+    if type(timeout) is not int or not 1 <= timeout <= 120:
+        raise ValueError("实验硬超时须为 1 至 120 秒。")
+    if not call_id or not title.strip() or len(title) > 200 or not goal.strip() or len(goal) > 6000:
+        raise ValueError("请填写合法的实验标题、目标和调用标识。")
+    key = "research:series:create:" + fingerprint([run_id, call_id])
+    digest = fingerprint([target_node_id, title, goal, verifier_script, spec, items, timeout])
+    with jobs.sessions.begin() as session:
+        if (prior := _read_receipt(session, key, digest)) is not None:
+            return prior
+        # 文件预安装只读校验权限，不能为未授权运行抓取资料。完成后在短控制锁下重读身份与所有引用。
+        root = session.get(Run, run_id)
+        if (not root or root.id != root.root_id or root.status != "running" or root.worker_id != worker_id
+                or not root.input_data.get("research") or root.input_data["research"].get("review_only")
+                or root.input_data["research"].get("experiment_series_id")):
+            raise PermissionError("仅当前研发主运行可以创建实验系列。")
+        jobs.guard(run_id, worker_id=worker_id)
+        sid = new_id()
+        manifest = assets.freeze_inputs(session, sid, items, root)
+        verifier_key, sha = assets.put_script(session, sid, verifier_script)
+        session.expire_all()
+        lock_control(session)
+        if (prior := _read_receipt(session, key, digest)) is not None:
+            return prior
+        root, task, branch = _main(session, jobs, run_id, worker_id)
+        _scope(session, branch, target_node_id)
+        assets.recheck_inputs(session, manifest, root)
+        series = ResearchExperimentSeries(
+            id=sid, branch_id=branch.id, target_node_id=target_node_id, title=title, goal=goal,
+            verifier_key=verifier_key, verifier_sha256=sha, input_manifest=manifest,
+            metric_spec=spec, timeout_seconds=timeout, created_by_run_id=root.id,
+        )
+        session.add(series)
+        session.flush()
+        result = _save_receipt(session, key, digest, series_view(session, series))
+        _emit(session, task, branch, series)
+        return result
+
+
+def lock_series(sessions, task_id, series_id, body, *, jobs):
+    key = "research:series:lock:" + fingerprint([task_id, series_id, body.operation_id])
+    digest = fingerprint(body.model_dump(exclude={"operation_id"}))
+    with sessions.begin() as session:
+        lock_control(session)
+        if (prior := _read_receipt(session, key, digest)) is not None:
+            return prior
+        task, branch, series = series_for(session, task_id, series_id)
+        _writable(task, branch)
+        if series.status != "draft" or task.control_version != body.expected_control_version:
+            _conflict("裁判已锁定，或当前任务控制版本已变化。")
+        _scope(session, branch, series.target_node_id)
+        series.status, series.locked_at = "locked", jobs.now()
+        series.updated_at = series.locked_at
+        result = _save_receipt(session, key, digest, series_view(session, series))
+        _emit(session, task, branch, series)
+        return result
+
+
+def auto_loop(sessions, task_id, series_id, body, *, jobs):
+    key = "research:series:loop:" + fingerprint([task_id, series_id, body.operation_id])
+    digest = fingerprint(body.model_dump(exclude={"operation_id"}))
+    with sessions.begin() as session:
+        lock_control(session)
+        if (prior := _read_receipt(session, key, digest)) is not None:
+            return prior
+        task, branch, series = series_for(session, task_id, series_id)
+        require_writable_branch(branch)
+        if series.status != "locked":
+            _conflict("请先锁定实验裁判。")
+        if body.action == "start":
+            _enabled(jobs)
+            _writable(task, branch)
+            _scope(session, branch, series.target_node_id)
+            loop.start(session, jobs, task, branch, series, body)
+        else:
+            cfg = series.auto_loop_config
+            if not cfg.get("enabled"):
+                _conflict("自动迭代未开启。")
+            loop.stop(series, "用户已中止自动迭代。")
+            if pending := cfg.get("pending_run_id"):
+                jobs.cancel(pending, session=session)
+            if active := cfg.get("active_attempt_id"):
+                row = session.get(ResearchExperiment, active)
+                if row and row.series_id == series.id and row.branch_id == branch.id:
+                    _cancel(row, "用户已中止自动迭代。")
+                    _emit(session, task, branch, series, row)
+        series.updated_at = jobs.now()
+        result = _save_receipt(session, key, digest, series_view(session, series))
+        _emit(session, task, branch, series)
+        return result
+
+
+def _attempt(session, task, branch, series, run_id, hypothesis, eid, script_key, script_sha, parent, reproduced=None):
+    _writable(task, branch)
+    if series.status != "locked":
+        _conflict("仅可为已锁定裁判的系列提交实验运行。")
+    if parent is not None:
+        original = session.get(ResearchExperiment, parent)
+        if not original or original.series_id != series.id or original.branch_id != branch.id:
+            _conflict("父运行必须属于同一实验系列。")
+    ancestor, brief = _scope(session, branch, series.target_node_id)
+    iteration = session.scalar(select(func.max(ResearchExperiment.iteration_no)).where(
+        ResearchExperiment.series_id == series.id,
+    )) or 0
+    row = ResearchExperiment(
+        id=eid, branch_id=branch.id, series_id=series.id, target_node_id=series.target_node_id,
+        iteration_no=iteration + 1, parent_experiment_id=parent, reproduced_from=reproduced,
+        source_revision_id=branch.head_revision_id, source_control_version=task.control_version,
+        propose_run_id=run_id, hypothesis_delta=hypothesis, ancestor_digest=ancestor, brief_digest=brief,
+        script_key=script_key, script_sha256=script_sha,
+        specification={
+            "question": series.title, "hypothesis": hypothesis, "image": series.runner_kind,
+            "input_sha256": assets.sha(assets.canonical(series.input_manifest)),
+            "verifier_sha256": series.verifier_sha256, "script_sha256": script_sha,
+            "metric_sha256": assets.sha(assets.canonical(series.metric_spec)),
+            "timeout_seconds": series.timeout_seconds,
+        },
+    )
+    session.add(row)
     return row
 
 
-_EXPIRED_APPROVAL = "研究版本已变化，原提案已关闭。可按当前研究版本重新准备。"
+def _dispatch(jobs, result):
+    if result["status"] == "approved":
+        # 先持久化批准状态；消息重复送达仍需在短事务中原子抢占 approved。
+        try:
+            jobs.dispatch_experiment(result["id"])
+        except Exception as exc:
+            # 批准已提交，租约 Worker 会补投；异常正文可能含 broker 连接信息。
+            logger.warning("实验派发暂不可用，将由 Worker 补投 (%s)", type(exc).__name__)
 
 
-def view(row, *, include_dataset=False, approval_expired=False):
-    spec = row.specification
-    return {
-        "branch_id": row.branch_id,
-        "id": row.id, "status": "cancelled" if approval_expired else row.status,
-        "reason": _EXPIRED_APPROVAL if approval_expired else row.reason, "evidence_id": row.evidence_id,
-        "source_revision_id": row.source_revision_id, "reproduced_from": row.reproduced_from,
-        "question": spec["question"], "hypothesis": spec["hypothesis"], "evidence_ids": spec["evidence_ids"],
-        "image": spec["image"], "script_sha256": spec["script_sha256"], "input_sha256": spec["input_sha256"],
-        "timeout_seconds": spec["timeout_seconds"], "case_count": len(spec["input"]["cases"]),
-        "result": row.receipt.get("output") if row.status in {"completed", "stale"} and row.receipt else None,
-        "created_at": row.created_at.isoformat(),
-        **({"dataset": spec["input"]} if include_dataset else {}),
-    }
-
-
-def list_attempts(sessions, task_id, branch_id=None):
-    with sessions() as session:
-        task, branch = for_task(session, task_id, branch_id)
-        rows = session.scalars(select(ResearchExperiment).where(
-            ResearchExperiment.branch_id == branch.id,
-        ).order_by(ResearchExperiment.created_at.desc(), ResearchExperiment.id.desc()).limit(30))
-        return {
-            "enabled": _exchange(session) is not None,
-            "items": [view(row, approval_expired=_approval_expired(task, branch, row)) for row in rows],
-        }
-
-
-def get_attempt(sessions, task_id, attempt_id):
-    with sessions() as session:
-        row = session.get(ResearchExperiment, attempt_id)
-        if row is None:
-            raise KeyError("没有找到该研发实验。")
-        task, branch = for_task(session, task_id, row.branch_id)
-        return view(row, include_dataset=True, approval_expired=_approval_expired(task, branch, row))
-
-
-def propose(jobs, run_id, worker_id, call_id, question, hypothesis, dataset, evidence_ids):
+def propose_run(jobs, run_id, worker_id, call_id, series_id, hypothesis_delta, experiment_script,
+                parent_experiment_id=None):
+    _enabled(jobs)
+    if not call_id or not hypothesis_delta.strip() or len(hypothesis_delta) > 6000:
+        raise ValueError("请说明本轮假设改动。")
     key = "research:experiment:propose:" + fingerprint([run_id, call_id])
-    inputs = dataset.model_dump()
-    digest = fingerprint([question, hypothesis, inputs, evidence_ids])
-    if len(canonical(inputs)) > MAX_INPUT:
-        raise ValueError("实验需在 128 KiB 范围内使用代表性固定样本。")
+    digest = fingerprint([series_id, hypothesis_delta, experiment_script, parent_experiment_id])
     with jobs.sessions.begin() as session:
-        lock_control(session)
-        prior = _read_receipt(session, key, digest)
-        if prior is not None:
+        if (prior := _read_receipt(session, key, digest)) is not None:
             return prior
-        root, current = jobs.execution_guard(session, run_id, worker_id)
-        binding = root.input_data.get("research")
-        if root.id != current.id or not binding or binding.get("review_only"):
-            raise PermissionError("只有当前研发主运行可以提出实验。")
-        if not _exchange(session):
-            raise ValueError("当前部署没有配置独立实验执行器。")
-        from knowledgeops_agent.research.execution import active_binding
-
-        branch = active_binding(session, binding)
-        pinned = _revision_refs(session, branch.head_revision_id)
-        for identifier in evidence_ids:
-            evidence.scope_checked(session, identifier, branch, pinned)
-        manifest = json.loads(bundled_resource("config/research-experiment.json").read_bytes())
-        script = bundled_script(manifest)
-        if script is None:
-            raise ValueError("当前部署的受信实验脚本与固定摘要不一致。")
-        row = ResearchExperiment(
-            id=new_id(), branch_id=branch.id, source_revision_id=branch.head_revision_id,
-            source_control_version=binding["control_version"], propose_run_id=root.id,
-            specification={
-                **manifest, "script": script, "question": question, "hypothesis": hypothesis,
-                "input": inputs, "input_sha256": _digest(inputs), "evidence_ids": list(dict.fromkeys(evidence_ids)),
-            },
-        )
-        session.add(row)
+        run = jobs.guard(run_id, worker_id=worker_id)
+        series = session.get(ResearchExperimentSeries, series_id)
+        if (not series or run_id != run["id"]
+                or run["input"].get("research", {}).get("branch_id") != series.branch_id):
+            raise KeyError("当前研发分支没有该实验系列。")
+        if series.status != "locked":
+            _conflict("请先锁定实验裁判。")
+        eid = new_id()
+        storage, sha = assets.put_script(session, series.id, experiment_script, eid)
+        session.expire_all()
+        lock_control(session)
+        if (prior := _read_receipt(session, key, digest)) is not None:
+            return prior
+        root, task, branch = _main(session, jobs, run_id, worker_id)
+        series = session.get(ResearchExperimentSeries, series_id)
+        if not series or series.branch_id != branch.id:
+            raise KeyError("实验系列已失效。")
+        row = _attempt(session, task, branch, series, root.id, hypothesis_delta, eid, storage, sha, parent_experiment_id)
+        loop.authorize(session, root, series, row)
         session.flush()
+        result = _save_receipt(session, key, digest, view(row))
         jobs._event(session, root, "research_experiment_proposed", {"experiment_id": row.id})
-        return _save_receipt(session, key, digest, view(row))
+        _emit(session, task, branch, series, row)
+    _dispatch(jobs, result)
+    return result
 
 
-def _same_scope(task, branch, row):
-    return (
-        task.deleted_at is None and task.status == "open" and task.home_conversation_id is not None
-        and task.control_version == row.source_control_version and branch.head_revision_id == row.source_revision_id
-        and not branch.pending_delivery_id and branch.archived_at is None
-    )
-
-
-def _approval_expired(task, branch, row):
-    return row.status == "awaiting_approval" and not _same_scope(task, branch, row)
-
-
-def _cancel(row, message):
+def _cancel(row, reason):
     if row.status in PENDING:
-        row.status, row.reason = "cancelled", message
+        row.status, row.reason, row.finished_at = "cancelled", reason, utcnow()
     elif row.status in ("dispatched", "running"):
-        row.status, row.reason = "cancel_requested", message
+        row.status, row.reason = "cancel_requested", reason
 
 
 def cancel_branch(session, branch_id, message):
+    branch = session.get(ResearchBranch, branch_id)
+    task = session.get(ResearchTask, branch.task_id)
+    for series in session.scalars(select(ResearchExperimentSeries).where(
+        ResearchExperimentSeries.branch_id == branch_id,
+    )):
+        if series.auto_loop_config.get("enabled"):
+            loop.stop(series, message)
+            _emit(session, task, branch, series)
     for row in session.scalars(select(ResearchExperiment).where(
-        ResearchExperiment.branch_id == branch_id, ResearchExperiment.status.in_((*PENDING, *IN_FLIGHT)),
+        ResearchExperiment.branch_id == branch_id, ResearchExperiment.series_id.is_not(None),
+        ResearchExperiment.status.in_((*PENDING, "dispatched", "running")),
     )):
         _cancel(row, message)
+        _emit(session, task, branch, session.get(ResearchExperimentSeries, row.series_id), row)
 
 
 def blockers(session, branch_id, *, include_approved=False):
@@ -187,12 +316,61 @@ def blockers(session, branch_id, *, include_approved=False):
 
 
 def awaits_experiment(session, branch_id):
-    branch = session.get(ResearchBranch, branch_id)
     return session.scalar(select(ResearchExperiment.id).where(
         ResearchExperiment.branch_id == branch_id,
-        or_(ResearchExperiment.status.in_(IN_FLIGHT),
-            ResearchExperiment.status.in_(PENDING) & (ResearchExperiment.source_revision_id == branch.head_revision_id)),
+        ResearchExperiment.status.in_((*IN_FLIGHT, *PENDING)),
     ).limit(1)) is not None
+
+
+def _drain(session, jobs, branch):
+    if branch.pending_delivery_id:
+        from knowledgeops_agent.research.deliveries import advance
+
+        advance(session, jobs, session.get(ResearchDelivery, branch.pending_delivery_id))
+
+
+def _collect(session, jobs, branch, row):
+    """沿用历史摘录引用和修订；日志及代码不进入研发快照。"""
+    owner = session.get(Run, row.propose_run_id)
+    if not owner or owner.lifecycle_state != "active" or owner.user_deleted_at:
+        return
+    text = assets.canonical({"verdict": row.verdict, "metrics": row.metrics}).decode()
+    excerpt = {
+        "kind": "experiment", "title": row.specification["question"], "text": text,
+        "start": 0, "end": len(text), "offset_unit": "characters", "experiment_id": row.id,
+        "image": row.specification["image"], "input_sha256": row.specification["input_sha256"],
+        "script_sha256": row.script_sha256,
+    }
+    row.evidence_id = jobs.save_artifact(owner.id, "research_excerpt", assets.canonical(excerpt).decode(), session=session)
+    head = session.get(ResearchRevision, branch.head_revision_id)
+    revision = _append(session, branch, {
+        **head.state, "provenance_refs": [*head.state.get("provenance_refs", []), {
+            "kind": "experiment_result", "artifact_id": row.evidence_id,
+        }],
+    }, parent=head, reason="收录经核验的独立实验结果", origin="experiment_result", actor="system")
+    jobs._event(session, owner, "research_experiment_collected", {"experiment_id": row.id, "evidence_id": row.evidence_id})
+    return revision
+
+
+def _baseline(session, series):
+    if not series.baseline_experiment_id:
+        return None
+    row = session.get(ResearchExperiment, series.baseline_experiment_id)
+    if not row or row.series_id != series.id or row.verdict != "keep":
+        _conflict("实验基线不属于当前系列。")
+    return row
+
+
+def _review(session, jobs, branch, series, row, body):
+    if row.verdict != "needs_review" or body.verdict_choice not in ("keep", "discard"):
+        _conflict("请明确复核待确认的实验判定。")
+    row.metrics, recommendation = metrics.compare(row.metrics["values"], series.metric_spec, _baseline(session, series))
+    if body.verdict_choice == "keep":
+        if recommendation != "keep":
+            _conflict("该结果不满足硬约束或已不优于当前基线。")
+        series.baseline_experiment_id = row.id
+    row.verdict, row.reason = body.verdict_choice, body.reason or "人工复核完成。"
+    return _collect(session, jobs, branch, row)
 
 
 def act(sessions, task_id, attempt_id, body, *, jobs):
@@ -200,222 +378,222 @@ def act(sessions, task_id, attempt_id, body, *, jobs):
     digest = fingerprint(body.model_dump(exclude={"operation_id"}))
     with sessions.begin() as session:
         lock_control(session)
-        prior = _read_receipt(session, key, digest)
-        if prior is not None:
+        if (prior := _read_receipt(session, key, digest)) is not None:
             return prior
-        row = session.get(ResearchExperiment, attempt_id)
-        if row is None:
-            raise KeyError("没有找到当前研发的实验尝试。")
-        task, branch = for_task(session, task_id, row.branch_id)
+        task, branch, row = attempt_for(session, task_id, attempt_id)
         require_writable_branch(branch)
-        if (task.control_version, branch.head_revision_id) != (body.expected_control_version, body.expected_revision_id):
-            raise ResearchConflict("experiment_conflict", "任务或研究版本已变化，请重新核对。", task=task, branch=branch)
+        if not row.series_id and body.action != "acknowledge_stop":
+            _conflict("历史实验仅供查阅。")
+        series = session.get(ResearchExperimentSeries, row.series_id) if row.series_id else None
+        if (row.series_id and (not series or series.status != "locked" or series.branch_id != branch.id)):
+            _conflict("实验系列无效，请重新核对。")
+        if (body.expected_control_version not in (None, task.control_version)
+                or body.expected_revision_id not in (None, branch.head_revision_id)):
+            _conflict("任务、分支或实验状态已变化，请重新核对。")
+        revision = None
+        if body.action in ("approve", "reproduce", "review_verdict", "record_ruled_out"):
+            _writable(task, branch)
         if body.action == "approve":
-            if row.status != "awaiting_approval" or not _same_scope(task, branch, row):
-                raise ResearchConflict("experiment_conflict", "此实验的来源版本或审批状态已变化。")
-            if not _exchange(session):
-                raise ResearchConflict("experiment_unavailable", "当前部署没有配置独立实验执行器。")
-            if session.scalar(select(ResearchExperiment.id).where(
-                ResearchExperiment.branch_id == branch.id, ResearchExperiment.status.in_(("approved", *IN_FLIGHT)),
-            ).limit(1)):
-                raise ResearchConflict("experiment_busy", "请先确认同一主线的在途实验已结束。")
-            for identifier in row.specification["evidence_ids"]:
-                evidence.scope_checked(session, identifier, branch, _revision_refs(session, row.source_revision_id))
+            _enabled(jobs)
+            if (row.status != "awaiting_approval" or row.source_control_version != task.control_version
+                    or (row.ancestor_digest, row.brief_digest) != _scope(session, branch, row.target_node_id)):
+                _conflict("实验前提或审批状态已改变，请重新核对。")
             row.status, row.reason = "approved", None
-        elif body.action == "cancel":
-            if row.status not in (*PENDING, *IN_FLIGHT):
-                raise ResearchConflict("experiment_conflict", "这次实验已结束。")
-            _cancel(row, "已撤回本次实验授权。")
-        elif body.action == "acknowledge_stop":
-            if row.status != "unknown" or not body.reason:
-                raise ResearchConflict("experiment_conflict", "请先核对执行器与容器确实已停止，再记录核对依据。")
-            row.status, row.reason = "cancelled", f"用户确认操作已停止，原结果仍未知。{body.reason}"
-            if branch.pending_delivery_id:
-                from knowledgeops_agent.research.deliveries import advance
-
-                advance(session, jobs, session.get(ResearchDelivery, branch.pending_delivery_id))
-        else:
-            if _approval_expired(task, branch, row):
-                _cancel(row, _EXPIRED_APPROVAL)
-            if task.status != "open" or branch.pending_delivery_id or row.status not in (
-                "completed", "failed", "timed_out", "cancelled", "stale",
+        elif body.action in ("reject", "cancel"):
+            if row.status not in (*PENDING, "running", "dispatched") or (
+                body.action == "reject" and row.status != "awaiting_approval"
             ):
-                raise ResearchConflict("experiment_conflict", "已有实验须结束且研发开放后才可复现。")
-            row = ResearchExperiment(
-                id=new_id(), branch_id=branch.id, source_revision_id=branch.head_revision_id,
-                source_control_version=task.control_version, propose_run_id=row.propose_run_id,
-                specification=row.specification, reproduced_from=row.id,
-            )
-            session.add(row)
+                _conflict("当前状态不能撤回或拒绝该实验。")
+            _cancel(row, body.reason or "已撤回本次实验授权。")
+            if series.auto_loop_config.get("active_attempt_id") == row.id:
+                loop.stop(series, "已撤回本次实验授权。")
+        elif body.action == "acknowledge_stop":
+            if row.status != "unknown" or not body.reason.strip():
+                _conflict("请先核对执行器确实已停止，并记录核对依据。")
+            row.status, row.reason = "cancelled", "用户确认已停止，原结果未知。" + body.reason
+            _drain(session, jobs, branch)
+        elif body.action == "reproduce":
+            _enabled(jobs)
+            if approval_expired(session, task, branch, row):
+                _cancel(row, "实验前提已改变，原审批失效。")
+            if row.status not in ("completed", "failed", "timed_out", "cancelled", "stale"):
+                _conflict("请在实验结束后再复现。")
+            row = _attempt(session, task, branch, series, row.propose_run_id, row.hypothesis_delta,
+                           new_id(), row.script_key, row.script_sha256, row.id, reproduced=row.id)
+        elif body.action == "review_verdict":
+            revision = _review(session, jobs, branch, series, row, body)
+        elif body.action == "record_ruled_out":
+            revision = maps.record_ruled_out(session, task, branch, row, body.reason)
+        else:
+            raise ValueError("未知实验操作。")
         session.flush()
-        return _save_receipt(session, key, digest, view(row))
+        result = _save_receipt(session, key, digest, view(row))
+        if revision:
+            notify_revision(session, task, branch, revision)
+        _emit(session, task, branch, series, row)
+    _dispatch(jobs, result)
+    return result
 
 
-def _path(exchange, group, attempt):
-    folder = exchange / group
-    if folder.is_symlink():
-        raise ValueError("实验交换目录不能是符号链接。")
-    return folder / f"{attempt}.json"
-
-
-def _publish(path, packet):
-    """事务重试只重写同一身份，原子发布的报文不能换内容。"""
-    raw = canonical(packet)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with NamedTemporaryFile(dir=path.parent) as temporary:
-        temporary.write(raw)
-        temporary.flush()
-        os.fsync(temporary.fileno())
+def _claim(jobs, eid):
+    with jobs.sessions.begin() as session:
+        lock_control(session)
+        row = session.get(ResearchExperiment, eid)
+        if not row or row.status != "approved" or not row.series_id:
+            return None
+        branch = session.get(ResearchBranch, row.branch_id)
+        task = session.get(ResearchTask, branch.task_id)
+        series = session.get(ResearchExperimentSeries, row.series_id)
         try:
-            os.link(temporary.name, path)
-        except FileExistsError:
-            if path.is_symlink() or path.stat().st_size != len(raw) or path.read_bytes() != raw:
-                raise ValueError("实验交换文件与已批准的身份不一致。") from None
-    descriptor = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        os.fsync(descriptor)
-    finally:
-        os.close(descriptor)
+            _writable(task, branch)
+            ancestor, _ = _scope(session, branch, row.target_node_id)
+            if ancestor != row.ancestor_digest or series.status != "locked" or series.branch_id != branch.id:
+                _conflict("实验前提已变化。")
+        except ResearchConflict:
+            _cancel(row, "实验前提已变化，未执行。")
+            if series.auto_loop_config.get("active_attempt_id") == eid:
+                loop.stop(series, row.reason)
+            _emit(session, task, branch, series, row)
+            return None
+        row.started_at = row.dispatched_at = jobs.now()
+        row.status = "running"
+        _emit(session, task, branch, series, row)
+        return row.series_id
 
 
-def _read(path, limit):
-    if path.is_symlink():
-        raise ValueError("实验回执不能是符号链接。")
-    if not path.is_file():
-        return None
-    with path.open("rb") as stream:
-        raw = stream.read(limit + 1)
-    if len(raw) > limit:
-        raise ValueError("实验回执超过容量。")
-    value = json.loads(raw)
-    if not isinstance(value, dict):
-        raise ValueError("实验回执格式无效。")
-    return value
+def _run(jobs, runner, request):
+    """阻塞式 HTTP 调用与控制检测分离；等待中无会话占用，无 PG 锁。"""
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="experiment") as pool:
+        pending = pool.submit(runner.execute, request)
+        while not wait([pending], timeout=0.2).done:
+            with jobs.sessions() as session:
+                status = session.scalar(select(ResearchExperiment.status).where(
+                    ResearchExperiment.id == request.attempt_id,
+                ))
+            if status != "running":
+                try:
+                    if runner.cancel(request.attempt_id):
+                        break
+                except RunnerUnavailable:
+                    # 取消通道暂时不可用：继续核对主请求，不能把“请求取消”当成已回收。
+                    continue
+        return pending.result()
 
 
-def _request(row):
-    fields = ("kind", "image", "script_sha256", "input_sha256", "input", "timeout_seconds")
-    return {"attempt_id": row.id, **{key: row.specification[key] for key in fields}}
-
-
-def _verified_result(row, receipt):
-    identity = _request(row)
-    fields = {key: identity[key] for key in ("attempt_id", "image", "input_sha256", "script_sha256")}
-    fields["request_sha256"] = _digest(identity)
-    if any(receipt.get(key) != value for key, value in fields.items()):
-        raise ValueError("执行器回执的身份或快照摘要不匹配。")
-    status = receipt.get("status")
-    if status not in {"completed", "cancelled", "failed", "timed_out", "unknown"}:
-        raise ValueError("执行器返回了未知状态。")
-    if status == "completed":
-        from knowledgeops_agent.research.experiment_results import check_output
-
-        check_output(identity["input"], receipt.get("output"), receipt.get("exit_code"))
-    return status
-
-
-def _collect(session, jobs, task, branch, row, receipt):
-    status = _verified_result(row, receipt)
-    can_collect = status == "completed" and row.status in {"dispatched", "running"} and _same_scope(task, branch, row)
-    row.receipt = receipt
-    row.status = status if status != "completed" or can_collect else "stale"
-    row.reason = ("结果已迟到或授权已失效，保留回执供核对。" if row.status == "stale" else receipt.get("reason"))
-    if not can_collect:
+def _settle(session, jobs, eid, result, artifacts, values, error):
+    lock_control(session)
+    row = session.get(ResearchExperiment, eid)
+    if not row or row.status not in ("running", "cancel_requested"):
         return
-    owner = session.get(Run, row.propose_run_id)
-    if owner is None or owner.lifecycle_state != "active":
-        row.status, row.reason = "stale", "提出实验的原运行已过保留期。"
-        return
-    output = receipt["output"]
-    text = output["conclusion"] + "\n\n" + output["limitation"] + "\n\n" + json.dumps(output, ensure_ascii=False, indent=2)
-    material = {
-        "kind": "experiment", "title": row.specification["question"], "text": text,
-        "start": 0, "end": len(text), "offset_unit": "characters",
-        "experiment_id": row.id, "image": receipt["image"], "input_sha256": receipt["input_sha256"],
-        "script_sha256": receipt["script_sha256"],
-    }
-    row.evidence_id = jobs.save_artifact(owner.id, "research_excerpt", canonical(material).decode(), session=session)
-    head = session.get(ResearchRevision, branch.head_revision_id)
-    _append(session, branch, {
-        **head.state,
-        "provenance_refs": [*head.state.get("provenance_refs", []), {
-            "kind": "experiment_result", "artifact_id": row.evidence_id,
-        }],
-    }, parent=head, reason="收录经核验的独立实验结果", origin="experiment_result", actor="system")
-    jobs._event(session, owner, "research_experiment_collected", {"experiment_id": row.id, "evidence_id": row.evidence_id})
-
-
-def _poll(session, jobs, exchange, row):
     branch = session.get(ResearchBranch, row.branch_id)
     task = session.get(ResearchTask, branch.task_id)
-    if not _same_scope(task, branch, row):
-        _cancel(row, "研究版本已变化，原授权已撤回。")
-    request_path = _path(exchange, "requests", row.id)
-    if row.status == "dispatched" and not request_path.exists():
-        _publish(request_path, _request(row))
-    if (row.status == "cancel_requested" and not request_path.exists()
-            and not _path(exchange, "claims", row.id).exists()
-            and not _path(exchange, "results", row.id).exists()):
-        row.status, row.reason = "cancelled", "实验在投递前已取消。"
-    if row.status in {"cancel_requested", "unknown"}:
-        _publish(_path(exchange, "cancel", row.id), {"attempt_id": row.id})
-    if row.status not in IN_FLIGHT:
-        return
-    result = _read(_path(exchange, "results", row.id), MAX_RECEIPT)
-    if result is not None:
-        if row.receipt == result:
-            return
-        _collect(session, jobs, task, branch, row, result)
-    elif row.dispatched_at and jobs.now() >= row.dispatched_at + timedelta(seconds=row.specification["timeout_seconds"] + 30):
-        row.status, row.reason = "unknown", "超过执行器回执期限。请核对隔离进程是否已停止。"
-        _publish(_path(exchange, "cancel", row.id), {"attempt_id": row.id})
-    elif row.status == "dispatched":
-        claim = _read(_path(exchange, "claims", row.id), 4096)
-        if claim is not None:
-            if claim.get("request_sha256") != _digest(_request(row)):
-                raise ValueError("执行器领取的不是当前固定请求。")
-            row.status = "running"
-
-
-def tick(jobs):
-    """沿用应用 outbox 的维护循环。失败保留身份，由下一次 tick 而非模型重试。"""
-    with jobs.sessions() as session:
-        exchange = _exchange(session)
-        if not exchange:
-            return
-        identities = list(session.scalars(select(ResearchExperiment.id).where(
-            ResearchExperiment.status.in_(("approved", *IN_FLIGHT)),
-        ).order_by(
-            case((ResearchExperiment.status == "unknown", 1), else_=0),
-            ResearchExperiment.dispatched_at.asc().nullsfirst(), ResearchExperiment.id,
-        ).limit(50)))
-    for identifier in identities:
-        # 先持久化投递意图，再让独立执行器看见文件。崩溃后取消仍能识别在途身份。
-        with jobs.sessions.begin() as session:
-            lock_control(session)
-            row = session.get(ResearchExperiment, identifier)
-            if row is None:
-                continue
-            if row.status == "approved":
-                branch = session.get(ResearchBranch, row.branch_id)
-                task = session.get(ResearchTask, branch.task_id)
-                if _same_scope(task, branch, row):
-                    row.status, row.dispatched_at = "dispatched", jobs.now()
-                else:
-                    _cancel(row, "研究版本已变化，原授权已撤回。")
-        with jobs.sessions.begin() as session:
-            lock_control(session)
-            row = session.get(ResearchExperiment, identifier)
-            if row is None or row.status not in IN_FLIGHT:
-                continue
+    series = session.get(ResearchExperimentSeries, row.series_id)
+    row.finished_at = series.updated_at = jobs.now()
+    row.artifacts = artifacts
+    revision = None
+    if result is None:
+        row.status, row.reason = "unknown", "执行器失联或无法核对回执，请核对隔离进程。"
+    else:
+        row.exit_code, row.duration_ms = result.exit_code, result.duration_ms
+        if values is not None:
+            row.metrics, verdict = metrics.compare(values, series.metric_spec, _baseline(session, series))
+        if result.cancelled:
+            row.status, row.reason = "cancelled", "隔离执行器已确认回收。"
+        elif (row.status == "cancel_requested" or branch.archived_at or task.deleted_at
+              or task.status != "open" or branch.pending_delivery_id):
+            row.status, row.reason = "stale", "结果已迟到或授权已撤回，仅保留回执。"
+        elif result.timed_out or result.exit_code or values is None:
+            row.status = "timed_out" if result.timed_out else "failed"
+            row.verdict = "crash"
+            row.reason = error or ("执行超时。" if result.timed_out else "执行失败，或指标输出无效。")
+        else:
+            row.status = "completed"
             try:
-                with session.begin_nested():
-                    _poll(session, jobs, exchange, row)
-            except (KeyError, TypeError, ValueError, OSError):
-                # 文件系统暂时不可用时保留批准的规格，已可能开始的实验则标记未知。
-                row.status, row.reason = "unknown", "无法确认执行器回执，等待核对。"
-            branch = session.get(ResearchBranch, row.branch_id)
-            if branch.pending_delivery_id:
-                from knowledgeops_agent.research.deliveries import advance
+                same_scope = _scope(session, branch, row.target_node_id) == (row.ancestor_digest, row.brief_digest)
+            except ResearchConflict:
+                # 节点消失或前提断链也保留执行回执和产物，只禁止自动采纳。
+                same_scope = False
+            if not same_scope:
+                row.verdict, row.reason = "needs_review", "实验期间简报或前提已变化，请人工复核。"
+            else:
+                row.verdict = verdict
+                if verdict == "keep":
+                    series.baseline_experiment_id = row.id
+                revision = _collect(session, jobs, branch, row)
+    row.receipt = {
+        "status": row.status, "attempt_id": eid, "script_sha256": row.script_sha256,
+        "verifier_sha256": series.verifier_sha256, "input_sha256": row.specification["input_sha256"],
+    }
+    session.flush()
+    loop.advance(session, jobs, task, branch, series, row, result.stderr if result else b"")
+    _drain(session, jobs, branch)
+    if revision:
+        notify_revision(session, task, branch, revision)
+    _emit(session, task, branch, series, row)
 
-                advance(session, jobs, session.get(ResearchDelivery, branch.pending_delivery_id))
+
+def execute(jobs, attempt_id, runner: ExperimentRunner):
+    """先短事务认领，再事务外运行，最后先安装产物、后取控制锁比较最新基线。"""
+    sid = _claim(jobs, attempt_id)
+    if not sid:
+        return
+    error = None
+    try:
+        with jobs.sessions() as session:
+            series = session.get(ResearchExperimentSeries, sid)
+            row = session.get(ResearchExperiment, attempt_id)
+            request = assets.request_for(session, series, row)
+            spec = series.metric_spec
+        result = _run(jobs, runner, request)
+    except RunnerUnavailable:
+        result = None
+    except (OSError, ValueError, KeyError, TypeError):
+        result = RunnerResult(exit_code=-1)
+        error = "输入、脚本或裁判摘要核验失败，已拒绝执行。"
+    values, artifacts = None, []
+    with jobs.sessions.begin() as session:
+        if result is not None:
+            try:
+                artifacts = assets.publish(session, sid, attempt_id, result)
+                if not error:
+                    values = metrics.parse_metrics(result.artifacts.get("metrics.json"), spec)
+            except (ValueError, OSError):
+                error = "实验产物校验或安装失败。"
+        _settle(session, jobs, attempt_id, result, artifacts, values, error)
+
+
+def recover_in_session(session, jobs):
+    """启动时已持控制锁：未领取的自动批准需撤回，无尝试的排队间隙也须收敛。"""
+    reason = "服务重启，自动迭代已停止，请核对后重新开启。"
+    for series in session.scalars(select(ResearchExperimentSeries).where(
+        ResearchExperimentSeries.auto_loop_config["enabled"].as_boolean().is_(True),
+    )):
+        branch = session.get(ResearchBranch, series.branch_id)
+        task = session.get(ResearchTask, branch.task_id)
+        active = series.auto_loop_config.get("active_attempt_id")
+        row = session.get(ResearchExperiment, active) if active else None
+        loop.stop(series, reason)
+        if row and row.series_id == series.id and row.branch_id == branch.id and row.status == "approved":
+            _cancel(row, reason)
+            _drain(session, jobs, branch)
+            _emit(session, task, branch, series, row)
+        else:
+            _emit(session, task, branch, series)
+    rows = list(session.scalars(select(ResearchExperiment).where(
+        ResearchExperiment.status.in_(("running", "dispatched", "cancel_requested")),
+    )))
+    for row in rows:
+        series = session.get(ResearchExperimentSeries, row.series_id) if row.series_id else None
+        branch = session.get(ResearchBranch, row.branch_id)
+        task = session.get(ResearchTask, branch.task_id)
+        row.status, row.reason = "unknown", "服务曾中断，请确认原实验进程是否已经停止。"
+        _drain(session, jobs, branch)
+        _emit(session, task, branch, series, row)
+    return len(rows)
+
+
+def recover(jobs):
+    """仅由持有独占执行租约的启动流程调用。已发出的执行身份不可重投。"""
+    with jobs.sessions.begin() as session:
+        lock_control(session)
+        return recover_in_session(session, jobs)

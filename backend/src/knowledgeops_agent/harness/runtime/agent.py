@@ -91,7 +91,9 @@ from knowledgeops_agent.learning.collaboration import (
 from knowledgeops_agent.memory.tools import memory_read, memory_search
 from knowledgeops_agent.research.tools import (
     continue_research,
-    propose_research_experiment,
+    create_experiment_series,
+    propose_experiment_run,
+    read_experiment_series,
     read_research_experiment,
     read_research_map,
     set_research_focus,
@@ -160,7 +162,9 @@ LOCAL_TOOLS = {
         set_research_focus,
         continue_research,
         submit_research_delivery,
-        propose_research_experiment,
+        create_experiment_series,
+        propose_experiment_run,
+        read_experiment_series,
         read_research_experiment,
         read_research_map,
         update_research_map,

@@ -1,0 +1,282 @@
+{
+  "research_tasks": {
+    "id": "5b8b473c-a24f-4f59-97c6-d21a3313d982",
+    "title": "旧实验",
+    "status": "open",
+    "created_at": "2026-12-14T17:12:17.48016+00:00",
+    "deleted_at": null,
+    "write_version": 1,
+    "main_branch_id": "dc561724-1261-4b6b-b7ba-0da9fa6331d0",
+    "control_version": 1,
+    "write_branch_id": null,
+    "home_conversation_id": null
+  },
+  "research_branches": {
+    "id": "dc561724-1261-4b6b-b7ba-0da9fa6331d0",
+    "name": "main",
+    "task_id": "5b8b473c-a24f-4f59-97c6-d21a3313d982",
+    "archived_at": null,
+    "fork_commit_id": null,
+    "head_revision_id": "5f0e27cc-23de-4681-a096-96f335c6b8cb",
+    "pending_delivery_id": null
+  },
+  "research_revisions": {
+    "id": "5f0e27cc-23de-4681-a096-96f335c6b8cb",
+    "actor": "user",
+    "state": {
+      "brief": {
+        "goal": "复现旧版重排实验"
+      },
+      "phase": "exploration"
+    },
+    "number": 1,
+    "origin": "start",
+    "reason": "旧版",
+    "branch_id": "dc561724-1261-4b6b-b7ba-0da9fa6331d0",
+    "created_at": "2026-12-14T17:12:17.483541+00:00",
+    "content_hash": "d7f37b03dece31ec58c6bba14023de89320adac2252634932d8b850aa6f73521",
+    "schema_version": 1,
+    "parent_revision_id": null
+  },
+  "research_experiments": {
+    "id": "c09fd8ca-84e1-4160-a13f-e6970e0fcb19",
+    "reason": null,
+    "status": "completed",
+    "receipt": {
+      "image": "ghcr.io/astral-sh/uv@sha256:e5b65587bce7de595f299855d7385fe7fca39b8a74baa261ba1b7147afa78e58",
+      "output": {
+        "cases": [
+          {
+            "id": "missing-from-context",
+            "fault": "retrieval_or_context_selection",
+            "gold_id": "checkpoint-store",
+            "gold_in_candidates": true,
+            "observed_context_ids": [
+              "temporary-cache"
+            ],
+            "reranked_context_ids": [
+              "checkpoint-store"
+            ],
+            "observed_answer_correct": false,
+            "observed_context_has_gold": false,
+            "reranked_context_has_gold": true
+          },
+          {
+            "id": "visible-misused",
+            "fault": "answer_misuse",
+            "gold_id": "private-material",
+            "gold_in_candidates": true,
+            "observed_context_ids": [
+              "private-material"
+            ],
+            "reranked_context_ids": [
+              "private-material"
+            ],
+            "observed_answer_correct": false,
+            "observed_context_has_gold": true,
+            "reranked_context_has_gold": true
+          }
+        ],
+        "algorithm": "query_token_overlap",
+        "conclusion": "只有上游漏选且正确片段已在候选集中时，该重排验证才支持改进。回答误用已提供证据的情形，需单独检查生成约束、证据对齐与输出评估。",
+        "limitation": "此处比较固定夹具和确定性排序，未重新生成回答，也未测量线上问答准确率。",
+        "context_limit": 1,
+        "schema_version": 1
+      },
+      "status": "completed",
+      "exit_code": 0,
+      "attempt_id": "c09fd8ca-84e1-4160-a13f-e6970e0fcb19",
+      "input_sha256": "5c8c384911172b578eb4395c7e1bedf353790a3ad9de7698247a4db982a5fd39",
+      "script_sha256": "9be7b2f74d8f1b7c76fdd4fadd2a1a101a76bbd9c98411bd7b0af9c8baa4d37a",
+      "request_sha256": "9a8c4e115db49bbf38b4a0dd145e656cfe78ef8601a7c75e37f9a0d7feadfd61"
+    },
+    "branch_id": "dc561724-1261-4b6b-b7ba-0da9fa6331d0",
+    "created_at": "2026-12-14T17:12:17.485704+00:00",
+    "evidence_id": "1430e944-9caf-4eaa-99b5-19e3a4329c6c",
+    "dispatched_at": null,
+    "specification": {
+      "kind": "reranker-check-v1",
+      "image": "ghcr.io/astral-sh/uv@sha256:e5b65587bce7de595f299855d7385fe7fca39b8a74baa261ba1b7147afa78e58",
+      "input": {
+        "cases": [
+          {
+            "id": "missing-from-context",
+            "gold_id": "checkpoint-store",
+            "question": "Which checkpoint store retains state after a worker process restart?",
+            "candidate_ids": [
+              "temporary-cache",
+              "checkpoint-store",
+              "run-cursor"
+            ],
+            "expected_answer": "PostgreSQL.",
+            "observed_answer": "The process cache.",
+            "observed_context": [
+              "temporary-cache"
+            ]
+          },
+          {
+            "id": "visible-misused",
+            "gold_id": "private-material",
+            "question": "Can guests read project scope material limited to members?",
+            "candidate_ids": [
+              "private-material",
+              "run-cursor",
+              "temporary-cache"
+            ],
+            "expected_answer": "No.",
+            "observed_answer": "Yes.",
+            "observed_context": [
+              "private-material"
+            ]
+          }
+        ],
+        "documents": {
+          "run-cursor": "Elapsed seconds and completion status are stored in the run index for browsing.",
+          "temporary-cache": "A process cache reduces repeated work. It is cleared on application restart.",
+          "checkpoint-store": "PostgreSQL checkpoint store persists graph state. A worker process restart retains state in the checkpoint store.",
+          "private-material": "Project material with project scope is readable only by authorized project members. It is not available to guests."
+        },
+        "context_limit": 1
+      },
+      "script": "\"\"\"对固定问题重放候选排序，独立检查最终上下文与保存的回答。\"\"\"\n\nimport json\nimport re\nimport sys\n\n\ndef terms(value):\n    return set(re.findall(r\"[a-z0-9_]+\", value.casefold()))\n\n\ndef analyze(packet):\n    documents = packet[\"documents\"]\n    limit = packet[\"context_limit\"]\n    cases = []\n    for case in packet[\"cases\"]:\n        candidates = case[\"candidate_ids\"]\n        observed = case[\"observed_context\"]\n        gold = case[\"gold_id\"]\n        query_terms = terms(case[\"question\"])\n        # 只改变排序。候选集合、截断长度和原回答保持固定，避免把排序归因给生成。\n        alternate = sorted(candidates, key=lambda identity: -len(query_terms & terms(documents[identity])))[:limit]\n        answered_correctly = case[\"observed_answer\"].strip().casefold() == case[\"expected_answer\"].strip().casefold()\n        if gold not in observed:\n            fault = \"retrieval_or_context_selection\"\n        elif not answered_correctly:\n            fault = \"answer_misuse\"\n        else:\n            fault = \"none_observed\"\n        cases.append({\n            \"id\": case[\"id\"],\n            \"fault\": fault,\n            \"gold_id\": gold,\n            \"gold_in_candidates\": gold in candidates,\n            \"observed_context_ids\": observed,\n            \"observed_context_has_gold\": gold in observed,\n            \"reranked_context_ids\": alternate,\n            \"reranked_context_has_gold\": gold in alternate,\n            \"observed_answer_correct\": answered_correctly,\n        })\n    return {\n        \"schema_version\": 1,\n        \"algorithm\": \"query_token_overlap\",\n        \"context_limit\": limit,\n        \"cases\": cases,\n        \"conclusion\": \"只有上游漏选且正确片段已在候选集中时，该重排验证才支持改进。\"\n        \"回答误用已提供证据的情形，需单独检查生成约束、证据对齐与输出评估。\",\n        \"limitation\": \"此处比较固定夹具和确定性排序，未重新生成回答，也未测量线上问答准确率。\",\n    }\n\n\nif __name__ == \"__main__\":\n    json.dump(analyze(json.load(sys.stdin)), sys.stdout, sort_keys=True)\n    sys.stdout.write(\"\\n\")\n",
+      "question": "重排能否分别解决这两种错答？",
+      "hypothesis": "候选漏选可改善，生成误用需要另查。",
+      "evidence_ids": [],
+      "input_sha256": "5c8c384911172b578eb4395c7e1bedf353790a3ad9de7698247a4db982a5fd39",
+      "script_sha256": "9be7b2f74d8f1b7c76fdd4fadd2a1a101a76bbd9c98411bd7b0af9c8baa4d37a",
+      "timeout_seconds": 15
+    },
+    "propose_run_id": "7d5a2265-7ca2-4e2a-a9e4-5d13a1905ffc",
+    "reproduced_from": null,
+    "source_revision_id": "5f0e27cc-23de-4681-a096-96f335c6b8cb",
+    "source_control_version": 1
+  },
+  "research_commits": {
+    "id": "d86a869a-5353-4fee-8e82-4754f5b47ff7",
+    "number": 1,
+    "message": "旧版实验",
+    "snapshot": {
+      "deliveries": [],
+      "experiments": [
+        {
+          "id": "c09fd8ca-84e1-4160-a13f-e6970e0fcb19",
+          "reason": null,
+          "status": "completed",
+          "receipt": {
+            "image": "ghcr.io/astral-sh/uv@sha256:e5b65587bce7de595f299855d7385fe7fca39b8a74baa261ba1b7147afa78e58",
+            "output": {
+              "cases": [
+                {
+                  "id": "missing-from-context",
+                  "fault": "retrieval_or_context_selection",
+                  "gold_id": "checkpoint-store",
+                  "gold_in_candidates": true,
+                  "observed_context_ids": [
+                    "temporary-cache"
+                  ],
+                  "reranked_context_ids": [
+                    "checkpoint-store"
+                  ],
+                  "observed_answer_correct": false,
+                  "observed_context_has_gold": false,
+                  "reranked_context_has_gold": true
+                },
+                {
+                  "id": "visible-misused",
+                  "fault": "answer_misuse",
+                  "gold_id": "private-material",
+                  "gold_in_candidates": true,
+                  "observed_context_ids": [
+                    "private-material"
+                  ],
+                  "reranked_context_ids": [
+                    "private-material"
+                  ],
+                  "observed_answer_correct": false,
+                  "observed_context_has_gold": true,
+                  "reranked_context_has_gold": true
+                }
+              ],
+              "algorithm": "query_token_overlap",
+              "conclusion": "只有上游漏选且正确片段已在候选集中时，该重排验证才支持改进。回答误用已提供证据的情形，需单独检查生成约束、证据对齐与输出评估。",
+              "limitation": "此处比较固定夹具和确定性排序，未重新生成回答，也未测量线上问答准确率。",
+              "context_limit": 1,
+              "schema_version": 1
+            },
+            "status": "completed",
+            "exit_code": 0,
+            "attempt_id": "c09fd8ca-84e1-4160-a13f-e6970e0fcb19",
+            "input_sha256": "5c8c384911172b578eb4395c7e1bedf353790a3ad9de7698247a4db982a5fd39",
+            "script_sha256": "9be7b2f74d8f1b7c76fdd4fadd2a1a101a76bbd9c98411bd7b0af9c8baa4d37a",
+            "request_sha256": "9a8c4e115db49bbf38b4a0dd145e656cfe78ef8601a7c75e37f9a0d7feadfd61"
+          },
+          "evidence": [],
+          "branch_id": "dc561724-1261-4b6b-b7ba-0da9fa6331d0",
+          "created_at": "2026-12-14T17:12:17.485704+00:00",
+          "evidence_id": "1430e944-9caf-4eaa-99b5-19e3a4329c6c",
+          "specification": {
+            "kind": "reranker-check-v1",
+            "image": "ghcr.io/astral-sh/uv@sha256:e5b65587bce7de595f299855d7385fe7fca39b8a74baa261ba1b7147afa78e58",
+            "input": {
+              "cases": [
+                {
+                  "id": "missing-from-context",
+                  "gold_id": "checkpoint-store",
+                  "question": "Which checkpoint store retains state after a worker process restart?",
+                  "candidate_ids": [
+                    "temporary-cache",
+                    "checkpoint-store",
+                    "run-cursor"
+                  ],
+                  "expected_answer": "PostgreSQL.",
+                  "observed_answer": "The process cache.",
+                  "observed_context": [
+                    "temporary-cache"
+                  ]
+                },
+                {
+                  "id": "visible-misused",
+                  "gold_id": "private-material",
+                  "question": "Can guests read project scope material limited to members?",
+                  "candidate_ids": [
+                    "private-material",
+                    "run-cursor",
+                    "temporary-cache"
+                  ],
+                  "expected_answer": "No.",
+                  "observed_answer": "Yes.",
+                  "observed_context": [
+                    "private-material"
+                  ]
+                }
+              ],
+              "documents": {
+                "run-cursor": "Elapsed seconds and completion status are stored in the run index for browsing.",
+                "temporary-cache": "A process cache reduces repeated work. It is cleared on application restart.",
+                "checkpoint-store": "PostgreSQL checkpoint store persists graph state. A worker process restart retains state in the checkpoint store.",
+                "private-material": "Project material with project scope is readable only by authorized project members. It is not available to guests."
+              },
+              "context_limit": 1
+            },
+            "script": "\"\"\"对固定问题重放候选排序，独立检查最终上下文与保存的回答。\"\"\"\n\nimport json\nimport re\nimport sys\n\n\ndef terms(value):\n    return set(re.findall(r\"[a-z0-9_]+\", value.casefold()))\n\n\ndef analyze(packet):\n    documents = packet[\"documents\"]\n    limit = packet[\"context_limit\"]\n    cases = []\n    for case in packet[\"cases\"]:\n        candidates = case[\"candidate_ids\"]\n        observed = case[\"observed_context\"]\n        gold = case[\"gold_id\"]\n        query_terms = terms(case[\"question\"])\n        # 只改变排序。候选集合、截断长度和原回答保持固定，避免把排序归因给生成。\n        alternate = sorted(candidates, key=lambda identity: -len(query_terms & terms(documents[identity])))[:limit]\n        answered_correctly = case[\"observed_answer\"].strip().casefold() == case[\"expected_answer\"].strip().casefold()\n        if gold not in observed:\n            fault = \"retrieval_or_context_selection\"\n        elif not answered_correctly:\n            fault = \"answer_misuse\"\n        else:\n            fault = \"none_observed\"\n        cases.append({\n            \"id\": case[\"id\"],\n            \"fault\": fault,\n            \"gold_id\": gold,\n            \"gold_in_candidates\": gold in candidates,\n            \"observed_context_ids\": observed,\n            \"observed_context_has_gold\": gold in observed,\n            \"reranked_context_ids\": alternate,\n            \"reranked_context_has_gold\": gold in alternate,\n            \"observed_answer_correct\": answered_correctly,\n        })\n    return {\n        \"schema_version\": 1,\n        \"algorithm\": \"query_token_overlap\",\n        \"context_limit\": limit,\n        \"cases\": cases,\n        \"conclusion\": \"只有上游漏选且正确片段已在候选集中时，该重排验证才支持改进。\"\n        \"回答误用已提供证据的情形，需单独检查生成约束、证据对齐与输出评估。\",\n        \"limitation\": \"此处比较固定夹具和确定性排序，未重新生成回答，也未测量线上问答准确率。\",\n    }\n\n\nif __name__ == \"__main__\":\n    json.dump(analyze(json.load(sys.stdin)), sys.stdout, sort_keys=True)\n    sys.stdout.write(\"\\n\")\n",
+            "question": "重排能否分别解决这两种错答？",
+            "hypothesis": "候选漏选可改善，生成误用需要另查。",
+            "evidence_ids": [],
+            "input_sha256": "5c8c384911172b578eb4395c7e1bedf353790a3ad9de7698247a4db982a5fd39",
+            "script_sha256": "9be7b2f74d8f1b7c76fdd4fadd2a1a101a76bbd9c98411bd7b0af9c8baa4d37a",
+            "timeout_seconds": 15
+          },
+          "reproduced_from": null,
+          "research_revision_id": "5f0e27cc-23de-4681-a096-96f335c6b8cb"
+        }
+      ],
+      "material_refs": [],
+      "knowledge_refs": []
+    },
+    "branch_id": "dc561724-1261-4b6b-b7ba-0da9fa6331d0",
+    "created_at": "2026-12-14T17:12:17.4915+00:00",
+    "revision_id": "5f0e27cc-23de-4681-a096-96f335c6b8cb",
+    "snapshot_hash": "45394f0f429bfdae65fbe1edec739bfdf5431d8516989bf7d04d40e65f2129c1",
+    "parent_commit_id": null
+  }
+}

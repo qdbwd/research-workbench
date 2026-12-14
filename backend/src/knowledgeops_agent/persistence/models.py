@@ -591,8 +591,39 @@ class ResearchDelivery(Base):
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class ResearchExperimentSeries(Base):
+    """同一分支、同一地图节点上按固定裁判和输入进行对比的实验系列。"""
+
+    __tablename__ = "research_experiment_series"
+    __table_args__ = (
+        CheckConstraint("runner_kind IN ('python-sandbox-v1')", name="ck_exp_series_runner"),
+        CheckConstraint("status IN ('draft','locked','archived')", name="ck_exp_series_status"),
+        CheckConstraint("timeout_seconds BETWEEN 1 AND 120", name="ck_exp_series_timeout"),
+        Index("ix_exp_series_branch_node", "branch_id", "target_node_id"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    branch_id: Mapped[str] = mapped_column(ForeignKey("research_branches.id"), index=True)
+    target_node_id: Mapped[str] = mapped_column(String(64))
+    title: Mapped[str] = mapped_column(String(200))
+    goal: Mapped[str] = mapped_column(Text)
+    runner_kind: Mapped[str] = mapped_column(String(32), default="python-sandbox-v1")
+    status: Mapped[str] = mapped_column(String(24), default="draft")
+    verifier_key: Mapped[str] = mapped_column(String(255))
+    verifier_sha256: Mapped[str] = mapped_column(String(64))
+    input_manifest: Mapped[list] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))
+    metric_spec: Mapped[dict] = mapped_column(JSONB)
+    timeout_seconds: Mapped[int] = mapped_column(Integer, default=30, server_default="30")
+    # 同系列内的最佳运行逻辑指针；不建立与运行表的双向外键。
+    baseline_experiment_id: Mapped[str | None] = mapped_column(String(36))
+    auto_loop_config: Mapped[dict] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"))
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by_run_id: Mapped[str | None] = mapped_column(String(36))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 class ResearchExperiment(Base):
-    """持久实验规格、单次真人授权及独立执行器回执。重跑生成另一尝试。"""
+    """每次执行独立记录；series_id 为空的 0052 历史尝试仅作兼容读取。"""
 
     __tablename__ = "research_experiments"
     __table_args__ = (
@@ -605,6 +636,13 @@ class ResearchExperiment(Base):
             "'completed','cancelled','failed','timed_out','unknown','stale')",
             name="ck_research_experiment_status",
         ),
+        CheckConstraint(
+            "verdict IS NULL OR verdict IN ('keep','discard','crash','needs_review')",
+            name="ck_exp_verdict",
+        ),
+        Index("ix_exp_branch_node_created", "branch_id", "target_node_id", "created_at"),
+        Index("uq_exp_series_iteration", "series_id", "iteration_no",
+              unique=True, postgresql_where=text("series_id IS NOT NULL")),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     branch_id: Mapped[str] = mapped_column(ForeignKey("research_branches.id"), index=True)
@@ -612,6 +650,22 @@ class ResearchExperiment(Base):
     source_control_version: Mapped[int] = mapped_column(Integer)
     propose_run_id: Mapped[str] = mapped_column(String(36))
     reproduced_from: Mapped[str | None] = mapped_column(ForeignKey("research_experiments.id"))
+    series_id: Mapped[str | None] = mapped_column(ForeignKey("research_experiment_series.id", name="fk_exp_series"))
+    target_node_id: Mapped[str | None] = mapped_column(String(64))
+    iteration_no: Mapped[int | None] = mapped_column(Integer)
+    parent_experiment_id: Mapped[str | None] = mapped_column(ForeignKey("research_experiments.id", name="fk_exp_parent"))
+    hypothesis_delta: Mapped[str | None] = mapped_column(Text)
+    ancestor_digest: Mapped[str | None] = mapped_column(String(64))
+    brief_digest: Mapped[str | None] = mapped_column(String(64))
+    script_key: Mapped[str | None] = mapped_column(String(255))
+    script_sha256: Mapped[str | None] = mapped_column(String(64))
+    metrics: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
+    verdict: Mapped[str | None] = mapped_column(String(24))
+    artifacts: Mapped[list] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))
+    exit_code: Mapped[int | None] = mapped_column(Integer)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
     specification: Mapped[dict] = mapped_column(JSONB)
     status: Mapped[str] = mapped_column(String(24), default="awaiting_approval")
     reason: Mapped[str | None] = mapped_column(Text)

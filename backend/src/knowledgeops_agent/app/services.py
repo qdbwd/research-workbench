@@ -52,12 +52,46 @@ class Services:
     def __post_init__(self):
         self.jobs.browser_config = self.settings
         self.jobs.adapters = feature_adapters()
-        # 显式注入的应用实例同样绑定材料存储与研发实验交换目录。
+        # 显式注入的应用实例同样绑定材料存储与非密钥实验设置。
+        self.jobs.sandbox_enabled = self.settings.sandbox_available
+        self.jobs.sandbox_default_timeout_seconds = self.settings.sandbox_default_timeout_seconds
+        self.jobs.experiment_ledger = self.gateway.ledger
+        self.jobs.dispatch_experiment = self.dispatch_research_experiment
         self.sessions.configure(info={
             **self.sessions.kw.get("info", {}),
             "source_store": FileStore(self.sources.storage_root),
-            "research_experiment_exchange": self.settings.research_experiment_exchange,
+            "sandbox_enabled": self.settings.sandbox_available,
+            "sandbox_default_timeout_seconds": self.settings.sandbox_default_timeout_seconds,
         })
+
+    @cached_property
+    def experiment_queue(self):
+        from knowledgeops_agent.app.runs.queue import create_queue
+
+        return create_queue(self.settings.celery_broker_url)
+
+    def dispatch_research_experiment(self, attempt_id: str) -> bool:
+        if not self.settings.sandbox_available:
+            return False
+        from knowledgeops_agent.app.runs.queue import RESEARCH_EXPERIMENT_TASK
+
+        self.experiment_queue.send_task(RESEARCH_EXPERIMENT_TASK, args=[attempt_id])
+        return True
+
+    def execute_sandbox_experiment(self, attempt_id: str, *, runner=None):
+        from knowledgeops_agent.research.experiments import execute
+        from knowledgeops_agent.research.runners import HttpSandboxRunner
+
+        if runner is None:
+            runner = HttpSandboxRunner(
+                self.settings.sandbox_url, self.settings.sandbox_token.get_secret_value()
+            )
+        return execute(self.jobs, attempt_id, runner)
+
+    def recover_sandbox_experiments(self) -> int:
+        from knowledgeops_agent.research.experiments import recover
+
+        return recover(self.jobs)
 
     @cached_property
     def lifecycle(self):

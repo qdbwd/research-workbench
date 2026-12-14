@@ -823,6 +823,7 @@ class ModelGateway:
         self.client = client
         self.sensitive_values = [value for value in sensitive_values if value]
         self.capacity = capacity or ModelCapacity()
+        self.budget_root_id: str | None = None
         self.attempt_guard: Callable[[str, str, str], None] | None = None
 
     def _redact(self, value: Any) -> Any:
@@ -877,8 +878,9 @@ class ModelGateway:
                 separators=(",", ":"),
             ).encode()
         ).hexdigest()
+        # 自动迭代只改变记账身份；运行撤权、工作者和幂等身份始终校验本次真实控制根。
         reservation, is_new = self.ledger.reserve_call(
-            root_id,
+            self.budget_root_id or root_id,
             run_id,
             purpose,
             redact_audit({**packet, "stream": stream, "capacity": capacity}),

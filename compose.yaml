@@ -7,6 +7,7 @@ x-backend: &backend
     context: .
     target: application
   working_dir: /workspace
+  networks: [app_net]
   env_file: [.env]
   environment: &backend-environment
     DATABASE_URL: postgresql+psycopg://knowledgeops:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/knowledgeops
@@ -18,6 +19,11 @@ x-backend: &backend
     CELERY_BROKER_URL: redis://redis:6379/0
     RUNTIME_REDIS_URL: ${RUNTIME_REDIS_URL-redis://redis:6379/1}
     MODEL_CALLS_ENABLED: ${MODEL_CALLS_ENABLED:-false}
+    SANDBOX_ENABLED: ${SANDBOX_ENABLED:-true}
+    SANDBOX_TOKEN: ${SANDBOX_TOKEN:-}
+    SANDBOX_URL: ${SANDBOX_URL:-http://sandbox:8090}
+    SANDBOX_MAX_CONCURRENCY: ${SANDBOX_MAX_CONCURRENCY:-2}
+    SANDBOX_DEFAULT_TIMEOUT_SECONDS: ${SANDBOX_DEFAULT_TIMEOUT_SECONDS:-30}
   volumes:
     - ${AGENT_WORKSPACE_HOST:-./data/agent-workspace}:/data/agent-workspace
     - ${CONFIG_HOST_DIRECTORY:-./config}:/workspace/config:ro
@@ -58,11 +64,14 @@ services:
 
   worker:
     <<: *backend
+    networks: [app_net, sandbox_net]
     command: ["python", "-m", "knowledgeops_agent.worker"]
     depends_on:
+      sandbox: {condition: service_started}
       init: {condition: service_completed_successfully}
 
   web:
+    networks: [app_net]
     image: knowledgeops-agent-web:local
     build: {context: ./frontend, target: production}
     ports:
@@ -78,12 +87,37 @@ services:
   # 编辑器入口保留同一服务名；只由开发配置/显式 profile 启用。
   dev:
     <<: *backend
+    networks: [app_net, sandbox_net]
     profiles: [development]
     command: ["sleep", "infinity"]
     depends_on:
       init: {condition: service_completed_successfully}
 
+  # 独立计算伴生服务：只接内部计算网；不继承应用凭据、工作区或宿主控制面。
+  sandbox:
+    build:
+      context: .
+      dockerfile: infra/Dockerfile.sandbox
+    networks: [sandbox_net]
+    init: true
+    restart: unless-stopped
+    read_only: true
+    user: "65534:65534"
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 768m
+    cpus: "1.5"
+    pids_limit: 64
+    tmpfs:
+      - /tmp:size=256m,noexec,nosuid,nodev
+      - /run/exp:size=256m,noexec,nosuid,nodev,uid=65534,gid=65534,mode=0700
+    environment:
+      SANDBOX_ENABLED: ${SANDBOX_ENABLED:-true}
+      SANDBOX_TOKEN: ${SANDBOX_TOKEN:-}
+      SANDBOX_MAX_CONCURRENCY: ${SANDBOX_MAX_CONCURRENCY:-2}
+
   postgres:
+    networks: [app_net]
     image: paradedb/paradedb:0.26.1-pg17@sha256:c1c147499c6649739d7977f1e47db149578c894f35249953acdd7680ccbae75b
     command: ["postgres", "-c", "shared_preload_libraries=pg_search,pg_cron,pg_stat_statements"]
     environment:
@@ -101,6 +135,7 @@ services:
       retries: 30
 
   redis:
+    networks: [app_net]
     image: redis:7.4-alpine
     command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory-policy", "noeviction"]
     volumes: ["redis-data:/data"]
@@ -109,6 +144,11 @@ services:
       interval: 3s
       timeout: 3s
       retries: 20
+
+networks:
+  app_net: {}
+  sandbox_net:
+    internal: true
 
 volumes:
   postgres-data:

@@ -59,11 +59,27 @@ class ResearchAdapter:
     def time_exhausted(self, session, root, active_ms):
         return autonomy.time_exhausted(autonomy.bound_permit(session, root), root, active_ms)
 
+    def on_claim(self, session, jobs, run):
+        from knowledgeops_agent.research.experiment_loop import refresh_budget
+
+        self.guard(session, run, jobs._active_ms(run))
+        refresh_budget(session, jobs, run)
+
     def on_recover(self, session, jobs):
+        from knowledgeops_agent.research.experiments import recover_in_session
+
         autonomy.recover(session)
+        recover_in_session(session, jobs)
         deliveries.recover(session, jobs)
 
+    def on_agent_stopped(self, session, run):
+        if run.input_data.get("research", {}).get("experiment_series_id"):
+            from knowledgeops_agent.research.experiment_loop import agent_finished
+
+            agent_finished(session, run)
+
     def on_turn_finished(self, session, jobs, run, delivery):
+        self.on_agent_stopped(session, run)
         if delivery:
             deliveries.advance(session, jobs, delivery)
         elif "research" in run.input_data:

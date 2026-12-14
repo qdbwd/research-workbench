@@ -494,15 +494,15 @@ python scripts/dev.py --run python scripts/retire_web_originals.py --execute \
 
 ## 研发工作台的独立实验
 
-在研发会话中附上固定原文、失败问题、候选片段、最终上下文和原回答。助手提出重排对照后，从「研发工作台 → 研发任务 → 独立实验」打开提案，核对固定输入并批准。结果收录后，在会话中要求助手按真实结果修订建议并提交成果，最后以「研发成果」中的固定版本验收。复现会生成另一个待审批尝试，沿用原镜像、脚本和输入摘要。
+从活跃研究分支的地图节点创建实验系列，固定裁判、输入和指标，经用户锁定后才可提议实验。运行由独立 Worker 槽位提交给内部 HTTP 沙箱，输入和脚本固定，运行结果保留指标、摘要和可安全下载的产物。只读展示旧实验，不能再创建或执行旧重排夹具。
 
-实验默认关闭。启用时，先完成当前数据库迁移和部署的备份核对。为 API 与受信 Linux 执行器配置一个专用目录，两者须能相互读取对方写出的私有请求及回执。该目录应位于模型工作区外。执行器所在环境需有 Python、Docker CLI 和已安装的固定实验镜像；镜像摘要见 [实验规格](config/research-experiment.json)。
+实验要求 Docker 所用的 **Linux >= 6.12** 内核启用 Landlock ABI >= 6，镜像须提供 `libseccomp.so.2`。受鉴权的 `GET /health` 返回内核 ABI 和库探测结果；任一不可用时报告 `ok: false` 和原因，拒绝启动实验，不降级运行。
 
-- 部署模式将 `RESEARCH_EXPERIMENT_HOST_DIR` 指向宿主机专用目录，使用 `compose.yaml` 与 `compose.experiments.yaml` 组合。API 挂载交换目录；Worker 只获得功能配置。
-- 开发模式将 `RESEARCH_EXPERIMENT_EXCHANGE` 指向 dev 容器中可访问的实验交换目录。Linux 执行器需要看到同一个宿主目录。Windows 使用 WSL 时，受信执行器账户须能读取 dev 容器写下的文件。
-- 在受信 Linux 执行器环境运行 `python3 scripts/research-experiments/runner.py /你的/专用交换目录 --watch`。这个进程持有容器控制能力，并只启动配置的固定夹具。API、Worker 和实验进程均无需挂载 Docker 接口。
+每轮使用两个独立 Python 进程，共享一次超时与取消：
+1. `code/experiment.py` 读取 `input/` 和 `input/manifest.json`，把中间数据写到 `work/`。只接收扁平普通文件，不接受链接或目录，最多 128 个、每个 4 MiB、合计 10 MiB。
+2. `judge/verifier.py` 在新进程中只读 `input/` 和 `work/`，独立校验并重算指标，写 `out/metrics.json` 和可选图表。不要 `import experiment`、执行中间文件或直接采信实验自报的分数。只有 `out/` 的合规产物及有界日志回传。
 
-保留实验记录、固定输入、结果和哈希用于复现。只有一致性核验通过且当前授权仍有效的结果会进入研究证据。
+部署请使用 `compose.yaml`（开发加 `compose.dev.yaml`）。启用前应独立核对备份、迁移和工作区；本地配置 `SANDBOX_ENABLED=true` 与随机 `SANDBOX_TOKEN`，默认无有效密钥则禁用执行。沙箱只连接内部隔离网，不挂载工作区、配置文件或 Docker 控制接口；科学计算依赖只放在独立沙箱镜像。Worker 持久记录状态，运行失联不自动重跑。旧交换目录与轮询执行器已退役。
 
 ## 代码阅读地图
 

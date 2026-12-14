@@ -29,6 +29,19 @@ def _registered(session, root, kind, key):
     store = session.info.get("source_store" if kind == "source" else "file_store")
     if store is None or store.root != root:
         raise ValueError("installation root does not match configured storage")
+    if kind == "research_experiment_asset":
+        # validate 已锁死所属系列及文件形状。复现可以复用同系列其他轮的脚本，
+        # 不能单凭 key 中的运行 ID 判断所有权。
+        _, _, series_id, group, *_ = key.split("/")
+        if group == "runs":
+            model = db.ResearchExperiment
+            used = (model.script_key == key) | model.artifacts.contains([{"storage_key": key}])
+            statement = select(model.id).where(model.series_id == series_id, used)
+        else:
+            model = db.ResearchExperimentSeries
+            used = (model.verifier_key == key) | model.input_manifest.contains([{"storage_key": key}])
+            statement = select(model.id).where(model.id == series_id, used)
+        return session.scalar(statement.limit(1)) is not None
     model, field = {
         "source": (db.SourceVersion, db.SourceVersion.storage_key),
         "delivery": (db.DeliveredFile, db.DeliveredFile.storage_key),
@@ -46,8 +59,8 @@ def _registered(session, root, kind, key):
 def collect_installations(session, root, *, now, grace_seconds=86400, after=None, limit=100):
     """调用方持控制锁。只处理有限日志，不枚举/猜测历史内容目录，不删除DB记录。
 
-    登记成功只释放日志；没有DB身份才校验哈希并删文件。删后崩溃会留下同一日志，
-    下次缺文件按幂等处理。取不到目录独占锁就稍后重试，不等待拿控制锁的写入者。
+    普通安装登记成功后释放日志。实验资产保留归属凭据至分支清理；没有 DB 引用才校验哈希并删文件。
+    删后崩溃按缺文件幂等处理。取不到目录独占锁就稍后重试，不等待拿控制锁的写入者。
     """
     if grace_seconds < 1 or limit < 1:
         raise ValueError("positive installation grace and batch required")
@@ -91,6 +104,9 @@ def collect_installations(session, root, *, now, grace_seconds=86400, after=None
                         raise ValueError("installation record changed during collection")
                     if _registered(session, root, kind, key):
                         result["registered"] += 1
+                        if kind == "research_experiment_asset":
+                            # 不在删分支的数据库事务中碰大文件；后续按分页游标重新核对。
+                            continue
                     else:
                         result["removed"] += int(_unlink(store, key, digest))
                     os.unlink(name, dir_fd=directory)

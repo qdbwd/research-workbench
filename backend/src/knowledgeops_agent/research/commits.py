@@ -14,6 +14,7 @@ from knowledgeops_agent.persistence.models import (
     ResearchCommit,
     ResearchDelivery,
     ResearchExperiment,
+    ResearchExperimentSeries,
     ResearchPermit,
     ResearchRevision,
     ResearchTask,
@@ -231,10 +232,18 @@ def delete_branch(sessions, task_id, branch_id, body):
 
         affected = _release_terminal_writing_branch(session, task, branch)
         session.execute(delete(ResearchPermit).where(ResearchPermit.branch_id == branch_id))
+        session.execute(update(ResearchExperimentSeries).where(
+            ResearchExperimentSeries.branch_id == branch_id).values(baseline_experiment_id=None))
         experiments = select(ResearchExperiment.id).where(ResearchExperiment.branch_id == branch_id)
-        session.execute(update(ResearchExperiment).where(
-            ResearchExperiment.reproduced_from.in_(experiments)).values(reproduced_from=None))
+        # 兼顾旧版跨分支的复现来源。分开释放两个引用，不能顺手抹掉存活分支的另一条来源。
+        for field in (ResearchExperiment.reproduced_from, ResearchExperiment.parent_experiment_id):
+            session.execute(update(ResearchExperiment).where(
+                or_(ResearchExperiment.branch_id == branch_id, field.in_(experiments)),
+            ).values({field: None}))
+        session.flush()
         session.execute(delete(ResearchExperiment).where(ResearchExperiment.branch_id == branch_id))
+        session.execute(delete(ResearchExperimentSeries).where(ResearchExperimentSeries.branch_id == branch_id))
+        # 实验受管文件仅在该事务成功后由安装日志回收器复核引用并按哈希回收。
         branch.pending_delivery_id = branch.fork_commit_id = None
         session.flush()
         session.execute(delete(ResearchDelivery).where(ResearchDelivery.branch_id == branch_id))
@@ -351,22 +360,85 @@ def restart(sessions, task_id, branch_id, body):
         return _save_receipt(session, key, request_hash, task_view(task, head, branch))
 
 
+def _pointers(items):
+    """只允许冻结来源和不可变文件地址；不复制输入内文、运行日志或预览数据。"""
+    keys = ("name", "kind", "ref_id", "version_id", "storage_key", "sha256", "bytes", "mime_type")
+    return [{k: item[k] for k in keys if k in item} for item in items]
+
+
+def _series_snapshot(row):
+    return {
+        "id": row.id, "branch_id": row.branch_id, "target_node_id": row.target_node_id,
+        "title": row.title, "status": row.status, "runner_kind": row.runner_kind,
+        "verifier_key": row.verifier_key, "verifier_sha256": row.verifier_sha256,
+        "input_manifest": _pointers(row.input_manifest), "timeout_seconds": row.timeout_seconds,
+        "metric_spec": {key: row.metric_spec[key] for key in
+                        ("primary_metric", "direction", "constraints", "seed") if key in row.metric_spec},
+        "baseline_experiment_id": row.baseline_experiment_id, "created_at": row.created_at.isoformat(),
+        "locked_at": row.locked_at.isoformat() if row.locked_at else None,
+    }
+
+
+def _legacy_snapshot(item):
+    """读旧提交不改原文，生成新提交（包括从旧提交分叉）时去掉脚本、数据集和原始回执。"""
+    spec = item.get("specification") or {}
+    return {
+        **{k: item.get(k) for k in (
+            "id", "branch_id", "research_revision_id", "status", "evidence_id", "reproduced_from", "created_at",
+        )},
+        "legacy": True, "series_id": None, "specification": {"question": spec.get("question", "历史实验")},
+        "script_sha256": item.get("script_sha256") or spec.get("script_sha256"),
+        "input_sha256": item.get("input_sha256") or spec.get("input_sha256"),
+        "reason": (item.get("reason") or "")[:500] or None,
+        "evidence": [{"evidence_id": ref["evidence_id"]} for ref in item.get("evidence", [])],
+    }
+
+
+def _experiment_snapshot(row, title):
+    spec = row.specification
+    common = {
+        "id": row.id, "branch_id": row.branch_id, "research_revision_id": row.source_revision_id,
+        "status": row.status, "reason": (row.reason or "")[:500] or None,
+        "evidence_id": row.evidence_id, "reproduced_from": row.reproduced_from,
+        "evidence": [{"evidence_id": identity} for identity in spec.get("evidence_ids", [])],
+        "created_at": row.created_at.isoformat(),
+    }
+    if row.series_id is None:
+        return _legacy_snapshot({**common, "specification": spec})
+    # 保留旧提交浏览器使用的 specification.question。运行授权和完整回执仅归原分支。
+    return {
+        **common, "legacy": False, "specification": {"question": spec.get("question") or title},
+        "series_id": row.series_id, "target_node_id": row.target_node_id,
+        "iteration_no": row.iteration_no, "parent_experiment_id": row.parent_experiment_id,
+        "script_key": row.script_key, "script_sha256": row.script_sha256,
+        "verdict": row.verdict, "exit_code": row.exit_code, "duration_ms": row.duration_ms,
+        "metrics": None if row.metrics is None else {
+            k: row.metrics[k] for k in (
+                "primary_value", "delta_vs_baseline", "values", "constraints_passed", "failed_constraints",
+            ) if k in row.metrics
+        },
+        "artifacts": _pointers(row.artifacts),
+    }
+
+
 def _asset_snapshot(session, branch, revision):
     """把实验及交付的可变状态按确切时点复制，原授权仅保存在原分支。"""
     inherited = session.get(ResearchCommit, branch.fork_commit_id) if branch.fork_commit_id else None
     base = inherited.snapshot if inherited else {}
-    experiments = list(base.get("experiments", []))
-    for row in session.scalars(select(ResearchExperiment).where(ResearchExperiment.branch_id == branch.id)
-                               .order_by(ResearchExperiment.created_at, ResearchExperiment.id)):
-        spec = row.specification
-        script = spec.get("script") or experiment_service.bundled_script(spec)
-        experiments.append({
-            "id": row.id, "branch_id": row.branch_id, "research_revision_id": row.source_revision_id,
-            "specification": {**spec, "script": script}, "status": row.status, "receipt": row.receipt,
-            "reason": row.reason, "evidence_id": row.evidence_id, "reproduced_from": row.reproduced_from,
-            "evidence": [{"evidence_id": identity} for identity in row.specification.get("evidence_ids", [])],
-            "created_at": row.created_at.isoformat(),
-        })
+    series = list(base.get("experiment_series", []))
+    series.extend(_series_snapshot(row) for row in session.scalars(
+        select(ResearchExperimentSeries).where(ResearchExperimentSeries.branch_id == branch.id)
+        .order_by(ResearchExperimentSeries.created_at, ResearchExperimentSeries.id)
+    ))
+    titles = {item["id"]: item["title"] for item in series}
+    experiments = [item if item.get("series_id") else _legacy_snapshot(item)
+                   for item in base.get("experiments", [])]
+    for row in session.scalars(
+        select(ResearchExperiment).options(defer(ResearchExperiment.receipt))
+        .where(ResearchExperiment.branch_id == branch.id)
+        .order_by(ResearchExperiment.created_at, ResearchExperiment.id)
+    ):
+        experiments.append(_experiment_snapshot(row, titles.get(row.series_id, "实验运行")))
     deliveries = list(base.get("deliveries", []))
     for row in session.scalars(select(ResearchDelivery).where(ResearchDelivery.branch_id == branch.id)
                                .order_by(ResearchDelivery.created_at, ResearchDelivery.id)):
@@ -378,7 +450,7 @@ def _asset_snapshot(session, branch, revision):
         })
     known = {item["knowledge_version_id"]: item for item in base.get("knowledge_refs", [])}
     return {"material_refs": revision.state.get("material_refs", []), "knowledge_refs": list(known.values()),
-            "experiments": experiments, "deliveries": deliveries}
+            "experiment_series": series, "experiments": experiments, "deliveries": deliveries}
 
 
 def _snapshot_view(session, revision, assets):
@@ -593,6 +665,7 @@ _STAGE_FIELDS = {
 _ASSET_FIELDS = (
     ("material_refs", "source_version_id", "materials", "项资料"),
     ("knowledge_refs", "knowledge_version_id", "knowledge", "项知识"),
+    ("experiment_series", "id", "experiment_series", "组实验系列"),
     ("experiments", "id", "experiments", "项实验"),
     ("deliveries", "id", "deliveries", "项成果"),
 )
@@ -616,6 +689,10 @@ def _compare(before, after):
         left, right = ({item[identifier]: item for item in side.get(key, [])} for side in (before, after))
         for identity in sorted(left.keys() | right.keys()):
             a, b = left.get(identity), right.get(identity)
+            # 仅旧格式与轻量格式交界时投影，避免 0074 升级本身造成伪差异。
+            if key == "experiments" and a and b and bool(a.get("legacy")) != bool(b.get("legacy")):
+                if not a.get("series_id") and not b.get("series_id") and _legacy_snapshot(a) == _legacy_snapshot(b):
+                    continue
             if a != b:
                 changes.append({"kind": key, "id": identity, "before": a, "after": b})
         groups[category] = changes

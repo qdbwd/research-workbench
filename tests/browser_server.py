@@ -88,9 +88,19 @@ def main():
                 model_calls_enabled=False,
                 workspace_root=Path(storage) / "workspace",
                 source_storage_root=Path(storage),
-                research_experiment_exchange=os.environ.get("KNOWLEDGEOPS_TEST_EXPERIMENT_EXCHANGE"),
+                sandbox_enabled=os.environ.get("KNOWLEDGEOPS_TEST_SANDBOX") == "1",
             )
-            services = Services(
+            # 只在本进程记录批准通知；测试显式消费时走真实 worker 和 sandbox，不投递共享 Redis。
+            pending_experiments = set()
+
+            class BrowserServices(Services):
+                def dispatch_research_experiment(self, attempt_id):
+                    if not self.settings.sandbox_available:
+                        return False
+                    pending_experiments.add(attempt_id)
+                    return True
+
+            services = BrowserServices(
                 settings,
                 engine,
                 sessions,
@@ -217,15 +227,46 @@ def main():
             async_provider = None
             input_providers = {}
 
-            @app.post("/api/__offline/research-experiment/tick")
-            def tick_research_experiments():
-                from knowledgeops_agent.research.experiments import tick
+            @app.post("/api/__offline/research-experiment/history/{task_id}")
+            def seed_experiment_history(task_id: str):
+                from fixtures.research_experiment_provider import historical_result
 
-                tick(jobs)
-                return {"ok": True}
+                from knowledgeops_agent.app.runs.control import lock_control
+                from knowledgeops_agent.persistence.models import ResearchExperiment
+                from knowledgeops_agent.research.deliveries import for_task
+
+                spec, result = historical_result()
+                with sessions.begin() as session:
+                    lock_control(session)
+                    task, branch = for_task(session, task_id)
+                    owner = session.scalars(select(Run.id).where(
+                        Run.kind == "research_start", Run.conversation_id == task.home_conversation_id,
+                        Run.outcome["research_task_id"].as_string() == task_id,
+                    )).one()
+                    row = ResearchExperiment(
+                        id=str(uuid4()), branch_id=branch.id, source_revision_id=branch.head_revision_id,
+                        source_control_version=task.control_version, propose_run_id=owner, status="completed",
+                        specification=spec, receipt={"output": result},
+                    )
+                    session.add(row)
+                    return {"id": row.id}
+
+            @app.post("/api/__offline/research-experiment/execute/{attempt_id}")
+            def consume_experiment(attempt_id: str):
+                from fastapi import HTTPException
+
+                from knowledgeops_agent.app.runs.worker import execute_research_experiment
+
+                if not settings.sandbox_available or attempt_id not in pending_experiments:
+                    raise HTTPException(409, "实验未获批准或未启用隔离执行器")
+                pending_experiments.remove(attempt_id)
+                execute_research_experiment(attempt_id, services=services)
+                return {"id": attempt_id}
 
             @app.post("/api/__offline/research-experiment/run/{run_id}")
-            def execute_research_experiment_scenario(run_id: str, source_id: str, attempt: str | None = None):
+            def execute_research_experiment_scenario(
+                run_id: str, source_id: str, attempt: str | None = None, series_id: str | None = None,
+            ):
                 from fixtures.research_experiment_provider import ResearchExperimentProvider
 
                 from knowledgeops_agent.app.runs.worker import open_checkpointer
@@ -233,7 +274,7 @@ def main():
                 run = jobs.get_run(run_id)
                 if not run["input"].get("research"):
                     raise ValueError("offline experiment requires a research run")
-                provider = ResearchExperimentProvider(sources.get_source(source_id), attempt=attempt)
+                provider = ResearchExperimentProvider(sources.get_source(source_id), attempt=attempt, series_id=series_id)
                 services.gateway.client, services.gateway.enabled = provider, True
                 try:
                     result = execute_run(run_id, run["generation"], services=services,

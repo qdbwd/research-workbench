@@ -336,8 +336,8 @@ def test_b2_non_main_branch_delivery_routing_and_acceptance_cycle(client, servic
     assert "RFC-B 方案已通过架构评审" in milestone["message"]
 
 
-def test_b3_multibranch_5tab_read_write_api_and_branch_rename(client, services):
-    from knowledgeops_agent.persistence.models import ResearchExperiment
+def test_b3_multibranch_5tab_read_write_api_and_branch_rename(client, services, tmp_path):
+    from test_research_experiments import draft, enable_sandbox, lock, propose
 
     src = client.post("/api/sources/text", json={"title": "压测报告", "content": "3500 QPS 报告"}).json()
     _, task, base = _start_task(client, materials=[src["id"]])
@@ -345,9 +345,15 @@ def test_b3_multibranch_5tab_read_write_api_and_branch_rename(client, services):
     c1 = _commit_branch(client, f"{base}/branches/{main_id}", "b3-c1", "基线")
     fork = client.post(
         f"{base}/commits/{c1['id']}/fork",
-        json={"operation_id": "b3-fork", "name": "并行探索", "conversation_mode": "none"},
+        json={"operation_id": "b3-fork", "name": "并行探索", "conversation_mode": "clean"},
     ).json()
     branch_b_id = fork["id"]
+    # 0074 的实验须由该分支活跃会话提出；显式切回 main，保留「非写作分支」回归条件。
+    switched = client.post(base + "/write-branch", json={
+        "operation_id": "b3-back", "branch_id": main_id, "expected_write_version": 2,
+        "conversation_mode": "use_existing",
+    })
+    assert switched.status_code == 200, switched.text
 
     # 1) GET /api/research-tasks/{id}?branch_id=... 保留 write_branch_name 并返回 viewed_branch_*
     view_b = client.get(base, params={"branch_id": branch_b_id})
@@ -439,33 +445,20 @@ def test_b3_multibranch_5tab_read_write_api_and_branch_rename(client, services):
     replay_focus = client.post(base + "/focus", json={**focus_legacy_req, "branch_id": None})
     assert replay_focus.status_code == 200 and replay_focus.json() == first_focus.json()
 
-    # 4) 非写作分支实验 POST /experiments/{attempt_id} 按 row.branch_id 定位
+    # 4) 非写作分支实验仍按 row.branch_id 定位。0052 历史记录只读，改由真实绑定创建可取消的新运行。
+    enable_sandbox(services, tmp_path)
+    chat_b = fork["conversation"]["id"]
+    node_id = edit_map.json()["map"]["nodes"][0]["id"]
+    sid = draft(services, chat_b, node_id)["id"]
+    lock(client, base, sid)
+    eid = propose(services, chat_b, sid)["id"]
     vb = client.get(base, params={"branch_id": branch_b_id}).json()
-    with services.sessions.begin() as session:
-        session.add(
-            ResearchExperiment(
-                id="exp-on-b",
-                branch_id=branch_b_id,
-                source_revision_id=vb["head"]["id"],
-                source_control_version=vb["control_version"],
-                propose_run_id="run-exp-b",
-                specification={
-                    "question": "分支 B 实验",
-                    "hypothesis": "验证排序",
-                    "evidence_ids": [],
-                    "image": "img",
-                    "script_sha256": "0" * 64,
-                    "input_sha256": "0" * 64,
-                    "timeout_seconds": 30,
-                    "input": {"cases": []},
-                },
-                status="awaiting_approval",
-            )
-        )
+    assert vb["write_branch_id"] == main_id
     exp_list_b = client.get(base + "/experiments", params={"branch_id": branch_b_id}).json()
-    assert [row["id"] for row in exp_list_b["items"]] == ["exp-on-b"]
+    assert [row["id"] for row in exp_list_b["items"]] == [eid]
+    assert client.get(base + "/experiments", params={"branch_id": main_id}).json()["items"] == []
     cancel_exp = client.post(
-        f"{base}/experiments/exp-on-b",
+        f"{base}/experiments/{eid}",
         json={
             "operation_id": "cancel-exp-b",
             "expected_control_version": vb["control_version"],

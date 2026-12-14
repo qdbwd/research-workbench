@@ -8,6 +8,7 @@ from uuid import uuid4
 import pytest
 from celery.contrib.testing.worker import start_worker
 from langchain_core.messages import AIMessageChunk, HumanMessage, ToolMessage
+from redis import Redis
 from test_research_execution import BriefReader, create_task, submit
 from test_research_execution import client as research_client
 from test_research_execution import services as research_services
@@ -78,7 +79,8 @@ def test_autonomous_runs_share_permission_and_stop_at_model_limit(client, servic
     def consume(run_id, generation):
         return execute_run(run_id, generation, services=services)
 
-    queue = create_queue(broker, handler=consume, queue_name="research-" + uuid4().hex)
+    queue_name = "research-" + uuid4().hex
+    queue = create_queue(broker, handler=consume, queue_name=queue_name)
     assert TASK_NAME in queue.tasks
     publisher = OutboxPublisher(services.sessions, queue)
 
@@ -107,6 +109,9 @@ def test_autonomous_runs_share_permission_and_stop_at_model_limit(client, servic
                 assert saver.get_tuple({"configurable": {"thread_id": first["checkpoint_id"]}}) is not None
     finally:
         queue.close()
+        # Celery 删除 worker 不会删除该临时队列的 Kombu 路由键；只回收本用例的 UUID 键。
+        with Redis.from_url(broker) as redis:
+            redis.delete(queue_name, "_kombu.binding." + queue_name)
     exhausted = client.get(base + "/autonomy").json()
     assert exhausted["status"] == "exhausted"
     assert exhausted["usage"]["model_requests"] == 3
