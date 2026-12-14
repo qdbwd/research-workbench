@@ -482,3 +482,45 @@ def test_complete_blocked_by_other_branch_pending_delivery(client, services):
     res = client.post(url, json=dict(body, operation_id="complete-cross-branch-3"))
     assert res.status_code == 200, res.text
     assert res.json()["status"] == "completed"
+
+
+def test_soft_deleted_source_version_read_boundaries(client, services, tmp_path):
+    """主体软删后的版本读取边界：默认 404、已删版本不回退最新版、存活版本与 allow_removed 可读、带 root_id 严格拒读。"""
+    services.sessions.configure(info={"source_store": FileStore(tmp_path)})
+    v1 = services.sources.import_text("软删边界", "v1", origin="soft-delete-boundary", raw_bytes=b"v1")
+    v2 = services.sources.import_text("软删边界", "v2", origin="soft-delete-boundary", raw_bytes=b"v2")
+    v3 = services.sources.import_text("软删边界", "v3", origin="soft-delete-boundary", raw_bytes=b"v3")
+    source_id = v1["id"]
+    url = "/api/sources/" + source_id
+    assert client.delete(url + "/versions/" + v2["version_id"]).status_code == 200
+
+    with services.sessions.begin() as s:
+        s.get(db.Source, source_id).deleted_at = db.utcnow()
+
+    # 1. 无 version_id 默认 404
+    assert client.get(url).status_code == 404
+    with pytest.raises(KeyError):
+        services.sources.get_source(source_id)
+
+    # 2. 传已删 version_id 严格 404，严禁平滑降级回退最新版
+    assert client.get(url + "?version_id=" + v2["version_id"]).status_code == 404
+    with pytest.raises(KeyError):
+        services.sources.get_source(source_id, version_id=v2["version_id"])
+
+    # 3. 传仍存活的历史 version_id 可读且标记 deleted=True
+    surviving_res = client.get(url + "?version_id=" + v1["version_id"])
+    assert surviving_res.status_code == 200, surviving_res.text
+    surviving = surviving_res.json()
+    assert surviving["version_id"] == v1["version_id"]
+    assert surviving["deleted"] is True
+    assert surviving["requested_version_missing"] is False
+
+    # 4. allow_removed=True 不传 version_id 可读最新版且标记 deleted=True
+    removed_latest = services.sources.get_source(source_id, allow_removed=True)
+    assert removed_latest["version_id"] == v3["version_id"]
+    assert removed_latest["deleted"] is True
+    assert removed_latest["requested_version_missing"] is False
+
+    # 5. 带 root_id 即使传存活 version_id 也严格抛 KeyError
+    with pytest.raises(KeyError):
+        services.sources.get_source(source_id, version_id=v1["version_id"], root_id="any-root")

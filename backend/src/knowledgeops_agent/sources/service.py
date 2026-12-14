@@ -309,7 +309,7 @@ class SourceService:
                    root_id: str | None = None, strict_version: bool = False) -> dict:
         with self.sessions() as session:
             source = session.get(Source, source_id)
-            if source is None or source.deleted_at is not None:
+            if source is None or (source.deleted_at is not None and version_id is None and not allow_removed):
                 raise KeyError("source not found")
             if root_id and (source.deleted_at is not None or not session.scalar(
                 select(Source.id).where(Source.id == source.id, scope_predicate(session, root_id=root_id))
@@ -318,7 +318,7 @@ class SourceService:
             query = select(SourceVersion).where(SourceVersion.source_id == source_id)
             version = session.get(SourceVersion, version_id) if version_id else None
             missing = bool(version_id and version is None)
-            if version is None and not (missing and strict_version):
+            if version is None and not (missing and (strict_version or source.deleted_at is not None)):
                 version = session.scalar(query.order_by(SourceVersion.number.desc()).limit(1))
             if version is None or version.source_id != source.id:
                 raise KeyError("source version not found")
