@@ -87,6 +87,11 @@ class DocumentChange(BaseModel):
         return self
 
 
+def _deleted_operation_key(operation_key: str) -> str:
+    """只留幂等键摘要，避免重放旧请求时复活已删除的审阅记录。"""
+    return "review:deleted-operation:" + hashlib.sha256(operation_key.encode()).hexdigest()
+
+
 class KnowledgeService:
     def __init__(self, sessions):
         self.sessions = sessions
@@ -237,6 +242,8 @@ class KnowledgeService:
                     text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
                     {"key": operation_key},
                 )
+                if session.get(OperationReceipt, _deleted_operation_key(operation_key)):
+                    raise ValueError("审阅记录已删除，请重新发起操作。")
                 existing = session.scalar(
                     select(ChangeSet).where(ChangeSet.operation_key == operation_key)
                 )
@@ -897,16 +904,120 @@ class KnowledgeService:
         ).all()
         return [{"target_id": row.target_id, "label": row.label} for row in rows]
 
-    def get_document(self, document_id: str, *, version_id: str | None = None) -> dict:
+    def delete_review(self, changeset_id):
+        from knowledgeops_agent.app.lifecycle.assets import remove_draft
+        from knowledgeops_agent.app.lifecycle.service import SETTLED
+        from knowledgeops_agent.app.runs.control import lock_control
+        from knowledgeops_agent.persistence import models as db
+
+        with self.sessions.begin() as session:
+            lock_control(session)
+            row = session.get(ChangeSet, changeset_id, with_for_update=True)
+            if row is None:
+                raise KeyError("审阅记录不存在。")
+            if row.status not in ("draft", "review", "published", "rejected"):
+                raise ValueError("当前状态不允许删除，请先完成审阅。")
+            if row.status in ("draft", "review") and session.scalar(select(db.Run.id).where(
+                db.Run.root_id.in_([row.root_id, row.publication_root_id]), db.Run.status.not_in(SETTLED)
+            ).limit(1)):
+                raise ValueError("运行仍在使用此草稿，请稍后再试。")
+            units = select(db.LearningUnit.task_id).where(
+                (db.LearningUnit.draft_id == row.id) | (db.LearningUnit.id == row.learning_unit_id)
+            )
+            collaborations = select(db.LearningCollaboration.task_id).where(db.LearningCollaboration.draft_id == row.id)
+            if session.scalar(select(db.LearningTask.id).where(
+                db.LearningTask.id.in_(units.union(collaborations)),
+                db.LearningTask.status.not_in(["completed", "cancelled", "archived"]),
+            ).limit(1)):
+                raise ValueError("学习任务仍在使用此记录。")
+            if session.scalar(
+                select(db.LearningCollaboration.id)
+                .where(
+                    db.LearningCollaboration.draft_id == row.id,
+                    db.LearningCollaboration.status == "pending",
+                )
+                .limit(1)
+            ):
+                raise ValueError("存在进行中的学习协作任务依赖此草稿，暂不能删除。")
+            collab_runs = (
+                select(db.LearningCollaboration.root_id)
+                .where(db.LearningCollaboration.draft_id == row.id)
+                .union(
+                    select(db.LearningCollaboration.child_run_id).where(
+                        db.LearningCollaboration.draft_id == row.id,
+                        db.LearningCollaboration.child_run_id.is_not(None),
+                    )
+                )
+            )
+            if session.scalar(
+                select(db.Run.id)
+                .where(db.Run.id.in_(collab_runs), db.Run.status.not_in(SETTLED))
+                .limit(1)
+            ):
+                raise ValueError("存在未结束的学习协作运行依赖此草稿，暂不能删除。")
+            remove_draft(session, row, explicit_review=True)
+            # 仅保留删除动作、身份和时间，不复制草稿正文。
+            key = _deleted_operation_key(row.operation_key) if row.operation_key else "review:delete:" + changeset_id
+            return self._operation_result(session, key, hashlib.sha256(key.encode()).hexdigest(),
+                                          {"id": changeset_id, "deleted": True})
+
+    def delete_version(self, document_id, version_id):
+        from knowledgeops_agent.app.lifecycle.assets import (
+            collect_knowledge_version_files,
+            remove_knowledge_version,
+        )
+        from knowledgeops_agent.app.runs.control import lock_control
+        from knowledgeops_agent.knowledge.files import workspace_lock
+        from knowledgeops_agent.persistence.models import SearchEntry
+
+        with workspace_lock(self.sessions):
+            with self.sessions.begin() as session:
+                lock_control(session)
+                doc = session.get(KnowledgeDocument, document_id, with_for_update=True)
+                if doc is None or doc.deleted_at is not None:
+                    raise KeyError("文章不存在。")
+                row = session.scalar(select(KnowledgeVersion).where(
+                    KnowledgeVersion.document_id == document_id, KnowledgeVersion.id == version_id
+                ).with_for_update())
+                if row is None:
+                    raise KeyError("版本不存在。")
+                if doc.current_version_id == version_id or session.scalar(
+                    select(SearchEntry.version_id).where(SearchEntry.version_id == version_id)
+                ):
+                    raise ValueError("不能删除当前最新版本；如需彻底删除，请删除整篇文章。")
+                if session.scalar(select(ChangeSet.id).where(
+                    ChangeSet.status.in_(["draft", "review", "approved"]),
+                    ChangeSet.operations.contains([{"base_version_id": version_id}])
+                    | ChangeSet.operations.contains([{"version_id": version_id}])
+                    | ChangeSet.operations.contains([{"restore_version_id": version_id}]),
+                ).limit(1)):
+                    raise ValueError("尚有草稿引用此版本，请先处理草稿。")
+                file = remove_knowledge_version(session, doc, row)
+                session.flush()
+                remaining = session.scalar(select(func.count()).where(KnowledgeVersion.document_id == document_id))
+            if file:
+                with self.sessions.begin() as session:
+                    lock_control(session)
+                    collect_knowledge_version_files(session, [file])
+        return {"id": document_id, "version_id": version_id, "deleted": True, "remaining_versions": remaining}
+
+    def get_document(self, document_id: str, *, version_id: str | None = None, strict_version: bool = False) -> dict:
+        """阅读器允许回退最新版，文件同步必须读取原始基线。"""
         with self.sessions() as session:
             doc = session.get(KnowledgeDocument, document_id)
-            if doc is None:
+            if doc is None or doc.deleted_at is not None:
                 raise KeyError("document not found")
             identity = version_id or doc.current_version_id
             version = session.get(KnowledgeVersion, identity) if identity else None
+            missing = bool(version_id and version is None)
+            if missing and not strict_version and doc.current_version_id:
+                version = session.get(KnowledgeVersion, doc.current_version_id)
             if version is None or version.document_id != doc.id:
                 raise KeyError("document version not found")
             result = self._version_view(version)
+            result["requested_version_missing"] = missing
+            if missing:
+                result["requested_version_id"] = version_id
             result["deleted_at"] = doc.deleted_at.isoformat() if doc.deleted_at else None
             result["relations"] = [
                 {

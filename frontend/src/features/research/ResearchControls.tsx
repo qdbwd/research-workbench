@@ -6,7 +6,7 @@ import { ErrorBox } from '../../shared/ui/components';
 import { researchApi } from './api';
 import type { ResearchTask } from './api';
 
-type Action = 'pause' | 'resume' | 'cancel' | 'reopen';
+type Action = 'pause' | 'resume' | 'cancel' | 'reopen' | 'complete';
 
 export function ReopenDialog({ busy, error, onClose, onConfirm }: {
   busy: boolean; error: string; onClose: () => void; onConfirm: () => void;
@@ -29,6 +29,7 @@ export function ResearchControls({ task, onChanged }: {
   task: ResearchTask;
   onChanged: (task: ResearchTask) => void;
 }) {
+  const [completing, setCompleting] = useState(false);
   const [reopening, setReopening] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -45,6 +46,7 @@ export function ResearchControls({ task, onChanged }: {
     try {
       const next = await send<ResearchTask>(`${researchApi(task.id)}/control`, pending.current);
       pending.current = null;
+      setCompleting(false);
       setReopening(false);
       setConfirming(false);
       onChanged(next);
@@ -52,6 +54,7 @@ export function ResearchControls({ task, onChanged }: {
       setError(messageOf(failure));
       if (failure instanceof ApiError && failure.status === 409) {
         pending.current = null;
+        setCompleting(false);
         setReopening(false);
         setConfirming(false);
         try {
@@ -66,7 +69,7 @@ export function ResearchControls({ task, onChanged }: {
   }
   const open = task.status === 'open';
   const paused = task.status === 'paused';
-  const canCancel = open || paused || task.status === 'awaiting_acceptance';
+  const canCancel = task.status === 'completed' || open || paused || task.status === 'awaiting_acceptance';
   return (
     <>
       <div className="flex flex-wrap items-center gap-1.5">
@@ -76,12 +79,17 @@ export function ResearchControls({ task, onChanged }: {
           )}
           {task.status === 'closed' && <Button type="button" variant="secondary" className="text-xs text-brand"
             disabled={busy} onClick={() => { setError(''); setReopening(true); }}>重新打开任务</Button>}
+          {open && (task.workbench?.has_accepted_delivery || task.workbench?.latest_delivery?.status === 'accepted') &&
+            <Button type="button" variant="secondary" compact disabled={busy}
+              onClick={() => { setError(''); setCompleting(true); }}>标记为已完成</Button>}
           {canCancel && <Button type="button" className="button-secondary text-xs text-danger" disabled={busy}
             onClick={() => { setError(''); setConfirming(true); }}>取消任务</Button>}
       </div>
+      {completing && open && <CompleteDialog busy={busy} error={error}
+        onClose={() => setCompleting(false)} onConfirm={() => void control('complete')} />}
       {reopening && task.status === 'closed' && <ReopenDialog busy={busy} error={error}
         onClose={() => setReopening(false)} onConfirm={() => void control('reopen')} />}
-      {!confirming && !reopening && error && <div className="w-full"><ErrorBox message={error} /></div>}
+      {!confirming && !reopening && !completing && error && <div className="w-full"><ErrorBox message={error} /></div>}
       {confirming && <Dialog title="取消研发任务？" busy={busy} onClose={() => setConfirming(false)}
         footer={<>
           <Button type="button" className="button-secondary" disabled={busy} onClick={() => setConfirming(false)}>返回</Button>
@@ -93,4 +101,16 @@ export function ResearchControls({ task, onChanged }: {
       </Dialog>}
     </>
   );
+}
+
+export function CompleteDialog({ busy, error, onClose, onConfirm }: {
+  busy: boolean; error: string; onClose: () => void; onConfirm: () => void;
+}) {
+  return <Dialog title="标记为已完成？" busy={busy} onClose={onClose} footer={<>
+    <Button variant="secondary" disabled={busy} onClick={onClose}>返回</Button>
+    <Button disabled={busy} onClick={onConfirm}>确认完成</Button>
+  </>}>
+    <p>将任务恢复为已完成态，不改动现有提交与已验收成果。完成后可基于验收里程碑开启新一轮研发。</p>
+    <ErrorBox message={error} />
+  </Dialog>;
 }

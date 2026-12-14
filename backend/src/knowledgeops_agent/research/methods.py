@@ -7,7 +7,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from knowledgeops_agent.app.conversations import fingerprint
 from knowledgeops_agent.core.resources import bundled_resource
-from knowledgeops_agent.persistence.models import ResearchMethodBundle
+from knowledgeops_agent.persistence.models import ResearchMethodBundle, ResearchMethodSettings
 from knowledgeops_agent.research.contracts import ResearchCapability, ResearchPhase
 
 CAPABILITIES = get_args(ResearchCapability)
@@ -64,8 +64,24 @@ def deployment_bundle():
     return packet
 
 
-def freeze(session) -> str:
-    packet = deployment_bundle()
+def settings_view(session):
+    defaults = deployment_bundle()["methods"]
+    row = session.get(ResearchMethodSettings, "default")
+    return {
+        "revision": row.revision if row else 1,
+        "methods": row.methods if row else defaults,
+        "defaults": defaults,
+        "updated_at": row.updated_at.isoformat() if row else None,
+    }
+
+
+def freeze(session, custom_methods=None) -> str:
+    row = session.get(ResearchMethodSettings, "default")
+    base = row.methods if row else deployment_bundle()["methods"]
+    texts = {**base, **(custom_methods or {})}
+    if texts.keys() != STAGE_METHODS or any(not t.strip() or len(t) > 10000 for t in texts.values()):
+        raise ValueError("阶段提示词不完整或超出容量。")
+    packet = {"version": 2, "methods": texts}
     identity = fingerprint(packet)
     session.execute(insert(ResearchMethodBundle).values(id=identity, content=packet).on_conflict_do_nothing())
     return identity

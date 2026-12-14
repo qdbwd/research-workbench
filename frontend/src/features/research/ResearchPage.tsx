@@ -22,7 +22,7 @@ import { ResearchCommits, type ResearchBranch } from './ResearchCommits';
 import { ResearchControls } from './ResearchControls';
 import { EmbeddedResearchDeliveries } from './ResearchDeliveries';
 import { EmbeddedResearchExperiments } from './ResearchExperimentsPage';
-import { ResearchFocus } from './ResearchFocus';
+import { DefaultPrompts, ResearchFocus } from './ResearchFocus';
 import { EmbeddedResearchMap } from './ResearchMapPage';
 import { ResearchFixedDocuments, ResearchZipLink } from './ResearchDocuments';
 import { ResearchConversationControl } from './ResearchConversation';
@@ -109,9 +109,12 @@ export function ResearchList() {
             管理深度调研任务的简报、研究地图、独立实验、分支提交与验收成果。
           </p>
         </div>
-        <Link to="/?draft=new" className="button rounded-full text-xs">
-          <Plus size={15} aria-hidden="true" /> 在新对话启动研发
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <DefaultPrompts />
+          <Link to="/?draft=new" className="button button-compact rounded-full text-xs">
+            <Plus size={15} aria-hidden="true" /> 在新对话启动研发
+          </Link>
+        </div>
       </div>
 
       <ErrorBox message={collection.error} />
@@ -786,7 +789,7 @@ function CurrentResearch({
             >
               阶段纠偏与任务偏好
             </Button>
-            <ResearchControls task={task} onChanged={(snapshot) => { remember(snapshot); onRefresh(); }} />
+            <ResearchControls task={{ ...task, workbench }} onChanged={(snapshot) => { remember(snapshot); onRefresh(); }} />
           </div>
         </div>
         <div>
@@ -962,13 +965,17 @@ function CurrentResearch({
       )}
 
       {adjusting && (
-        <ResearchFocus
+        <ResearchFocus key={viewedBranchId}
           task={{ ...task, workbench }}
           branchId={viewedBranchId}
           initialPhase={adjusting}
           onClose={() => setAdjusting(null)}
           onRefresh={() => {
             setAdjusting(null);
+            onRefresh();
+          }}
+          onTaskSynced={(snapshot) => {
+            remember(snapshot);
             onRefresh();
           }}
           onSaved={(snapshot) => {

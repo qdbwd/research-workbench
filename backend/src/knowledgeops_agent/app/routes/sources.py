@@ -12,6 +12,8 @@ from fastapi.responses import JSONResponse, Response
 from knowledgeops_agent.app.dependencies import svc
 from knowledgeops_agent.app.routes.assets import AssetDeletionInput, accept_deletion
 from knowledgeops_agent.app.schemas import (
+    DeletedVersion,
+    SourceDetailView,
     TextInput,
     UrlInput,
 )
@@ -70,9 +72,9 @@ def save_source(source_id: str, request: Request):
     return svc(request).sources.save_source(source_id)
 
 
-@router.get("/api/sources/{source_id}")
+@router.get("/api/sources/{source_id}", response_model=SourceDetailView, response_model_exclude_unset=True)
 def source(source_id: str, request: Request, version_id: str | None = None):
-    return svc(request).sources.get_source(source_id, version_id=version_id, allow_removed=True)
+    return svc(request).sources.get_source(source_id, version_id=version_id)
 
 
 @router.get("/api/source-versions/{version_id}/original")
@@ -110,3 +112,8 @@ def delete_source(source_id: str, body: AssetDeletionInput, request: Request, co
 @router.get("/api/source-segments/{segment_id}")
 def source_segment(segment_id: str, request: Request):
     return svc(request).sources.get_segment(segment_id)
+
+
+@router.delete("/api/sources/{source_id}/versions/{version_id}", response_model=DeletedVersion)
+def delete_version(source_id: str, version_id: str, request: Request):
+    return svc(request).sources.delete_version(source_id, version_id)

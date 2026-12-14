@@ -100,7 +100,8 @@ export type Guidance = {
   status: 'pending' | 'applied' | 'stale';
   result: { reason?: string; authorization_error?: string };
 };
-export type Knowledge = {
+export type VersionFallback = { requested_version_missing?: boolean; requested_version_id?: string };
+export type Knowledge = VersionFallback & {
   deleted_at?: string | null;
   id: string;
   document_id: string;
@@ -150,7 +151,11 @@ export type Source = {
   ownership_known?: boolean;
   independently_saved?: boolean;
 };
-export type SourceDetail = Source & {
+export type SourceDetail = Source & VersionFallback & {
+  versions?: { version_id: string; version: number }[];
+  content_hash?: string;
+  content_hash_kind?: string;
+  parser?: string;
   deleted?: boolean;
   version: number;
   version_id: string;

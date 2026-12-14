@@ -78,6 +78,7 @@ export type ResearchTask = ResearchSummary & {
   active_conversation?: BranchConversation | null;
   current_topic?: { id: string; question: string; revision_id: string; branch_id: string } | null;
   workbench?: {
+    has_accepted_delivery?: boolean;
     documents?: ResearchDocuments;
     materials?: ResearchMaterial[];
     branch_conversations?: { active: number; history: number };

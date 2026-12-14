@@ -360,3 +360,57 @@ class RunSummaryResponse(BaseModel):
     published_documents: list[dict]
     evolution_review: dict | None
     research_changes: dict | None
+
+
+class DeletedReview(BaseModel):
+    id: str
+    deleted: bool
+
+
+class DeletedVersion(DeletedReview):
+    version_id: str
+    remaining_versions: int
+
+
+class VersionIdentity(BaseModel):
+    version_id: str
+    version: int
+
+
+class VersionDetail(VersionIdentity):
+    id: str
+    title: str
+    requested_version_missing: bool
+    requested_version_id: str | None = None
+
+
+class DocumentDetail(VersionDetail):
+    document_id: str
+    body: str
+    summary: str
+    category: str
+    tags: list[str]
+    archived: bool
+    action: str
+    deleted_at: str | None
+    relations: list[dict]
+
+
+class SourceDetailView(VersionDetail):
+    kind: str
+    origin: str | None
+    ownership_known: bool
+    independently_saved: bool
+    deleted: bool
+    status: str
+    error: str | None
+    content_hash: str
+    content_hash_kind: str
+    body_hash: str | None
+    body_format: str
+    original_available: bool
+    mime_type: str
+    parser: str
+    captured_at: str
+    segments: list[dict]
+    versions: list[VersionIdentity]

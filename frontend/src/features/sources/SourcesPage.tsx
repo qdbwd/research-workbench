@@ -1,3 +1,4 @@
+import { DeleteRecord, VersionNotice } from '../../shared/ui/VersionActions';
 import { Select } from '../../shared/ui/Select';
 import { StatusPill } from '../../shared/ui/StatusPill';
 import { useFeatureGuide } from '../../shared/ui/FeatureGuide';
@@ -276,7 +277,7 @@ function SourceContent({ source, page }: { source: SourceDetail; page: string | 
 export function SourcePage() {
   const { sourceId } = useParams();
   const { version: workspaceVersion } = useWorkspace();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const version = params.get('version');
   const conversationId = params.get('conversation_id');
   const result = useResource<SourceDetail>(
@@ -306,6 +307,29 @@ export function SourcePage() {
           <Link className="button button-secondary button-compact"
             to={`/retrieval?tab=docs&asset=source:${encodeURIComponent(source.id)}`}>查看分块与向量 ↗</Link>}
       </PageTitle>
+      <VersionNotice item={source} />
+      {source.versions?.length ? <div className="mb-4 flex flex-wrap items-center gap-3">
+        <label>材料版本
+          <Select value={source.version_id} onValueChange={id => {
+            const next = new URLSearchParams(params);
+            next.set('version', id);
+            next.delete('page');
+            setParams(next);
+          }}>
+            {source.versions.map((entry, index) => <Select.Option key={entry.version_id} value={entry.version_id}>
+              V{entry.version}{index === 0 ? ' · 当前版本' : ''}
+            </Select.Option>)}
+          </Select>
+        </label>
+        {source.versions[0].version_id !== source.version_id &&
+          <DeleteRecord key={source.version_id} path={`/api/sources/${source.id}/versions/${source.version_id}`}
+            onDeleted={() => {
+              const next = new URLSearchParams(params);
+              next.delete('version');
+              next.delete('page');
+              setParams(next, { replace: true });
+            }} />}
+      </div> : null}
       {source.deleted && (
         <p className="notice border-l-[3px] border-[#c0a76b] bg-[#f5f0e0] px-4 py-3 text-[13px] [overflow-wrap:anywhere]">
           此材料已从材料库移除，后台正在完成清理。

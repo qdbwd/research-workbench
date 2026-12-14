@@ -362,7 +362,7 @@ class KnowledgeFileSyncMiddleware(AgentMiddleware):
                 changed = sorted(set(changed) | set(fixed.get("paths", [])))
                 baseline = {
                     path: {**version, "body": context.knowledge.get_document(
-                        version["document_id"], version_id=version["version_id"],
+                        version["document_id"], version_id=version["version_id"], strict_version=True,
                     )["body"]}
                     for path, version in fixed.get("versions", {}).items()
                 }

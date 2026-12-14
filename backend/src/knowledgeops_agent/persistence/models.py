@@ -401,6 +401,19 @@ class Conversation(Base):
 Index("ix_conversations_pinned_activity", Conversation.pinned, Conversation.activity_at)
 
 
+class ResearchMethodSettings(Base):
+    """新任务的默认模板，历史任务使用固定方法包。"""
+    __tablename__ = "research_method_settings"
+    __table_args__ = (
+        CheckConstraint("id = 'default'", name="ck_research_method_settings_singleton"),
+        CheckConstraint("revision >= 1", name="ck_research_method_settings_revision"),
+    )
+    id: Mapped[str] = mapped_column(String(16), primary_key=True, default="default")
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    methods: Mapped[dict] = mapped_column(JSONB)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class ResearchMethodBundle(Base):
     """按内容摘要标识已用于实际研发的专业方法正文。"""
 

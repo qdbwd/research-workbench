@@ -35,15 +35,18 @@ from knowledgeops_agent.research.contracts import (
     Identity,
     Input,
     MapAdoptionPreview,
+    MethodSettingsView,
     OperationId,
     RenameResearchBranch,
     ResearchCommand,
+    ResearchCommandView,
     RestoreResearchCommit,
     ReviewDelivery,
     SaveResearchCommit,
     SetResearchFocus,
     StartResearch,
     SwitchResearchWriteBranch,
+    UpdateMethods,
     UpdateResearchDocs,
     UpdateResearchMaterial,
 )
@@ -256,7 +259,7 @@ def delete_research(task_id: str, body: ResearchCommand, request: Request):
     return service(request).delete(task_id, body)
 
 
-@router.post("/api/research-tasks/{task_id}/focus")
+@router.post("/api/research-tasks/{task_id}/focus", response_model=ResearchCommandView)
 def set_focus(task_id: str, body: SetResearchFocus, request: Request):
     try:
         return service(request).set_focus(task_id, body)
@@ -264,7 +267,7 @@ def set_focus(task_id: str, body: SetResearchFocus, request: Request):
         raise HTTPException(422, detail=str(error)) from None
 
 
-@router.post("/api/research-tasks/{task_id}/control")
+@router.post("/api/research-tasks/{task_id}/control", response_model=ResearchCommandView)
 def control_research(task_id: str, body: ControlResearch, request: Request):
     return service(request).control(task_id, body)
 
@@ -389,3 +392,13 @@ def revise(task_id: str, branch_id: str):
 @router.get("/api/research-tasks/{task_id}/branches/{branch_id}/revisions/{revision_id}")
 def fixed_revision(task_id: str, branch_id: str, revision_id: str, request: Request):
     return service(request).revision(task_id, branch_id, revision_id)
+
+
+@router.get("/api/research-methods/settings", response_model=MethodSettingsView)
+def method_settings(request: Request):
+    return service(request).method_settings()
+
+
+@router.patch("/api/research-methods/settings", response_model=MethodSettingsView)
+def update_method_settings(body: UpdateMethods, request: Request):
+    return service(request).method_settings(body)

@@ -6,6 +6,7 @@ from fastapi import APIRouter, Query, Request
 
 from knowledgeops_agent.app.dependencies import svc
 from knowledgeops_agent.app.schemas import (
+    DeletedReview,
     DraftInput,
     PublishInput,
     RevisionInput,
@@ -74,3 +75,8 @@ def publish(changeset_id: str, body: PublishInput, request: Request):
         idempotency_key=f"publish:{changeset_id}",
         expected_revision=body.expected_revision,
     )
+
+
+@router.delete("/api/changesets/{changeset_id}", response_model=DeletedReview)
+def delete_review(changeset_id: str, request: Request):
+    return svc(request).knowledge.delete_review(changeset_id)

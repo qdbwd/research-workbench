@@ -1,3 +1,4 @@
+import { VersionNotice } from '../../../shared/ui/VersionActions';
 import type { ChangeSet, Knowledge } from '../../../shared/types/types';
 import { Empty, Markdown } from '../../../shared/ui/components';
 import { ResearchExperimentResult, type ResearchExperimentAttempt } from '../../research/ResearchExperimentsPage';
@@ -35,6 +36,7 @@ export function renderDomainPreview(spec: PreviewTabSpec, actions?: PreviewActio
       </>}</PreviewResource>;
     case 'knowledge':
       return <PreviewResource<Knowledge> asset="knowledge" endpoint={spec.endpoint}>{(document) => <>
+          <VersionNotice item={document} />
           <PreviewTitle>{document.title}</PreviewTitle>
           <p className="mt-0 text-xs text-control">版本 {document.version}</p>
           <Markdown text={document.body} onOpenFile={actions?.openFile} />

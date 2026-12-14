@@ -43,13 +43,17 @@ def project(session, task, head, branch):
     ).where(ResearchExperiment.branch_id == branch.id)).one()
     required = [node for node in nodes.values() if node["required"]]
     bundle = head.state.get("method_bundle_ref")
-    packet = methods.fixed_bundle(session, bundle) if bundle else methods.deployment_bundle()
+    packet = methods.fixed_bundle(session, bundle) if bundle else {
+        "version": 2, "methods": methods.settings_view(session)["methods"],
+    }
     texts = {
         phase: "\n\n".join(text for key, text in methods.select_texts(
             packet, {**head.state, "phase": phase},
         ).items() if key != "common")
         for phase in methods.PHASES
     }
+    from knowledgeops_agent.research.service import _has_delivery
+
     latest = deliveries.latest_for_branch(session, branch.id)
     conversation = session.get(Conversation, task.home_conversation_id) if task.home_conversation_id else None
     windows = branch_conversations.branch_view(session, branch)
@@ -76,6 +80,7 @@ def project(session, task, head, branch):
             "uncommitted_total": node_changes + len(difference["brief_diff"]) + len(difference["assets"]),
         },
         "autonomy": autonomy.view(autonomy.latest(session, task.id, branch.id)),
+        "has_accepted_delivery": _has_delivery(session, task.id, ["accepted"]),
         "latest_delivery": deliveries.summary(session, latest) if latest else None,
         "stage_prompts": {
             "version": packet["version"], "common": packet["methods"]["common"], **texts,

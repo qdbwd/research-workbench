@@ -7,7 +7,9 @@ from fastapi.responses import Response
 
 from knowledgeops_agent.app.dependencies import svc
 from knowledgeops_agent.app.schemas import (
+    DeletedVersion,
     DocumentActionInput,
+    DocumentDetail,
     EditInput,
 )
 
@@ -36,7 +38,7 @@ def export(request: Request):
     )
 
 
-@router.get("/api/knowledge/{document_id}")
+@router.get("/api/knowledge/{document_id}", response_model=DocumentDetail, response_model_exclude_unset=True)
 def document(document_id: str, request: Request, version_id: str | None = None):
     return svc(request).knowledge.get_document(document_id, version_id=version_id)
 
@@ -73,3 +75,8 @@ def document_action(document_id: str, body: DocumentActionInput, request: Reques
         operation_key=root_id,
         independently_saved=True,
     )
+
+
+@router.delete("/api/knowledge/{document_id}/versions/{version_id}", response_model=DeletedVersion)
+def delete_version(document_id: str, version_id: str, request: Request):
+    return svc(request).knowledge.delete_version(document_id, version_id)

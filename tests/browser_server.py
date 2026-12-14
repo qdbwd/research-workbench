@@ -552,6 +552,12 @@ def main():
                     services.lifecycle.advance(identity)
                 raise ValueError("asset cleanup did not converge")
 
+            @app.post("/api/__offline/version-seed", response_model=list[dict[str, str]])
+            def seed_source_versions():
+                token = str(uuid4())
+                versions = [sources.import_text("历史材料", f"第{n}版材料 {token}", origin=token) for n in range(1, 4)]
+                return [{"id": row["id"], "version_id": row["version_id"]} for row in versions]
+
             @app.post("/api/__offline/knowledge-deletion-seed")
             def seed_knowledge_deletion_offline():
                 token = str(uuid4())

@@ -1,7 +1,8 @@
+import { DeleteRecord } from '../../shared/ui/VersionActions';
 import { Select } from '../../shared/ui/Select';
 import { Button } from '../../shared/ui/Button';
 import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { StatusPill } from '../../shared/ui/StatusPill';
 import { useFeatureGuide } from '../../shared/ui/FeatureGuide';
 import { BackLink } from '../../shared/ui/Workbench';
@@ -74,9 +75,12 @@ export function ChangesPage() {
                     {draft.proactive ? ' · 主动建议' : ''}
                   </p>
                 </div>
-                <Link className="button button-secondary button-compact shrink-0" to={`/knowledge/reviews/${draft.id}`}>
-                  {pending ? '审阅草稿 ↗' : '查看记录 ↗'}
-                </Link>
+                <div className="flex shrink-0 items-center gap-2">
+                  <DeleteRecord review path={`/api/changesets/${draft.id}`} />
+                  <Link className="button button-secondary button-compact shrink-0" to={`/knowledge/reviews/${draft.id}`}>
+                    {pending ? '审阅草稿 ↗' : '查看记录 ↗'}
+                  </Link>
+                </div>
               </article>
             );
           })}
@@ -99,6 +103,7 @@ export function ChangesPage() {
 }
 
 export function ChangePage() {
+  const navigate = useNavigate();
   const { changesetId } = useParams();
   const { version, refresh } = useWorkspace();
   const result = useResource<ChangeSet>(`/api/changesets/${changesetId}`, version);
@@ -121,7 +126,10 @@ export function ChangePage() {
   return (
     <>
       <BackLink to="/knowledge/reviews">返回知识库审阅</BackLink>
-      <PageTitle title="审阅知识变更" />
+      <PageTitle title="审阅知识变更">
+        {draft && <DeleteRecord key={draft.id} review disabled={busy} path={`/api/changesets/${draft.id}`}
+          onDeleted={() => navigate('/knowledge/reviews', { replace: true })} />}
+      </PageTitle>
       <ErrorBox message={error || result.error} />
       {draft?.content_removed && (
         <p className="rounded-lg border border-line p-4 text-sm text-muted">

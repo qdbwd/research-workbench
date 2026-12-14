@@ -9,6 +9,7 @@ from knowledgeops_agent.app.conversations import fingerprint, touch_messages
 from knowledgeops_agent.app.runs.children import unsettled_children
 from knowledgeops_agent.app.runs.control import lock_control
 from knowledgeops_agent.persistence.models import (
+    ChangeSet,
     ChatMessage,
     CommandExecution,
     FileOperation,
@@ -48,6 +49,8 @@ _INLINE_OBJECT_PATH = re.compile(r"/(knowledge|sources)/([A-Za-z0-9_-]+)(?:\?ver
 
 def summary(session, row):
     draft = session.get(OperationReceipt, f"research:delivery-draft-latest:{row.id}")
+    if draft and session.get(ChangeSet, draft.result["draft_id"]) is None:
+        draft = None
     accepted = session.get(OperationReceipt, f"research:delivery-acceptance:{row.id}") if row.status == "accepted" else None
     milestone = accepted.result["commit_id"] if accepted else None
     if row.status == "accepted" and not milestone:
@@ -604,6 +607,8 @@ def knowledge_draft(knowledge, task_id, delivery_id, body):
             raise ResearchConflict("delivery_not_accepted", "只有已验收成果可以转为知识库草稿。")
         prior = _read_receipt(session, key, request_hash)
         if prior is not None:
+            if session.get(ChangeSet, prior["draft"]["id"]) is None:
+                raise ResearchConflict("draft_deleted", "原审阅记录已删除，请重新创建草稿。")
             return {**prior, "reused": True}
 
         content = row.content

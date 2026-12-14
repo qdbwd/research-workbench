@@ -272,23 +272,65 @@ class SourceService:
             ],
         }
 
+    def delete_version(self, source_id, version_id):
+        from knowledgeops_agent.app.lifecycle.assets import _remove_version, collect_source_files
+        from knowledgeops_agent.app.lifecycle.service import SETTLED
+        from knowledgeops_agent.knowledge.files import workspace_lock
+        from knowledgeops_agent.persistence.models import Run, RunEvent
+
+        with workspace_lock(self.sessions):
+            with self.sessions.begin() as session:
+                lock_control(session)
+                source = session.get(Source, source_id, with_for_update=True)
+                if source is None or source.deleted_at is not None:
+                    raise KeyError("材料不存在。")
+                row = session.scalar(select(SourceVersion).where(
+                    SourceVersion.source_id == source_id, SourceVersion.id == version_id
+                ).with_for_update())
+                if row is None:
+                    raise KeyError("版本不存在。")
+                count, latest = session.execute(select(func.count(), func.max(SourceVersion.number))
+                    .where(SourceVersion.source_id == source_id)).one()
+                if count <= 1 or row.number == latest:
+                    raise ValueError("不能删除当前最新版本；如需彻底删除，请删除整份材料。")
+                if row.status not in {"ready", "failed", "partial"} or session.scalar(select(Run.id).join(
+                    RunEvent, RunEvent.run_id == Run.id
+                ).where(RunEvent.kind == "source_read", RunEvent.data["version_id"].as_string() == version_id,
+                        Run.status.not_in(SETTLED)).limit(1)):
+                    raise ValueError("材料仍在处理中或有运行使用该版本。")
+                original = _remove_version(session, row)
+            if original:
+                with self.sessions.begin() as session:
+                    lock_control(session)
+                    collect_source_files(session, [original])
+        return {"id": source_id, "version_id": version_id, "deleted": True, "remaining_versions": count - 1}
+
     def get_source(self, source_id: str, *, version_id: str | None = None, allow_removed: bool = False,
-                   root_id: str | None = None) -> dict:
+                   root_id: str | None = None, strict_version: bool = False) -> dict:
         with self.sessions() as session:
             source = session.get(Source, source_id)
-            if source is None or (source.deleted_at is not None and version_id is None and not allow_removed):
+            if source is None or source.deleted_at is not None:
                 raise KeyError("source not found")
             if root_id and (source.deleted_at is not None or not session.scalar(
                 select(Source.id).where(Source.id == source.id, scope_predicate(session, root_id=root_id))
             )):
                 raise KeyError("source not found")
             query = select(SourceVersion).where(SourceVersion.source_id == source_id)
-            if version_id:
-                query = query.where(SourceVersion.id == version_id)
-            version = session.scalar(query.order_by(SourceVersion.number.desc()).limit(1))
-            if version is None:
+            version = session.get(SourceVersion, version_id) if version_id else None
+            missing = bool(version_id and version is None)
+            if version is None and not (missing and strict_version):
+                version = session.scalar(query.order_by(SourceVersion.number.desc()).limit(1))
+            if version is None or version.source_id != source.id:
                 raise KeyError("source version not found")
-            return self._version_view(session, source, version)
+            result = self._version_view(session, source, version)
+            result["requested_version_missing"] = missing
+            if missing:
+                result["requested_version_id"] = version_id
+            result["versions"] = [dict(item) for item in session.execute(
+                select(SourceVersion.id.label("version_id"), SourceVersion.number.label("version"))
+                .where(SourceVersion.source_id == source_id).order_by(SourceVersion.number.desc())
+            ).mappings()]
+            return result
 
     def list_sources(self, *, conversation_id: str | None = None, root_id: str | None = None,
                      include_library: bool = True) -> list[dict]:

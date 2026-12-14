@@ -1,3 +1,4 @@
+import { VersionNotice } from '../../../shared/ui/VersionActions';
 import { useEffect, useState, type ComponentProps } from 'react';
 import { Link } from 'react-router-dom';
 import { messageOf, send } from '../../../shared/api/api';
@@ -86,6 +87,7 @@ export function GenericPreview({ spec, ...actions }: { spec: PreviewTabSpec } & 
       </>}</PreviewResource>;
     case 'source':
       return <PreviewResource<SourceDetail> asset="source" endpoint={spec.endpoint}>{(value) => <>
+          <VersionNotice item={value} />
           <PreviewTitle>{value.title}</PreviewTitle>
           {value.origin && <p className="mt-0 text-xs text-control [overflow-wrap:anywhere]">{value.origin}</p>}
           {value.version_id && value.status === 'ready' ? <SourceText {...actions} version={value.version_id} markdown={value.body_format === 'markdown'} />

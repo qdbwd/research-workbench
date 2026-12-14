@@ -9,7 +9,7 @@ import { ErrorBox } from '../../shared/ui/components';
 import { returnLinkState } from '../../shared/ui/Workbench';
 import { StatusPill } from '../../shared/ui/StatusPill';
 import { BranchConversationLinks, ResearchConversationDialog, WriteBranchDialog } from './ResearchConversation';
-import { ReopenDialog } from './ResearchControls';
+import { CompleteDialog, ReopenDialog } from './ResearchControls';
 import { ResearchDeliveries } from './ResearchDeliveries';
 import { VersionDialog, type ResearchBranch, type ResearchCommit } from './ResearchCommits';
 import {
@@ -21,7 +21,7 @@ import {
   type ResearchTask,
 } from './api';
 
-type Action = 'pause' | 'resume' | 'cancel' | 'reopen';
+type Action = 'pause' | 'resume' | 'cancel' | 'reopen' | 'complete';
 type ControlRequest = {
   action: Action;
   expected_control_version: number;
@@ -65,6 +65,7 @@ export const ResearchDockLip = forwardRef<
   const [openMenu, setOpenMenu] = useState<'branch' | 'more' | null>(null);
   const [forkSource, setForkSource] = useState<{ commit: ResearchCommit; canForkHistory: boolean } | null>(null);
   const [branchRefresh, setBranchRefresh] = useState(0);
+  const [completing, setCompleting] = useState(false);
   const [reopening, setReopening] = useState(false);
   const [confirmingCancel, setConfirmingCancel] = useState(false);
   const [writeTarget, setWriteTarget] = useState<ResearchBranch | null>(null);
@@ -135,6 +136,7 @@ export const ResearchDockLip = forwardRef<
     try {
       const next = await send<ResearchTask>(`${researchApi(task.id)}/control`, pending.current);
       pending.current = null;
+      setCompleting(false);
       setReopening(false);
       setConfirmingCancel(false);
       setOpenMenu(null);
@@ -143,6 +145,7 @@ export const ResearchDockLip = forwardRef<
       setError(messageOf(failure));
       if (failure instanceof ApiError && failure.status === 409) {
         pending.current = null;
+        setCompleting(false);
         setReopening(false);
         setConfirmingCancel(false);
         try {
@@ -159,7 +162,7 @@ export const ResearchDockLip = forwardRef<
   const open = task.status === 'open';
   const paused = task.status === 'paused';
   const canRestart = task.status === 'closed' || task.status === 'completed';
-  const canCancel = open || paused || task.status === 'awaiting_acceptance';
+  const canCancel = task.status === 'completed' || open || paused || task.status === 'awaiting_acceptance';
   const phaseLabel = researchPhases[task.head.state.phase] ?? task.head.state.phase;
   const statusLabel = researchStatuses[task.status] ?? task.status;
   const shortTitle = displayResearchTitle(task.title, 28);
@@ -321,6 +324,18 @@ export const ResearchDockLip = forwardRef<
                 disabled={busy} onClick={() => { setOpenMenu(null); setError(''); setReopening(true); }}>
                 <Play size={14} aria-hidden="true" />重新打开任务
               </button>}
+              {open && (task.workbench?.has_accepted_delivery || task.workbench?.latest_delivery?.status === 'accepted') && (
+                <button
+                  role="menuitem"
+                  type="button"
+                  className={menuRowDefault}
+                  disabled={busy}
+                  onClick={() => { setOpenMenu(null); setError(''); setCompleting(true); }}
+                >
+                  <Check size={14} className="shrink-0 text-control" aria-hidden="true" />
+                  标记为已完成
+                </button>
+              )}
               {canCancel && (
                 <>
                   <div className="my-1 h-px bg-[#f1f3f5]" role="separator" />
@@ -382,9 +397,11 @@ export const ResearchDockLip = forwardRef<
           <span className="min-w-0 truncate">当前议题 · {task.current_topic.question}</span>
         </Button>
       </div>}
+      {completing && open && <CompleteDialog busy={busy} error={error}
+        onClose={() => setCompleting(false)} onConfirm={() => void control('complete')} />}
       {reopening && task.status === 'closed' && <ReopenDialog busy={busy} error={error}
         onClose={() => setReopening(false)} onConfirm={() => void control('reopen')} />}
-      {!confirmingCancel && !reopening && error && (
+      {!confirmingCancel && !reopening && !completing && error && (
         <div className="w-full">
           <ErrorBox message={error} />
         </div>

@@ -1,7 +1,8 @@
+import { DeleteRecord, VersionNotice } from '../../shared/ui/VersionActions';
 import { PreviewSplit, usePreviewTabs } from '../chat/preview/usePreviewTabs';
 import { Select } from '../../shared/ui/Select';
 import { Button } from '../../shared/ui/Button';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowUpRight, Download, History, Search, Pencil, Trash2 } from 'lucide-react';
 import { BackLink } from '../../shared/ui/Workbench';
@@ -142,11 +143,17 @@ function ArticleDetail() {
   const selected = params.get('version');
   const preview = usePreviewTabs(documentId + ':' + selected);
   const article = useResource<Knowledge>(
-    `/api/knowledge/${documentId}${selected ? `?version_id=${selected}` : ''}`,
+    `/api/knowledge/${documentId}${selected ? `?version_id=${encodeURIComponent(selected)}` : ''}`,
     version,
   );
   const history = useResource<Knowledge[]>(`/api/knowledge/${documentId}/versions`, version);
-  const [editing, setEditing] = useState(false);
+  const [editBase, setEditBase] = useState<Knowledge>();
+  const [editingVersion, setEditingVersion] = useState('');
+  useEffect(() => {
+    setEditBase(undefined);
+    setEditingVersion('');
+  }, [selected]);
+  const editing = Boolean(editBase && editingVersion === article.data?.version_id);
   const [actionError, setActionError] = useState('');
   const [actionBusy, setActionBusy] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -193,12 +200,12 @@ function ArticleDetail() {
             <History size={16} /> 版本历史
           </Button>
           <Button
-            disabled={Boolean(item.deleted_at)}
+            disabled={Boolean(item.deleted_at) || !latest || history.loading}
             className="secondary button-secondary"
-            onClick={() => setEditing(!editing)}
+            onClick={() => { setEditingVersion(item.version_id); setEditBase(editing ? undefined : latest); }}
           >
             <Pencil size={15} />
-            编辑
+            {latest && latest.version_id !== item.version_id ? '基于此版本编辑' : '编辑'}
           </Button>
           {!item.deleted_at &&
             latest &&
@@ -238,12 +245,12 @@ function ArticleDetail() {
         {Boolean(history.data?.length) && <label>文章历史版本
           <Select value={item.version_id} onValueChange={(nextValue) => {
             setShowHistory(false);
-            setEditing(false);
+            setEditBase(undefined);
             setParams({ version: nextValue });
           }}>
             {history.data?.map((entry) => (
               <Select.Option value={entry.version_id} key={entry.version_id}>
-                v{entry.version}{entry.archived ? ' · 归档' : ''}
+                v{entry.version}{entry.version_id === latest?.version_id ? ' · 当前版本' : ''}{entry.archived ? ' · 归档' : ''}
               </Select.Option>
             ))}
           </Select>
@@ -264,20 +271,28 @@ function ArticleDetail() {
           onDeleted={() => navigate('/knowledge')}
         />
       )}
-      {selected && selected !== history.data?.[0]?.version_id && (
+      <VersionNotice item={item} />
+      {!item.deleted_at && latest && latest.version_id !== item.version_id && !editing && (
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <DeleteRecord key={item.version_id} path={`/api/knowledge/${item.id}/versions/${item.version_id}`}
+            onDeleted={() => setParams({}, { replace: true })} />
+        </div>
+      )}
+      {latest && latest.version_id !== item.version_id && (
         <p className="notice border-l-[3px] border-[#c0a76b] bg-[#f5f0e0] px-4 py-3 text-[13px] [overflow-wrap:anywhere]">
-          正在查看历史版本。编辑保存时仍会检查当前版本，防止覆盖新内容。
+          {editing && editBase ? `已载入历史版本 V${item.version} 的内容，保存后将基于当前最新版本 V${editBase.version} 生成新版本 V${editBase.version + 1}，不会覆盖中间历史。`
+            : '正在查看历史版本。编辑保存时仍会检查当前版本，防止覆盖新内容。'}
         </p>
       )}
-      {editing ? (
+      {editing && editBase ? (
         <KnowledgeEditor
           key={item.version_id}
           article={item}
-          onCancel={() => setEditing(false)}
+          onCancel={() => setEditBase(undefined)}
           onSave={async (edited) => {
             await send(`/api/knowledge/${item.id}/edits`, {
               request_key: crypto.randomUUID(),
-              base_version_id: item.version_id,
+              base_version_id: editBase.version_id,
               title: edited.title,
               body: edited.body,
               tags: edited.tags,
@@ -285,7 +300,7 @@ function ArticleDetail() {
               summary: edited.summary,
               relations: edited.relations ?? [],
             });
-            setEditing(false);
+            setEditBase(undefined);
             setParams({});
             refresh();
           }}

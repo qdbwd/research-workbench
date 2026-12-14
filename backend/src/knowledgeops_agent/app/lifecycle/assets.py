@@ -6,9 +6,9 @@ from knowledgeops_agent.app.lifecycle.files import _digest, _identity, _unlink
 from knowledgeops_agent.persistence import models as db
 
 
-def remove_draft(session, draft):
-    """删除未发布草稿及其修订；已发布草稿必须保留幂等回执壳。"""
-    if draft.status == "published":
+def remove_draft(session, draft, *, explicit_review=False):
+    """一般清理保留发布回执。仅用户显式删除审阅记录且已校验学习占用时可清理回执。"""
+    if draft.status == "published" and not explicit_review:
         raise ValueError("published identity must retain its idempotency receipt")
     if session.scalar(
         select(db.LearningCollaboration.id)
@@ -26,6 +26,8 @@ def remove_draft(session, draft):
     session.execute(
         delete(db.LearningCollaboration).where(db.LearningCollaboration.draft_id == draft.id)
     )
+    if explicit_review:
+        session.execute(delete(db.PublishReceipt).where(db.PublishReceipt.changeset_id == draft.id))
     session.execute(delete(db.ChangeSetRevision).where(db.ChangeSetRevision.changeset_id == draft.id))
     session.delete(draft)
 

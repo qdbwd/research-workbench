@@ -11,7 +11,9 @@ from knowledgeops_agent.persistence.models import (
     Conversation,
     OperationReceipt,
     ResearchBranch,
+    ResearchDelivery,
     ResearchExperiment,
+    ResearchMethodSettings,
     ResearchRevision,
     ResearchTask,
     Run,
@@ -37,7 +39,8 @@ _CONTROL_TRANSITIONS = {
     "pause": ({"open"}, "paused"),
     "resume": ({"paused"}, "open"),
     "reopen": ({"closed"}, "open"),
-    "cancel": ({"open", "paused", "awaiting_acceptance"}, "closed"),
+    "complete": ({"open"}, "completed"),
+    "cancel": ({"completed", "open", "paused", "awaiting_acceptance"}, "closed"),
 }
 
 
@@ -79,6 +82,12 @@ def revision_view(row):
         "reason": row.reason,
         "created_at": row.created_at.isoformat(),
     }
+
+
+def _has_delivery(session, task_id, statuses):
+    return bool(session.scalar(select(ResearchDelivery.id).join(
+        ResearchBranch, ResearchBranch.id == ResearchDelivery.branch_id
+    ).where(ResearchBranch.task_id == task_id, ResearchDelivery.status.in_(statuses)).limit(1)))
 
 
 def task_view(task, head, branch):
@@ -234,8 +243,9 @@ def _require_idle_research(session, task):
         raise ResearchConflict("task_busy", "研发任务仍有运行、实验或成果在处理，请稍后重试。")
 
 
-def _new_task(session, conversation_id, title, brief, material_refs=()):
+def _new_task(session, conversation_id, title, brief, material_refs=(), *, bind_on_enqueue=False):
     from knowledgeops_agent.research.docs import DEFAULT_RESEARCH_RULES_MD, default_handoff_md
+    from knowledgeops_agent.research.methods import freeze
 
     task = ResearchTask(
         id=new_id(), title=title, home_conversation_id=conversation_id,
@@ -264,7 +274,8 @@ def _new_task(session, conversation_id, title, brief, material_refs=()):
             "focus_refs": [],
             "material_refs": list(material_refs),
             "deliveries": [],
-            "method_bundle_ref": None,
+            # 自动启动在同一事务的入队阶段追加 method_binding，手动启动则立即固定模板。
+            "method_bundle_ref": None if bind_on_enqueue else freeze(session),
             "provenance_refs": [],
             "method_dependencies": [],
             "extensions": {},
@@ -371,7 +382,7 @@ class ResearchService:
                 claim_source(session, source.id, conversation_id=conversation_id)
                 materials.append({"source_id": source.id, "source_version_id": version.id, "title": source.title})
             task = _new_task(session, conversation_id, _derive_task_title(body.goal),
-                             BriefPatch(goal=body.goal).model_dump(), materials)
+                             BriefPatch(goal=body.goal).model_dump(), materials, bind_on_enqueue=body.auto_run)
             if body.auto_run:
                 from knowledgeops_agent.harness.permissions.settings import settings_view
 
@@ -520,13 +531,20 @@ class ResearchService:
             previous, target = _CONTROL_TRANSITIONS[body.action]
             if task.status not in previous:
                 raise ResearchConflict("task_unavailable", "当前状态不支持这个操作。", task=task, branch=branch)
-            if body.action == "reopen":
+            if body.action in ("reopen", "complete"):
                 _require_idle_research(session, task)
+            if body.action == "complete":
+                if _has_delivery(session, task.id, ["finalizing", "blocked", "submitted"]):
+                    raise ResearchConflict("task_busy", "请先处理待审成果。", task=task, branch=branch)
+                if not _has_delivery(session, task.id, ["accepted"]):
+                    raise ResearchConflict("no_accepted_delivery",
+                        "当前研发任务尚无已验收成果，若需直接结束请使用「取消研发任务」。", task=task, branch=branch)
             task.status = target
             task.control_version += 1
             from knowledgeops_agent.research.execution import apply_control
 
-            apply_control(session, self.jobs or RunService(self.sessions), task, body.action)
+            action = "cancel" if body.action == "complete" else body.action
+            apply_control(session, self.jobs or RunService(self.sessions), task, action)
             head = session.get(ResearchRevision, branch.head_revision_id)
             return _save_receipt(session, key, request_hash, task_view(task, head, branch))
 
@@ -555,6 +573,26 @@ class ResearchService:
                 apply_control(session, self.jobs or RunService(self.sessions), task, "cancel")
             return _save_receipt(session, key, request_hash, {"id": task.id, "deleted": True})
 
+    def method_settings(self, body=None):
+        from knowledgeops_agent.research.methods import deployment_bundle, settings_view
+
+        with self.sessions.begin() as session:
+            if body is not None:
+                lock_control(session)
+                row = session.get(ResearchMethodSettings, "default", with_for_update=True)
+                if row is None:
+                    row = ResearchMethodSettings(id="default", revision=1, methods=deployment_bundle()["methods"])
+                    session.add(row)
+                if row.revision != body.expected_revision:
+                    conflict = ResearchConflict("revision_conflict", f"全局提示词已更新至第 {row.revision} 版，请重新加载。")
+                    conflict.latest["revision"] = row.revision
+                    raise conflict
+                row.methods = {**row.methods, **body.methods}
+                row.revision += 1
+                row.updated_at = utcnow()
+                session.flush()
+            return settings_view(session)
+
     def set_focus(self, task_id: str, body: SetResearchFocus):
         """用户纠正和固定能力使用同一固定版本合同，已有运行不得沿用旧判断。"""
         from knowledgeops_agent.research.focus_skills import available
@@ -565,7 +603,7 @@ class ResearchService:
         if payload.get("branch_id") is None:
             payload.pop("branch_id", None)
         # 新增可选字段缺省时，沿用旧客户端操作回执的原请求指纹。
-        for field in ("custom_instructions", "skill_names"):
+        for field in ("custom_instructions", "skill_names", "stage_prompts"):
             if not payload[field]:
                 del payload[field]
         request_hash = fingerprint(payload)
@@ -577,7 +615,7 @@ class ResearchService:
             prior = _read_receipt(session, key, request_hash)
             if prior is not None:
                 return prior
-            branch = session.get(ResearchBranch, body.branch_id or task.writing_branch_id)
+            branch = session.get(ResearchBranch, body.branch_id or task.writing_branch_id, with_for_update=True)
             if branch is None or branch.task_id != task.id:
                 raise KeyError("没有找到该任务的研发分支。")
             require_writable_branch(branch)
@@ -606,6 +644,13 @@ class ResearchService:
                 "capability_source": "user",
                 "capability_reason": reason,
             }
+            if body.stage_prompts:
+                from knowledgeops_agent.research.methods import fixed_bundle, freeze
+
+                ref = head.state.get("method_bundle_ref")
+                packet = fixed_bundle(session, ref) if ref else {}
+                base = packet["methods"] if packet.get("version") == 2 else {}
+                state["method_bundle_ref"] = freeze(session, {**base, **body.stage_prompts})
             if state != head.state:
                 head = _append(session, branch, state, parent=head, reason=reason, origin="focus_edit")
                 notify_revision(session, task, branch, head)

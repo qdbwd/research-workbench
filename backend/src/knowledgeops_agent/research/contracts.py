@@ -70,7 +70,7 @@ class ResearchCommand(Input):
 
 
 class ControlResearch(ResearchCommand):
-    action: Literal["pause", "resume", "cancel", "reopen"]
+    action: Literal["pause", "resume", "cancel", "reopen", "complete"]
 
 
 class DeleteResearchBranch(Input):
@@ -190,7 +190,49 @@ class ControlAutonomy(ResearchCommand):
         return self
 
 
+PromptKey = Literal["common", "exploration", "investigation", "validation", "synthesis"]
+PromptText = Annotated[str, Field(min_length=1, max_length=10000, pattern=r"\S")]
+
+
+class UpdateMethods(Input):
+    expected_revision: int = Field(ge=1, strict=True)
+    methods: dict[PromptKey, PromptText]
+
+    @model_validator(mode="after")
+    def require_stages(self):
+        if not {"exploration", "investigation", "validation", "synthesis"} <= self.methods.keys():
+            raise ValueError("请提供全部四个阶段的提示词。")
+        return self
+
+
+class MethodSettingsView(BaseModel):
+    revision: int
+    methods: dict[PromptKey, str]
+    defaults: dict[PromptKey, str]
+    updated_at: str | None
+
+
+class ResearchCommandView(BaseModel):
+    id: str
+    title: str
+    status: str
+    created_at: str
+    home_conversation_id: str | None
+    main_branch_id: str
+    write_branch_id: str
+    write_branch_name: str
+    viewed_branch_id: str
+    viewed_branch_name: str
+    viewed_branch_archived: bool
+    write_version: int
+    control_version: int
+    initial_goal: str
+    current_topic: dict | None
+    head: dict
+
+
 class SetResearchFocus(ResearchCommand):
+    stage_prompts: Annotated[dict[PromptKey, PromptText], Field(min_length=1)] | None = None
     expected_revision_id: Identity
     branch_id: Identity | None = None
     phase: ResearchPhase
