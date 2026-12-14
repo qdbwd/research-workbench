@@ -1,3 +1,4 @@
+import { composerTrigger } from './composerTrigger';
 import { Button } from '../../shared/ui/Button';
 import { useEffect, useId, useRef, useState } from 'react';
 import { messageOf, send, terminal, useResource } from '../../shared/api/api';
@@ -155,12 +156,14 @@ export function ContextUsage({
       className="context-usage static m-0 max-w-full shrink-0 text-xs"
       ref={details}
     >
-      <Button ref={trigger} type="button" variant={open ? 'brand' : 'secondary'} compact pill
-        className="h-[34px] max-md:h-8 max-md:px-2"
+      <button
+        ref={trigger}
+        type="button"
+        className={`inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 px-2.5 text-xs font-medium whitespace-nowrap select-none max-md:px-2 ${composerTrigger(open)}`}
         aria-label={usageLabel}
         aria-controls={open ? panelId : undefined}
         aria-expanded={open}
-        onClick={() => setOpen(value => !value)}
+        onClick={() => setOpen((value) => !value)}
         title={`${usageLabel} · 点击查看上下文组成与压缩`}
       >
         <svg
@@ -183,7 +186,7 @@ export function ContextUsage({
         </svg>
         <span className={`tabular-nums text-xs font-medium ${pctTone}`}>{pctDisplay}</span>
         <span className="sr-only">{usageLabel}</span>
-      </Button>
+      </button>
 
       {open && <div id={panelId} role="dialog" aria-label="上下文窗口占用" className="context-usage-details scrollbar-subtle absolute right-3.5 bottom-[58px] z-20 max-h-[65dvh] w-[min(332px,calc(100%_-_24px))] overflow-y-auto rounded-[14px] border border-line bg-white p-[15px] whitespace-normal shadow-[0_12px_32px_rgba(15,23,42,0.12)]">
         {/* 顶栏：标题 + 总占用率 + 精确 token 配额 */}

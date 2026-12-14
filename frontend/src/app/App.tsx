@@ -1,3 +1,5 @@
+import { LayoutContext, useWorkspaceLayout } from '../shared/ui/layoutPreferences';
+import { ResizeHandle } from '../shared/ui/ResizeHandle';
 import { useCallback, useMemo, useState } from 'react';
 import {
   createBrowserRouter,
@@ -12,7 +14,7 @@ import {
   useOutletContext,
   useParams,
 } from 'react-router-dom';
-import { BookOpen, Brain, Compass, Files, FlaskConical, GraduationCap, List, Plus, Settings, SlidersHorizontal } from 'lucide-react';
+import { BookOpen, Brain, Compass, PanelLeftClose, PanelLeftOpen, Files, FlaskConical, GraduationCap, List, Plus, Settings, SlidersHorizontal } from 'lucide-react';
 import { useResource } from '../shared/api/api';
 import { ChatPage } from '../features/chat/ChatPage';
 import { BackgroundDeletions } from '../features/chat/BackgroundDeletions';
@@ -49,6 +51,7 @@ const navigationStyle =
   'flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm text-ink hover:bg-[#eceef0] hover:no-underline [&.active]:bg-[#e6f0ec] [&.active]:font-medium [&.active]:text-brand max-md:gap-1.5 max-md:px-2 max-md:text-xs [&>svg]:shrink-0';
 
 function WorkspaceLayout() {
+  const layout = useWorkspaceLayout();
   const { pathname } = useLocation();
   const [showRecent, setShowRecent] = useState(false);
   const configuringAgent = /^\/(tools|skills|mcp|subagents|retrieval)(\/|$)/.test(pathname);
@@ -64,8 +67,15 @@ function WorkspaceLayout() {
     <WorkspaceContext.Provider value={workspace}>
       <ApplicationActivity version={version}>
       <BackgroundDeletions>
-        <div className="app-shell flex min-h-screen max-md:block has-[.chat-page]:h-dvh has-[.chat-page]:overflow-hidden max-md:has-[.chat-page]:flex max-md:has-[.chat-page]:flex-col">
-          <aside className="sidebar fixed inset-y-0 left-0 flex w-[clamp(214px,25vw,296px)] shrink-0 flex-col gap-4 overflow-y-auto border-r border-line bg-sidebar px-3 pt-5 pb-4 text-ink max-md:static max-md:grid max-md:w-auto max-md:grid-cols-[1fr_auto] max-md:items-center max-md:gap-2 max-md:border-r-0 max-md:border-b max-md:p-2.5">
+        <LayoutContext.Provider value={layout}>
+        <div style={layout.style} data-collapsed={layout.collapsed} className="app-shell flex min-h-screen max-md:block has-[.chat-page]:h-dvh has-[.chat-page]:overflow-hidden max-md:has-[.chat-page]:flex max-md:has-[.chat-page]:flex-col">
+          {layout.collapsed && <button type="button" ref={layout.toggle} inert={layout.overlay}
+            className="sidebar-toggle fixed top-2 left-3 z-[35] border border-line bg-white shadow-sm"
+            aria-label="展开左侧导航栏" title="展开侧栏" onClick={layout.toggleSidebar}>
+            <PanelLeftOpen size={16} />
+          </button>}
+          <aside inert={layout.collapsed || layout.overlay} className="sidebar fixed inset-y-0 left-0 flex w-[var(--sidebar-width)] shrink-0 flex-col gap-4 overflow-y-auto border-r border-line bg-sidebar px-3 pt-5 pb-4 text-ink max-md:static max-md:grid max-md:w-auto max-md:grid-cols-[1fr_auto] max-md:items-center max-md:gap-2 max-md:border-r-0 max-md:border-b max-md:p-2.5">
+            <div className="flex min-w-0 items-center justify-between gap-1">
             <Link
               className="brand mx-1 flex min-w-0 items-center gap-2.5 text-lg font-semibold text-ink hover:no-underline"
               to="/"
@@ -73,13 +83,18 @@ function WorkspaceLayout() {
               <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-brand text-white max-md:size-8">
                 <Compass size={20} aria-hidden="true" />
               </span>
-              <div>
-                研发助手
-                <small className="block text-[11px] font-normal text-control max-md:hidden">
+              <div className="min-w-0">
+                <span className="block truncate">研发助手</span>
+                <small className="block truncate text-[11px] font-normal text-control max-md:hidden">
                   技术调研与知识管理
                 </small>
               </div>
             </Link>
+            {layout.desktop && !layout.collapsed && <button type="button" ref={layout.toggle}
+              className="sidebar-toggle" aria-label="收起左侧导航栏" title="收起侧栏" onClick={layout.toggleSidebar}>
+              <PanelLeftClose size={16} />
+            </button>}
+            </div>
             <Link
               className="new-chat button button-secondary justify-start"
               to="/?draft=new"
@@ -138,13 +153,15 @@ function WorkspaceLayout() {
               </div>
             </Dialog>}
           </aside>
-          <main className="main ml-[clamp(214px,25vw,296px)] min-w-0 flex-1 px-11 pt-[35px] pb-[42px] max-lg:p-7 max-md:ml-0 max-md:px-4 max-md:py-6 has-[.chat-page]:flex has-[.chat-page]:min-h-0 has-[.chat-page]:flex-col has-[.chat-page]:px-0 has-[.chat-page]:pt-0 has-[.chat-page]:pb-0 max-md:has-[.chat-page]:pb-[env(safe-area-inset-bottom)]">
+          {!layout.overlay && <ResizeHandle side="left" />}
+          <main className="main ml-[var(--sidebar-effective-width)] min-w-0 flex-1 px-11 pt-[35px] pb-[42px] max-lg:p-7 max-md:ml-0 max-md:px-4 max-md:py-6 has-[.chat-page]:flex has-[.chat-page]:min-h-0 has-[.chat-page]:flex-col has-[.chat-page]:px-0 has-[.chat-page]:pt-0 has-[.chat-page]:pb-0 max-md:has-[.chat-page]:pb-[env(safe-area-inset-bottom)]">
             <div className="main-content mx-auto w-full max-w-[1160px] has-[.chat-page]:flex has-[.chat-page]:min-h-0 has-[.chat-page]:max-w-none has-[.chat-page]:flex-1 has-[.chat-page]:flex-col">
               <ErrorBox message={settings.error} />
               <Outlet context={settings.data} />
             </div>
           </main>
         </div>
+        </LayoutContext.Provider>
       </BackgroundDeletions>
       </ApplicationActivity>
     </WorkspaceContext.Provider>

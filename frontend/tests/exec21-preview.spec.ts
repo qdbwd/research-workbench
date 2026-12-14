@@ -34,9 +34,13 @@ test('split preview keeps file and citation tabs across resizing, retries and co
   await expect(pane.getByText('当班负责人必须事前批准。')).toBeVisible();
   await page.keyboard.press('End');
   await expect(pane.getByRole('tab', { name: '工作区原文' })).toBeFocused();
-  await pane.getByRole('button', { name: '收起右侧分栏' }).click();
+  const toggle = page.getByRole('button', { name: '切换右侧资料栏' });
+  await expect(toggle).toContainText('3');
+  await toggle.click();
   await expect(file).toBeFocused();
-  await page.getByRole('button', { name: '展开预览 (3)' }).click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(toggle).toContainText('3');
+  await toggle.click();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.locator('.chat-page')).toHaveAttribute('inert');
   await expect(pane.getByRole('button', { name: '返回会话' })).toBeVisible();

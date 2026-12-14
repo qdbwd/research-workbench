@@ -1,5 +1,7 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, ArrowUpRight, FileText, PanelRightClose, X } from 'lucide-react';
+import { LayoutContext } from '../../../shared/ui/layoutPreferences';
+import { ResizeHandle } from '../../../shared/ui/ResizeHandle';
+import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { ArrowLeft, ArrowUpRight, FileText, FolderOpen, PanelRightClose, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Button } from '../../../shared/ui/Button';
 import { StatusPill } from '../../../shared/ui/StatusPill';
@@ -23,9 +25,14 @@ export type PreviewActions = {
   openFile: (href: string, label: string, trigger: HTMLAnchorElement) => void;
 };
 
-export function PreviewPane({ tabs, active, narrow, activate, close, collapse, renderDomain, openFile, backLabel = '返回会话', embedded = false }: {
+// 嵌入聊天的研究地图共用会话资料栏，避免同一窗口出现两条右分隔柄。
+export const ChatFilePreview = createContext<((href: string, label: string, from: HTMLElement) => void) | null>(null);
+
+export function PreviewPane({ tabs, active, narrow, activate, close, collapse, renderDomain, openFile, backLabel = '返回会话', catalog, toggleCatalog, embedded = false }: {
   tabs: PreviewTabSpec[];
-  active: PreviewTabSpec;
+  active?: PreviewTabSpec;
+  catalog?: ReactNode;
+  toggleCatalog?: () => void;
   narrow: boolean;
   activate: (id: string) => void;
   close: (id: string) => void;
@@ -35,13 +42,14 @@ export function PreviewPane({ tabs, active, narrow, activate, close, collapse, r
   embedded?: boolean;
   backLabel?: string;
 }) {
+  const layout = useContext(LayoutContext);
   const id = useId();
   const tablist = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const selected = tablist.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]');
     selected?.focus({ preventScroll: true });
     selected?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-  }, [active.id, tabs.length]);
+  }, [active?.id, tabs.length, narrow]);
   useEffect(() => {
     if (!narrow) return;
     function escape(event: KeyboardEvent) {
@@ -52,14 +60,17 @@ export function PreviewPane({ tabs, active, narrow, activate, close, collapse, r
     document.addEventListener('keydown', escape);
     return () => document.removeEventListener('keydown', escape);
   }, [narrow, collapse]);
-  const kind = previewLabels[active.kind];
+  const kind = active && previewLabels[active.kind];
   const panelId = `${id}-panel`;
   const tabId = (tab: PreviewTabSpec) => `${id}-${encodeURIComponent(tab.id)}`;
-  return <section aria-label="资料查看器" className={`${embedded ? 'w-full' : 'chat-evidence-pane split-preview-pane'} flex min-h-0 min-w-0 flex-col border-line bg-white`}>
-    <div className="flex shrink-0 items-center gap-1.5 border-b border-line bg-sidebar px-2.5 py-[7px]">
+  return <>
+    {!embedded && !narrow && <ResizeHandle side="right" />}
+    <section ref={embedded ? undefined : layout?.setPane} aria-label="资料查看器" className={`${embedded ? 'w-full' : 'chat-evidence-pane split-preview-pane'} flex min-h-0 min-w-0 flex-col border-line bg-white`}>
+    <div className="flex min-h-[45px] shrink-0 items-center gap-1.5 border-b border-line bg-sidebar px-2.5 py-[7px]">
       {narrow && <Button variant="secondary" compact className="shrink-0 text-xs" onClick={collapse}>
         <ArrowLeft size={14} aria-hidden="true" /> {backLabel}
       </Button>}
+      {!active ? <div className="min-w-0 flex-1 truncate text-[13px] font-semibold">{tabs.length ? '选择资料打开预览' : '会话资料'}</div> :
       <div ref={tablist} role="tablist" aria-label="打开的资料" className="scrollbar-subtle flex min-w-0 flex-1 gap-1 overflow-x-auto py-px"
         onKeyDown={(event) => {
           if ((event.target as HTMLElement).getAttribute('role') !== 'tab') return;
@@ -82,11 +93,15 @@ export function PreviewPane({ tabs, active, narrow, activate, close, collapse, r
             className="mr-[3px] grid size-5 shrink-0 cursor-pointer place-items-center rounded-md border-0 bg-transparent text-muted hover:bg-sidebar focus-visible:outline-none"
             onClick={() => close(tab.id)}><X size={13} aria-hidden="true" /></button>
         </div>)}
-      </div>
-      {!narrow && !embedded && <Button variant="secondary" compact className="shrink-0" aria-label={active.kind === 'web_snapshot' ? '关闭' : '收起右侧分栏'} onClick={collapse}>
-        <PanelRightClose size={15} aria-hidden="true" />{active.kind === 'web_snapshot' && '关闭'}
+      </div>}
+      {toggleCatalog && tabs.length > 0 && <button type="button" aria-label="选择本会话资料打开预览" title="选择本会话资料"
+        className="inline-flex h-[30px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-xs text-control hover:bg-[#eceef0] aria-pressed:bg-[#eef5f2] aria-pressed:text-brand"
+        aria-pressed={!active} onClick={toggleCatalog}><FolderOpen size={14} />选资料</button>}
+      {!narrow && !embedded && !toggleCatalog && <Button variant="secondary" compact className="shrink-0" aria-label="收起右侧分栏" title="收起右侧分栏" onClick={collapse}>
+        <PanelRightClose size={15} aria-hidden="true" />
       </Button>}
     </div>
+    {!active ? catalog : <>
     <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-canvas px-3.5 py-2">
       <StatusPill tone="success">{kind}</StatusPill>
       {active.kind !== 'web_snapshot' && <Link className="button button-secondary button-compact text-xs" to={active.fullUrl}>全屏打开 <ArrowUpRight size={13} aria-hidden="true" /></Link>}
@@ -95,5 +110,6 @@ export function PreviewPane({ tabs, active, narrow, activate, close, collapse, r
       className="preview-body scrollbar-subtle min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain px-[18px] py-4 [overflow-wrap:anywhere]">
       {active.kind === 'web_snapshot' ? <WebSnapshotPreview endpoint={active.endpoint} /> : renderDomain?.(active, openFile ? { openFile } : undefined) ?? <GenericPreview spec={active} onOpenFile={openFile} />}
     </div>
-  </section>;
+    </>}
+  </section></>;
 }

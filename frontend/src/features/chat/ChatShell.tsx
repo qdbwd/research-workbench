@@ -1,7 +1,8 @@
+import { MaterialCatalog } from './preview/MaterialCatalog';
 import { Button } from '../../shared/ui/Button';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { Archive, ArchiveRestore, ArrowDown, PanelRightOpen, Trash2, X } from 'lucide-react';
+import { Archive, ArchiveRestore, ArrowDown, PanelRight, Trash2, X } from 'lucide-react';
 import {
   ApiError,
   messageOf,
@@ -28,7 +29,7 @@ import { conversationProjectsPath, forkConversation, patchConversation } from '.
 import type { useComposerDraft } from './useComposerDraft';
 import { ComposerRecovery } from './ComposerRecovery';
 import type { DraftData, FollowupAnchor, PendingSubmission } from './drafts/store';
-import { PreviewPane, useNarrowChatPane, type PreviewActions } from './preview/PreviewPane';
+import { ChatFilePreview, PreviewPane, useNarrowChatPane, type PreviewActions } from './preview/PreviewPane';
 import { filePreview, type OpenPreview, type PreviewTabSpec } from './preview/spec';
 
 import { type useThreadStore, type QueueItem, type ThreadSettings, type ThreadSnapshot } from './thread/threadStore';
@@ -42,7 +43,8 @@ import { useReadVisibleTurns } from './useReadVisibleTurns';
 import './thread/composer.css';
 
 type WorkspaceView = {
-  transcript: ReactNode;
+  transcript: (hideHeader: boolean) => ReactNode;
+  drawerToggle: ReactNode;
   evidence: ReactNode;
   narrowEvidence: boolean;
 };
@@ -107,14 +109,16 @@ export function ChatShell({
   const location = useLocation();
   const returnToChat = returnLinkState(location, '返回对话');
   const [evidenceView, setEvidenceView] = useState<{
-    conversation: string | undefined; tabs: PreviewTabSpec[]; active: string | null; visible: boolean;
+    conversation: string | undefined; tabs: PreviewTabSpec[]; active: string | null; visible: boolean; browsing?: boolean;
   }>({ conversation: conversationId, tabs: [], active: null, visible: false });
   const evidenceTriggers = useRef(new Map<string, HTMLElement>());
   const lastPreviewTrigger = useRef<HTMLElement>(null);
   const reopenTrigger = useRef<HTMLButtonElement>(null);
   const narrow = useNarrowChatPane();
-  const currentEvidence = evidenceView.conversation === conversationId ? evidenceView : null;
-  const shownEvidence = currentEvidence?.visible ? currentEvidence.tabs.find((tab) => tab.id === currentEvidence.active) : null;
+  const currentEvidence = evidenceView.conversation === conversationId ? evidenceView :
+    { conversation: conversationId, tabs: [], active: null, visible: false };
+  if (currentEvidence !== evidenceView) setEvidenceView(currentEvidence);
+  const shownEvidence = !currentEvidence.browsing ? currentEvidence.tabs.find(tab => tab.id === currentEvidence.active) : undefined;
   const openPreview: OpenPreview = (spec, trigger) => {
     evidenceTriggers.current.set(spec.id, trigger);
     lastPreviewTrigger.current = trigger;
@@ -124,28 +128,31 @@ export function ChatShell({
         active: spec.id, visible: true };
     });
   };
-  const openFile = (href: string, label: string, trigger: HTMLAnchorElement) => {
+  const openFile = (href: string, label: string, trigger: HTMLElement) => {
     const spec = filePreview(href, label);
     if (spec) openPreview(spec, trigger);
   };
   const restoreCitationFocus = (id: string) => {
     const trigger = evidenceTriggers.current.get(id) ?? lastPreviewTrigger.current;
     requestAnimationFrame(() => {
+      if (activeConversation.current !== conversationId || !reopenTrigger.current?.isConnected) return;
       const target = trigger?.isConnected && !trigger.closest('[inert], .hidden, [hidden]')
         ? trigger : reopenTrigger.current ?? messageInput.current;
       target?.focus({ preventScroll: true });
     });
   };
   const closeEvidence = (id: string) => {
-    if (!currentEvidence) return;
     const index = currentEvidence.tabs.findIndex((tab) => tab.id === id);
     const tabs = currentEvidence.tabs.filter((tab) => tab.id !== id);
     const active = currentEvidence.active === id ? tabs[Math.max(0, index - 1)]?.id ?? null : currentEvidence.active;
-    setEvidenceView({ ...currentEvidence, tabs, active });
+    setEvidenceView({ ...currentEvidence, tabs, active, visible: !!active });
     if (!active) restoreCitationFocus(id);
     evidenceTriggers.current.delete(id);
   };
-  useEffect(() => () => evidenceTriggers.current.clear(), [conversationId]);
+  useEffect(() => () => {
+    evidenceTriggers.current.clear();
+    lastPreviewTrigger.current = null;
+  }, [conversationId]);
   const navigate = useNavigate();
   const { version, refresh } = useWorkspace();
   const activeConversation = useRef(conversationId);
@@ -576,10 +583,22 @@ export function ChatShell({
       cancel_requested: false, outcome: {},
       user_message: { id: pendingSubmission.body.request_key, run_id: '', role: 'user', created_at: '', content: pendingSubmission.data.content },
     } : null;
-  const transcript = (
-    <div className="chat-page flex min-h-0 min-w-0 flex-1 flex-col" inert={narrow && Boolean(shownEvidence)}>
-      {currentConversation && <header className="shrink-0 border-b border-[#f1f3f5] px-7 py-2.5 max-md:px-3 max-md:py-2">
-        <h1 className="m-0 truncate text-[13.5px] font-semibold">{currentConversation.title}</h1>
+  function collapseEvidence() {
+    setEvidenceView({ ...currentEvidence, visible: false });
+    restoreCitationFocus(currentEvidence.active ?? '');
+  }
+  const drawerToggle = <button type="button" ref={reopenTrigger} aria-label="切换右侧资料栏" title="打开或收起右侧资料栏"
+    aria-expanded={currentEvidence.visible}
+    className="ml-auto inline-flex h-[30px] shrink-0 cursor-pointer items-center gap-[5px] rounded-lg border border-line bg-white px-2 text-xs font-medium text-control hover:bg-[#eceef0] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#b7d4c9] aria-expanded:border-[#cde0d8] aria-expanded:bg-[#eef5f2] aria-expanded:text-brand"
+    onClick={() => currentEvidence.visible ? collapseEvidence() : setEvidenceView({ ...currentEvidence, visible: true })}>
+    <PanelRight size={15} aria-hidden="true" />资料栏
+    {!!currentEvidence.tabs.length && <span className="count-pill">{currentEvidence.tabs.length}</span>}
+  </button>;
+  const transcript = (hideHeader: boolean) => (
+    <div className="chat-page flex min-h-0 min-w-0 flex-1 flex-col" inert={narrow && currentEvidence.visible}>
+      {!hideHeader && <header className={`chat-header flex h-[46px] shrink-0 items-center gap-2.5 border-b px-4 max-md:px-3 ${conversationId ? 'border-[#f1f3f5]' : 'border-transparent'}`}>
+        {currentConversation && <h1 className="m-0 truncate text-[13.5px] font-semibold">{currentConversation.title}</h1>}
+        {drawerToggle}
       </header>}
       <div
         className="chat-scroll scrollbar-subtle min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable_both-edges]"
@@ -794,18 +813,14 @@ export function ChatShell({
       </div>
     </div>
   );
-  const evidence = shownEvidence && currentEvidence ? <PreviewPane tabs={currentEvidence.tabs} active={shownEvidence} narrow={narrow}
+  const toggleCatalog = () => setEvidenceView({ ...currentEvidence, browsing: !currentEvidence.browsing });
+  const evidence = currentEvidence.visible && <PreviewPane tabs={currentEvidence.tabs} active={shownEvidence} narrow={narrow}
     activate={(active) => setEvidenceView({ ...currentEvidence, active })} close={closeEvidence} renderDomain={previewSlot}
-    openFile={openFile}
-    collapse={() => {
-      setEvidenceView({ ...currentEvidence, visible: false });
-      restoreCitationFocus(shownEvidence.id);
-    }} />
-    : !!currentEvidence?.tabs.length && <button type="button" ref={reopenTrigger}
-      className="absolute top-16 right-0 z-[5] inline-flex items-center gap-1 rounded-l-lg border border-r-0 border-line bg-white px-2 py-1.5 text-xs text-brand shadow-sm"
-      onClick={() => setEvidenceView({ ...currentEvidence, visible: true })}>
-      <PanelRightOpen size={14} aria-hidden="true" /><span>展开预览 ({currentEvidence.tabs.length})</span>
-    </button>;
-  return workspaceViewSlot?.({ transcript, evidence, narrowEvidence: narrow && Boolean(shownEvidence) })
-    ?? <div className="workspace-split relative flex min-h-0 w-full flex-1 overflow-hidden">{transcript}{evidence}</div>;
+    openFile={openFile} collapse={collapseEvidence} toggleCatalog={toggleCatalog}
+    catalog={<MaterialCatalog key={conversationId} root={scrollArea} materials={materials.data ?? []}
+      openPreview={openPreview} count={currentEvidence.tabs.length} back={toggleCatalog} />} />;
+  return <ChatFilePreview.Provider value={openFile}>
+    {workspaceViewSlot?.({ transcript, drawerToggle, evidence, narrowEvidence: narrow && currentEvidence.visible })
+    ?? <div className="workspace-split relative flex min-h-0 w-full flex-1 overflow-hidden">{transcript(false)}{evidence}</div>}
+  </ChatFilePreview.Provider>;
 }

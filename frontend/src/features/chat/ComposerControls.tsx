@@ -1,3 +1,4 @@
+import { composerTrigger } from './composerTrigger';
 import { Search } from 'lucide-react';
 import { settingsPath, FOCUS_LABELS, type SearchFocus } from '../../shared/types/search';
 import { Select } from '../../shared/ui/Select';
@@ -125,11 +126,7 @@ function PermissionControl({
         aria-expanded={open}
         title="请求批准：逐次确认修改操作。替我审批：独立模型审查具体动作，共享任务预算；不确定时仍询问你。"
         onClick={() => setOpen((prev) => !prev)}
-        className={`inline-flex h-8 cursor-pointer items-center justify-center gap-1 rounded-full border border-line px-2.5 text-xs font-medium transition-colors disabled:opacity-50 max-md:px-2 max-md:text-[11px] max-[480px]:w-[30px] max-[480px]:p-0 ${
-          open
-            ? 'bg-[#f3f4f6] text-ink'
-            : 'bg-transparent text-control hover:bg-[#f3f4f6] hover:text-ink'
-        }`}
+        className={`inline-flex h-8 cursor-pointer items-center justify-center gap-1 ${composerTrigger(open)} px-2.5 text-xs font-medium disabled:opacity-50 max-md:px-2 max-md:text-[11px] max-[480px]:w-[30px] max-[480px]:p-0`}
       >
         <ShieldCheck size={14} className="shrink-0" aria-hidden="true" />
         <span className="max-[480px]:hidden">{current.label}</span>
@@ -243,9 +240,7 @@ export function ComposerControls(props: Props) {
             <Button
               ref={trigger}
               type="button"
-              className={`quiet button-quiet icon-button size-8 shrink-0 rounded-full border-line p-1.5 text-control hover:bg-[#f3f4f6] hover:text-ink max-md:h-8 max-md:w-[30px] ${
-                open ? 'bg-[#f3f4f6] text-ink' : 'bg-transparent'
-              }`}
+              className={`quiet button-quiet icon-button size-8 shrink-0 p-1.5 max-md:h-8 max-md:w-[30px] ${composerTrigger(open)}`}
               aria-label="更多设置与材料"
               aria-expanded={open}
               aria-controls="composer-extra-options"

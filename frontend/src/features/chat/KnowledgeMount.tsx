@@ -1,3 +1,4 @@
+import { composerTrigger } from './composerTrigger';
 import { useEffect, useId, useRef, useState } from 'react';
 import { BookOpen, ChevronDown, X } from 'lucide-react';
 import type { Collection, RagScope } from '../tools/retrieval/types';
@@ -88,8 +89,7 @@ export function KnowledgeMount({ scope, ids, groups, loading, error, disabled, o
   return <div ref={box} className="composer-popover-anchor relative min-w-0 shrink-0">
     <button ref={trigger} type="button" aria-label="挂载知识库" aria-expanded={visible} aria-controls={visible ? menuId : undefined}
       disabled={disabled}
-      className={`inline-flex h-8 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-full border border-line px-2.5 text-xs font-medium transition-colors max-md:text-[11px] max-[480px]:w-[30px] max-[480px]:p-0
-        ${scope !== 'auto' ? 'bg-[#eef5f2] text-brand hover:bg-[#e2efe9]' : 'bg-transparent text-control hover:bg-[#f3f4f6] hover:text-ink'} disabled:opacity-50`}
+      className={`inline-flex h-8 min-w-0 cursor-pointer items-center justify-center gap-1.5 ${composerTrigger(visible, scope !== 'auto')} px-2.5 text-xs font-medium max-md:text-[11px] max-[480px]:w-[30px] max-[480px]:p-0 disabled:opacity-50`}
       onClick={() => setOpen(!visible)}>
       <BookOpen size={13} className="shrink-0" /><span className="max-[480px]:hidden">向量知识库</span><ChevronDown size={12} className="shrink-0 max-[480px]:hidden" />
     </button>

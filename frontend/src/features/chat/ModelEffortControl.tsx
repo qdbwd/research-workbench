@@ -1,3 +1,4 @@
+import { composerTrigger } from './composerTrigger';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Check, ChevronDown, ChevronLeft, ChevronRight, RotateCcw, Zap } from 'lucide-react';
 
@@ -182,9 +183,7 @@ export function ModelEffortControl({
           setPickingModel(false);
           setOpen((prev) => !prev);
         }}
-        className={`inline-flex h-8 max-w-[230px] cursor-pointer items-center gap-1.5 rounded-full border border-line px-2.5 text-xs transition-colors disabled:opacity-50 max-md:max-w-[155px] max-md:px-2 max-md:text-[11px] ${
-          open ? 'bg-[#f3f4f6] text-ink' : 'bg-transparent text-control hover:bg-[#f3f4f6] hover:text-ink'
-        }`}
+        className={`inline-flex h-8 max-w-[230px] cursor-pointer items-center gap-1.5 ${composerTrigger(open)} px-2.5 text-xs disabled:opacity-50 max-md:max-w-[155px] max-md:px-2 max-md:text-[11px]`}
       >
         <span className={'truncate font-medium text-ink ' + (effortShort ? 'max-[480px]:hidden' : 'max-[480px]:max-w-[70px]')}>{displayName}</span>
         {effortShort && (

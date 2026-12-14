@@ -1,13 +1,16 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { PanelRightOpen, X } from 'lucide-react';
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { renderDomainPreview } from './DomainPreview';
-import { PreviewPane, useNarrowChatPane } from './PreviewPane';
+import { ChatFilePreview, PreviewPane, useNarrowChatPane } from './PreviewPane';
 import { filePreview, type PreviewTabSpec } from './spec';
 
-type State = { entity: string; tabs: PreviewTabSpec[]; activeId?: string };
+type State = { entity: string; open: boolean; tabs: PreviewTabSpec[]; activeId?: string };
 
 export function usePreviewTabs(entity: string) {
+  const chatFile = useContext(ChatFilePreview);
   const narrow = useNarrowChatPane();
-  const [state, setState] = useState<State>({ entity, tabs: [] });
+  const [state, setState] = useState<State>({ entity, open: false, tabs: [] });
+  const restore = useRef<HTMLButtonElement>(null);
   const trigger = useRef<HTMLElement | null>(null);
   const focusFrame = useRef<number | null>(null);
   const cancelFocus = () => {
@@ -17,11 +20,11 @@ export function usePreviewTabs(entity: string) {
     }
   };
   // 路由切换在本次渲染即返回空态（零旧态暴露），旧面板卸载时 useResource 会中止请求。
-  const current = state.entity === entity ? state : { entity, tabs: [] };
+  const current = state.entity === entity ? state : { entity, open: false, tabs: [] };
   if (state.entity !== entity) {
     trigger.current = null;
     cancelFocus();
-    setState({ entity, tabs: [] });
+    setState({ entity, open: false, tabs: [] });
   }
   useEffect(() => () => {
     trigger.current = null;
@@ -31,22 +34,35 @@ export function usePreviewTabs(entity: string) {
     }
   }, [entity]);
   const { tabs, activeId } = current;
-  const active = tabs.find(tab => tab.id === activeId);
+  const active = current.open ? tabs.find(tab => tab.id === activeId) : undefined;
   function reset() {
     trigger.current = null;
     cancelFocus();
-    setState({ entity, tabs: [] });
+    setState({ entity, open: false, tabs: [] });
   }
-  function collapse() {
-    const target = trigger.current;
-    reset();
-    if (!target) return;
+  function restoreFocus(reopening: boolean) {
+    cancelFocus();
+    const from = trigger.current;
     focusFrame.current = requestAnimationFrame(() => {
       focusFrame.current = null;
-      if (target.isConnected && !target.closest('[inert], .hidden, [hidden]')) {
+      const target = reopening && (!narrow || !from?.isConnected) ? restore.current : from;
+      if (target?.isConnected && !target.closest('[inert], .hidden, [hidden]')) {
         target.focus({ preventScroll: true });
       }
     });
+  }
+  function collapse() {
+    setState({ ...current, open: false });
+    restoreFocus(true);
+  }
+  function reopen() {
+    cancelFocus();
+    if (tabs.length) setState({ ...current, open: true });
+  }
+  function closeAll() {
+    restoreFocus(false);
+    trigger.current = null;
+    setState({ entity, open: false, tabs: [] });
   }
   function open(spec: PreviewTabSpec | undefined, from: HTMLElement) {
     if (!spec) return;
@@ -55,7 +71,7 @@ export function usePreviewTabs(entity: string) {
     setState(prev => {
       const base = prev.entity === entity ? prev.tabs : [];
       return {
-        entity,
+        entity, open: true,
         activeId: spec.id,
         tabs: base.some(t => t.id === spec.id) ? base : [...base, spec],
       };
@@ -63,12 +79,13 @@ export function usePreviewTabs(entity: string) {
   }
   function close(id: string) {
     const next = tabs.filter(tab => tab.id !== id);
-    if (!next.length) return collapse();
-    setState({ entity, tabs: next, activeId: activeId === id ? next.at(-1)?.id : activeId });
+    if (!next.length) return closeAll();
+    setState({ entity, open: true, tabs: next, activeId: activeId === id ? next.at(-1)?.id : activeId });
   }
-  return { tabs, active, activeId, narrow, close, collapse, reset,
+  return { tabs, active, activeId, narrow, close, collapse, reset, reopen, closeAll, restore, open: current.open,
     activate: (id: string) => setState(prev => ({ ...prev, activeId: id })),
-    openFile: (href: string, label: string, from: HTMLElement) => open(filePreview(href, label), from),
+    openFile: (href: string, label: string, from: HTMLElement) =>
+      chatFile ? chatFile(href, label, from) : open(filePreview(href, label), from),
   };
 }
 
@@ -77,7 +94,19 @@ export function PreviewSplit({ preview, backLabel, children }: {
 }) {
   const { active, narrow } = preview;
   return <div className="object-split" data-split={Boolean(active)}>
-    <div className="object-primary scrollbar-subtle" inert={Boolean(active && narrow)}>{children}</div>
+    <div className="object-primary scrollbar-subtle" inert={Boolean(active && narrow)}>
+      {!preview.open && preview.tabs.length > 0 && <div className="split-reopen sticky top-0 z-20 flex justify-end bg-white/95 px-5 pt-2 pb-1.5 backdrop-blur-sm max-md:px-3">
+        <div className="inline-flex items-center rounded-full border border-line bg-white shadow-xs">
+          <button type="button" ref={preview.restore} onClick={preview.reopen} aria-label={`展开资料栏 (${preview.tabs.length})`}
+            className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-l-full px-2.5 text-xs font-medium text-control hover:bg-[#eef5f2] hover:text-brand">
+            <PanelRightOpen size={14} />展开资料栏<span className="count-pill">{preview.tabs.length}</span>
+          </button>
+          <button type="button" aria-label="关闭全部标签" title="关闭全部标签" onClick={preview.closeAll}
+            className="grid h-7 w-[26px] cursor-pointer place-items-center rounded-r-full border-l border-line text-muted hover:bg-[#f3f4f6] hover:text-ink"><X size={13} /></button>
+        </div>
+      </div>}
+      {children}
+    </div>
     {active && <PreviewPane {...preview} active={active} backLabel={backLabel} renderDomain={renderDomainPreview} />}
   </div>;
 }

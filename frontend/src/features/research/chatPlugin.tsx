@@ -148,10 +148,10 @@ export function useResearchChat({
     <span>研发模式</span> <X size={13} aria-hidden="true" />
   </Button> : null;
 
-  const workspaceViewSlot: ChatSlots['workspaceViewSlot'] = ({ transcript, evidence, narrowEvidence }) => (
+  const workspaceViewSlot: ChatSlots['workspaceViewSlot'] = ({ transcript, drawerToggle, evidence, narrowEvidence }) => (
     <div className="flex min-h-0 w-full flex-1 flex-col overflow-hidden">
-    {hasResearchTab && <div className="flex shrink-0 gap-1 border-b border-line bg-white px-3 py-1.5" role="tablist" aria-label="工作区标签页"
-      inert={narrowEvidence}
+    {hasResearchTab && <div className="workspace-tabs flex shrink-0 items-center gap-1 border-b border-line bg-white px-3 py-1.5" inert={narrowEvidence}>
+    <div className="flex gap-1" role="tablist" aria-label="工作区标签页"
       onKeyDown={(event) => {
         if ((event.target as HTMLElement).getAttribute('role') !== 'tab' || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
         event.preventDefault();
@@ -171,12 +171,14 @@ export function useResearchChat({
         <button type="button" className="mr-1 rounded-md p-1 text-control hover:bg-sidebar" aria-label="关闭研发任务标签"
           onClick={closeResearchTab}><X size={13} aria-hidden="true" /></button>
       </div>
+    </div>
+    {showResearch && drawerToggle}
     </div>}
       <div className="workspace-split relative flex min-h-0 w-full flex-1 overflow-hidden">
         <div className={`min-h-0 min-w-0 flex-1 flex-col ${showResearch ? 'hidden' : 'flex'}`}
           role={hasResearchTab ? 'tabpanel' : undefined} id={`${tabId}-chat-panel`}
           aria-labelledby={hasResearchTab ? `${tabId}-chat` : undefined} inert={Boolean(showResearch)}>
-          {transcript}
+          {transcript(Boolean(showResearch))}
         </div>
     {hasResearchTab && researchTask && <div role="tabpanel" id={`${tabId}-research-panel`} aria-labelledby={`${tabId}-research`}
       className={`scrollbar-subtle min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain ${showResearch ? '' : 'hidden'}`}
