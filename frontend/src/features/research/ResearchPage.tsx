@@ -1,3 +1,4 @@
+import { useExperimentStream, useExperimentUpdates } from './experimentApi';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Check,
@@ -34,6 +35,7 @@ import {
   researchPath,
   researchPhases,
   researchStatuses,
+  resolveBranchConversation,
   revisionSuffix,
 } from './api';
 import type { ResearchPhase, ResearchRevision, ResearchSummary, ResearchTask } from './api';
@@ -437,8 +439,13 @@ function CurrentResearch({
   const [observed, setObserved] = useState<ResearchTask | null>(null);
   const [adjusting, setAdjusting] = useState<ResearchPhase | null>(null);
   const [branchMenuOpen, setBranchMenuOpen] = useState(false);
+  const [branchesRevision, bumpBranches] = useState(0);
+  const onMapChanged = useCallback(() => {
+    // 绑定冲突也需要重新读取分支，即使任务回读的控制版本没有变化。
+    bumpBranches(version => version + 1);
+    onRefresh();
+  }, [onRefresh]);
   const [renamingBranch, setRenamingBranch] = useState<ResearchBranch | null>(null);
-  const [stoppingAutonomy, setStoppingAutonomy] = useState(false);
   const [draftSubmitting, setDraftSubmitting] = useState(false);
   const [draftRun, setDraftRun] = useState<string | null>(null);
   const draftRequest = useRef<string | null>(null);
@@ -460,9 +467,9 @@ function CurrentResearch({
   const git = workbench?.git;
   const counts = workbench?.counts;
   const latest = workbench?.latest_delivery;
-  const branches = useResource<{ items: ResearchBranch[] }>(
+  const branches = useResource<{ control_version: number; items: ResearchBranch[] }>(
     `${researchApi(task.id)}/branches`,
-    `${task.control_version}:${task.write_version ?? 1}:${task.head.id}:${viewedBranchName}`,
+    `${task.control_version}:${task.write_version ?? 1}:${task.head.id}:${viewedBranchName}:${branchesRevision}`,
   );
   const branchItems = branches.data?.items ?? [];
   const currentBranchMeta = branchItems.find((item) => item.id === viewedBranchId);
@@ -507,7 +514,7 @@ function CurrentResearch({
         next.set('branch', branchId);
         next.delete('action');
         next.delete('delivery');
-        ['node', 'revision', 'before', 'after', 'diff'].forEach((key) => next.delete(key));
+        ['series', 'attempt', 'view', 'node', 'revision', 'before', 'after', 'diff'].forEach((key) => next.delete(key));
         return next;
       },
       { replace: true, state: location.state },
@@ -522,6 +529,7 @@ function CurrentResearch({
         else next.set('tab', tab);
         next.delete('action');
         if (tab !== 'deliveries') next.delete('delivery');
+        if (tab !== 'experiments') ['series','attempt','view'].forEach(key=>next.delete(key));
         if (tab !== 'map') ['node', 'revision', 'before', 'after', 'diff'].forEach((key) => next.delete(key));
         return next;
       },
@@ -529,24 +537,6 @@ function CurrentResearch({
     );
   }
 
-  async function stopLegacyAutonomy() {
-    if (stoppingAutonomy) return;
-    setStoppingAutonomy(true);
-    setDraftError('');
-    try {
-      const next = await send<ResearchTask>(`${researchApi(task.id)}/control`, {
-        action: 'pause',
-        expected_control_version: task.control_version,
-        operation_id: crypto.randomUUID(),
-      });
-      remember(next);
-      onRefresh();
-    } catch (failure) {
-      setDraftError(messageOf(failure));
-    } finally {
-      setStoppingAutonomy(false);
-    }
-  }
 
   useEffect(() => {
     if (!draftRun) return;
@@ -585,8 +575,12 @@ function CurrentResearch({
     };
   }, [draftRun, onRefresh]);
 
-  const activeBranchConvId = currentBranchMeta?.active_conversation?.id
-    ?? (viewedBranchId === (task.write_branch_id ?? task.main_branch_id) ? task.home_conversation_id : null);
+  const branchConversation = resolveBranchConversation(viewedBranchId, branches, task.control_version);
+  const writingChat = viewedBranchId === (task.write_branch_id ?? task.main_branch_id) ? task.home_conversation_id : null;
+  const activeBranchConvId = branchConversation.id ?? (branchConversation.blocked ? writingChat : null);
+  const activeConversationBlocked = writingChat ? '' : branchConversation.blocked;
+  useExperimentStream(activeBranchConvId);
+  useExperimentUpdates(task.id, viewedBranchId, onRefresh);
   const tabRefs = useRef<Partial<Record<ResearchTab, HTMLButtonElement | null>>>({});
 
   useEffect(() => {
@@ -623,16 +617,10 @@ function CurrentResearch({
   const changes = git?.uncommitted_total ?? 0;
   const cleanWorktree = Boolean(counts?.commits_total && changes === 0);
   const tabBadges = {
-    brief: null, map: counts?.map_nodes, experiments: counts?.experiments_total,
+    brief: null, map: counts?.map_nodes, experiments: counts?.experiments_pending ? counts.experiments_pending + " 待处理" : counts?.experiments_total,
     commits: git?.latest_commit_short_hash ? commitLabel : null,
     deliveries: counts?.deliveries_pending ? `${counts.deliveries_pending} 待验收` : counts?.deliveries_total,
   };
-  const permit = workbench?.autonomy;
-  const legacyAutonomyActive = permit?.status === 'active';
-  const activeBudget = legacyAutonomyActive && permit?.budgets && permit.usage
-    ? ' · ' + permit.usage.model_requests + '/' + permit.budgets.model_requests + ' 请求 · 剩余 '
-      + Math.max(0, Math.ceil((permit.budgets.active_seconds - permit.usage.active_ms / 1000) / 60)) + ' 分钟'
-    : '';
   const activeBranches = branchItems.filter((item) => !item.archived_at);
   const archivedBranches = branchItems.filter((item) => Boolean(item.archived_at));
   const canRenameCurrent = Boolean(currentBranchMeta && !isMainBranch && !viewedBranchArchived && task.status === 'open');
@@ -758,21 +746,6 @@ function CurrentResearch({
             </div>
           </div>
           <div className="relative flex flex-wrap items-center gap-2 max-md:w-full">
-            {legacyAutonomyActive && (
-              <span className="inline-flex items-center gap-2 rounded-lg border border-[#cde0d8] bg-[#eef5f2] px-2.5 py-1 text-xs font-medium text-brand">
-                <span className="size-2 rounded-full bg-current animate-pulse motion-reduce:animate-none" />
-                <span>遗留自主推进运行中{activeBudget}</span>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  compact
-                  disabled={stoppingAutonomy}
-                  onClick={() => void stopLegacyAutonomy()}
-                >
-                  {stoppingAutonomy ? '停止中…' : '停止'}
-                </Button>
-              </span>
-            )}
             <ResearchZipLink task={task.id} branch={viewedBranchId}>导出 Markdown (.zip)</ResearchZipLink>
             <ResearchConversationControl
               key={viewedBranchId}
@@ -875,7 +848,7 @@ function CurrentResearch({
               className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 border-b-2 border-transparent px-3 py-2 text-sm text-control whitespace-nowrap transition-colors hover:text-ink aria-selected:border-brand aria-selected:font-semibold aria-selected:text-brand"
             >
               {label}
-              {tabBadges[id] != null && <span className={id === 'deliveries' && counts?.deliveries_pending
+              {tabBadges[id] != null && <span className={(id === 'deliveries' && counts?.deliveries_pending) || (id === 'experiments' && counts?.experiments_pending)
                 ? 'rounded-full bg-[#b45309] px-1.5 py-0.5 text-[10.5px] text-white'
                 : 'rounded-full border border-line bg-canvas px-1.5 py-0.5 text-[10.5px] text-control'}>
                 {tabBadges[id]}
@@ -926,11 +899,11 @@ function CurrentResearch({
 
       {/* Tab 2: 研究地图 */}
       {activeTab === 'map' && <EmbeddedResearchMap taskId={task.id} branchId={viewedBranchId}
-        activeConversationId={activeBranchConvId ?? undefined} workbenchQuery={params} onWorkbenchQuery={(next) =>
-        setParams({ tab: 'map', ...(params.get('branch') ? { branch: viewedBranchId } : {}), ...next }, { replace: true, state: location.state })} onChanged={onRefresh} />}
+        activeConversationId={activeBranchConvId} activeConversationBlocked={activeConversationBlocked} workbenchQuery={params} onWorkbenchQuery={(next) =>
+        setParams({ tab: 'map', ...(params.get('branch') ? { branch: viewedBranchId } : {}), ...next }, { replace: true, state: location.state })} onChanged={onMapChanged} />}
 
       {/* Tab 3: 独立实验 */}
-      {activeTab === 'experiments' && <EmbeddedResearchExperiments taskId={task.id} branchId={viewedBranchId} />}
+      {activeTab === 'experiments' && <EmbeddedResearchExperiments onChanged={onRefresh} taskId={task.id} branchId={viewedBranchId} />}
 
       {/* Tab 4: 分支与提交 */}
       {activeTab === 'commits' && (
@@ -1049,14 +1022,6 @@ export function ResearchPage({ defaultTab = 'brief' }: { defaultTab?: ResearchTa
     ? researchApi(taskId) + (selectedBranch ? `?branch_id=${encodeURIComponent(selectedBranch)}` : '')
     : null;
   const task = useResource<ResearchTask>(taskUrl, reload);
-  const permitStatus = task.data?.workbench?.autonomy?.status;
-  useEffect(() => {
-    if (permitStatus !== 'active') return;
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') refresh();
-    }, 5000);
-    return () => window.clearInterval(timer);
-  }, [permitStatus, refresh]);
   if (taskId && branchId && revisionId) {
     return <FixedRevision taskId={taskId} branchId={branchId} revisionId={revisionId} />;
   }

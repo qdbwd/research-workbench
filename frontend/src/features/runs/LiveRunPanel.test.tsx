@@ -46,7 +46,7 @@ const baseRun: Run = {
   conversation_id: 'conv-1',
   kind: 'agent',
   status: 'running',
-  task: '自主研发推进',
+  task: '研发自动任务',
   input: {
     publication_mode: 'preview',
     knowledge_only: false,

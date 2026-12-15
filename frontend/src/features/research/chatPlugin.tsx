@@ -71,6 +71,8 @@ export function useResearchChat({
     setResearchTab(null);
     requestAnimationFrame(() => strip.current?.focus({ preventScroll: true }));
   }
+  const intent=searchParams.get('followup_intent');
+  const experiment=intent==='experiment';
   const followupId = searchParams.get('followup_node');
   const followupRevision = searchParams.get('followup_revision');
   const followup = useResource<ResearchMap>(researchTask && followupId
@@ -86,13 +88,14 @@ export function useResearchChat({
   const loadingFollowup = Boolean(followupId && (research.loading || followup.loading));
   const clearFollowup = useCallback(() => {
     setSearchParams((previous) => {
-      if (previous.get('followup_node') !== followupId || previous.get('followup_revision') !== followupRevision) return previous;
+      if (previous.get('followup_intent')!==intent || previous.get('followup_node') !== followupId || previous.get('followup_revision') !== followupRevision) return previous;
       const next = new URLSearchParams(previous);
       next.delete('followup_node');
+      next.delete('followup_intent');
       next.delete('followup_revision');
       return next;
     }, { replace: true });
-  }, [followupId, followupRevision, setSearchParams]);
+  }, [followupId, followupRevision, intent, setSearchParams]);
 
   const researchBound = Boolean(researchTask && !['closed', 'completed'].includes(researchTask.status));
   useEffect(() => {
@@ -130,7 +133,7 @@ export function useResearchChat({
 
   const composerContextSlot = followupId && <div className="mb-2 flex min-w-0 items-center gap-2 rounded-[11px] border border-[#cde0d8] bg-[#eef5f2] px-3 py-1.5 text-xs text-brand">
     <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-      {followupNode ? '追问地图议题：' + followupNode.question : loadingFollowup ? '正在读取地图议题…' : '无法读取该地图议题'}
+      {followupNode ? (experiment?'针对节点《'+followupNode.question+'》起草或推进独立实验':'追问地图议题：' + followupNode.question) : loadingFollowup ? '正在读取地图议题…' : '无法读取该地图议题'}
     </span>
     <Button type="button" variant="secondary" compact aria-label="移除地图追问锚点"
       disabled={Boolean(composerState.record?.pending)} onClick={clearFollowup}><X size={13} /></Button>
@@ -198,7 +201,7 @@ export function useResearchChat({
     </div>
   );
   const context = followupNode ? [
-    '【追问地图议题】', '节点 ID：' + followupNode.id, '主题：' + followupNode.question,
+    experiment?'【针对节点《'+followupNode.question+'》起草或推进独立实验】请补齐五项实验设计，区分公开输入与仅裁判可见的留出真值，提交评测裁判草稿供我审阅。':'【追问地图议题】', '节点 ID：' + followupNode.id, '主题：' + followupNode.question,
     '状态：' + (nodeStatuses[followupNode.status] ?? followupNode.status),
     '结论：' + (followupNode.conclusion || '尚无结论'),
   ].join('\n') : undefined;

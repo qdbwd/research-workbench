@@ -1,5 +1,5 @@
 export type PreviewKind = 'excerpt' | 'web_snapshot' | 'source' | 'delivery' | 'workspace' | 'screenshot'
-  | 'changeset' | 'knowledge' | 'research_delivery' | 'research_experiment';
+  | 'changeset' | 'knowledge' | 'research_delivery' | 'research_experiment' | 'experiment_artifact' | 'experiment_verifier';
 
 export type PreviewTabSpec = {
   id: string;
@@ -9,6 +9,9 @@ export type PreviewTabSpec = {
   fullUrl: string;
   downloadUrl?: string;
   line?: number;
+  seriesId?: string;
+  script?: string;
+  image?: boolean;
 };
 
 export type OpenPreview = (spec: PreviewTabSpec, trigger: HTMLElement) => void;
@@ -16,7 +19,7 @@ export type OpenPreview = (spec: PreviewTabSpec, trigger: HTMLElement) => void;
 export const previewLabels: Record<PreviewKind, string> = {
   excerpt: '摘录与回执', web_snapshot: '临时网页快照', source: '采集资料', delivery: '交付文件', workspace: '工作区文件',
   screenshot: '网页截图', changeset: '知识草稿', knowledge: '已发布知识',
-  research_delivery: '研发成果', research_experiment: '独立实验',
+  research_delivery: '研发成果', research_experiment: '独立实验', experiment_artifact: '实验产物', experiment_verifier: '评测裁判源码',
 };
 
 export function sourcePreview(id: string, title: string, url: string, version?: string | null): PreviewTabSpec {

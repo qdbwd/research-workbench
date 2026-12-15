@@ -131,7 +131,7 @@ describe('EXEC-25 F1–F2: 聊天体验、侧栏联动与内嵌面板', () => {
     expect(await screen.findByText('新分支干净会话')).toBeVisible();
   });
 
-  it('F1: ResearchDockLip shows read-only Q&A hint when completed and omits old autonomy button', () => {
+  it('F1: ResearchDockLip shows read-only Q&A hint when completed and omits retired button', () => {
     const completed = sampleTask({ status: 'completed', conversation_branch_id: 'branch-alt', conversation_branch_name: 'RFC-B' });
     render(
       <MemoryRouter>
@@ -143,7 +143,7 @@ describe('EXEC-25 F1–F2: 聊天体验、侧栏联动与内嵌面板', () => {
       </MemoryRouter>,
     );
     expect(screen.getByText(/已验收里程碑 · 当前对话仅支持只读核对问答/)).toBeVisible();
-    expect(screen.queryByRole('button', { name: /自主推进/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /自主.*推进/ })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: '开启新一轮' })).toHaveAttribute(
       'href',
       '/research/task-exec25?tab=deliveries&branch=branch-alt',
@@ -249,11 +249,11 @@ describe('EXEC-25 F3–F4: 多分支工作台、防串态、Commit 术语与成�
     );
 
     expect(await screen.findByRole('heading', { name: /支付网关高并发防雪崩改造/ })).toBeVisible();
-    // 5-Tab 完整保留且不含旧自主推进入口
+    // 5-Tab 完整保留且不含已退役的旧授权入口
     for (const tabName of ['简报与方法', '研究地图', '独立实验', '分支与提交', '研发成果']) {
       expect(screen.getByRole('tab', { name: new RegExp('^' + tabName) })).toBeVisible();
     }
-    expect(screen.queryByRole('button', { name: /自主推进/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /自主.*推进/ })).not.toBeInTheDocument();
 
     // 顶栏分支菜单：main 禁用重命名，切至 RFC-B 后可重命名
     await user.click(screen.getByRole('button', { name: '切换查看分支' }));
@@ -719,24 +719,15 @@ describe('EXEC-25 F5–F6: 记忆回收站、复盘清理、Toggle 弹窗、学�
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {
-        if (url.includes('/experiments')) {
-          return Response.json({
-            enabled: true,
-            items: [{
-              id: 'exp-1',
-              branch_id: 'branch-old',
-              source_revision_id: 'rev-old',
-              question: '归档分支实验',
-              hypothesis: '归档后应只读',
-              status: 'completed',
-              image: 'python:3.12',
-              script_sha256: 'a'.repeat(64),
-              case_count: 2,
-              timeout_seconds: 30,
-              result: null,
-            }],
-          });
-        }
+        if (url.includes('/experiment-series')) return Response.json([]);
+        const legacy = {
+          id: 'exp-1', legacy: true, branch_id: 'branch-old', source_revision_id: 'rev-old',
+          question: '归档分支实验', hypothesis: '归档后应只读', status: 'completed',
+          image: 'python:3.12', script_sha256: 'a'.repeat(64), case_count: 2, timeout_seconds: 30,
+          result: null, artifacts: [],
+        };
+        if (url.includes('/experiments/exp-1')) return Response.json(legacy);
+        if (url.includes('/experiments')) return Response.json({ enabled: true, items: [legacy] });
         return Response.json(archivedTask);
       }),
     );
@@ -746,6 +737,10 @@ describe('EXEC-25 F5–F6: 记忆回收站、复盘清理、Toggle 弹窗、学�
       </MemoryRouter>,
     );
     expect(await screen.findByText(/当前分支已归档为只读/)).toBeVisible();
-    expect(screen.queryByRole('button', { name: '准备复现' })).not.toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /早期版本实验/ }));
+    await user.click(await screen.findByRole('button', { name: /归档分支实验/ }));
+    expect(await screen.findByRole('heading', { name: '归档分支实验' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: '原样复现' })).not.toBeInTheDocument();
   });
 });

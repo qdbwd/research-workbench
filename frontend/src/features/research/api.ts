@@ -2,6 +2,23 @@ import type { Brief } from './ResearchBrief';
 import { send } from '../../shared/api/api';
 
 export type BranchConversation = { id: string; title: string };
+export type BranchConversationList = { control_version: number; items: { id: string; active_conversation?: BranchConversation | null }[] };
+
+/** 分支列表显式返回 null 才代表没有活跃对话，未查到记录不能据此覆盖会话。 */
+export function resolveBranchConversation(branchId: string | undefined, resource: {
+  data: BranchConversationList | null;
+  loading: boolean;
+  error: string;
+}, controlVersion?: number) {
+  const conversation = resource.data?.items?.find(branch => branch.id === branchId)?.active_conversation;
+  const id = conversation?.id ?? null;
+  // 跨请求可能只先刷新了任务：旧列表确认的空会话不能配合较新的绑定控制版本。
+  const mismatched = conversation === null && (controlVersion === undefined || resource.data?.control_version !== controlVersion);
+  const blocked = resource.error ? '分支会话读取失败'
+    : resource.loading || !branchId || mismatched ? '正在核对分支会话'
+      : id || conversation === null ? '' : '分支会话读取失败';
+  return { id, blocked };
+}
 export type HistoryConversation = BranchConversation & { created_at: string; superseded_at: string | null };
 export type ResearchDocuments = { research_rules_md: string; handoff_md: string };
 export type MaterialCategory = 'raw' | 'note' | 'experiment' | 'reference';
@@ -95,11 +112,6 @@ export type ResearchTask = ResearchSummary & {
       latest_commit_message: string | null; uncommitted_node_changes: number;
       uncommitted_brief_changed: boolean; uncommitted_total: number;
     };
-    autonomy: {
-      status: string; reason: string | null;
-      budgets?: { model_requests: number; active_seconds: number };
-      usage?: { model_requests: number; active_ms: number };
-    } | null;
     latest_delivery: {
       id: string; title: string; status: string; source_revision_id: string;
       acceptance_commit_id: string | null; knowledge_draft_id: string | null;
@@ -149,9 +161,9 @@ type ConversationBinding = {
   title?: string;
 };
 
-export function bindResearchConversation(task: ResearchTask, operationId: string, options: ConversationBinding) {
+export function bindResearchConversation(task: ResearchTask, operationId: string, options: ConversationBinding, signal?:AbortSignal) {
   return send<ResearchConversationResult>(researchApi(task.id) + '/conversation/bind',
-    { ...options, operation_id: operationId, expected_control_version: task.control_version });
+    { ...options, operation_id: operationId, expected_control_version: task.control_version }, 'POST', signal);
 }
 
 export function activateResearchConversation(task: ResearchTask, operationId: string, branchId: string, conversationId: string) {

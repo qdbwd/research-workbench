@@ -1,0 +1,130 @@
+import { useEffect, useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import { useResource } from '../../shared/api/api';
+import { Button } from '../../shared/ui/Button';
+import { Select } from '../../shared/ui/Select';
+import { ErrorBox } from '../../shared/ui/components';
+import { StatusPill } from '../../shared/ui/StatusPill';
+import { returnLinkState } from '../../shared/ui/Workbench';
+import { researchPath, revisionSuffix, type ResearchTask } from './api';
+import type { OpenPreview } from '../chat/preview/spec';
+import { labels, runPath, verdicts, type Attempt, type Detail, type RunAction, type RunDetail } from './experimentApi';
+import { ExperimentDialog, codeClass, Diff } from './ExperimentDialog';
+import { ResearchExperimentResult } from './ExperimentResult';
+
+export const panel='grid min-w-0 gap-3.5 rounded-2xl border border-line bg-white px-5 py-[18px] max-md:p-3.5';
+export const row='flex flex-wrap items-center gap-2';
+export const tableWrap='min-w-0 max-h-[360px] overflow-auto rounded-xl border border-line';
+export const table='w-full border-collapse text-left text-[12.5px] [&_th]:sticky [&_th]:top-0 [&_th]:bg-canvas [&_th]:text-muted [&_th]:whitespace-nowrap [&_th]:p-2.5 [&_td]:border-t [&_td]:border-line [&_td]:p-2.5 [&_td]:align-top';
+export function Subtabs({names,current,select}:{names:string[];current:number;select:(index:number)=>void}){
+  return <div className="flex flex-wrap gap-1.5" role="tablist">{names.map((name,i)=>
+    <button type="button" role="tab" aria-selected={current===i} key={i} onClick={()=>select(i)}
+      className="cursor-pointer rounded-full border border-line bg-white px-3 py-1 text-xs font-medium text-control hover:bg-canvas aria-selected:border-[#cde0d8] aria-selected:bg-[#eef5f2] aria-selected:font-semibold aria-selected:text-brand">{name}</button>)}</div>
+}
+function Status({run:r}:{run:Attempt}){
+  return <span className="flex flex-wrap gap-1"><StatusPill tone={r.status==='awaiting_approval'?'warning':'neutral'}>{labels[r.status]??'待核对'}</StatusPill>
+    {r.verdict && <StatusPill tone={r.verdict==='keep'?'success':r.verdict==='crash'?'danger':r.verdict==='needs_review'?'warning':'neutral'}>{verdicts[r.verdict]}</StatusPill>}</span>
+}
+export function Board({series:s,selected,choose}:{series:Detail;selected?:string;choose:(id:string)=>void}){
+  if(!s.leaderboard.length) return <div className="rounded-xl border border-dashed border-line p-6 text-center text-muted">
+    <strong>尚无实验运行记录</strong><br/>{s.status==='draft'?'请先审阅实验设计框架、输入与裁判，锁定后再提交基线实验。':
+      s.status==='locked'?'可在研发对话中提交第 1 轮基线运行，或开启有界自动迭代。':'本系列已归档。'}</div>;
+  return <div className={tableWrap}><table className={table}><thead><tr>
+    {['轮次','状态 / 判定',s.metric_spec.primary_metric,'较基线','硬约束','耗时','本轮单变量假设改动'].map((title,i)=><th key={i} className={i===1?'min-w-28':i===4?'min-w-40':undefined}>{title}</th>)}
+  </tr></thead><tbody>{s.leaderboard.map(r=>{
+    const delta=r.metrics?.delta_vs_baseline, best=s.baseline_experiment_id===r.id;
+    const good=delta && (s.metric_spec.direction==='maximize'?delta>0:delta<0);
+    return <tr key={r.id} onClick={()=>choose(r.id)} className={'cursor-pointer hover:bg-canvas '+(selected===r.id?'bg-[#f3f9f6]':'')}>
+      <td className={best?'shadow-[inset_3px_0_0_#225d4d]':''}><button type="button" className="cursor-pointer font-semibold text-brand" aria-pressed={selected===r.id}>#{r.iteration_no}</button>
+        {best && <StatusPill tone="success">最佳</StatusPill>}</td>
+      <td className="min-w-28"><Status run={r}/></td><td>{r.metrics?.primary_value??'—'}</td>
+      <td className={'whitespace-nowrap '+(!delta?'text-muted':good?'text-brand':'text-danger')}>{delta==null?'—':(delta>0?'+':'')+Number(delta.toPrecision(5))}</td>
+      <td className="min-w-40">{!r.metrics?'—':!s.metric_spec.constraints.length?'无约束':r.metrics.constraints_passed?'全部通过':
+        <span className="text-danger">超标 {r.metrics.failed_constraints.map(c=>c.metric+'='+(r.metrics?.values[c.metric]??'缺失')+'（限 '+c.op+c.value+'）').join('、')}</span>}</td>
+      <td className="whitespace-nowrap">{r.duration_ms==null?'—':r.duration_ms+'ms'}</td><td className="min-w-36">{r.hypothesis_delta}</td>
+    </tr>
+  })}</tbody></table></div>
+}
+export const taskReadonlyReason='当前任务未开放，仅可查看或处理实验收尾。';
+export const archiveReason=(branchArchived:boolean,seriesArchived=false)=>
+  branchArchived?'当前分支已归档为只读':seriesArchived?'该实验系列已归档为只读':'';
+export type Controls={task:ResearchTask;version:number;branchArchived:boolean;taskReadonly:boolean;unavailable:string;open:OpenPreview;refresh:()=>void;choose:(id:string)=>void};
+export function RunCard({series:s,id,task,version,branchArchived,taskReadonly,unavailable,open,refresh,choose}:Controls & {series?:Detail;id:string}){
+  const location=useLocation();
+  const [compare,setCompare]=useState<string|null>(null);
+  const [tab,setTab]=useState(0);
+  const [action,setAction]=useState<RunAction>();
+  const url=runPath(task.id,id);
+  const detail=useResource<RunDetail>(url+(compare?'?diff_against='+encodeURIComponent(compare):''),version);
+  // 更换对比轮次时保留同一次运行的最后详情，不借用另一轮或另一分支的响应。
+  const [previous,setPrevious]=useState<{url:string;data:RunDetail}>();
+  useEffect(()=>{
+    if(detail.data) setPrevious({url,data:detail.data});
+  },[url,detail.data]);
+  const r=detail.data??(detail.loading&&previous?.url===url?previous.data:null);
+  if(!r) return <ErrorBox message={detail.error}/>;
+  const other=s?.leaderboard.filter(item=>item.id!==id)??[];
+  const logs=r.artifacts.filter(a=>['stdout.log','stderr.log'].includes(a.name));
+  const files=r.artifacts.filter(a=>!logs.includes(a));
+  const href=(name:string)=>url+'/artifacts/'+encodeURIComponent(name);
+  const back=returnLinkState(location,'返回独立实验');
+  const root=researchPath(task.id);
+  const archived=archiveReason(branchArchived,!r.legacy&&s?.status==='archived');
+  const reason=(op:RunAction)=>archived||(['acknowledge_stop','cancel','reject'].includes(op)?''
+    : (taskReadonly?taskReadonlyReason:'')||(['approve','reproduce'].includes(op)?unavailable:''));
+  const button=(op:RunAction,label:string)=><Button compact variant={op==='approve'||op==='acknowledge_stop'?'primary':'secondary'} title={reason(op)} disabled={!!reason(op)} onClick={()=>setAction(op)}>{label}</Button>;
+  return <section className={panel} aria-busy={detail.loading}>
+    <ErrorBox message={detail.error}/>
+    <header className={row+' justify-between'}>
+      <div className={row}><h3 className="m-0 text-[15px] font-semibold">{r.legacy?r.question:'第 '+r.iteration_no+' 轮运行详情'}</h3><Status run={r}/></div>
+      {r.status==='unknown'&&button('acknowledge_stop','确认已停（解锁交付）')}
+    </header>
+    <div className={row+' text-xs text-muted'}>
+      {new Date(r.created_at).toLocaleString()}{r.exit_code!=null && ' · 退出码 '+r.exit_code}
+      {r.reproduced_from && ' · 复现自 #'+s?.leaderboard.find(x=>x.id===r.reproduced_from)?.iteration_no}
+      <Link to={root+revisionSuffix(r.branch_id)+'/'+encodeURIComponent(r.source_revision_id)} state={back}>固定研究版本 ↗</Link>
+      {r.evidence_id && <Link to={root+'/evidence/'+encodeURIComponent(r.evidence_id)} state={back}>查看实验回执和全部指标 ↗</Link>}
+    </div>
+    <div className="rounded-xl bg-canvas p-3"><strong className="block text-xs text-muted">{r.legacy?'实验假设':'本轮单变量假设改动'}</strong>{r.hypothesis_delta||r.hypothesis}</div>
+    {r.reason && <span>{r.reason}</span>}
+    {r.legacy?<><span>早期版本只读记录 · {r.image} · {r.case_count} 题 · {r.timeout_seconds} 秒</span>
+      <div>脚本 SHA256 · <code>{r.script_sha256.slice(0,16)}…</code></div>
+      <ResearchExperimentResult result={r.result} status={r.status}/></>:<>
+      {r.metrics && <div className="grid max-h-48 gap-2 overflow-auto text-xs">
+        <div className={row}>全部实测指标 {Object.entries(r.metrics.values).map(([key,v])=><span className="rounded-md bg-canvas p-1" key={key}>{key} = {v}</span>)}</div>
+        {s?.metric_spec.constraints.map((c,i)=>{
+          const failed=r.metrics?.failed_constraints.some(x=>x.metric===c.metric&&x.op===c.op&&x.value===c.value);
+          return <span key={i} className={failed?'text-danger':'text-brand'}>{c.metric} = {r.metrics?.values[c.metric]??'缺失'}（要求 {c.op} {c.value} · {failed?'超标':'通过'}）</span>
+        })}
+      </div>}
+      <div className={row}>
+        {r.status==='awaiting_approval' && <>{button('approve','审阅并决策（批准 / 驳回）')}{button('reject','驳回提案')}</>}
+        {['awaiting_approval','approved','dispatched','running'].includes(r.status)&&button('cancel','取消运行')}
+        {r.verdict==='needs_review'&&button('review_verdict','人工复核：采纳 / 舍弃')}
+        {(r.verdict==='discard'||r.verdict==='crash')&&button('record_ruled_out','写入节点已排除方向')}
+        {['completed','failed','timed_out','cancelled','stale'].includes(r.status)&&button('reproduce','原样复现')}
+      </div>
+      <Subtabs names={['代码差异','完整脚本','运行日志'+(r.stderr_preview?'（含报错）':''),'图表与数据（'+files.length+'）']} current={tab} select={setTab}/>
+      {tab===0&&<>
+        {!!other.length&&<Select aria-label="对比基线" value={r.diff_against_id??''} onValueChange={setCompare}>
+          {!r.diff_against_id&&<Select.Option value="" disabled>选择对比轮次</Select.Option>}
+          {other.map(o=><Select.Option value={o.id} key={o.id}>第 {o.iteration_no} 轮{o.id===s?.baseline_experiment_id?' · 当前最佳基线':''}</Select.Option>)}
+        </Select>}
+        {r.diff_against_id?<Diff text={r.unified_diff||'脚本一致'}/>:<>尚无对比基线，以下展示完整脚本。<pre className={codeClass}>{r.experiment_script}</pre></>}
+      </>}
+      {tab===1&&<pre className={codeClass}>{r.experiment_script||'未保存脚本'}</pre>}
+      {tab===2&&<>日志预览（末尾 8 KiB）
+        {logs.map(a=><a key={a.name} href={href(a.name)} download={a.name}>下载完整 {a.name}</a>)}
+        标准输出<pre className={codeClass}>{r.stdout_preview||'暂无输出'}</pre>错误输出<pre className={codeClass}>{r.stderr_preview||'暂无错误'}</pre>
+      </>}
+      {tab===3&&<div className="grid max-h-72 gap-2 overflow-auto">{files.length?files.map(a=><div key={a.name} className={row+' rounded-xl border border-line p-3'}>
+        <span className="mr-auto">{a.name} · {a.bytes} 字节</span>
+        <Button compact variant="secondary" onClick={e=>open({id:href(a.name),kind:'experiment_artifact',seriesId:s?.id,label:a.name,
+          endpoint:href(a.name),fullUrl:href(a.name),image:a.mime_type==='image/png'},e.currentTarget)}>右侧分栏预览</Button>
+        <a href={href(a.name)} download={a.name}>下载</a>
+      </div>):'暂无图表与数据产物。'}</div>}
+    </>}
+    {action && <ExperimentDialog task={task} series={s} run={r} action={action} disabled={reason(action)} rejectDisabled={reason('reject')} onClose={()=>setAction(undefined)}
+      onConflict={refresh} onSuccess={next=>{setAction(undefined);refresh();if(next) choose(next)}}/>}
+  </section>
+}

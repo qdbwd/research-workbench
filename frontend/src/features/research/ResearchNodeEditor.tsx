@@ -1,6 +1,8 @@
+import { Link } from 'react-router-dom';
+import { experimentLink, premiseSeries, type Series } from './experimentApi';
 import { Select } from '../../shared/ui/Select';
-import { useId, useRef, useState } from 'react';
-import { ApiError, messageOf, send } from '../../shared/api/api';
+import { useEffect, useId, useRef, useState } from 'react';
+import { ApiError, messageOf, send, useResource } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
 import { Dialog } from '../../shared/ui/Dialog';
 import { ErrorBox } from '../../shared/ui/components';
@@ -27,6 +29,11 @@ export function ResearchNodeEditor({ task, map, node, onSaved, onClose, onConfli
   draft?: ResearchNodeDraft;
   onDraft?: (draft: ResearchNodeDraft) => void;
 }) {
+  const request=useRef<AbortController|null>(null);
+  useEffect(()=>()=>request.current?.abort(),[]);
+  const [lock,setLock]=useState<ApiError>();
+  const series=useResource<Series[]>(lock?researchApi(task.id)+'/experiment-series?branch_id='+encodeURIComponent(map.branch_id??task.head.branch_id):null);
+  const blocking=lock&&node?premiseSeries(node.id,map.nodes,series.data??[]):[];
   const formId = useId();
   const formRef = useRef<HTMLFormElement>(null);
   const [error, setError] = useState('');
@@ -71,10 +78,19 @@ export function ResearchNodeEditor({ task, map, node, onSaved, onClose, onConfli
     }
     setBusy(true);
     setError('');
+    setLock(undefined);
+    const controller=new AbortController();request.current=controller;
     try {
-      const result = await send<{ map: ResearchMap }>(base, { ...body, operation_id: pending.current.key });
+      const result = await send<{ map: ResearchMap }>(base, { ...body, operation_id: pending.current.key },'POST',controller.signal);
+      if(controller.signal.aborted) return;
       onSaved(result.map);
     } catch (failure) {
+      if(controller.signal.aborted)return;
+      if(failure instanceof ApiError && failure.status===409&&failure.code==='experiment_premise_locked'){
+        setLock(failure);
+        formRef.current?.scrollIntoView?.({block:'start'});
+        return;
+      }
       setError(messageOf(failure));
       if (failure instanceof ApiError && (failure.code === 'map_conflict' || failure.code === 'map_unavailable')) {
         pending.current = null;
@@ -99,6 +115,11 @@ export function ResearchNodeEditor({ task, map, node, onSaved, onClose, onConfli
       event.preventDefault();
       void save(event.currentTarget);
     }}>
+      {lock && <div role="alert" className="grid gap-2 rounded-xl border border-[#eed7ab] bg-[#fef8ec] p-3 text-sm text-[#80551d]">
+        <strong>实验前提已锁定</strong>{lock.message}
+        {blocking.map(item=><Link key={item.id} to={experimentLink(task.id,item.branch_id,item.target_node_id,item.id)}>查看锁定前提的实验 · {item.title}</Link>)}
+        <ErrorBox message={series.error}/>
+      </div>}
       {remove && <p>将《{node?.question}》从当前地图移除。原版本可以继续查看。</p>}
       {!remove && <>
         <label className="grid gap-1 text-sm font-semibold">具体问题

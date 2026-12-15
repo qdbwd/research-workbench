@@ -37,7 +37,7 @@ const task: ResearchTask = {
     available_skills: [{ name: 'deep-research', description: '受管深度调研' }],
     stage_prompts: { version: 2, common: '共用段', exploration: '探索段', investigation: '调研段',
       validation: '完整核查指令', synthesis: '综合段' },
-    autonomy: null, latest_delivery: null,
+    latest_delivery: null,
   },
 };
 const node: ResearchMap['nodes'][number] = {

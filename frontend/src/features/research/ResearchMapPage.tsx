@@ -1,20 +1,23 @@
+import { experimentLink, labels, useExperimentUpdates, useExperimentStream, type Series, type Attempts } from './experimentApi';
+import { SeriesSummary } from './ResearchExperimentsPage';
 import { PreviewSplit, usePreviewTabs } from '../chat/preview/usePreviewTabs';
 import { Select } from '../../shared/ui/Select';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { FlaskConical, GitBranch, Map as MapIcon, Plus } from 'lucide-react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ApiError, messageOf, send, useResource } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
 import { ErrorBox, Markdown, ObjectLink } from '../../shared/ui/components';
 import { StatusPill } from '../../shared/ui/StatusPill';
 import { BackLink, WorkbenchHeading, WorkbenchPanel } from '../../shared/ui/Workbench';
-import { displayResearchTitle, researchApi, researchPath, revisionSuffix, type ResearchTask } from './api';
+import { bindResearchConversation, displayResearchTitle, researchApi, researchPath, resolveBranchConversation, revisionSuffix, type BranchConversationList, type ResearchTask } from './api';
 import { visibleNodeExcerpts, nodeStatuses, type ResearchMap, type ResearchNode } from './mapApi';
 import { ResearchMapCanvas, ResearchMapGraph } from './ResearchCommitMap';
 import { ResearchNodeEditor, type ResearchNodeDraft } from './ResearchNodeEditor';
 
-function NodeDetail({ node, version, nodes, onSelect, metadataOnly = false, preview, taskId, branchParam }: {
-  node?: ResearchNode;
+function NodeDetail({ node, series, seriesLoading, seriesError, onRetrySeries, version, nodes, onSelect, metadataOnly = false, preview, taskId, branchParam }: {
+  node?: ResearchNode; series?:Series[];
+  seriesLoading: boolean; seriesError: string; onRetrySeries: () => void;
   taskId?: string;
   branchParam?: string;
   version?: number;
@@ -62,12 +65,20 @@ function NodeDetail({ node, version, nodes, onSelect, metadataOnly = false, prev
     {!metadataOnly && taskId && <>
       <section className="rounded-xl border border-line bg-white p-3.5">
         <h4 className="m-0 mb-2 text-sm font-semibold">关联实验验证</h4>
+        {seriesError&&<div className="mb-2">
+          <ErrorBox message={'关联实验加载失败：'+seriesError}/>
+          <Button compact variant="secondary" onClick={onRetrySeries}>重试加载关联实验</Button>
+        </div>}
+        {seriesLoading&&!series&&<p role="status" className="m-0 text-xs text-muted">正在读取关联实验…</p>}
+        <div className="grid max-h-64 gap-2 overflow-auto">{series?.map(item=>
+          <Link key={item.id} className="grid min-w-0 gap-1 rounded-xl border border-line p-3 hover:border-brand"
+            to={experimentLink(taskId,item.branch_id,item.target_node_id,item.id)}><SeriesSummary series={item}/></Link>)}</div>
         {node.linked_experiments?.map((experiment) => <Link key={experiment.id}
           className="button button-secondary mb-1 flex justify-start text-left text-xs"
           to={researchPath(taskId) + '?tab=experiments&attempt=' + encodeURIComponent(experiment.id) + branchSuffix}>
-          <FlaskConical size={13} className="shrink-0" aria-hidden="true" /> {experiment.question} · {experiment.status === 'completed' ? '已完成' : experiment.status}
+          <FlaskConical size={13} className="shrink-0" aria-hidden="true" /> {experiment.question} · {labels[experiment.status] ?? '待核对'}
         </Link>)}
-        {!node.linked_experiments?.length && <p className="m-0 text-xs text-muted">暂无关联实验。</p>}
+        {!seriesLoading && !seriesError && !series?.length && !node.linked_experiments?.length && <p className="m-0 text-xs text-muted">暂无关联实验。</p>}
       </section>
       <section className="rounded-xl border border-line bg-white p-3.5">
         <h4 className="m-0 mb-2 text-sm font-semibold">关联研发成果</h4>
@@ -93,8 +104,9 @@ function NodeDetail({ node, version, nodes, onSelect, metadataOnly = false, prev
   </article>;
 }
 
-function ResearchMapScreen({ taskId, branchId, activeConversationId, query, setQuery, initialNodeId, onChanged, onShowVersions, embedded = false }: {
-  taskId: string; branchId?: string; activeConversationId?: string; query: URLSearchParams; setQuery: (next: Record<string, string>) => void;
+function ResearchMapScreen({ taskId, branchId, activeConversationId, activeConversationBlocked, query, setQuery, initialNodeId, onChanged, onShowVersions, embedded = false }: {
+  taskId: string; branchId?: string; activeConversationId?: string | null; activeConversationBlocked?: string;
+  query: URLSearchParams; setQuery: (next: Record<string, string>) => void;
   initialNodeId?: string; onChanged?: () => void; onShowVersions?: () => void; embedded?: boolean;
 }) {
   const [view, setView] = useState<'tree' | 'graph'>('tree');
@@ -129,6 +141,20 @@ function ResearchMapScreen({ taskId, branchId, activeConversationId, query, setQ
   }
   const selected = nodes.find(node => node.id === selectedId) ?? nodes[0];
   const adopted = selected ? map.data?.node_adoptions?.[selected.id] : undefined;
+  const navigate=useNavigate();
+  const binding=useRef<{id:string;controller:AbortController}|null>(null);
+  const [bindingBusy,setBindingBusy]=useState(false);
+  useEffect(()=>{
+    setBindingBusy(false);
+    return ()=>{binding.current?.controller.abort();binding.current=null};
+  },[selected?.id,branch,fixed]);
+  const receiveExperiment = useCallback(() => { if (!fixed) setRefresh(version => version + 1); }, [fixed]);
+  useExperimentUpdates(taskId, branch, receiveExperiment);
+  const [seriesRetry,retrySeries]=useState(0);
+  const series=useResource<Series[]>(!fixed&&branch&&selected?.experiment_summary?.series_count?
+    base+'/experiment-series?'+new URLSearchParams({branch_id:branch,target_node_id:selected.id}):null,`${refresh}:${seriesRetry}`);
+  const attempts=useResource<Attempts>(!fixed&&branch&&selected?base+'/experiments?branch_id='+encodeURIComponent(branch):null,refresh);
+  const experimentHref=!fixed&&branch?(id:string)=>experimentLink(taskId,branch,id):undefined;
   const branchArchived = Boolean(task.data?.viewed_branch_archived);
   const editable = !fixed && !branchArchived && task.data?.status === 'open' && task.data.head.id === map.data?.revision_id;
   const lockLabel = fixed
@@ -228,7 +254,36 @@ function ResearchMapScreen({ taskId, branchId, activeConversationId, query, setQ
   const statusLabel = <><GitBranch size={13} aria-hidden="true" />
     {git?.branch_name ?? task.data?.viewed_branch_name ?? task.data?.write_branch_name ?? 'main'} · {ref ? '#' + ref : '未提交'}
     {dirty ? ' + ' + dirty + ' 处未提交变更' : ref ? ' · 工作区干净' : ' · 待首次提交'} <span aria-hidden="true">↗</span></>;
-  const chat = activeConversationId ?? task.data?.home_conversation_id;
+  const branches = useResource<BranchConversationList>(embedded ? null : base + '/branches', refresh);
+  const branchConversation = resolveBranchConversation(branch, branches, task.data?.control_version);
+  const currentChat = embedded
+    ? activeConversationId ?? (activeConversationBlocked === undefined && branch === writingBranchId ? task.data?.home_conversation_id : null)
+    : branchConversation.id;
+  const conversationBlocked = embedded
+    ? activeConversationBlocked ?? (currentChat ? '' : '正在核对分支会话')
+    : branchConversation.blocked;
+  useExperimentStream(!embedded && !fixed ? currentChat : null);
+  const reason = !editable ? lockLabel || '当前主题暂不可编辑'
+    : attempts.data?.enabled === false ? '当前部署未启用独立实验沙箱' : conversationBlocked;
+  async function startExperiment(){
+    if(reason||bindingBusy||!task.data||!branch||!selected) return;
+    setError('');
+    binding.current??={id:crypto.randomUUID(),controller:new AbortController()};
+    const request=binding.current;
+    setBindingBusy(true);
+    try {
+      const id=currentChat??(await bindResearchConversation(task.data,request.id,{mode:'new',branch_id:branch},request.controller.signal)).conversation.id;
+      if(!request.controller.signal.aborted) navigate('/chat/'+encodeURIComponent(id)+'?'+new URLSearchParams({followup_node:selected.id,followup_intent:'experiment'}));
+    }catch(e){
+      if(request.controller.signal.aborted) return;
+      setError(messageOf(e));
+      if(e instanceof ApiError && e.status===409){
+        binding.current=null;
+        setRefresh(version=>version+1);
+        onChanged?.();
+      }
+    }finally{if(!request.controller.signal.aborted)setBindingBusy(false)}
+  }
   const branchSuffix = effectiveBranch ? `&branch=${encodeURIComponent(effectiveBranch)}` : '';
   const shortTitle = task.data ? displayResearchTitle(task.data.title, 36) : '研发工作台';
 
@@ -276,10 +331,10 @@ function ResearchMapScreen({ taskId, branchId, activeConversationId, query, setQ
         {latest.status === 'submitted' ? '查看并验收成果 ↗' : '查看研发成果 ↗'}
       </Link>
     </div>}
-    <ErrorBox message={error || task.error || map.error} />
+    <ErrorBox message={error || task.error || map.error || attempts.error} />
     {view === 'graph' && task.data && !map.loading && <div ref={mapArea} className="mb-4 min-w-0">
       <ResearchMapGraph nodes={nodes} taskTitle={task.data.title} changes={differences}
-        selectedId={selected?.id} onSelect={chooseNode} />
+        selectedId={selected?.id} onSelect={chooseNode} experimentHref={experimentHref} />
     </div>}
     {folded && selected && <>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[#cde0d8] bg-[#eef5f2] px-3 py-2 text-[12.5px] text-brand">
@@ -300,7 +355,7 @@ function ResearchMapScreen({ taskId, branchId, activeConversationId, query, setQ
         description={map.data ? '版本 ' + map.data.number : undefined}>
         <div ref={mapArea} className="-mx-5 md:-mx-6">
           {task.data && !map.loading && <ResearchMapCanvas nodes={nodes} taskTitle={shortTitle}
-            className="px-5 md:px-6" changes={differences} selectedId={selected?.id} onSelect={chooseNode} />}
+            className="px-5 md:px-6" changes={differences} selectedId={selected?.id} onSelect={chooseNode} experimentHref={experimentHref} />}
         </div>
         {(map.loading) && <p className="flex items-center gap-2 text-sm text-control">
           <MapIcon size={16} aria-hidden="true" />
@@ -324,17 +379,21 @@ function ResearchMapScreen({ taskId, branchId, activeConversationId, query, setQ
                 {lockLabel}
               </span>
             )}
-            {chat && <Link className="button button-secondary button-compact text-xs"
-              to={'/chat/' + encodeURIComponent(chat) + '?followup_node=' + encodeURIComponent(selected.id) + (fixed ? '&followup_revision=' + encodeURIComponent(fixed) : '')}>
+            {currentChat && <Link className="button button-secondary button-compact text-xs"
+              to={'/chat/' + encodeURIComponent(currentChat) + '?followup_node=' + encodeURIComponent(selected.id) + (fixed ? '&followup_revision=' + encodeURIComponent(fixed) : '')}>
               在聊天中追问
             </Link>}
+            {!inline && <Button variant="secondary" compact title={reason} disabled={!!reason||bindingBusy} onClick={()=>void startExperiment()}>
+              <FlaskConical size={13}/>在对话中发起实验</Button>}
+            {!inline && reason && reason === conversationBlocked &&
+              <span className="text-xs text-muted" role="status">{conversationBlocked}</span>}
             {editable && !inline && <>
               <Button type="button" className="button-secondary button-compact text-xs" onClick={() => setEdit({ node: null, parentId: selected.id })}>添加子主题</Button>
               <Button type="button" className="button-secondary button-compact text-xs text-danger" onClick={() => setEdit({ node: selected, remove: true })}>移除</Button>
             </>}
           </div>
-          <NodeDetail key={selected.id} node={selected} taskId={taskId} branchParam={effectiveBranch} nodes={nodes} onSelect={chooseNode}
-            metadataOnly={inline} preview={preview} />
+          <NodeDetail key={selected.id} node={selected} series={series.data??undefined} taskId={taskId} branchParam={effectiveBranch} nodes={nodes} onSelect={chooseNode}
+            seriesLoading={series.loading} seriesError={series.error} onRetrySeries={()=>retrySeries(value=>value+1)} metadataOnly={inline} preview={preview} />
           {adopted && <p className="mt-2 mb-0 text-xs text-control">
             来源提交 {adopted.research_commit_id.slice(0, 8)} · <Link target="_blank" rel="noreferrer"
               to={researchPath(taskId) + '/map?' + new URLSearchParams({ revision: adopted.research_revision_id, node: adopted.node_id })}>
@@ -364,14 +423,15 @@ function ResearchMapScreen({ taskId, branchId, activeConversationId, query, setQ
 export function ResearchMapPage() {
   const { taskId } = useParams();
   const [query, setQuery] = useSearchParams();
-  return taskId ? <ResearchMapScreen key={taskId} taskId={taskId} query={query} setQuery={setQuery} /> : null;
+  return taskId ? <ResearchMapScreen key={taskId+':'+query.get('branch')} taskId={taskId} query={query} setQuery={setQuery} /> : null;
 }
 
 /** 会话内浏览地图使用局部参数，避免改变会话锚点或丢失草稿。 */
-export function EmbeddedResearchMap({ taskId, branchId, activeConversationId, initialNodeId, workbenchQuery, onWorkbenchQuery, onChanged }: {
+export function EmbeddedResearchMap({ taskId, branchId, activeConversationId, activeConversationBlocked, initialNodeId, workbenchQuery, onWorkbenchQuery, onChanged }: {
   taskId: string;
   branchId?: string;
-  activeConversationId?: string;
+  activeConversationId?: string | null;
+  activeConversationBlocked?: string;
   initialNodeId?: string;
   workbenchQuery?: URLSearchParams;
   onWorkbenchQuery?: (next: Record<string, string>) => void;
@@ -380,7 +440,7 @@ export function EmbeddedResearchMap({ taskId, branchId, activeConversationId, in
   const [query, setQuery] = useState<Record<string, string>>({});
   const effective = workbenchQuery ?? new URLSearchParams(query);
   return <ResearchMapScreen key={`${taskId}:${branchId ?? ''}`} taskId={taskId} branchId={branchId}
-    activeConversationId={activeConversationId}
+    activeConversationId={activeConversationId} activeConversationBlocked={activeConversationBlocked}
     query={effective} setQuery={onWorkbenchQuery ?? setQuery} initialNodeId={initialNodeId} onChanged={onChanged}
     onShowVersions={onWorkbenchQuery ? () => onWorkbenchQuery({ tab: 'commits' }) : undefined} embedded />;
 }

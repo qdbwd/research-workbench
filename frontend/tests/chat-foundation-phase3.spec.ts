@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { expect, test, type Page } from '@playwright/test';
 import { openConversationActions } from './conversation-actions';
 
@@ -60,13 +61,15 @@ for (const width of [1440, 390]) {
     const { id: run } = await submitted.json();
     const advance = async (phase: string) => expect((await page.request.post(`/api/__offline/exec16/${run}/${phase}`)).ok()).toBeTruthy();
     await advance('start');
+    // 写入临时测试账本，禁止用路由拦截伪造占用率。
+    execFileSync('/workspace/.venv/bin/python', ['tests/browser_fixture.py', id, run]);
     await advance('finish');
-    await page.route('**' + conversation + '/context-usage', (route) => route.fulfill({ json: {
-      percentage: 18.4, estimated: false, input_tokens: 18800, working_window: 102400,
-      summary_trigger_tokens: 66560, compaction_count: 1, cache_read_tokens: 16620, uncached_input_tokens: 2180, cache_hit_ratio: 88.4,
-      components: { history: 7800, tool_schemas: 4400, system_rules: 2900, required_background: 1800,
-        optional_background: 1100, protocol_base: 800 },
-    } }));
+    const usage=await page.request.get(conversation+'/context-usage');
+    expect(usage.status()).toBe(200);
+    expect(await usage.json()).toMatchObject({
+      percentage:18.4, cache_hit_ratio:88.4, compaction_count:1, estimated:false,
+      input_tokens:18800, working_window:102400, cache_read_tokens:16620, uncached_input_tokens:2180,
+    });
     await page.goto('/chat/' + id);
     await page.getByRole('button', { name: /已思考/ }).click();
     await expect(page.getByText('先核对线上配置。')).toBeVisible();
@@ -216,7 +219,7 @@ for (const width of [1440, 390]) {
   });
 }
 
-test('a live research revision follows the matching permit and clears deferred and resolved focus', async ({ request }, info) => {
+test('a live research revision follows the matching branch and clears deferred and resolved focus', async ({ request }, info) => {
   test.setTimeout(75_000);
   const conversation = await (await request.post('/api/conversations', { data: {} })).json();
   info.annotations.push({ type: 'exec18-conversation', description: conversation.id });
@@ -232,22 +235,22 @@ test('a live research revision follows the matching permit and clears deferred a
   const mapped = (await map.json()).task;
   const fixedMap = await (await request.get(research + '/map')).json();
   const node = fixedMap.nodes[0];
-  const authorized = await request.post(research + '/autonomy', { data: {
-    operation_id: crypto.randomUUID(), action: 'grant', expected_revision_id: mapped.head.id,
-    expected_control_version: mapped.control_version,
-    budgets: { model_requests: 3, tool_calls: 10, searches: 0, active_seconds: 120 },
-  } });
-  expect(authorized.ok()).toBeTruthy();
-  const { permit } = await authorized.json();
-  const revision = await request.post(`/api/__offline/exec18/research-focus/${permit.run_id}`, { data: {
+  const submitted=await request.post('/api/conversations/'+conversation.id+'/messages',{data:{
+    request_key:crypto.randomUUID(),content:'请核对应用连接池范围',
+  }});
+  expect(submitted.status()).toBe(202);
+  const focusRun=await submitted.json();
+  const revision = await request.post(`/api/__offline/exec18/research-focus/${focusRun.id}`, { data: {
     current_topic_node_id: node.id, scope: '先核对应用连接池',
   } });
   expect(revision.ok()).toBeTruthy();
   const updated = await revision.json();
   expect(updated.run.status).toBe('running');
-  const latest = await (await request.get(research + '/autonomy')).json();
-  expect(latest).toMatchObject({ id: permit.id, scope_revision_id: updated.focus.revision_id, budgets: permit.budgets });
-  expect((await request.post(`/api/runs/${permit.run_id}/cancel`, { data: {} })).ok()).toBeTruthy();
+  const latest = await (await request.get(research)).json();
+  expect(latest.head.id).toBe(updated.focus.revision_id);
+  expect(latest.head.branch_id).toBe(mapped.head.branch_id);
+  expect(updated.run.budgets).toMatchObject({model_requests:100,tool_calls:240,searches:40,active_seconds:3600});
+  expect((await request.post(`/api/runs/${focusRun.id}/cancel`, { data: {} })).ok()).toBeTruthy();
   expect((await request.post(`/api/__offline/exec16-cleanup/${conversation.id}`)).ok()).toBeTruthy();
   const now = await (await request.get(research)).json();
   expect(node.evidence).toEqual([]);

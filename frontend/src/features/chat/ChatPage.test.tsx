@@ -306,7 +306,7 @@ it('opens a fixed object link alongside chat and returns focus without losing th
     ] }));
     if (url === '/api/knowledge/procedure?version_id=version-old') return Response.json({
       id: 'procedure', document_id: 'procedure', version_id: 'version-old', version: 2,
-      title: '历史规程', body: '📄先需要审批，然后登记。', summary: '', category: '', tags: [], archived: false,
+      title: '历史规程', body: '〔历史规程〕先需要审批，然后登记。', summary: '', category: '', tags: [], archived: false,
     });
     return Response.json(url.includes('/page') ? { items: [], next_cursor: null } : []);
   });
@@ -324,7 +324,7 @@ it('opens a fixed object link alongside chat and returns focus without losing th
   await user.type(input, '我还没写完');
   const citation = await screen.findByRole('link', { name: '当时的说明' });
   await user.click(citation);
-  expect(await screen.findByText('📄先需要审批，然后登记。')).toBeVisible();
+  expect(await screen.findByText('〔历史规程〕先需要审批，然后登记。')).toBeVisible();
   expect(screen.queryByText('已离开会话')).not.toBeInTheDocument();
   expect(input).toHaveValue('我还没写完');
   await user.click(screen.getByRole('button', { name: '关闭 当时的说明' }));
@@ -896,7 +896,6 @@ it('clears stale researchMode and unblocks normal chat sending when a research t
     write_branch_id: 'rb-1',
     branches: [{ id: 'rb-1', name: 'main', archived_at: null, head_revision_id: 'rr-2' }],
     head: { id: 'rr-2', number: 2, phase: 'exploration', state: { brief: { goal: '并发绑定任务' }, map: { nodes: [] }, material_refs: [] } },
-    autonomy: null,
   };
   await act(async () => {
     RaceStream.latest.push(2, 'research_state_changed', { task_id: 'rt-race-1' });
@@ -908,4 +907,62 @@ it('clears stale researchMode and unblocks normal chat sending when a research t
   await waitFor(() => expect(sendButton).toBeEnabled());
   await user.click(sendButton);
   await waitFor(() => expect(postedUrls).toContain('/api/conversations/chat-race/messages'));
+});
+
+it('P1-3 聊天接到实验事件时内嵌地图即时更新徽章和关联列表', async () => {
+  class ExperimentStream extends EventTarget {
+    static latest: ExperimentStream;
+    constructor(readonly url: string) { super(); ExperimentStream.latest = this; }
+    close() {}
+    push(sequence: number, branch_id: string, status: string) {
+      this.dispatchEvent(new MessageEvent('conversation', { data: JSON.stringify({
+        sequence, kind: 'research_experiment_updated',
+        data: { task_id: 'map-task', branch_id, series_id: 'draft', status },
+      }) }));
+    }
+  }
+  vi.stubGlobal('EventSource', ExperimentStream);
+  const chat = 'map-chat', branch = 'test-branch', base = '/api/research-tasks/map-task';
+  const task = { id: 'map-task', title: '验证实时地图', status: 'open', control_version: 1,
+    home_conversation_id: chat, main_branch_id: branch, write_branch_id: branch, conversation_role: 'active',
+    conversation_branch_id: branch, viewed_branch_id: branch,
+    head: { id: 'map-revision', number: 1, branch_id: branch, state: { phase: 'validation', brief: { goal: '即时同步' } } } };
+  let present = false, mapReads = 0;
+  configureFetch(async (url) => {
+    if (url.endsWith('/research-task') || url.startsWith(base + '?')) return Response.json(task);
+    if (url.endsWith('/snapshot')) return Response.json(testSnapshot(chat));
+    if (url.startsWith(base + '/map?')) {
+      mapReads++;
+      return Response.json({ revision_id: 'map-revision', branch_id: branch, number: 1, nodes: [{
+        id: 'node', question: '目标主题', status: 'open', required: true, evidence: [], evidence_ids: [], related: [],
+        ...(present && { experiment_summary: { series_count: 1, total_runs: 0, active_runs: 0 } }),
+      }] });
+    }
+    if (url.startsWith(base + '/experiment-series?')) return Response.json(present ? [{
+      id: 'draft', title: '另一个窗口保存的草稿', branch_id: branch, target_node_id: 'node', status: 'draft',
+      auto_loop_config: {}, run_counts: {}, input_manifest: [],
+    }] : []);
+    if (url.startsWith(base + '/experiments?')) return Response.json({ enabled: true, items: [] });
+    return Response.json(url.includes('/page') ? { items: [], next_cursor: null } : []);
+  });
+  const user = userEvent.setup();
+  render(<MemoryRouter initialEntries={[`/chat/${chat}`]}><Routes>
+    <Route path="/chat/:conversationId" element={<ChatPage />} />
+  </Routes></MemoryRouter>);
+  await user.click(await screen.findByRole('button', { name: '查看研发简报' }));
+  await user.click(screen.getByRole('tab', { name: '研发地图' }));
+  expect(await screen.findByText('暂无关联实验。')).toBeVisible();
+  const updates = ExperimentStream.latest;
+  expect(updates.url).toBe(`/api/conversations/${chat}/events?after=1`);
+  const before = mapReads;
+  present = true;
+  await act(async () => updates.push(2, 'other-branch', 'draft'));
+  expect(mapReads).toBe(before);
+  await act(async () => updates.push(3, branch, 'draft'));
+  expect(await screen.findByRole('link', { name: /另一个窗口保存的草稿/ })).toBeVisible();
+  expect(screen.getByRole('link', { name: /1 个实验系列/ })).toHaveAttribute('href', expect.stringContaining('node=node'));
+  present = false;
+  await act(async () => updates.push(4, branch, 'deleted'));
+  expect(await screen.findByText('暂无关联实验。')).toBeVisible();
+  expect(screen.queryByRole('link', { name: /另一个窗口保存的草稿|1 个实验系列/ })).not.toBeInTheDocument();
 });

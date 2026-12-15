@@ -13,7 +13,7 @@ export function runTitle(run: RunLabel, limit?: number): string {
   const research = run.input?.research;
   const round = research?.automatic_round ? ` · 第 ${research.automatic_round} 轮` : '';
   const title = research?.task_title ? '（' + displayResearchTitle(research.task_title, limit ?? 40) + '）' : '';
-  return '研发自主推进' + round + title;
+  return '研发自动任务' + round + title;
 }
 
 export function formatDuration(ms: number): string {

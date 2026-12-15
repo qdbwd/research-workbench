@@ -192,7 +192,7 @@ export function RunPage() {
           <div className="flex flex-wrap items-center gap-2">
             <StatusPill tone={tone}>{statusText[run.status] ?? run.status}</StatusPill>
             <span className="rounded-full border border-line bg-canvas px-2 py-0.5 text-control">
-              {isAutomaticResearch(run) ? '自主研发推进' : runKindLabels[run.kind]}
+              {isAutomaticResearch(run) ? '研发自动任务' : runKindLabels[run.kind]}
             </span>
             <time dateTime={run.created_at} className="text-muted">{new Date(run.created_at).toLocaleString('zh-CN')}</time>
           </div>

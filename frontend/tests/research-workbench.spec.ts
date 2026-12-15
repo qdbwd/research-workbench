@@ -1,48 +1,25 @@
 import { expect, test } from '@playwright/test';
 
-test('autonomous research starts only after confirming the brief and cumulative limits', async ({ page }, info) => {
-  const { id } = await (await page.request.post('/api/conversations', {
-    data: { title: '自主研发授权验收' },
-  })).json();
-  const task = await (await page.request.post(`/api/conversations/${id}/research-task`, {
-    data: { auto_run: false, operation_id: 'autonomy-ui', goal: '核对内部问答证据缺失位置' },
-  })).json();
-  const route = `/api/research-tasks/${task.id}/autonomy`;
-  expect(await (await page.request.get(route)).json()).toBeNull();
-  await page.goto(`/chat/${id}`);
-  await page.getByRole('button', { name: '自主推进', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: '自主推进' });
-  await expect(dialog.getByText('核对内部问答证据缺失位置')).toBeVisible();
-  const web = dialog.getByRole('switch', { name: '允许联网搜索' });
-  await expect(web).toHaveAttribute('aria-checked', 'false');
-  await page.screenshot({ path: info.outputPath('autonomy-desktop.png') });
-  const desktop = page.viewportSize()!;
-  await page.setViewportSize({ width: 390, height: 844 });
-  const [toggle, label] = await Promise.all([
-    web.boundingBox(), dialog.getByText('允许联网搜索', { exact: true }).boundingBox(),
-  ]);
-  expect(toggle && label && toggle.x >= label.x + label.width).toBeTruthy();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.screenshot({ path: info.outputPath('autonomy-narrow.png') });
-  await page.setViewportSize(desktop);
-  await dialog.getByText(/查看或调整安全上限/).click();
-  await dialog.getByRole('spinbutton', { name: '模型请求' }).fill('3');
-  await dialog.getByRole('spinbutton', { name: '活跃执行秒数' }).fill('60');
-  expect(await (await page.request.get(route)).json()).toBeNull();
-  const accepted = page.waitForResponse(response => response.request().method() === 'POST'
-    && response.url().endsWith(route));
-  await dialog.getByRole('button', { name: '开始自主推进' }).click();
-  const result = await accepted;
-  expect(result.ok()).toBeTruthy();
-  const permit = (await result.json()).permit;
-  expect(permit.budgets).toMatchObject({ model_requests: 3, active_seconds: 60 });
-  await expect(dialog.getByRole('link', { name: '查看最近一次运行' })).toHaveAttribute('href', `/runs/${permit.run_id}`);
-  await dialog.getByRole('button', { name: '关闭自主推进', exact: true }).click();
-  const dock = page.getByRole('region', { name: '当前研发任务' });
-  await dock.getByRole('button', { name: '更多研发操作', exact: true }).click();
-  await page.getByRole('menuitem', { name: '暂停研发', exact: true }).click();
-  await expect(dock).toContainText('已暂停');
-  expect((await (await page.request.get(route)).json()).status).toBe('paused');
+test('research opens without a separate authorization and keeps the experiment controls isolated', async ({page})=>{
+  const {id}=await (await page.request.post('/api/conversations',{data:{title:'研发入口验收'}})).json();
+  const task=await (await page.request.post('/api/conversations/'+id+'/research-task',{data:{auto_run:false,operation_id:'research-ui',goal:'核对内部问答证据缺失位置'}})).json();
+  const requests:string[]=[];
+  page.on('request',r=>requests.push(r.url()));
+  for (const width of [1440,390]){
+    await page.setViewportSize({width,height:900});
+    await page.goto('/research/'+task.id+'?tab=experiments');
+    await expect(page.getByRole('heading',{name:/实验系列/})).toBeVisible();
+    await expect(page.getByRole('button',{name:/自主.*推进/})).toHaveCount(0);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+  await page.goto('/chat/'+id);
+  const dock=page.getByRole('region',{name:'当前研发任务'});
+  await dock.getByRole('button',{name:'更多研发操作',exact:true}).click();
+  await page.getByRole('menuitem',{name:'暂停研发',exact:true}).click();
+  await expect(dock.getByRole('status')).toContainText('已暂停');
+  expect((await (await page.request.get('/api/research-tasks/'+task.id)).json()).status).toBe('paused');
+  expect(requests.some(url=>url.includes('/autonomy'))).toBe(false);
+  expect(requests.filter(url=>url.includes('/auto-loop'))).toEqual([]);
 });
 
 test('fixed research delivery stays visible after requesting a revision', async ({ page }) => {
@@ -75,7 +52,7 @@ test('fixed research delivery stays visible after requesting a revision', async 
   await revise.click();
   await expect(report.getByText('已要求修订', { exact: true })).toBeVisible();
   await expect(report.getByText('正确材料可能在截断时被移除。')).toBeVisible();
-  expect(await (await page.request.get(`/api/research-tasks/${task.id}/autonomy`)).json()).toBeNull();
+  expect((await (await page.request.get(`/api/research-tasks/${task.id}`)).json()).workbench).not.toHaveProperty('autonomy');
 });
 
 test('research map compares fixed versions and adopts one conclusion into a new head', async ({ page }, info) => {
@@ -105,7 +82,6 @@ test('research map compares fixed versions and adopts one conclusion into a new 
   const canvas = page.getByRole('region', { name: '研发地图', exact: true });
   await expect(page.getByRole('heading', { level: 1, name: '查清正确候选丢在哪一环' })).toBeVisible();
   await canvas.getByRole('button', { name: /^正确片段是否被截断/ }).press('Enter');
-  const original = await (await page.request.get(root)).json();
   const branch = `/api/research-tasks/${task.id}/branches/${task.main_branch_id}`;
   const preview = await (await page.request.get(branch + '/commit-preview')).json();
   const baseResponse = await page.request.post(branch + '/commits', {
@@ -113,6 +89,10 @@ test('research map compares fixed versions and adopts one conclusion into a new 
   });
   expect(baseResponse.status()).toBe(201);
   const baseline = await baseResponse.json();
+  // API 提交会推进工作区修订；重新按提交后的版本编辑，不能把这次变化算成保存成功。
+  const original = await (await page.request.get(root)).json();
+  await page.reload();
+  await canvas.getByRole('button', { name: /^正确片段是否被截断/ }).press('Enter');
   const edit = page.getByRole('form', { name: '编辑研究主题' });
   await expect(edit).toHaveCount(0);
   await page.getByRole('button', { name: '编辑主题', exact: true }).click();
@@ -135,7 +115,11 @@ test('research map compares fixed versions and adopts one conclusion into a new 
   await canvas.getByRole('button', { name: /^正确片段是否被截断/ }).click();
   await page.getByRole('button', { name: '编辑主题', exact: true }).click();
   await expect(edit.getByRole('textbox', { name: '结论', exact: true })).toHaveValue('也可能是模型误用。');
+  const saveResponse = page.waitForResponse(r => r.url().endsWith(root) && r.request().method() === 'POST');
   await edit.getByRole('button', { name: '保存修改' }).click();
+  const saved = await saveResponse;
+  expect(saved.request().postDataJSON().expected_revision_id).toBe(original.revision_id);
+  expect(saved.status(), await saved.text()).toBe(200);
   await expect.poll(async () => (await (await page.request.get(root)).json()).revision_id).not.toBe(original.revision_id);
   const changed = await (await page.request.get(root)).json();
   const focusId = original.nodes.find((node: { question: string }) => node.question === '正确片段是否被截断？').id;

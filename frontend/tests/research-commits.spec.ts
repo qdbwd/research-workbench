@@ -251,7 +251,7 @@ test('adopts one node from a fixed comparison into another branch', async ({ pag
   const restore = page.getByRole('dialog', { name: '丢弃未提交改动' });
   await expect(restore).toContainText('追加一条修订');
   await restore.getByRole('button', { name: '确认丢弃' }).click();
-  await expect(page.getByText('工作区已恢复。')).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: '已丢弃未提交改动，工作区已回到最新提交。' })).toBeVisible();
   await expect(page.getByText('✓ 工作区干净', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: /固定对照范围/ })).toBeVisible();
 });

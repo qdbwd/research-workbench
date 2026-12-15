@@ -43,12 +43,23 @@ function plainSummaryText(text?: string | null): string {
 }
 
 /** 层级展开式卡片树画布：完整呈现长工程议题、状态徽章、结论摘要与证据计数，支持父节点折叠。 */
+function ExperimentBadge({node,link}:{node:ResearchNode;link?:(id:string)=>string}) {
+  const stats=node.experiment_summary;
+  if(!link||!stats?.series_count) return null;
+  const best=stats.best_metric && stats.best_value!=null?' · 最佳 '+stats.best_metric+'='+stats.best_value:'';
+  return <Link to={link(node.id)} className="mt-1 inline-flex w-fit max-w-full items-center gap-1 rounded-full border border-[#cde0d8] bg-[#eef5f2] px-2 py-0.5 text-[11px] font-medium text-brand [overflow-wrap:anywhere]">
+    <FlaskConical size={12} className="shrink-0"/>
+    {stats.active_runs?'运行中 '+stats.active_runs+' · ':''}{stats.total_runs?stats.total_runs+' 轮':stats.series_count+' 个实验系列'}{best}
+    {stats.best_delta!=null?' ('+(stats.best_delta>0?'+':'')+Number(stats.best_delta.toPrecision(4))+')':''}
+  </Link>
+}
+
 export function ResearchMapCanvas({
   nodes,
   taskTitle,
   changes,
   selectedId,
-  onSelect,
+  onSelect, experimentHref,
   className = '',
 }: {
   nodes: ResearchNode[];
@@ -56,6 +67,7 @@ export function ResearchMapCanvas({
   changes: Map<string, string[]>;
   selectedId?: string;
   onSelect: (id: string) => void;
+  experimentHref?: (id:string)=>string;
   className?: string;
 }) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
@@ -111,12 +123,12 @@ export function ResearchMapCanvas({
               <span className="mt-1.5 size-2 shrink-0 rounded-full bg-brand/35" aria-hidden="true" />
             )}
 
-            <button
+            <div className="min-w-0 flex-1"><button
               type="button"
               aria-pressed={isSelected}
               aria-label={[node.question, ...types.map((type) => mapChanges[type] ?? type)].join(' · ')}
               onClick={() => onSelect(node.id)}
-              className="min-w-0 flex-1 cursor-pointer rounded-md border border-transparent bg-transparent p-0 text-left focus-visible:border-brand"
+              className="w-full min-w-0 cursor-pointer rounded-md border border-transparent bg-transparent p-0 text-left focus-visible:border-brand"
             >
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <span
@@ -168,7 +180,7 @@ export function ResearchMapCanvas({
                   {!node.required && <span>可选探索</span>}
                 </div>
               ) : null}
-            </button>
+            </button><ExperimentBadge node={node} link={experimentHref}/></div>
           </div>
 
           {children.length > 0 && !isCollapsed && (
@@ -198,7 +210,7 @@ export function ResearchMapCanvas({
             研究地图还没有主题。
           </p>
           <p className="mt-1 mb-0 max-w-md text-xs leading-relaxed text-muted">
-            点击上方「自主推进」让助手自动拆解多层研究议题并锚定证据，或点击「+ 新增主题」手动添加首个议题。
+            在研发对话中推进调研即可自动拆解多层研究议题，或点击「+ 新增主题」手动添加首个议题。
           </p>
         </div>
       )}
@@ -214,12 +226,13 @@ function MapNodeLinks({ node }: { node: ResearchNode }) {
   </>;
 }
 
-export function ResearchMapGraph({ nodes, taskTitle, changes, selectedId, onSelect }: {
+export function ResearchMapGraph({ nodes, taskTitle, changes, selectedId, onSelect, experimentHref }: {
   nodes: ResearchNode[];
   taskTitle: string;
   changes: Map<string, string[]>;
   selectedId?: string;
   onSelect: (id: string) => void;
+  experimentHref?: (id:string)=>string;
 }) {
   const ids = new Set(nodes.map(({ id }) => id));
   const byParent = new Map<string | null, ResearchNode[]>();
@@ -245,26 +258,27 @@ export function ResearchMapGraph({ nodes, taskTitle, changes, selectedId, onSele
           </span>
           <span aria-hidden="true" className="shrink-0 text-xs text-brand">查看 →</span>
         </button>
-        {byParent.has(node.id) && <ul className="m-0 grid min-w-0 list-none gap-2 border-l border-[#cde0d8] pl-2 sm:ml-2 sm:pl-4">{branch(node.id)}</ul>}
+        <ExperimentBadge node={node} link={experimentHref}/>
+        {byParent.has(node.id) && <ul className="m-0 grid min-w-0 list-none gap-2 border-l border-[#cde0d8] pl-2 md:ml-2 md:pl-4">{branch(node.id)}</ul>}
       </li>);
   }
   const required = nodes.filter((node) => node.required);
   const resolved = required.filter((node) => node.status === 'resolved').length;
   const linked = nodes.filter((node) => node.linked_deliveries?.length).length;
-  const withExperiments = nodes.filter((node) => node.linked_experiments?.length).length;
+  const withExperiments = nodes.filter((node) => node.experiment_summary?.series_count || node.linked_experiments?.length).length;
   return <section className="scrollbar-subtle max-h-[68vh] min-w-0 overflow-auto rounded-xl border border-line bg-canvas p-4 md:p-5" aria-label="研究拓扑导图">
     <div className="mb-3 flex flex-wrap justify-between gap-2 text-xs text-muted">
       <span>轻量研究拓扑导图 · 点击节点查看详情</span>
       <span className="font-mono">根节点 → {nodes.length} 子议题（{linked} 已入成果 · {withExperiments} 含实验）</span>
     </div>
-    <div className="flex min-w-0 flex-col gap-3 py-2 sm:flex-row sm:items-center sm:gap-6">
-      <div className="min-w-0 shrink-0 rounded-xl border-2 border-brand bg-white p-3 shadow-xs sm:w-52">
+    <div className="flex min-w-0 flex-col gap-3 py-2 md:flex-row md:items-center md:gap-6">
+      <div className="min-w-0 shrink-0 rounded-xl border-2 border-brand bg-white p-3 shadow-xs md:w-52">
         <div className="text-[11px] font-semibold text-brand">研究总目标</div>
         <div className="mt-1 text-[12.5px] font-semibold [overflow-wrap:anywhere]">{taskTitle}</div>
         <div className="mt-1 text-[11px] text-muted">必答 {resolved}/{required.length} 已解决</div>
       </div>
       {nodes.length > 0
-        ? <ul className="m-0 grid min-w-0 flex-1 list-none gap-3 border-t-2 border-[#cde0d8] pt-3 sm:border-t-0 sm:border-l-2 sm:pt-0 sm:pl-6">{branch(null)}</ul>
+        ? <ul className="m-0 grid min-w-0 flex-1 list-none gap-3 border-t-2 border-[#cde0d8] pt-3 md:border-t-0 md:border-l-2 md:pt-0 md:pl-6">{branch(null)}</ul>
         : <p className="m-0 text-xs text-muted">研究地图还没有主题。</p>}
     </div>
   </section>;

@@ -57,8 +57,8 @@ function toolSummary(data: RunEvent['data'], args: Record<string, unknown> | und
       target = args.changeset_id ?? (Array.isArray(args.operations) ? `${args.operations.length} 项操作` : undefined);
       break;
     case 'read_research_map': case 'update_research_map': case 'set_research_focus': case 'submit_research_delivery':
-    case 'propose_research_experiment':
-      target = args.focus ?? args.node_id ?? args.title ?? args.summary;
+    case 'create_experiment_series': case 'propose_experiment_run': case 'read_experiment_series':
+      target = args.focus ?? args.node_id ?? args.title ?? args.hypothesis_delta ?? args.series_id ?? args.summary;
       break;
     case 'task': case 'start_async_task':
       target = args.subagent_type ?? args.role ?? args.description ?? args.task;
@@ -77,7 +77,7 @@ function toolSummary(data: RunEvent['data'], args: Record<string, unknown> | und
     ? preview(target, data.name === 'execute' ? 100 : 120, true) : undefined;
 }
 
-/** 一个任务的实时流式观察面板，普通任务与自主研发共用；组件卸载只关闭 SSE，不取消后台运行。 */
+/** 一个任务的实时流式观察面板，普通任务与研发实验共用；组件卸载只关闭 SSE，不取消后台运行。 */
 export function LiveRunPanel({
   initial,
   onChanged,

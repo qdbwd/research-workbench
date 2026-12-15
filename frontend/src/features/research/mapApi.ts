@@ -39,6 +39,10 @@ export type ResearchNode = {
   evidence_ids: string[];
   related: { target_id: string; description: string }[];
   evidence: MapEvidence[];
+  experiment_summary?: {
+    series_count:number; total_runs:number; active_runs:number; best_metric:string|null;
+    best_value:number|null; best_delta:number|null; best_verdict:string|null;
+  };
   linked_experiments?: { id: string; status: string; question: string; evidence_id: string; created_at: string }[];
   linked_deliveries?: { id: string; title: string; status: string; source_revision_id: string }[];
   diff_vs_baseline?: 'added' | 'modified' | 'unchanged';

@@ -104,7 +104,8 @@ export function PreviewPane({ tabs, active, narrow, activate, close, collapse, r
     {!active ? catalog : <>
     <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-canvas px-3.5 py-2">
       <StatusPill tone="success">{kind}</StatusPill>
-      {active.kind !== 'web_snapshot' && <Link className="button button-secondary button-compact text-xs" to={active.fullUrl}>全屏打开 <ArrowUpRight size={13} aria-hidden="true" /></Link>}
+      {active.kind === 'experiment_artifact' && <a className="button button-secondary button-compact text-xs" href={active.endpoint} download={active.label}>下载</a>}
+      {active.kind !== 'web_snapshot' && active.kind !== 'experiment_artifact' && <Link className="button button-secondary button-compact text-xs" to={active.fullUrl}>全屏打开 <ArrowUpRight size={13} aria-hidden="true" /></Link>}
     </div>
     <div key={active.id} id={panelId} role="tabpanel" aria-labelledby={tabId(active)} tabIndex={0}
       className="preview-body scrollbar-subtle min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain px-[18px] py-4 [overflow-wrap:anywhere]">

@@ -4,6 +4,7 @@ import { useWorkspace } from '../../shared/state/workspace';
 import { useKnowledgeChat } from '../knowledge/chatPlugin';
 import { useLearningChat } from '../learning/chatPlugin';
 import { useResearchChat } from '../research/chatPlugin';
+import { isExperimentEvent, publishExperiment } from '../research/experimentApi';
 import { RunOutputSummaryCard } from './RunOutputSummaryCard';
 import { ChatShell, chatActivity } from './ChatShell';
 import { useThreadStore } from './thread/threadStore';
@@ -16,7 +17,10 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
   const [params] = useSearchParams();
   const [researchEvent, setResearchEvent] = useState<{ conversationId?: string; revision: number }>();
   const thread = useThreadStore(conversationId, params.get('message'), (event) => {
-    if (event.kind === 'research_state_changed') setResearchEvent({ conversationId, revision: event.sequence });
+    if (event.kind === 'research_state_changed' || event.kind === 'research_experiment_updated') {
+      setResearchEvent({ conversationId, revision: event.sequence });
+    }
+    if (event.kind === 'research_experiment_updated' && isExperimentEvent(event.data)) publishExperiment(event.data);
   });
   const { domainRevision, active } = chatActivity(thread.snapshot);
   const { version } = useWorkspace();

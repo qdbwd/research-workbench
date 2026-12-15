@@ -75,7 +75,6 @@ function makeTask(overrides: Partial<ResearchTask> = {}): ResearchTask {
         uncommitted_brief_changed: false,
         uncommitted_total: 0,
       },
-      autonomy: null,
       latest_delivery: null,
       stage_prompts: {
         version: 2,

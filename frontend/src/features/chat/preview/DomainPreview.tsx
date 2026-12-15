@@ -1,7 +1,9 @@
 import { VersionNotice } from '../../../shared/ui/VersionActions';
 import type { ChangeSet, Knowledge } from '../../../shared/types/types';
 import { Empty, Markdown } from '../../../shared/ui/components';
-import { ResearchExperimentResult, type ResearchExperimentAttempt } from '../../research/ResearchExperimentsPage';
+import { useEffect, useState } from 'react';
+import { ResearchExperimentResult } from '../../research/ExperimentResult';
+import { verdicts, type Attempt } from '../../research/experimentApi';
 import { PreviewTitle } from './GenericPreview';
 import type { PreviewActions } from './PreviewPane';
 import { PreviewResource } from './PreviewResource';
@@ -14,6 +16,20 @@ function changeTitle(draft: ChangeSet, documentId: string, fallback: string) {
     ?? draft.after?.[documentId]?.title
     ?? draft.before[documentId]?.title
     ?? fallback;
+}
+
+function TextArtifact({endpoint}:{endpoint:string}){
+  const [content,setContent]=useState('正在读取…');
+  useEffect(()=>{
+    const controller=new AbortController();
+    void fetch(endpoint,{signal:controller.signal}).then(async response=>{
+      if(!response.ok) throw new Error();
+      const text=await response.text();
+      if(!controller.signal.aborted) setContent(text);
+    }).catch(()=>{if(!controller.signal.aborted) setContent('未能读取实验产物。')});
+    return ()=>controller.abort();
+  },[endpoint]);
+  return <pre className="overflow-auto whitespace-pre-wrap text-xs">{content}</pre>;
 }
 
 export function renderDomainPreview(spec: PreviewTabSpec, actions?: PreviewActions) {
@@ -50,13 +66,25 @@ export function renderDomainPreview(spec: PreviewTabSpec, actions?: PreviewActio
           <Markdown text={value} onOpenFile={actions?.openFile} />
         </section>)}
       </>}</PreviewResource>;
+    case 'experiment_verifier':
+      return <pre className="overflow-auto whitespace-pre-wrap text-xs">{spec.script}</pre>;
+    case 'experiment_artifact':
+      return spec.image?<img src={spec.endpoint} alt={spec.label} className="max-w-full"/>:<TextArtifact endpoint={spec.endpoint}/>;
     case 'research_experiment':
-      return <PreviewResource<ResearchExperimentAttempt> endpoint={spec.endpoint}>{(experiment) => <>
-          <PreviewTitle>{experiment.question}</PreviewTitle>
-          <p className="text-sm text-control">{experiment.hypothesis}</p>
+      return <PreviewResource<Attempt> endpoint={spec.endpoint}>{(experiment) => <>
+          <PreviewTitle>{experiment.question || '第 '+experiment.iteration_no+' 轮实验'}</PreviewTitle>
+          <p className="text-sm text-control">{experiment.hypothesis_delta||experiment.hypothesis}</p>
           {experiment.reason && <p className="text-sm text-control">{experiment.reason}</p>}
+          {experiment.verdict && <strong>{verdicts[experiment.verdict]}</strong>}
+          {experiment.metrics && <div className="grid gap-1 text-sm">
+            主指标 · {experiment.metrics.primary_value}
+            <span>硬约束 · {experiment.metrics.constraints_passed?'全部通过':'超标 '+experiment.metrics.failed_constraints.map(c=>c.metric).join('、')}</span>
+            {Object.entries(experiment.metrics.values).map(([k,v])=><span key={k}>{k} = {v}</span>)}
+          </div>}
+          {experiment.artifacts?.map(a=><a key={a.name} className="block text-sm" download={a.name}
+            href={spec.endpoint+'/artifacts/'+encodeURIComponent(a.name)}>下载 {a.name}</a>)}
           {experiment.result ? <ResearchExperimentResult result={experiment.result} status={experiment.status} />
-            : <Empty title="暂无实验指标" />}
+            : !experiment.metrics && <Empty title="暂无实验指标" />}
         </>}</PreviewResource>;
     default:
       return null;

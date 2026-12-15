@@ -120,7 +120,7 @@ test('EXEC-25 聊天多分支并存、输入框自适应与工作台 5-Tab 分�
   for (const tabName of ['简报与方法', '研究地图', '独立实验', '分支与提交', '研发成果']) {
     await expect(page.getByRole('tab', { name: new RegExp('^' + tabName) })).toBeVisible();
   }
-  await expect(page.getByRole('button', { name: /自主推进/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /自主.*推进/ })).toHaveCount(0);
 
   const branchBtn = page.getByRole('button', { name: '切换查看分支' });
   await branchBtn.click();

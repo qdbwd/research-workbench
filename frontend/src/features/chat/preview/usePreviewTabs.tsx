@@ -77,12 +77,18 @@ export function usePreviewTabs(entity: string) {
       };
     });
   }
+  // 内容变更只刷新已有标签，不重开折叠栏、不改变焦点、不找回已关闭的标签。
+  function replaceTab(spec: PreviewTabSpec) {
+    setState(prev => prev.entity !== entity || !prev.tabs.some(t => t.id === spec.id) ? prev : {
+      ...prev, tabs: prev.tabs.map(t => t.id === spec.id ? spec : t),
+    });
+  }
   function close(id: string) {
     const next = tabs.filter(tab => tab.id !== id);
     if (!next.length) return closeAll();
-    setState({ entity, open: true, tabs: next, activeId: activeId === id ? next.at(-1)?.id : activeId });
+    setState({ entity, open: current.open, tabs: next, activeId: activeId === id ? next.at(-1)?.id : activeId });
   }
-  return { tabs, active, activeId, narrow, close, collapse, reset, reopen, closeAll, restore, open: current.open,
+  return { openSpec: open, replaceTab, tabs, active, activeId, narrow, close, collapse, reset, reopen, closeAll, restore, open: current.open,
     activate: (id: string) => setState(prev => ({ ...prev, activeId: id })),
     openFile: (href: string, label: string, from: HTMLElement) =>
       chatFile ? chatFile(href, label, from) : open(filePreview(href, label), from),

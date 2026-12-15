@@ -88,7 +88,7 @@ for (const width of [1440, 390]) {
     await expect(focus).toHaveCount(0);
 
     await tabs.getByRole('tab', { name: /^独立实验/ }).click();
-    await expect(page.getByRole('heading', { name: '实验尝试' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /^实验系列/ })).toBeVisible();
     await tabs.getByRole('tab', { name: /^分支与提交/ }).click();
     await expect(page.getByRole('heading', { name: /当前工作区相对.*初始进展/ })).toBeVisible();
     await expect(page.getByRole('region', { name: /研究地图议题/ }).getByText(question, { exact: true })).toBeVisible();

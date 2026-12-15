@@ -87,7 +87,7 @@ it('keeps paused controls in the header and presents automatic research with one
     return Response.json([]);
   }));
   renderRun();
-  expect(await screen.findByRole('heading', { name: '研发自主推进 · 第 2 轮（支付网关评审）' })).toBeVisible();
+  expect(await screen.findByRole('heading', { name: '研发自动任务 · 第 2 轮（支付网关评审）' })).toBeVisible();
   const actions = within(screen.getByRole('group', { name: '运行操作' }));
   expect(actions.getByRole('button', { name: '恢复任务' })).toBeEnabled();
   expect(actions.getByRole('button', { name: '停止本次任务' })).toBeEnabled();
