@@ -48,7 +48,9 @@ def _map_node(client, base, node, revision=None):
 
 
 def _locked_series(client, services, chat, base, node):
-    series = draft(services, chat, node["id"], call=f"create-{node['id']}")
+    series = draft(services, chat, node["id"], call=f"create-{node['id']}", inputs=[
+        {"name": "answers.csv", "kind": "inline_text", "content": "42", "visibility": "verifier_only"},
+    ])
     return lock(client, base, series["id"])["id"]
 
 
@@ -246,6 +248,10 @@ def test_e08_ruled_out_revision_map_badges_and_markdown_export(client, services,
     assert download.status_code == 200, download.text
     with ZipFile(BytesIO(download.content)) as archive:
         table = archive.read("experiments/INDEX.md").decode()
+        from fixtures.research_experiment_provider import DESIGN
+
+        assert "visibility=verifier_only" in table and "answers.csv" in table
+        assert all(value in table for value in DESIGN.values())
         assert "| 轮次 |" in table and "Δ" in table and "score" in table
         assert all(marker in table for marker in ("采纳", "舍弃", "报错", "latency=101", "score=5"))
         assert "排除空样本" in archive.read("MAP.md").decode()

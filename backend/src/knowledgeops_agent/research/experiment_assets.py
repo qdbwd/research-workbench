@@ -71,10 +71,43 @@ def put(session, series_id, relative, data):
     return key, digest
 
 
+def preflight(script, *, verifier):
+    """仅检查语法和明确的跨阶段依赖，运行时隔离仍由内核执行。"""
+    import ast
+
+    if not isinstance(script, str) or not script.strip() or "\x00" in script or len(script.encode()) > SCRIPT_LIMIT:
+        raise ValueError("实验脚本不能为空且不能超过 256 KiB。")
+    try:
+        tree = ast.parse(script)
+    except SyntaxError as exc:
+        raise ValueError(f"脚本第 {exc.lineno} 行语法错误：{exc.msg}") from None
+    except RecursionError:
+        raise ValueError("脚本嵌套层次太深。") from None
+    forbidden = "experiment" if verifier else "verifier"
+    scope = "code" if verifier else "judge"
+    for node in ast.walk(tree):
+        names = []
+        if isinstance(node, ast.Import):
+            names = [item.name for item in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            names = [node.module or ""]
+            if not node.module or node.module.split(".")[-1] == scope:
+                names.extend(item.name for item in node.names)
+        elif isinstance(node, ast.Call):
+            fn = node.func
+            if ((isinstance(fn, ast.Name) and fn.id in {"__import__", "import_module"})
+                    or (isinstance(fn, ast.Attribute) and fn.attr in {"__import__", "import_module"})):
+                arg = node.args[0] if node.args else next((k.value for k in node.keywords if k.arg == "name"), None)
+                if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                    names = [arg.value]
+        if any(forbidden in name.split(".") for name in names):
+            raise ValueError(f"脚本第 {node.lineno} 行禁止跨阶段导入 {forbidden}，请通过 work/ 交换数据。")
+
+
 def put_script(session, sid, script, attempt_id=None):
     if not isinstance(script, str) or not script.strip() or "\x00" in script or len(script.encode()) > SCRIPT_LIMIT:
         raise ValueError("实验脚本不能为空且不能超过 256 KiB。")
-    relative = f"runs/{attempt_id}/experiment.py" if attempt_id else "verifier.py"
+    relative = f"runs/{attempt_id}/experiment.py" if attempt_id else f"judges/{sha(script.encode())}.py"
     return put(session, sid, relative, script.encode())
 
 
@@ -164,6 +197,9 @@ def freeze_inputs(session, sid, inputs, root):
         if name.casefold() in names:
             raise ValueError("实验输入文件名重复或与系统清单冲突。")
         names.add(name.casefold())
+        visibility = item.get("visibility", "shared")
+        if visibility not in ("shared", "verifier_only"):
+            raise ValueError("输入可见性无效。")
         owner, version = _reference(session, item, root)
         data = _input_bytes(session, item, version, remaining)
         remaining -= len(data)
@@ -171,7 +207,7 @@ def freeze_inputs(session, sid, inputs, root):
             raise ValueError("实验输入总量不得超过 8 MiB。")
         key, digest = put(session, sid, f"inputs/{sha(data)}", data)
         manifest.append({
-            "name": name, "kind": item["kind"], "ref_id": owner, "version_id": version.id if version else None,
+            "name": name, "kind": item["kind"], "visibility": visibility, "ref_id": owner, "version_id": version.id if version else None,
             "storage_key": key, "sha256": digest, "bytes": len(data),
         })
     return manifest
@@ -198,6 +234,7 @@ def request_for(session, series, row):
     return RunnerRequest(
         attempt_id=row.id, verifier_script=script(session, series), verifier_sha256=series.verifier_sha256,
         experiment_script=script(session, row), experiment_sha256=row.script_sha256, inputs=files,
+        visibility={item["name"]: item.get("visibility", "shared") for item in series.input_manifest},
         timeout_seconds=series.timeout_seconds, seed=series.metric_spec["seed"],
     )
 

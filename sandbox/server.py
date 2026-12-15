@@ -101,24 +101,34 @@ def prepare(root: Path, packet: dict):
         directory.mkdir()
         install(directory / f"{stem}.py", script, packet[f"{stem}_sha256"])
         directory.chmod(0o555)
-    inputs = root / "input"
-    inputs.mkdir()
-    files, total = [], 0
+    directories = {"shared": root / "input", "verifier_only": root / "judge_input"}
+    manifests = {}
+    for directory in directories.values():
+        directory.mkdir()
+        manifests[directory] = []
+    names, total = {"manifest.json"}, 0
     for item in packet["inputs"]:
         name = item["name"]
-        if (not name or name in (".", "manifest.json") or ".." in name or "/" in name
+        visibility = item.get("visibility", "shared")
+        if visibility not in ("shared", "verifier_only"):
+            raise ValueError("input_visibility")
+        inputs = directories[visibility]
+        if (not isinstance(name, str) or not name or name == "." or ".." in name or "/" in name
                 or "\\" in name or not name.isprintable() or len(name.encode()) > 200
-                or name != unicodedata.normalize("NFKC", name) or (inputs / name).exists()):
+                or name != unicodedata.normalize("NFKC", name) or name.casefold() in names):
             raise ValueError("input_name")
         data = base64.b64decode(item["data"], validate=True)
         total += len(data)
         if total > 8 << 20:
             raise ValueError("input_size")
         install(inputs / name, data, item["sha256"])
-        files.append({"name": name, "bytes": len(data), "sha256": item["sha256"]})
-    manifest = json.dumps({"seed": packet["seed"], "files": files}, ensure_ascii=False).encode()
-    install(inputs / "manifest.json", manifest, hashlib.sha256(manifest).hexdigest())
-    inputs.chmod(0o555)
+        names.add(name.casefold())
+        manifests[inputs].append({"name": name, "bytes": len(data), "sha256": item["sha256"]})
+    # 清单分开生成，候选程序不应获得留出集的任何元数据。
+    for inputs, files in manifests.items():
+        manifest = json.dumps({"seed": packet["seed"], "files": files}, ensure_ascii=False).encode()
+        install(inputs / "manifest.json", manifest, hashlib.sha256(manifest).hexdigest())
+        inputs.chmod(0o555)
     for name in ("work", "out"):
         (root / name).mkdir()
         (root / name).chmod(0o755)
@@ -288,7 +298,7 @@ def execute(raw: bytes, packet: dict):
             }
         finally:
             root.chmod(0o700)
-            for name in ("input", "code", "judge"):
+            for name in ("input", "judge_input", "code", "judge"):
                 if (root / name).exists():
                     (root / name).chmod(0o700)
             shutil.rmtree(root)

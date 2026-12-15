@@ -28,7 +28,7 @@ from knowledgeops_agent.persistence.models import (
     WebSearchSnapshot,
     new_id,
 )
-from knowledgeops_agent.research import autonomy, evidence
+from knowledgeops_agent.research import evidence
 from knowledgeops_agent.research.service import (
     ResearchConflict,
     _append,
@@ -485,7 +485,6 @@ def submit(jobs, run_id, worker_id, call_id, content):
         session.flush()
         branch.pending_delivery_id = row.id
         cancel_branch(session, branch.id, "准备交付，撤回尚未收录的实验授权。")
-        autonomy.invalidate(session, branch.task_id, "已提交成果，等待收尾与用户验收。", branch_id=branch.id)
         for child in unsettled_children(session, root.id):
             jobs.cancel(child.id, session=session)
         for queued in session.scalars(select(Run).where(

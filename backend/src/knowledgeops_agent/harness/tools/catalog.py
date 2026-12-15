@@ -31,7 +31,6 @@ DISPLAY_NAMES = {
     'read_tool_result': '补读工具结果', 'tool_search': '查找外部工具',
     'update_plan': '更新任务计划', 'ask_clarification': '询问用户',
     'set_research_focus': '调整研究焦点',
-    'continue_research': '安排研发下一步',
     'submit_research_delivery': '提交研发成果',
     'read_research_map': '查看研究地图',
     'update_research_map': '更新研究地图',
@@ -111,8 +110,6 @@ STATIC_TOOLS = (
                    source="middleware", subagent_selectable=False),
     ToolDefinition("update_plan", "记录本次研究计划", "run_support", effect="run"),
     ToolDefinition("set_research_focus", "为已绑定研发的主运行调整研究阶段和方法", "run_support",
-                   effect="run", subagent_selectable=False, main_only=True, condition="research"),
-    ToolDefinition("continue_research", "在用户已批准的自主研发中记录下一轮具体行动", "run_support",
                    effect="run", subagent_selectable=False, main_only=True, condition="research"),
     ToolDefinition("submit_research_delivery", "固定成果并停止推进，等待用户验收", "run_support",
                    effect="run", subagent_selectable=False, main_only=True, condition="research"),
@@ -399,8 +396,6 @@ def local_tool_reasons(
         reasons.append("legacy_only")
     if item["condition"] == "research" and not root_input.get("research"):
         reasons.append("research_mode_required")
-    if item["name"] == "continue_research" and not root_input.get("research", {}).get("permit_id"):
-        reasons.append("research_autonomy_required")
     if root_input.get("research", {}).get("review_only") and (
         item["effect"] != "read" or item["condition"] == "web"
     ):

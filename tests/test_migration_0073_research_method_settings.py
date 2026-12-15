@@ -139,23 +139,9 @@ def test_complete(client, services):
             assert client.post(url, json=data).status_code == 409
             with services.sessions.begin() as session:
                 session.get(db.Run, run.id).status = "completed"
-                session.add(
-                    db.ResearchPermit(
-                        id="stale",
-                        task_id=task["id"],
-                        branch_id=task["main_branch_id"],
-                        scope_revision_id=task["head"]["id"],
-                        status="paused",
-                        budgets={},
-                        usage={},
-                    )
-                )
         task = client.post(url, json=data).json()
         assert task["status"] == status
         assert task["control_version"] == data["expected_control_version"] + 1
-        if action == "complete":
-            with services.sessions() as session:
-                assert session.get(db.ResearchPermit, "stale").status == "revoked"
         assert client.post(url, json=data).json() == task
 
 

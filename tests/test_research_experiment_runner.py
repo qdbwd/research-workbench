@@ -417,6 +417,51 @@ def test_e13_real_sandbox():
     report["read_only"] = protection["verifier"]
     report["stage_isolation"] = protection
 
+    truth = request("""
+        import json
+        from pathlib import Path
+        truth = json.loads(Path("judge_input/ground_truth.json").read_text())
+        manifest = json.loads(Path("judge_input/manifest.json").read_text())
+        assert [f["name"] for f in manifest["files"]] == ["ground_truth.json"]
+        pred = json.loads(Path("work/pred.json").read_text())
+        pred["score"] = int(pred.pop("guess") == truth)
+        try:
+            open("judge_input/ground_truth.json", "ab").close()
+        except PermissionError as exc:
+            pred["readonly"] = exc.errno
+        Path("out/metrics.json").write_text(json.dumps(pred))
+    """, experiment="""
+        import os, json
+        from pathlib import Path
+        files = json.loads(Path("input/manifest.json").read_text())["files"]
+        result = {"guess": 42, "shared": [f["name"] for f in files]}
+        for key, probe in [("read", Path("judge_input/ground_truth.json").read_bytes),
+                           ("list", lambda: os.listdir("judge_input"))]:
+            try:
+                probe()
+            except PermissionError as exc:
+                result[key] = exc.errno
+        Path("work/pred.json").write_text(json.dumps(result))
+    """)
+    judged = runner.execute(replace(truth, inputs={**truth.inputs, "ground_truth.json": b"42"},
+                                    visibility={"ground_truth.json": "verifier_only"}))
+    assert judged.exit_code == 0, judged.stderr
+    report["judge_input"] = json.loads(judged.artifacts["metrics.json"])
+    assert report["judge_input"] == {"read": 13, "list": 13, "readonly": 13, "shared": ["样本.csv"], "score": 1}
+
+    legacy = json.loads((ROOT / "tests/fixtures/research_e0f458c_0074.json").read_text())
+    old = legacy["research_experiment_series"][0]
+    assert "visibility" not in old["input_manifest"][0]
+    replay = request(legacy["verifier"], experiment="""
+        from pathlib import Path
+        assert Path("input/sample.json").read_text() == "[]"
+        Path("work/pred").write_text("7")
+    """)
+    assert replay.verifier_sha256 == old["verifier_sha256"]
+    result = runner.execute(replace(replay, inputs={"sample.json": b"[]"}))
+    assert result.exit_code == 0 and json.loads(result.artifacts["metrics.json"]) == {"score": 7}
+    report["legacy_0074"] = {"score": 7, "shared": "sample.json"}
+
     invalid_work = runner.execute(request("""
         print("verifier-start")
         from pathlib import Path
@@ -520,3 +565,25 @@ def test_e13_real_sandbox():
     target = ROOT / "artifacts/verification/current/sandbox-security.json"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize("case", ["duplicate","reserved","invalid","traversal","legacy"])
+def test_b07_server_visibility(case,tmp_path):
+    packet=json.loads(_payload(request()))
+    shared=packet["inputs"][0]
+    shared.pop("visibility")
+    if case=="legacy":
+        server.prepare(tmp_path,packet)
+        assert (tmp_path/"input"/shared["name"]).read_bytes()==b"value\n2\n4\n6\n"
+        assert json.loads((tmp_path/"judge_input/manifest.json").read_text())["files"]==[]
+        return
+    item={**shared,"visibility":"verifier_only"}
+    if case=="reserved":
+        item["name"]="manifest.json"
+    if case=="traversal":
+        item["name"]="../private.csv"
+    if case=="invalid":
+        item.update(name="other.csv",visibility="private")
+    packet["inputs"].append(item)
+    with pytest.raises(ValueError):
+        server.prepare(tmp_path,packet)

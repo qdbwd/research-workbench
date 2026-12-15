@@ -1,7 +1,7 @@
-"""研发绑定、许可与交付的运行生命周期钩子。"""
+"""研发绑定与交付的运行生命周期钩子。"""
 
 from knowledgeops_agent.app.runs.adapters import FeaturePack
-from knowledgeops_agent.research import autonomy, branch_conversations, deliveries, execution
+from knowledgeops_agent.research import branch_conversations, deliveries, execution
 
 
 def _resume_research(session, jobs, run):
@@ -42,12 +42,10 @@ def _resume_research(session, jobs, run):
 
 class ResearchAdapter:
     name = "research"
+    default_budgets = {"model_requests": 100, "tool_calls": 240, "searches": 40, "active_seconds": 3600}
     admit = staticmethod(execution.admit)
     require_writable_conversation = staticmethod(branch_conversations.require_writable)
-    record_root = staticmethod(autonomy.record_root)
-    restore_latest_root = staticmethod(autonomy.restore_latest_root)
     guard = staticmethod(execution.guard)
-    reserve_tool = staticmethod(autonomy.reserve_tool)
     pending_delivery = staticmethod(deliveries.pending_for_run)
     on_guided_resume = staticmethod(_resume_research)
 
@@ -55,9 +53,6 @@ class ResearchAdapter:
         if run.input_data.get("research"):
             return FeaturePack(self.name, "【研发工作台】按已绑定的简报、当前阶段与分支推进。核对证据及授权，按阶段交付可核验结果。")
         return None
-
-    def time_exhausted(self, session, root, active_ms):
-        return autonomy.time_exhausted(autonomy.bound_permit(session, root), root, active_ms)
 
     def on_claim(self, session, jobs, run):
         from knowledgeops_agent.research.experiment_loop import refresh_budget
@@ -68,7 +63,6 @@ class ResearchAdapter:
     def on_recover(self, session, jobs):
         from knowledgeops_agent.research.experiments import recover_in_session
 
-        autonomy.recover(session)
         recover_in_session(session, jobs)
         deliveries.recover(session, jobs)
 
@@ -82,5 +76,3 @@ class ResearchAdapter:
         self.on_agent_stopped(session, run)
         if delivery:
             deliveries.advance(session, jobs, delivery)
-        elif "research" in run.input_data:
-            autonomy.finished(session, jobs, run)

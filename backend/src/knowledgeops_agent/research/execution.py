@@ -61,7 +61,6 @@ def admit(session, conversation_id: str):
             parent=revision, reason="首次开展研发，固定专业方法", origin="method_binding",
             actor="system",
         )
-    from knowledgeops_agent.research.autonomy import attach
 
     binding = {
         "task_id": task.id,
@@ -72,8 +71,6 @@ def admit(session, conversation_id: str):
     }
     if review_only:
         binding["review_only"] = True
-    elif permit_id := attach(session, task, revision):
-        binding["permit_id"] = permit_id
     return binding
 
 
@@ -137,32 +134,20 @@ def active_binding(session, binding, *, run=None):
     return branch
 
 
-def guard(session, root, active_ms=None, *, check_permit=True):
+def guard(session, root, active_ms=None):
     if binding := root.input_data.get("research"):
         from knowledgeops_agent.research.experiment_loop import validate_agent
 
         validate_agent(session, root)
         active_binding(session, binding, run=root)
-        if check_permit:
-            from knowledgeops_agent.research.autonomy import active_permit
-
-            active_permit(session, root, active_ms)
 
 
 def check_resume_binding(session, jobs, run):
-    from knowledgeops_agent.research import autonomy
     from knowledgeops_agent.research.experiment_loop import validate_agent
 
     binding = run.input_data["research"]
     validate_agent(session, run)
-    branch = active_binding(session, binding, run=run)
-    permit = autonomy.active_permit(session, run, jobs._active_ms(run))
-    if permit and (
-        permit.task_id != branch.task_id or permit.branch_id != branch.id
-        or not autonomy._available(permit)
-        or not autonomy._matches_scope(session, permit, session.get(ResearchRevision, branch.head_revision_id))
-    ):
-        raise RunStopped("研发授权范围或剩余额度已变化。")
+    active_binding(session, binding, run=run)
 
 
 def paused_runs_for_resume(session, task, *, exclude_run_id=None):
@@ -200,9 +185,6 @@ def conversation_matches_branch(session, task, conversation_id, branch_id):
 
 def resume_paused_runs(session, jobs, task, runs, *, require_progress=True):
     """任务恢复与合法兄弟入队同事务，过期兄弟不能继续占住会话暂停屏障。"""
-    from knowledgeops_agent.research.autonomy import apply_control as control_permit
-
-    control_permit(session, task, "resume")
     session.flush()
     before_pause = task.control_version - 2  # 暂停与恢复各推进一次。
     blocked, resumed = None, []
@@ -242,14 +224,12 @@ def resume_paused_runs(session, jobs, task, runs, *, require_progress=True):
 
 def apply_control(session, jobs, task, action):
     """在研究状态和回执的事务内使用原 Run 控制，避免跨事务留下半暂停。"""
-    from knowledgeops_agent.research.autonomy import apply_control as control_permit
 
     if action == "reopen":
         # 重开只恢复任务可写性，不进入许可或历史运行的恢复路径。
         return
     if action == "resume":
         return resume_paused_runs(session, jobs, task, paused_runs_for_resume(session, task))
-    control_permit(session, task, action)
     withdrawn = []
     if action in {"pause", "cancel"}:
         from knowledgeops_agent.research.experiments import cancel_branch
@@ -302,9 +282,8 @@ def background(session, binding):
     branch = active_binding(session, binding)
     revision = session.get(ResearchRevision, branch.head_revision_id)
     state = revision.state
-    from knowledgeops_agent.persistence.models import ResearchExperiment, ResearchPermit
+    from knowledgeops_agent.persistence.models import ResearchExperiment
     from knowledgeops_agent.research import branch_conversations
-    from knowledgeops_agent.research.autonomy import view
     from knowledgeops_agent.research.deliveries import latest_for_branch
     from knowledgeops_agent.research.experiment_loop import background as loop_background
     from knowledgeops_agent.research.focus_skills import available
@@ -322,7 +301,6 @@ def background(session, binding):
     handoff = docs["handoff_md"]
     nodes = load(session, revision)
     outline = _map_outline(nodes)
-    permit = session.get(ResearchPermit, binding["permit_id"]) if "permit_id" in binding else None
     delivery = latest_for_branch(session, branch.id)
     attempts = session.scalars(select(ResearchExperiment).where(
         ResearchExperiment.branch_id == branch.id,
@@ -346,7 +324,6 @@ def background(session, binding):
         "method_bundle_ref": state["method_bundle_ref"],
         "has_research_map": bool(state.get("map_ref")),
         "methods": methods.for_state(session, state) if state["method_bundle_ref"] else {},
-        "autonomy": view(permit),
         "experiments": {
             "enabled": bool(session.info.get("sandbox_enabled")),
             **loop_background(session, binding),

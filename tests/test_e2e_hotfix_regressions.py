@@ -264,33 +264,29 @@ def test_mounted_collection_and_disabled_chunks_enforced_across_all_tools(client
     assert "美式咖啡" in combined
 
 
-def test_research_search_references_allows_materials_when_web_disabled(client, services):
-    """研发自主运行未开联网（knowledge_only=True）时，search_references 仍允许检索本地已导入材料。"""
+def test_research_search_references_allows_materials_when_web_disabled(client, services, tmp_path):
+    """研发自动迭代未开联网（knowledge_only=True）时，search_references 仍允许检索本地已导入材料。"""
     src = services.sources.import_text(
         "研发材料",
         "支付网关熔断阈值为连续 30 秒错误率大于 15%。",
     )
     assert client.post(f"/api/sources/{src['id']}/save").status_code == 200
-    chat, task = create_task(client)
+    from test_research_experiments import draft, lock, setup_branch
+
+    _, chat, base, node = setup_branch(client, services, tmp_path)
+    sid = draft(services, chat, node)["id"]
+    lock(client, base, sid)
     policy = ToolPolicyService(services.sessions)
     policy.update(expected_revision=policy.get()["revision"], enabled={
         "builtin:search_references": True,
         "builtin:read_source": True,
     })
-    # 以 searches=0 授予自主许可（research/autonomy.py 会写入 knowledge_only=True）
-    granted = client.post(
-        f"/api/research-tasks/{task['id']}/autonomy",
-        json={
-            "operation_id": "grant-no-web",
-            "expected_control_version": task["control_version"],
-            "expected_revision_id": task["head"]["id"],
-            "action": "grant",
-            "budgets": {"model_requests": 4, "tool_calls": 8, "searches": 0, "active_seconds": 300},
-        },
-    )
+    granted = client.post(base + f"/experiment-series/{sid}/auto-loop", json={
+        "action": "start", "operation_id": "no-web", "max_total_executions": 1,
+    })
     assert granted.status_code == 200, granted.text
-    runs = client.get(f"/api/runs/page?conversation_id={chat}&roots_only=true").json()["items"]
-    auto_run = next(r for r in runs if r["kind"] == "agent")
+    auto_run = services.jobs.get_run(granted.json()["auto_loop_config"]["pending_run_id"])
+    assert auto_run["origin"] == "automatic" and auto_run["budgets"]["searches"] == 0
     assert auto_run["input"]["knowledge_only"] is True
     services.jobs.claim("research-ref-worker", run_id=auto_run["id"], generation=auto_run["generation"])
 

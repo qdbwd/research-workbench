@@ -606,6 +606,7 @@ class ResearchExperimentSeries(Base):
     target_node_id: Mapped[str] = mapped_column(String(64))
     title: Mapped[str] = mapped_column(String(200))
     goal: Mapped[str] = mapped_column(Text)
+    design_plan: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
     runner_kind: Mapped[str] = mapped_column(String(32), default="python-sandbox-v1")
     status: Mapped[str] = mapped_column(String(24), default="draft")
     verifier_key: Mapped[str] = mapped_column(String(255))
@@ -672,36 +673,6 @@ class ResearchExperiment(Base):
     evidence_id: Mapped[str | None] = mapped_column(String(36))
     receipt: Mapped[dict | None] = mapped_column(JSONB)
     dispatched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-
-
-class ResearchPermit(Base):
-    """一段由真人批准的研发生命周期；计数跨运行、子任务与恢复保留。"""
-
-    __tablename__ = "research_permits"
-    __table_args__ = (
-        ForeignKeyConstraint(
-            ["branch_id", "task_id"], ["research_branches.id", "research_branches.task_id"],
-            name="fk_research_permit_branch",
-        ),
-        ForeignKeyConstraint(
-            ["scope_revision_id", "branch_id"], ["research_revisions.id", "research_revisions.branch_id"],
-            name="fk_research_permit_scope",
-        ),
-        CheckConstraint(
-            "status IN ('active','paused','recovery_required','exhausted','revoked')",
-            name="ck_research_permit_status",
-        ),
-    )
-    id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    task_id: Mapped[str] = mapped_column(String(36), index=True)
-    branch_id: Mapped[str] = mapped_column(String(36))
-    scope_revision_id: Mapped[str] = mapped_column(String(36))
-    status: Mapped[str] = mapped_column(String(24), default="active")
-    budgets: Mapped[dict] = mapped_column(JSONB)
-    usage: Mapped[dict] = mapped_column(JSONB, default=dict)
-    latest_run_id: Mapped[str | None] = mapped_column(String(36))
-    reason: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -828,7 +799,6 @@ class Run(Base):
     conversation_sequence: Mapped[int | None] = mapped_column(Integer)
     execution_sequence: Mapped[int | None] = mapped_column(Integer)
     learning_accounted_ms: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
-    research_accounted_ms: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     continuation_bound: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     continuation_snapshot_id: Mapped[str | None] = mapped_column(
         ForeignKey("continuation_snapshots.id", use_alter=True, name="fk_run_continuation")

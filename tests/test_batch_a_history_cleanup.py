@@ -165,11 +165,9 @@ def test_run_bulk_keeps_open_research_and_unsettled_deliveries(services, client,
         session.add(db.ResearchDelivery(id=db.new_id(), branch_id=task["main_branch_id"],
                                         submit_run_id=delivery, source_revision_id=task["head"]["id"],
                                         status="submitted", drain_state="settled", content={}))
-        session.add(db.ResearchPermit(
-            id=db.new_id(), task_id=task["id"], branch_id=task["main_branch_id"],
-            scope_revision_id=task["head"]["id"], status="paused",
-            budgets={"model_requests": 5, "tool_calls": 10, "searches": 2, "active_seconds": 60},
-            usage={}, latest_run_id=evidence, reason="活跃许可关联 Run",
+        session.add(db.ResearchExperiment(
+            id=db.new_id(), branch_id=task["main_branch_id"], propose_run_id=evidence,
+            source_revision_id=task["head"]["id"], source_control_version=1, specification={}, status="completed",
         ))
         head_row = session.get(db.ResearchRevision, task["head"]["id"])
         head_row.state = {**head_row.state, "run_change": {"run_id": file_run}}

@@ -120,10 +120,10 @@ def _metric_table(items, series):
 
 
 def _experiments(session, items, series=()):
-    if not items:
+    if not items and not series:
         yield "experiments/README.md", "# 独立实验\n\n该固定视图暂无实验。"
     by_id = {entry["id"]: entry for entry in series}
-    grouped = {}
+    grouped = {sid: [] for sid in by_id}
     for item in items:
         if item.get("series_id"):
             grouped.setdefault(item["series_id"], []).append(item)
@@ -132,7 +132,18 @@ def _experiments(session, items, series=()):
         for identifier, runs in grouped.items():
             group = by_id.get(identifier, {})
             title = group.get("title") or "实验系列"
-            sections.extend([f"## {_cell(title)}（{identifier}）", _metric_table(runs, group)])
+            sections.append(f"## {_cell(title)}（{identifier}）")
+            if plan := group.get("design_plan"):
+                sections.append("### 实验设计框架")
+                for key, label in (("hypothesis", "假设"), ("baseline_plan", "基线方案"),
+                                   ("controlled_variables", "控制变量"), ("data_validity", "数据有效性"),
+                                   ("verifier_checks", "裁判校验")):
+                    sections.append(f"**{label}** {plan[key]}")
+            sections.append("### 只读输入清单")
+            for item in group.get("input_manifest", []):
+                sections.append(f"- {_cell(item['name'])} · visibility={item.get('visibility', 'shared')}")
+            if runs:
+                sections.append(_metric_table(runs, group))
         yield "experiments/INDEX.md", "\n\n".join(sections)
 
     for index, item in enumerate(items, 1):

@@ -206,9 +206,8 @@ def test_commit_preview_blocks_stale_progress_and_can_fork_frozen_case(client, s
     assert client.get(branch + '/commits/' + commit['id']).json() == commit
 
 
-def test_unarchive_branch_restores_active_without_reviving_permits_or_switching_writer(client, services):
-    """解除归档仅清空 archived_at：不复活旧 revoked 授权，不抢占当前 writing_branch_id，且支持幂等与并发校验。"""
-    from knowledgeops_agent.persistence.models import ResearchPermit
+def test_unarchive_branch_restores_active_without_switching_writer(client, services):
+    """解除归档仅清空 archived_at：不抢占当前 writing_branch_id，且支持幂等与并发校验。"""
 
     chat = client.post('/api/conversations', json={}).json()
     task = client.post(f"/api/conversations/{chat['id']}/research-task", json={
@@ -228,18 +227,6 @@ def test_unarchive_branch_restores_active_without_reviving_permits_or_switching_
         'operation_id': 'fork-alt', 'source_commit_id': commit['id'], 'name': 'alt-branch',
     }).json()
 
-    # 在 main 分支上先创建一条已撤回的旧 Permit（模拟归档前存在的授权）
-    with services.sessions.begin() as session:
-        session.add(ResearchPermit(
-            id='permit-old-main',
-            task_id=task['id'],
-            branch_id=main_id,
-            scope_revision_id=task['head']['id'],
-            status='active',
-            budgets={'model_requests': 5, 'tool_calls': 10, 'searches': 0, 'active_seconds': 60},
-            usage={'model_requests': 0, 'tool_calls': 0, 'searches': 0, 'active_ms': 0},
-        ))
-
     switched = client.post(base + '/write-branch', json={
         'operation_id': 'switch-to-alt', 'branch_id': forked['id'], 'expected_write_version': task['write_version'],
         'conversation_mode': 'new_clean',
@@ -254,8 +241,6 @@ def test_unarchive_branch_restores_active_without_reviving_permits_or_switching_
     })
     assert archived.status_code == 200, archived.text
     assert archived.json()['archived_at'] is not None
-    with services.sessions() as session:
-        assert session.get(ResearchPermit, 'permit-old-main').status == 'revoked'
 
     # 3. 过期版本恢复 -> 409 Conflict
     stale = client.post(main_url + '/unarchive', json={
@@ -274,8 +259,6 @@ def test_unarchive_branch_restores_active_without_reviving_permits_or_switching_
     }).json() == restored.json()
 
     # 5. 验证 3 条恢复边界：旧 Permit 仍为 revoked、写入分支仍为 alt-branch、恢复后可再次切回写入
-    with services.sessions() as session:
-        assert session.get(ResearchPermit, 'permit-old-main').status == 'revoked'
     after_task = client.get(base).json()
     assert after_task['write_branch_id'] == forked['id']
 
@@ -372,7 +355,6 @@ def test_restore_appends_and_keeps_later_history(client, services):
     from knowledgeops_agent.persistence.models import (
         ResearchDelivery,
         ResearchExperiment,
-        ResearchPermit,
     )
 
     _, task, base, branch = _start_snapshot_task(client)
@@ -390,10 +372,6 @@ def test_restore_appends_and_keeps_later_history(client, services):
             submit_run_id='fixed-run', status='changes_requested', drain_state='settled',
             content={'title': '后续交付', 'diagnosis': '固定诊断', 'recommendations': '验证建议'},
         ))
-        session.add(ResearchPermit(
-            id='restore-permit', task_id=task['id'], branch_id=task['main_branch_id'],
-            scope_revision_id=changed['head']['id'], status='active', budgets={}, usage={},
-        ))
     body = {'operation_id': 'restore', 'expected_control_version': changed['control_version'],
             'expected_revision_id': second['revision_id'], 'commit_id': first['id']}
     result = client.post(branch + '/restore', json=body)
@@ -406,7 +384,6 @@ def test_restore_appends_and_keeps_later_history(client, services):
     stale = client.post(branch + '/restore', json={**body, 'operation_id': 'stale'})
     assert stale.status_code == 409 and stale.json()['code'] == 'revision_conflict'
     with services.sessions() as session:
-        assert session.get(ResearchPermit, 'restore-permit').status == 'revoked'
         assert session.get(ResearchExperiment, 'later-experiment').receipt == {'observations': '实验回执'}
         assert session.get(ResearchDelivery, 'later-delivery').content['diagnosis'] == '固定诊断'
     discard = client.post(branch + '/restore', json={
@@ -428,18 +405,12 @@ def test_restore_appends_and_keeps_later_history(client, services):
 
 
 def test_unbind_preserves_chat_history_and_new_conversation_uses_selected_branch(client, services):
-    from knowledgeops_agent.persistence.models import ResearchPermit
 
     chat, task, base, branch = _start_snapshot_task(client)
     fixed = _save_snapshot(client, branch, 'base', message='基线')
     forked = client.post(base + '/branches', json={
         'operation_id': 'fork', 'source_commit_id': fixed['id'], 'name': '复核',
     }).json()
-    with services.sessions.begin() as session:
-        session.add(ResearchPermit(
-            id='unbind-permit', task_id=task['id'], branch_id=task['main_branch_id'],
-            scope_revision_id=task['head']['id'], status='active', budgets={}, usage={},
-        ))
     old_messages = client.get(chat + '/messages').json()
     unbind = base + '/conversation/unbind'
     command = {'operation_id': 'unbind', 'expected_control_version': task['control_version']}
@@ -450,8 +421,6 @@ def test_unbind_preserves_chat_history_and_new_conversation_uses_selected_branch
     assert client.post(unbind, json=command).json() == detached
     assert client.get(chat + '/research-task').json()['conversation_role'] == 'history'
     assert client.get(chat + '/messages').json() == old_messages
-    with services.sessions() as session:
-        assert session.get(ResearchPermit, 'unbind-permit').status == 'revoked'
     bind = base + '/conversation/bind'
     command = {'operation_id': 'bind', 'expected_control_version': detached['control_version'],
                'mode': 'new', 'branch_id': forked['id']}
@@ -630,9 +599,6 @@ def test_reopen_closed_only_with_fresh_control_and_no_revival(client, services):
             "operation_id": f"{action}-{version}", "action": action, "expected_control_version": version,
         })
 
-    with services.sessions.begin() as session:
-        session.add(db.ResearchPermit(id="old", task_id=task["id"], branch_id=task["main_branch_id"],
-                                      scope_revision_id=task["head"]["id"], status="active", budgets={}, usage={}))
     run = client.post(route + "/messages", json={"request_key": "run", "content": "继续"}).json()
     stopped = control("cancel", 1).json()
     assert stopped["status"] == "closed"
@@ -647,8 +613,6 @@ def test_reopen_closed_only_with_fresh_control_and_no_revival(client, services):
     }
     assert opened.json()["status"] == "open" and control("reopen", 2).json() == opened.json()
     assert services.jobs.get_run(run["id"])["status"] == "cancelled"
-    with services.sessions() as session:
-        assert session.get(db.ResearchPermit, "old").status == "revoked"
     for status in ("open", "paused", "completed"):
         with services.sessions.begin() as session:
             session.get(db.ResearchTask, task["id"]).status = status
@@ -714,8 +678,6 @@ def test_delete_branch_guards_cleanup_and_receipt(client, services):
         remove(branch, "branch_busy")
         services.jobs.cancel(pending["id"])
         with services.sessions.begin() as session:
-            session.add(db.ResearchPermit(id=bid, task_id=task["id"], branch_id=bid, scope_revision_id=head,
-                                          status="revoked", budgets={}, usage={}))
             session.add(db.ResearchExperiment(id=bid, branch_id=bid, source_revision_id=head,
                         source_control_version=1, propose_run_id="run", specification={}, status="running"))
         remove(branch, "branch_busy")
@@ -742,7 +704,7 @@ def test_delete_branch_guards_cleanup_and_receipt(client, services):
         with services.sessions() as session:
             assert session.get(db.ResearchBranch, bid) is None
             for model in (db.ResearchBranchConversation, db.ResearchRevision, db.ResearchCommit,
-                          db.ResearchExperiment, db.ResearchDelivery, db.ResearchPermit):
+                          db.ResearchExperiment, db.ResearchDelivery):
                 assert session.scalar(select(model).where(model.branch_id == bid)) is None
             assert session.get(db.ResearchExperiment, commit["id"]).reproduced_from is None
             assert session.get(db.Conversation, branch["conversation"]["id"]).deletion_state == "active"

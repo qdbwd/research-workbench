@@ -280,16 +280,6 @@ def test_0072_rewrites_links_backfills_materials_cleans_tools_and_roundtrips(_te
                         content=rd_content,
                         blockers=[],
                     ),
-                    db.ResearchExperiment(
-                        id="rexp1",
-                        branch_id="rb1",
-                        source_revision_id="rr1",
-                        source_control_version=1,
-                        propose_run_id="run1",
-                        status="completed",
-                        specification={"question": "q"},
-                        evidence_id="art-exp-1",
-                    ),
                     db.ChangeSetRevision(
                         changeset_id="cs1",
                         revision=1,
@@ -307,10 +297,17 @@ def test_0072_rewrites_links_backfills_materials_cleans_tools_and_roundtrips(_te
             )
             s.flush()
 
-        # 旧 evidence / citations 与 changesets.validated_evidence_ids 通过原生 SQL 写入
+        # 按 0071 实有列写入，避免当前 ORM 引用 0074 才新增的 series_id 等字段。
         conn.execute(
             text(
                 """
+                INSERT INTO research_experiments (
+                    id, branch_id, source_revision_id, source_control_version, propose_run_id,
+                    status, specification, evidence_id, created_at
+                ) VALUES (
+                    'rexp1', 'rb1', 'rr1', 1, 'run1',
+                    'completed', '{"question": "q"}'::jsonb, 'art-exp-1', now()
+                );
                 INSERT INTO evidence(id, root_id, source_segment_id, start_offset, end_offset, quote, created_at)
                 VALUES ('ev-src-1', 'run1', 'seg1', 0, 6, '材料一正文。', now()),
                        ('ev-src-2', 'run1', 'seg2', 0, 6, '材料二正文。', now());

@@ -4,6 +4,7 @@ import difflib
 from collections import Counter
 
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
 from knowledgeops_agent.persistence.models import (
     ResearchExperiment,
@@ -80,7 +81,33 @@ def view(row, *, include_dataset=False, expired=False):
     }
 
 
-def series_view(session, series, *, detail=False):
+def design_context(session, series):
+    """设计来自系列，失败教训始终跟随当前分支的最新修订。"""
+    from knowledgeops_agent.persistence.models import ResearchBranch
+    from knowledgeops_agent.research.maps import load
+
+    branch = session.get(ResearchBranch, series.branch_id)
+    nodes = load(session, session.get(ResearchRevision, branch.head_revision_id))
+    return {"design_plan": series.design_plan, "ruled_out": nodes.get(series.target_node_id, {}).get("ruled_out", "")}
+
+
+def _loop_usage(session, cfg, ledger):
+    from knowledgeops_agent.research.experiment_loop import run_usage
+
+    grant = cfg.get("grant_id")
+    root_id = cfg.get("budget_root_id")
+    if not grant or root_id != f"exp-loop:{grant}":
+        return None
+    tools, seconds = run_usage(session, root_id)
+    try:
+        requests = ledger.summary(root_id)["root_used"] if ledger is not None else None
+    except (SQLAlchemyError, OSError):
+        # 仅展示允许降级；执行仍须成功核账。
+        requests = None
+    return {"model_requests": requests, "tool_calls": tools, "active_seconds": seconds}
+
+
+def series_view(session, series, *, detail=False, ledger=None):
     rows = list(session.scalars(select(ResearchExperiment).where(
         ResearchExperiment.series_id == series.id,
     ).order_by(ResearchExperiment.iteration_no.desc())))
@@ -89,35 +116,38 @@ def series_view(session, series, *, detail=False):
         "id": series.id, "branch_id": series.branch_id, "target_node_id": series.target_node_id,
         "title": series.title, "goal": series.goal, "runner_kind": series.runner_kind,
         "status": series.status, "verifier_sha256": series.verifier_sha256,
-        "input_manifest": series.input_manifest, "metric_spec": series.metric_spec,
+        "design_plan": series.design_plan,
+        "input_manifest": [{"visibility": "shared", **item} for item in series.input_manifest], "metric_spec": series.metric_spec,
         "timeout_seconds": series.timeout_seconds, "baseline_experiment_id": series.baseline_experiment_id,
+        "auto_loop_usage": _loop_usage(session, series.auto_loop_config, ledger),
         "auto_loop_config": series.auto_loop_config, "run_counts": dict(Counter(row.status for row in rows)),
         "best_summary": {"id": best.id, "iteration_no": best.iteration_no, "metrics": best.metrics} if best else None,
         "locked_at": series.locked_at.isoformat() if series.locked_at else None,
         "created_at": series.created_at.isoformat(),
     }
     if detail:
+        result.update(design_context(session, series))
         result.update(verifier_script=assets.script(session, series), leaderboard=[view(row) for row in rows])
     return result
 
 
-def list_series(sessions, task_id, branch_id=None, target_node_id=None):
+def list_series(sessions, task_id, branch_id=None, target_node_id=None, *, ledger=None):
     with sessions() as session:
         _, branch = for_task(session, task_id, branch_id)
         query = select(ResearchExperimentSeries).where(ResearchExperimentSeries.branch_id == branch.id)
         if target_node_id is not None:
             query = query.where(ResearchExperimentSeries.target_node_id == target_node_id)
-        return [series_view(session, series) for series in session.scalars(query.order_by(
+        return [series_view(session, series, ledger=ledger) for series in session.scalars(query.order_by(
             ResearchExperimentSeries.created_at.desc(), ResearchExperimentSeries.id,
         ))]
 
 
-def get_series(sessions, task_id, series_id, *, branch_id=None):
+def get_series(sessions, task_id, series_id, *, branch_id=None, ledger=None):
     with sessions() as session:
         _, branch, series = series_for(session, task_id, series_id)
         if branch_id is not None and branch.id != branch_id:
             raise KeyError("该系列不属于当前分支。")
-        return series_view(session, series, detail=True)
+        return series_view(session, series, detail=True, ledger=ledger)
 
 
 def list_attempts(sessions, task_id, branch_id=None, series_id=None, target_node_id=None):

@@ -27,7 +27,6 @@ REASONS = {
     "browser_disabled": "部署未启用受控动态浏览器取证",
     "knowledge_only": "仅知识库模式不允许联网或外部MCP",
     "research_mode_required": "仅用于已绑定研发任务的主运行",
-    "research_autonomy_required": "需要已确认的自主研发授权",
     "research_review_only": "当前研发仅供核对已有成果",
     "delegation_disabled": "本次任务未开启子Agent分工",
     "no_subagents": "没有已启用的子Agent角色，可先创建并启用角色",

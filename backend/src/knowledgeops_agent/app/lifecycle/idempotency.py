@@ -9,6 +9,7 @@ def normalized_inputs(value: dict) -> dict:
     result = {"auxiliary": False, **value}
     result.pop("runtime_settings", None)
     result.pop("research", None)
+    result.pop("research_next", None)
     result.pop("browser_mode", None)
     if (requested := result.pop("browser_mode_requested", None)) is not None:
         result["browser_mode"] = requested
@@ -32,5 +33,6 @@ def freeze_request(row) -> None:
     inputs = normalized_inputs(row.input_data) if row.kind == "agent" else row.input_data
     row.input_fingerprint = request_fingerprint(row.conversation_id, row.task, inputs, row.budgets)
     row.details_summary = {
-        **row.details_summary, "requested_reasoning": inputs.get("reasoning", "default"),
+        **row.details_summary, **({"research_budget": True} if row.input_data.get("research") else {}),
+        "requested_reasoning": inputs.get("reasoning", "default"),
     }

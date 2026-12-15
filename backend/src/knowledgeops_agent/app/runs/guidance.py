@@ -84,7 +84,6 @@ def _route(jobs, session, target, message, *, source=None, request_key=None) -> 
             "kind": "guidance", "queue_disposition": "promoted", "delivery_id": delivery.id,
             "target_root_id": target.id, "target_generation": target.generation,
         }
-        jobs.adapters.research.restore_latest_root(session, source)
         jobs._event(session, source, "guidance_routed", result)
         jobs._event(session, source, "queue_withdrawn", {"message_id": message.id, "status": "cancelled"})
         pending = result

@@ -330,7 +330,21 @@ class RunService:
                 return {"state": "not_accepted"}
             return {"state": "accepted" if row.deletion_state == "active" else "deleted", "conversation_id": row.id}
 
-    def lookup_submission(self, conversation_id: str, request_key: str, *, body: dict | None = None) -> dict | None:
+    def _message_limits(self, budgets, fields, deep_search, *, research=False, prior=None):
+        limits = Budgets.model_validate(budgets or {}).model_dump()
+        if deep_search and "searches" not in fields:
+            limits["searches"] = 40
+        if research or (prior and (prior.input_data.get("research") or prior.details_summary.get("research_budget"))):
+            # 旧默认预算须整组匹配，不能逐字段混用两代默认值吞掉显式限额的变化。
+            if prior and prior.budgets == limits:
+                return limits
+            for key, value in self.adapters.research.default_budgets.items():
+                if key not in fields:
+                    limits[key] = value
+        return limits
+
+    def lookup_submission(self, conversation_id: str, request_key: str, *, body: dict | None = None,
+                          explicit_budget_fields: set[str] | None = None) -> dict | None:
         """只读接受事实。已接单重试不能受后来材料撤回、模型档位或设置变化影响。"""
         with self.sessions() as session:
             conversation = require_conversation(session, conversation_id)
@@ -345,6 +359,10 @@ class RunService:
             if body is not None:
                 if prior.submission_fingerprint:
                     matches = prior.submission_fingerprint == fingerprint([conversation_id, body])
+                    if not matches and explicit_budget_fields:
+                        legacy = {k: v for k, v in body.items() if k != "explicit_budget_fields"}
+                        matches = (prior.submission_fingerprint == fingerprint([conversation_id, legacy])
+                                   and all(prior.budgets[k] == body["budgets"][k] for k in explicit_budget_fields))
                 else:
                     # 升级前没有HTTP摘要的记录沿原幂等合同比较，不补造当时的设置。
                     from knowledgeops_agent.app.lifecycle.idempotency import (
@@ -372,7 +390,9 @@ class RunService:
                     requested = prior.details_summary.get("requested_reasoning", "default") if prior.input_fingerprint else old_inputs["reasoning"]
                     inputs["reasoning"] = body.get("reasoning_effort") or requested
                     expected = prior.input_fingerprint or request_fingerprint(conversation_id, prior.task, old_inputs, prior.budgets)
-                    matches = expected == request_fingerprint(conversation_id, body["content"], inputs, body["budgets"])
+                    fields = set(body["budgets"]) if explicit_budget_fields is None else explicit_budget_fields
+                    limits = self._message_limits(body["budgets"], fields, body.get("deep_search"), prior=prior)
+                    matches = expected == request_fingerprint(conversation_id, body["content"], inputs, limits)
                 if not matches:
                     raise ValueError("idempotency key belongs to a different request")
             return self._view(prior)
@@ -458,7 +478,7 @@ class RunService:
         collection_ids: list[str] | None = None,
         deep_search: bool = False,
         search_focus: Literal["general", "docs", "academic", "code"] | None = None,
-        explicit_searches_budget: bool | None = None,
+        explicit_budget_fields: set[str] | None = None,
         replace_paused_run_id: str | None = None,
         replace_paused_generation: int | None = None,
         session=None,
@@ -475,14 +495,8 @@ class RunService:
             raise ValueError("无效的搜索来源偏好（search_focus）")
         if (replace_paused_run_id is None) != (replace_paused_generation is None):
             raise ValueError("替换暂停运行需要同时指定运行和代次")
-        limits = Budgets.model_validate(budgets or {}).model_dump()
-        # 深度搜索模式自动将默认搜索配额从 20 提升至 40（不覆盖更高自定义值，也不覆盖用户显式指定值）。
-        should_raise_default = (
-            explicit_searches_budget is False
-            or (explicit_searches_budget is None and (budgets is None or "searches" not in budgets))
-        )
-        if deep_search and should_raise_default:
-            limits["searches"] = max(limits["searches"], 40)
+        fields = set(budgets or {}) if explicit_budget_fields is None else explicit_budget_fields
+        limits = self._message_limits(budgets, fields, deep_search)
         inputs: dict = {
             "publication_mode": publication_mode,
             "knowledge_only": knowledge_only,
@@ -530,6 +544,7 @@ class RunService:
                     if prior.conversation_id != conversation_id or prior.submission_fingerprint != submission_fingerprint:
                         raise ValueError("idempotency key belongs to a different request")
                     return self._view(prior)
+                limits = self._message_limits(budgets, fields, deep_search, prior=prior)
                 if prior.input_fingerprint:
                     from knowledgeops_agent.app.lifecycle.idempotency import (
                         normalized_inputs,
@@ -582,6 +597,7 @@ class RunService:
             selected_task_id = learning_task_id or conversation.selected_learning_task_id
             if learning_task_id is None:
                 if research := self.adapters.research.admit(session, conversation_id):
+                    limits = self._message_limits(budgets, fields, deep_search, research=True)
                     inputs["research"] = research
                     selected_task_id = None
             if selected_task_id:
@@ -625,8 +641,6 @@ class RunService:
             )
             session.add(run)
             session.flush()
-            if "research" in inputs:
-                self.adapters.research.record_root(session, run)
             from knowledgeops_agent.sources.ownership import claim_source
 
             for source_id in inputs["source_ids"]:
@@ -1363,7 +1377,6 @@ class RunService:
             raise RunStopped("tool budget exhausted")
         if is_search and root.searches + cost > root.budgets["searches"]:
             raise RunStopped("search budget exhausted")
-        self.adapters.research.reserve_tool(session, self, root, is_search, search_cost=cost or 1)
         unit = self.adapters.learning.active_unit(session, root, self._active_ms(root), lock=True)
         if unit is not None:
             if unit.status == "waiting":
@@ -1587,7 +1600,7 @@ class RunService:
                 outcome = {**(outcome or {}), "kind": "research_finalizing", "answer": ""}
             else:
                 try:
-                    self.adapters.research.guard(session, root, check_permit=False)
+                    self.adapters.research.guard(session, root)
                 except RunStopped as stale_research:
                     reason = str(stale_research)
                     status = "cancelled" if reason.startswith("cancelled:") else "interrupted"
@@ -1608,11 +1621,12 @@ class RunService:
                 status == "completed"
                 and (
                     self._active_ms(run) >= run.budgets["active_seconds"] * 1000
-                    or self.adapters.research.time_exhausted(session, root, self._active_ms(root))
                 )
             ):
                 status, reason = "budget_exhausted", "active time budget exhausted"
                 outcome = {**(outcome or {}), "kind": "partial"}
+            if status == "budget_exhausted" and root.input_data.get("research") and root.origin != "automatic":
+                reason = (reason or "预算已耗尽") + "。已保留研究地图与 HANDOFF.md，可直接发送新消息，使用新一轮预算继续。"
             from knowledgeops_agent.app.runs.children import unsettled_children
 
             if status == "completed" and run.parent_id is None and unsettled_children(session, run.id):
@@ -1831,6 +1845,8 @@ class RunService:
             ):
                 raise ResumeBlocked("请先允许或拒绝全部待确认的MCP调用，再恢复任务")
             limits = Budgets.model_validate({**run.budgets, **(budgets or {})}).model_dump()
+            if run.input_data.get("research", {}).get("experiment_series_id") and limits != run.budgets:
+                raise ResumeRejected("自动迭代不能通过恢复改写授权预算。")
             if run.learning_unit_id:
                 unit = self.adapters.learning.active_unit(session, run, run.active_ms, lock=True)
                 if unit and (

@@ -248,17 +248,12 @@ def materials_view(session, references):
 
 
 def append_metadata(session, task, branch, head, changes, *, reason, origin, actor="user"):
-    from knowledgeops_agent.research.autonomy import _matches_scope, latest
     from knowledgeops_agent.research.service import _append
 
     state = {**head.state, **changes}
     if state == head.state:
         return head
-    permit = latest(session, task.id, branch.id)
-    follows_head = permit and permit.status == "active" and _matches_scope(session, permit, head)
     updated = _append(session, branch, state, parent=head, reason=reason, origin=origin, actor=actor)
-    if follows_head:
-        permit.scope_revision_id = updated.id
     return updated
 
 

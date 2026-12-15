@@ -143,12 +143,8 @@ def notify_revision(session, task, branch, revision, *, run_id=None, bridge=None
 
 def detach_conversation(session, conversation_id):
     """随会话删除受理解除入口绑定；任务正文及固定历史保留。"""
-    from knowledgeops_agent.research.autonomy import invalidate
 
     sessions_by_branch.remove(session, conversation_id)
-    task_id = session.scalar(select(ResearchTask.id).where(ResearchTask.home_conversation_id == conversation_id))
-    if task_id:
-        invalidate(session, task_id, "研发会话已解除绑定。")
     session.execute(
         update(ResearchTask)
         .where(
@@ -423,7 +419,6 @@ class ResearchService:
             return {"state": "accepted", "task": receipt.result} if receipt else {"state": "not_accepted"}
 
     def unbind_conversation(self, task_id: str, body: ResearchCommand):
-        from knowledgeops_agent.research.autonomy import invalidate
 
         key = "research:conversation-unbind:" + fingerprint([task_id, body.operation_id])
         request_hash = fingerprint(body.expected_control_version)
@@ -440,7 +435,6 @@ class ResearchService:
                 raise ResearchConflict("control_conflict", "任务状态已变化，请重新核对后解除。", task=task, branch=branch)
             if task.home_conversation_id:
                 _require_idle_research(session, task)
-                invalidate(session, task.id, "研发会话已解除绑定。")
                 if active := sessions_by_branch.active_for(session, branch.id):
                     sessions_by_branch.supersede(active)
                 task.home_conversation_id = None

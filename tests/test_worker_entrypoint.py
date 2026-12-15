@@ -31,6 +31,7 @@ def test_worker_entrypoint_uses_configured_log_level(tmp_path, monkeypatch):
         engine=object(),
         sessions=object(),
         jobs=SimpleNamespace(recover_on_startup=lambda: 0, live_check=None),
+        recover_sandbox_experiments=lambda: 0,
         close=lambda: None,
     )
     monkeypatch.setattr(worker, "_services", None)

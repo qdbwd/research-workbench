@@ -287,10 +287,16 @@ def _guard_experiment_premises(session, branch_id, original, identifier, replace
         ResearchExperiment.branch_id == branch_id,
         ResearchExperiment.target_node_id.is_not(None),
         ResearchExperiment.status.in_(PREMISE_LOCK_STATES),
-    ).distinct()
+    )
+    # 自动代理排队和构思期间还没有尝试行，前提仍须保持稳定。
+    series = ResearchExperimentSeries
+    targets = targets.union(select(series.target_node_id).where(
+        series.branch_id == branch_id,
+        series.auto_loop_config["enabled"].as_boolean().is_(True),
+    ))
     for target in session.scalars(targets):
         if any(node_id == identifier for node_id, *_ in premise_chain(original, target)):
-            raise ResearchConflict("experiment_premise_locked", "节点存在在途实验，请等待完成或先取消。")
+            raise ResearchConflict("experiment_premise_locked", "节点存在在途实验或自动迭代，请等待完成或先停止。")
 
 
 def _freeze_map(session, nodes):

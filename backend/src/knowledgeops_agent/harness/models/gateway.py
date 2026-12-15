@@ -414,7 +414,7 @@ class ModelLedger:
         self.total_limit = total_limit
         self.legacy_project_accounting = legacy_project_accounting
 
-    def pending_root_calls(self, root_id: str, *, include_reserved: bool = True) -> list[str]:
+    def pending_root_calls(self, root_id: str, *, include_reserved: bool = True, run_ids: list[str] | None = None) -> list[str]:
         """清理资格只读接口；未确认结局的预占不能随终态任务一起遗忘。"""
         with self.engine.connect() as connection:
             query = select(requests.c.id).where(
@@ -422,16 +422,21 @@ class ModelLedger:
                 requests.c.root_id == root_id,
                 or_(requests.c.status.not_in(SETTLED_REQUESTS), requests.c.finished_at.is_(None)),
             ).order_by(requests.c.id)
+            if run_ids is not None:
+                query = query.where(requests.c.run_id.in_(run_ids))
             if not include_reserved:
                 query = query.where(requests.c.status != "reserved")
             return list(connection.scalars(query))
 
-    def settled_root_at(self, root_id: str) -> datetime | None:
+    def settled_root_at(self, root_id: str, *, run_ids: list[str] | None = None) -> datetime | None:
         """保留期也要覆盖晚结算的请求，不以Run更早的结束时刻替代。"""
         with self.engine.connect() as connection:
-            return connection.scalar(select(func.max(requests.c.finished_at)).where(
+            query = select(func.max(requests.c.finished_at)).where(
                 requests.c.scope == self.scope, requests.c.root_id == root_id,
-            ))
+            )
+            if run_ids is not None:
+                query = query.where(requests.c.run_id.in_(run_ids))
+            return connection.scalar(query)
 
     def seal_root(self, root_id: str) -> None:
         """与预占使用同一scope锁；未决请求阻止清理，封闭后任何旧调用都不能重做。
@@ -469,14 +474,33 @@ class ModelLedger:
             ).with_for_update()).mappings().one_or_none()
             if root is None or root["closed_at"] is None:
                 raise ValueError("root must be sealed before removing model details")
-            ids: list[str] = list(connection.scalars(select(requests.c.id).where(
-                requests.c.scope == self.scope, requests.c.root_id == root_id,
-            ).order_by(requests.c.id).limit(limit + 1)))
-            batch = ids[:limit]
-            if batch:
-                connection.execute(delete(call_links).where(call_links.c.scope == self.scope, call_links.c.reservation_id.in_(batch)))
-                connection.execute(delete(requests).where(requests.c.scope == self.scope, requests.c.id.in_(batch)))
-            return {"deleted": len(batch), "remaining": len(ids) > limit}
+            return self._purge_batch(connection, root_id, limit)
+
+    def purge_experiment_run_details(self, root_id: str, run_id: str, *, limit: int = 100) -> dict:
+        """只用于已封闭执行身份的实验轮次。共享总额仍有效，不能按整个根删除。"""
+        if not root_id.startswith("exp-loop:") or not run_id or not 1 <= limit <= 1000:
+            raise ValueError("invalid experiment cleanup scope")
+        with self.engine.begin() as connection:
+            # 与预占同序取 scope 锁，处理准入后才落账的未决请求，不清理同授权兄弟。
+            connection.execute(select(quotas.c.scope).where(quotas.c.scope == self.scope).with_for_update())
+            pending = connection.scalar(select(requests.c.id).where(
+                requests.c.scope == self.scope, requests.c.root_id == root_id, requests.c.run_id == run_id,
+                or_(requests.c.status.not_in(SETTLED_REQUESTS), requests.c.finished_at.is_(None)),
+            ).limit(1))
+            if pending:
+                raise ValueError("unsettled model request prevents cleanup")
+            return self._purge_batch(connection, root_id, limit, run_id=run_id)
+
+    def _purge_batch(self, connection, root_id, limit, *, run_id=None):
+        query = select(requests.c.id).where(requests.c.scope == self.scope, requests.c.root_id == root_id)
+        if run_id is not None:
+            query = query.where(requests.c.run_id == run_id)
+        ids = list(connection.scalars(query.order_by(requests.c.id).limit(limit + 1)))
+        batch = ids[:limit]
+        if batch:
+            connection.execute(delete(call_links).where(call_links.c.scope == self.scope, call_links.c.reservation_id.in_(batch)))
+            connection.execute(delete(requests).where(requests.c.scope == self.scope, requests.c.id.in_(batch)))
+        return {"deleted": len(batch), "remaining": len(ids) > limit}
 
     def reserve(
         self,
@@ -708,11 +732,13 @@ class ModelLedger:
             )
         return dict(row) if row else None
 
-    def records(self, *, root_id: str | None = None) -> list[dict[str, Any]]:
+    def records(self, *, root_id: str | None = None, run_ids: list[str] | None = None) -> list[dict[str, Any]]:
         """供运维/运行详情读取证据，不返回配置或数据库凭据。"""
         query = select(requests).where(requests.c.scope == self.scope)
         if root_id is not None:
             query = query.where(requests.c.root_id == root_id)
+        if run_ids is not None:
+            query = query.where(requests.c.run_id.in_(run_ids))
         with self.engine.connect() as connection:
             return [
                 dict(row)

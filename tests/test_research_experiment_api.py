@@ -3,6 +3,7 @@
 from urllib.parse import quote
 
 import pytest
+from fixtures.research_experiment_provider import DESIGN
 from test_research_execution import client as research_client
 from test_research_execution import create_task, focus_runtime, submit
 from test_research_execution import services as research_services
@@ -29,9 +30,12 @@ TOOLS = {
 }
 
 
-def test_e14_all_nine_response_models_and_openapi(client):
+def test_e14_all_response_models_and_openapi(client):
     expected = {
         ("get", "/experiment-series"): "ExperimentSeriesView",
+        ("patch", SERIES): "ExperimentSeriesDetailView",
+        ("delete", SERIES): "DeleteExperimentSeriesView",
+        ("post", SERIES + "/archive"): "ExperimentSeriesView",
         ("get", SERIES): "ExperimentSeriesDetailView",
         ("post", SERIES + "/lock"): "ExperimentSeriesView",
         ("post", SERIES + "/auto-loop"): "ExperimentSeriesView",
@@ -90,8 +94,8 @@ def test_e14_live_keys_artifact_and_e16_legacy_ui_shape(client, services, tmp_pa
     sent, chat, base, node = setup_branch(client, services, tmp_path)
     draft = _tool_call(
         services, chat, "create_experiment_series", "create", target_node_id=node,
-        title="候选策略", goal="固定样本比较",
-        verifier_script="import json\nfrom experiment import value\n"
+        design_plan=DESIGN, title="候选策略", goal="固定样本比较",
+        verifier_script="import json\nvalue = json.load(open('work/value.json'))\n"
                         "with open('out/metrics.json','w') as f: json.dump({'score':value},f)\n",
         metric_spec={"primary_metric": "score", "direction": "maximize", "seed": 7},
         inputs=[{"name": "固定.txt", "kind": "inline_text", "content": "样本"}],
@@ -132,6 +136,7 @@ def test_e14_live_keys_artifact_and_e16_legacy_ui_shape(client, services, tmp_pa
     assert series["leaderboard"] == [item]
     board = _tool_call(services, chat, "read_experiment_series", "board", series_id=sid)
     read = _tool_call(services, chat, "read_research_experiment", "read", attempt_id=eid)
+    assert board["design_plan"] == DESIGN and "ruled_out" in board
     assert board["leaderboard"][0]["id"] == eid and "verifier_script" not in board
     assert read["metrics"] == item["metrics"] and read["stdout_preview"].strip() == "OK"
     assert "experiment_script" not in read and "script_key" not in read

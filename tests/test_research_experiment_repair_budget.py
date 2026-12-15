@@ -36,11 +36,11 @@ def _start_loop(client, services, tmp_path):
     return config["budget_root_id"], config["pending_run_id"]
 
 
-@pytest.mark.parametrize(("ledger_limit", "remaining"), [(3, 2), (4, 3), (80, 39)])
+@pytest.mark.parametrize(("ledger_limit", "remaining"), [(3, 2), (4, 3), (80, 47)])
 def test_auto_loop_model_controls_match_shared_reservations(
     client, services, tmp_path, ledger_limit, remaining
 ):
-    """A-P1-1：预占原根一次，续轮模型看到较小上限的真实余量，最后两次仅允许收尾。"""
+    """A-P1-1：预占实验授权一次，续轮模型看到较小上限的真实余量，最后两次仅允许收尾。"""
     owner, rid = _start_loop(client, services, tmp_path)
     assert owner != rid
     gateway = services.gateway

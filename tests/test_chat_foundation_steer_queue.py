@@ -10,8 +10,7 @@ from sqlalchemy import func, select
 from test_api_worker import client as _client
 from test_api_worker import services as _services
 from test_guidance import SteeringProvider
-from test_research_autonomy import authorize
-from test_research_execution import create_task
+from test_research_execution import create_task, submit
 from test_runtime import runtime_services as _runtime_services
 from test_runtime import setup_run
 
@@ -23,7 +22,6 @@ from knowledgeops_agent.persistence.models import (
     MCPCall,
     MCPConnection,
     MessageDelivery,
-    ResearchPermit,
     Run,
     RunDispatch,
     TaskGrant,
@@ -37,22 +35,18 @@ runtime_services = _runtime_services
 @pytest.mark.parametrize("operation", ["withdraw", "promote"])
 def test_leaving_queue_restores_latest_research_run(client, services, operation):
     cid, task = create_task(client)
-    granted = authorize(client, task)
-    assert granted.status_code == 200, granted.text
-    permit = granted.json()["permit"]
-    active_id = permit["run_id"]
+    active_id = submit(client,cid)["id"]
     assert services.jobs.claim("research-parent", run_id=active_id, generation=1)
     source = services.sources.import_text("固定来源", "用于验收的测试材料", conversation_id=cid)
     queued = services.jobs.enqueue(cid, f"补充核对[资料](/sources/{source['id']})", request_key="queued-review")
-    with services.sessions() as session:
-        assert session.get(ResearchPermit, permit["id"]).latest_run_id == queued["id"]
+    assert queued["input"]["research"]["task_id"] == task["id"]
 
     url = f"/api/runs/{queued['id']}"
     response = (client.delete(url + "/queued-message") if operation == "withdraw" else
                 client.post(url + "/guide", json={"target_root_id": active_id, "target_generation": 1}))
     assert response.status_code == 200, response.text
-    with services.sessions() as session:
-        assert session.get(ResearchPermit, permit["id"]).latest_run_id == active_id
+    assert services.jobs.get_run(active_id)["status"] == "running"
+    assert services.jobs.get_run(queued["id"])["status"] == "cancelled"
 
 
 def test_queue_edits_and_withdrawal_advance_directory_revision(client, services):

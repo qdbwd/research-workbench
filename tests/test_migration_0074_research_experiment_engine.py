@@ -81,7 +81,7 @@ def test_e01_nonempty_0073_0074_0073_0074_legacy_readback(_test_database_admin):
                            for fk in inspector.get_foreign_keys(_SERIES, schema=schema))
             for table in (_SERIES, "research_experiments"):
                 model = db.Base.metadata.tables[table]
-                assert {c["name"] for c in inspector.get_columns(table, schema=schema)} == set(model.columns.keys())
+                assert {c["name"] for c in inspector.get_columns(table, schema=schema)} == set(model.columns.keys()) - ({"design_plan"} if table == _SERIES else set())
                 assert {i["name"] for i in inspector.get_indexes(table, schema=schema)} == {i.name for i in model.indexes}
             with Session(conn) as session:
                 old = session.get(db.ResearchExperiment, _EXECUTION["id"])
@@ -102,14 +102,19 @@ def _assert_0074_checks(conn):
     """验证实际 Alembic 约束，而非仅以 create_all 代理验证。"""
     series = _series(_EXECUTION["branch_id"])
     with Session(conn) as session:
-        session.add(series)
+        # 使用明确的 0074 列集，避免新 ORM 把 0075 字段写入历史结构。
+        session.execute(db.ResearchExperimentSeries.__table__.insert().values(
+            **{k:v for k,v in vars(series).items() if not k.startswith("_")}
+        ))
         session.flush()
         session.add(_attempt(series, _EXECUTION["source_revision_id"], 1))
         session.flush()
         for key, value in (("timeout_seconds", 0), ("timeout_seconds", 121),
                            ("runner_kind", "other"), ("status", "running")):
             with pytest.raises(IntegrityError), session.begin_nested():
-                setattr(series, key, value)
+                session.execute(db.ResearchExperimentSeries.__table__.update().where(
+                    db.ResearchExperimentSeries.id == series.id
+                ).values(**{key: value}))
                 session.flush()
         for number, verdict in ((1, "keep"), (2, "untrusted")):
             with pytest.raises(IntegrityError), session.begin_nested():

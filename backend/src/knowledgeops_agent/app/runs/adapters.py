@@ -30,6 +30,6 @@ class AdapterRegistry:
             pack for adapter in adapters if (pack := adapter.assemble_pack(session, run)) is not None
         ))
 
-    def execution_guard(self, session, run, active_ms: int) -> None:
+    def execution_guard(self, session, run, active_ms: int, *, lock_unit=False):
         self.research.guard(session, run, active_ms)
-        self.learning.active_unit(session, run, active_ms)
+        return self.learning.active_unit(session, run, active_ms, lock=lock_unit)

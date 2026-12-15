@@ -496,11 +496,15 @@ python scripts/dev.py --run python scripts/retire_web_originals.py --execute \
 
 从活跃研究分支的地图节点创建实验系列，固定裁判、输入和指标，经用户锁定后才可提议实验。运行由独立 Worker 槽位提交给内部 HTTP 沙箱，输入和脚本固定，运行结果保留指标、摘要和可安全下载的产物。只读展示旧实验，不能再创建或执行旧重排夹具。
 
+后端 `0075` 起，新建系列须提供假设、基线、控制变量、数据有效性和裁判检查。锁定前可修订或删除空草稿，锁定后只能按固定口径运行。归档要求无在途实验且自动迭代已停止。旧系列可继续读取，缺失的输入可见性按 `shared` 处理。前端操作入口另行交付。
+
+普通对话默认模型、工具、搜索和活跃秒数为 `40 / 80 / 20 / 1200`，研发对话为 `100 / 240 / 40 / 3600`。自动迭代仅由用户开启，按允许执行次数单独核算，不消耗创建系列的聊天余额。重启后须人工重新开启。
+
 实验要求 Docker 所用的 **Linux >= 6.12** 内核启用 Landlock ABI >= 6，镜像须提供 `libseccomp.so.2`。受鉴权的 `GET /health` 返回内核 ABI 和库探测结果；任一不可用时报告 `ok: false` 和原因，拒绝启动实验，不降级运行。
 
 每轮使用两个独立 Python 进程，共享一次超时与取消：
 1. `code/experiment.py` 读取 `input/` 和 `input/manifest.json`，把中间数据写到 `work/`。只接收扁平普通文件，不接受链接或目录，最多 128 个、每个 4 MiB、合计 10 MiB。
-2. `judge/verifier.py` 在新进程中只读 `input/` 和 `work/`，独立校验并重算指标，写 `out/metrics.json` 和可选图表。不要 `import experiment`、执行中间文件或直接采信实验自报的分数。只有 `out/` 的合规产物及有界日志回传。
+2. `judge/verifier.py` 在新进程中只读 `input/`、`judge_input/` 和 `work/`。`verifier_only` 文件及其清单仅放在 `judge_input/`，候选进程不可读取。裁判独立校验并重算指标，写 `out/metrics.json` 和可选图表。不要 `import experiment`、执行中间文件或直接采信实验自报的分数。只有 `out/` 的合规产物及有界日志回传。
 
 部署请使用 `compose.yaml`（开发加 `compose.dev.yaml`）。启用前应独立核对备份、迁移和工作区；本地配置 `SANDBOX_ENABLED=true` 与随机 `SANDBOX_TOKEN`，默认无有效密钥则禁用执行。沙箱只连接内部隔离网，不挂载工作区、配置文件或 Docker 控制接口；科学计算依赖只放在独立沙箱镜像。Worker 持久记录状态，运行失联不自动重跑。旧交换目录与轮询执行器已退役。
 

@@ -93,17 +93,25 @@ def test_a_p0_1_cancel_or_claim_drift_stops_with_event(client, services, locked,
         task = client.get(base).json()
         if reason == "brief":
             append_legacy_brief(services, task, {"constraints": "只采集另一批样本"})
-        elif reason == "removed":
-            response = client.post(base + "/map", json={
-                "operation_id": "delete", "expected_revision_id": task["head"]["id"],
-                "expected_control_version": task["control_version"],
-                "operation": {"action": "remove", "node_id": node},
-            })
-            assert response.is_success, response.text
+        elif reason in ("removed", "premise"):
+            # R03 已在入口锁定前提。直接重建旧版已写入的漂移修订，继续验证领取侧兜底和 SSE。
+            from knowledgeops_agent.app.runs.control import lock_control
+            from knowledgeops_agent.persistence import models as db
+            from knowledgeops_agent.research import maps
+
+            with services.sessions.begin() as session:
+                lock_control(session)
+                branch = session.get(db.ResearchBranch, task["main_branch_id"])
+                head = session.get(db.ResearchRevision, branch.head_revision_id)
+                nodes = dict(maps.load(session, head))
+                if reason == "removed":
+                    del nodes[node]
+                else:
+                    nodes[node] = {**nodes[node], "criteria": "新标准"}
+                maps._write(session, session.get(db.ResearchTask, task["id"]), branch, head, nodes,
+                            "旧版漂移", actor="user", origin="map_edit")
         else:
-            change = {"criteria": "新标准"} if reason == "premise" else {
-                "status": "deferred", "required": False, "reason": "等样本",
-            }
+            change = {"status": "deferred", "required": False, "reason": "等样本"}
             edited = update_node(client, task, reason, {
                 "id": node, "question": "比较吞吐量", "criteria": "固定样本对照", **change,
             })
@@ -203,7 +211,13 @@ def test_a_p1_3_claim_uses_actual_unspent_root_budget(client, services, locked, 
     cfg = _start(client, base, sid)
     rid = cfg["pending_run_id"]
     with services.sessions.begin() as session:
-        owner = session.get(Run, cfg["budget_root_id"])
+        from copy import deepcopy
+        queued = session.get(Run, rid)
+        prior = new_id()
+        owner = Run(id=prior, root_id=prior, checkpoint_id=prior, origin="automatic", status="completed",
+                    conversation_id=chat, request_key="previous", task="previous",
+                    input_data=deepcopy(queued.input_data), budgets=queued.budgets)
+        session.add(owner)
         owner.tool_calls = owner.budgets["tool_calls"] - (0 if limit == "tool_calls" else 3)
         owner.active_ms = owner.budgets["active_seconds"] * 1000 - (0 if limit == "active_seconds" else 7300)
     claimed = services.jobs.claim("agent", run_id=rid, generation=1)
@@ -293,15 +307,18 @@ def test_a_p2_3_old_permit_reference_not_an_experiment_grant(client, services, l
     assert finish(client, services, base, eid, runner_result())["verdict"] == "keep"
 
 
-def test_a_p2_3_cannot_start_without_budget(client, services, locked):
+def test_b04_exhausted_creator_independent_grant(client, services, locked):
     _, base, _, sid = locked
     with services.sessions.begin() as session:
         owner = session.get(Run, session.get(ResearchExperimentSeries, sid).created_by_run_id)
         owner.tool_calls = owner.budgets["tool_calls"]
     url = base + f"/experiment-series/{sid}"
     response = client.post(url + "/auto-loop", json={"operation_id": "empty", "action": "start"})
-    assert response.status_code == 409 and "预算" in response.text
-    assert not client.get(url).json()["auto_loop_config"]
+    assert response.is_success, response.text
+    cfg = response.json()["auto_loop_config"]
+    assert cfg["budget_root_id"] == "exp-loop:" + cfg["grant_id"]
+    assert cfg["grant_budgets"] == dict(model_requests=48, tool_calls=96, searches=0, active_seconds=2400)
+    assert services.jobs.claim("independent", run_id=cfg["pending_run_id"], generation=1)
 
 
 def test_a_p2_4_missing_premise_preserves_receipt_for_review(client, services, locked):
@@ -349,3 +366,73 @@ def test_a_p2_7_only_manual_acknowledgement_for_legacy_unknown(client, services)
     assert client.post(url, json=body).json() == response.json()
     assert client.post(url, json={**body, "operation_id": "again"}).status_code == 409
 
+
+
+@pytest.mark.parametrize("field", ["root", "grant", "missing", "tool_calls", "active_seconds", "searches", "model_requests", "series", "old"])
+def test_b05_reject_forged_grant(client, services, locked, field):
+    from knowledgeops_agent.app.runs.service import RunStopped
+    from knowledgeops_agent.research.experiment_loop import validate_agent
+
+    chat, base, node, sid = locked
+    cfg = _start(client, base, sid)
+    with services.sessions.begin() as session:
+        run = session.get(Run, cfg["pending_run_id"])
+        series = session.get(ResearchExperimentSeries, sid)
+        binding = run.input_data["research"]
+        assert validate_agent(session, run) == cfg["budget_root_id"]
+        if field == "missing":
+            series.auto_loop_config = {k:v for k,v in cfg.items() if k != "grant_budgets"}
+        elif field == "root":
+            run.input_data = {**run.input_data, "research": {**binding, "experiment_budget_root_id": new_id()}}
+        elif field == "grant":
+            series.auto_loop_config = {**cfg,"grant_id":new_id()}
+        elif field == "old":
+            series.auto_loop_config = {k:v for k,v in cfg.items() if k not in ("grant_budgets","budget_root_id")}
+            series.auto_loop_config["budget_root_id"] = series.created_by_run_id
+        elif field == "series":
+            other = ResearchExperimentSeries(id=new_id(),branch_id=series.branch_id,target_node_id=node,
+                status="locked",title="other",goal="other",verifier_key=series.verifier_key,
+                verifier_sha256=series.verifier_sha256,metric_spec=series.metric_spec,auto_loop_config=cfg)
+            session.add(other)
+            session.flush()
+            run.input_data={**run.input_data,"research":{**binding,"experiment_series_id":other.id}}
+        else:
+            run.budgets = {**run.budgets,field:cfg["grant_budgets"][field]+1}
+        with pytest.raises(RunStopped):
+            validate_agent(session,run)
+    if field=="old":
+        experiments.recover(services.jobs)
+        _stopped(services,chat,sid)
+        assert services.jobs.get_run(cfg["pending_run_id"])["status"] == "cancelled"
+
+
+def test_b04_ledger_reopen_and_b09_feedback(client, services, locked):
+    from fixtures.research_experiment_provider import DESIGN
+    from test_research_experiment_api import _tool_call
+
+    from knowledgeops_agent.harness.models.gateway import ModelBudgetExceeded, ModelLedger
+    from knowledgeops_agent.research.experiment_loop import background
+
+    chat, base, node, sid = locked
+    response = update_node(client,client.get(base).json(),"lesson",{
+        "id":node,"question":"比较吞吐量","criteria":"固定样本对照","ruled_out":"弃用偏斜样本",
+    })
+    assert response.is_success
+    read = _tool_call(services,chat,"read_experiment_series","board",series_id=sid)
+    cfg = _start(client,base,sid)
+    rid = cfg["pending_run_id"]
+    with services.sessions() as session:
+        context=background(session,session.get(Run,rid).input_data["research"])["auto_loop"]
+        for payload in (read,context):
+            assert payload["design_plan"]==DESIGN and payload["ruled_out"]=="弃用偏斜样本"
+    ledger = services.gateway.ledger
+    key = cfg["budget_root_id"]
+    reservation = ledger.reserve(key,rid,"agent",[],root_limit=1)
+    ledger.finish(reservation,error="offline",duration_ms=1)
+    reopened = ModelLedger(services.engine,scope=ledger.scope)
+    assert reopened.summary(key)=={"root_used":1,"root_limit":1}
+    with pytest.raises(ModelBudgetExceeded):
+        reopened.reserve(key,rid,"agent",[],root_limit=48)
+    services.jobs.experiment_ledger = reopened
+    assert services.jobs.claim("new",run_id=rid,generation=1) is None
+    _stopped(services,chat,sid)

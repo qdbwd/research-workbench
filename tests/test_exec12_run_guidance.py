@@ -11,12 +11,11 @@ from langgraph.checkpoint.memory import InMemorySaver
 from sqlalchemy import select
 from test_api_worker import client as _client
 from test_api_worker import services as _services
-from test_research_autonomy import authorize
 from test_research_execution import BriefReader, create_task, submit
 
 from knowledgeops_agent.app.runs.worker import execute_run
 from knowledgeops_agent.harness.context.budget import split_context_tail
-from knowledgeops_agent.persistence.models import ChatMessage, ResearchPermit, Run, RunDispatch
+from knowledgeops_agent.persistence.models import ChatMessage, ResearchTask, Run, RunDispatch
 
 client = _client
 services = _services
@@ -91,20 +90,15 @@ def test_model_ledger_exhaustion_preserves_pause(client, services):
     assert client.get(lookup, params={"request_key": "blocked"}).json() == {"state": "not_accepted"}
 
 
-def test_collective_research_pause_guidance_resumes_selected_automatic_run(client, services):
+def test_collective_research_pause_guidance_resumes_selected_run(client, services):
     cid, task = create_task(client)
-    granted = authorize(client, task)
-    assert granted.status_code == 200, granted.text
-    run_id = granted.json()["permit"]["run_id"]
+    run_id = submit(client,cid)["id"]
     jobs = services.jobs
-    auto = jobs.get_run(run_id)
-    assert auto["input"]["research"]["task_title"] == task["title"]
-    assert auto["input"]["research"]["automatic_round"] == 1
     follow_up = submit(client, cid, key="after-automatic")
     base = f"/api/research-tasks/{task['id']}"
     paused = client.post(base + "/control", json={
         "operation_id": "pause", "action": "pause",
-        "expected_control_version": granted.json()["task"]["control_version"],
+        "expected_control_version": task["control_version"],
     })
     assert paused.status_code == 200, paused.text
     assert jobs.get_run(run_id)["status"] == jobs.get_run(follow_up["id"])["status"] == "paused"
@@ -119,7 +113,6 @@ def test_collective_research_pause_guidance_resumes_selected_automatic_run(clien
     sibling = jobs.get_run(follow_up["id"])
     assert sibling["status"] == "queued" and sibling["generation"] == 2
     assert sibling["input"]["research"]["control_version"] == current["control_version"]
-    assert client.get(base + "/autonomy").json()["status"] == "active"
     with services.sessions() as session:
         dispatches = session.scalars(select(RunDispatch.run_id).where(
             RunDispatch.run_id.in_([run_id, sibling["id"]]), RunDispatch.generation == 2,
@@ -203,17 +196,17 @@ def test_collective_guidance_cancels_drifted_sibling_and_releases_queue(client, 
 
 
 @pytest.fixture
-def dirty_permits_at_savepoint(services, monkeypatch):
-    dirty_permits = []
+def dirty_tasks_at_savepoint(services, monkeypatch):
+    dirty_tasks = []
     session_type = services.sessions.class_
     begin_nested = session_type.begin_nested
 
     def observe(session):
-        dirty_permits.extend(row.id for row in session.dirty if isinstance(row, ResearchPermit))
+        dirty_tasks.extend(row.id for row in session.dirty if isinstance(row, ResearchTask))
         return begin_nested(session)
 
     monkeypatch.setattr(session_type, "begin_nested", observe)
-    return dirty_permits
+    return dirty_tasks
 
 
 def _revise_next_action(services, task):
@@ -221,30 +214,24 @@ def _revise_next_action(services, task):
 
 
 @pytest.mark.parametrize("resume_action", ["guide-and-resume", "control"])
-def test_collective_resume_keeps_permit_active_after_drifted_sibling(
-    client, services, dirty_permits_at_savepoint, resume_action,
+def test_collective_resume_keeps_task_active_after_drifted_sibling(
+    client, services, dirty_tasks_at_savepoint, resume_action,
 ):
     cid, task = create_task(client)
     base = f"/api/research-tasks/{task['id']}"
-    granted = authorize(client, task)
-    assert granted.status_code == 200, granted.text
-    permit = granted.json()["permit"]
-    drifted_id = permit["run_id"]
+    drifted_id = submit(client,cid)["id"]
     jobs = services.jobs
-    # 仅编辑下一步，制造修订漂移并保留自主授权的原范围。
+    # 仅编辑下一步，制造修订漂移。
     current = _revise_next_action(services, task)
     binding = jobs.get_run(drifted_id)["input"]["research"]
     assert binding["research_revision_id"] != current["head"]["id"]
     assert binding["control_version"] == current["control_version"]
     selected = submit(client, cid, key="new-head-with-permit")
-    assert jobs.get_run(selected["id"])["input"]["research"]["permit_id"] == permit["id"]
-    assert client.get(base + "/autonomy").json()["status"] == "active"
 
     paused = client.post(base + "/control", json={
         "operation_id": "pause", "action": "pause", "expected_control_version": current["control_version"],
     })
     assert paused.status_code == 200, paused.text
-    assert client.get(base + "/autonomy").json()["status"] == "paused"
     assert jobs.get_run(drifted_id)["status"] == jobs.get_run(selected["id"])["status"] == "paused"
 
     if resume_action == "guide-and-resume":
@@ -260,7 +247,6 @@ def test_collective_resume_keeps_permit_active_after_drifted_sibling(
         assert resumed.status_code == 200, resumed.text
 
     assert client.get(base).json()["status"] == "open"
-    assert client.get(base + "/autonomy").json()["status"] == "active"
     assert jobs.get_run(drifted_id)["status"] == "cancelled"
     services.gateway.enabled, services.gateway.client = True, BriefReader()
     finished = execute_run(selected["id"], 2, services=services, checkpointer=InMemorySaver())
@@ -270,7 +256,7 @@ def test_collective_resume_keeps_permit_active_after_drifted_sibling(
     later = submit(client, cid, key="after-permit-resume")
     assert jobs.claim("after-resume", run_id=later["id"], generation=1)["status"] == "running"
     # 观察真实 Session 的入口，防止测试依赖 SQLAlchemy 自行预刷外层状态。
-    assert permit["id"] not in dirty_permits_at_savepoint
+    assert not dirty_tasks_at_savepoint
 
 
 def test_collective_resume_keeps_temporarily_blocked_sibling_paused(client, services):

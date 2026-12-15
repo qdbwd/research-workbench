@@ -112,7 +112,6 @@ def select_existing(session, task, branch, conversation_id=None):
 
 def set_entry(session, task, branch, conversation):
     from knowledgeops_agent.app.runs.conversation_events import append_conversation_event
-    from knowledgeops_agent.research.autonomy import invalidate
 
     active = active_for(session, branch.id)
     affected = {task.home_conversation_id, conversation.id}
@@ -127,7 +126,6 @@ def set_entry(session, task, branch, conversation):
         link.status, link.superseded_at = "active", None
     else:
         register(session, task, branch, conversation)
-    invalidate(session, task.id, "研发写入分支或会话入口已更新。")
     task.write_branch_id = None if branch.id == task.main_branch_id else branch.id
     task.home_conversation_id = conversation.id
     task.write_version += 1

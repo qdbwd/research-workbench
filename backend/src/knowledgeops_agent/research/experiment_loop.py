@@ -1,4 +1,4 @@
-"""按单系列串行授权的有界实验闭环。控制运行独立排队，收费预占始终记在原始根账本。"""
+"""按单系列串行授权的有界实验闭环。控制运行独立排队，收费预占始终记在人工授权的独立账本。"""
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
@@ -37,13 +37,24 @@ def stop(series, reason, *, completed=False):
         series.updated_at = utcnow()
 
 
-def _owner(session, series):
-    root = session.get(Run, series.created_by_run_id) if series.created_by_run_id else None
-    if (not root or root.id != root.root_id or root.parent_id is not None or root.lifecycle_state != "active"
-            or root.input_data.get("research", {}).get("branch_id") != series.branch_id
-            or root.input_data["research"].get("experiment_series_id")):
-        raise RunStopped("原始研发预算归属不可确认。")
-    return root
+def grant_limits(count):
+    if type(count) is not int or not 1 <= count <= 8:
+        raise RunStopped("实验授权执行上限无效。")
+    return {
+        "model_requests": min(count * 6, 60), "tool_calls": min(count * 12, 120),
+        "searches": 0, "active_seconds": min(count * 300, 3600),
+    }
+
+
+def _grant(cfg):
+    grant_id = cfg.get("grant_id")
+    limits = grant_limits(cfg.get("max_total_executions"))
+    if (cfg.get("enabled") is not True or not isinstance(grant_id, str) or len(grant_id) != 36
+            or cfg.get("budget_root_id") != f"exp-loop:{grant_id}"
+            or cfg.get("grant_budgets") != limits
+            or any(type(v) is not int for v in cfg["grant_budgets"].values())):
+        raise RunStopped("实验预算授权失效。")
+    return cfg["budget_root_id"], limits
 
 
 def validate_agent(session, run):
@@ -51,40 +62,59 @@ def validate_agent(session, run):
     binding = run.input_data.get("research", {})
     sid = binding.get("experiment_series_id")
     if "experiment_series_id" not in binding and "experiment_budget_root_id" not in binding:
+        if run.origin == "automatic" and (run.request_key or "").startswith("experiment:"):
+            raise RunStopped("实验授权绑定缺失。")
         return None
     series = session.get(ResearchExperimentSeries, sid) if sid else None
     if not series or series.status != "locked" or series.branch_id != binding.get("branch_id"):
         raise RunStopped("实验自动迭代授权不匹配。")
     cfg = series.auto_loop_config
-    owner = _owner(session, series)
-    if (not cfg.get("enabled") or run.origin != "automatic" or run.id != cfg.get("agent_run_id")
+    root_id, limits = _grant(cfg)
+    branch = session.get(ResearchBranch, series.branch_id)
+    if (run.origin != "automatic" or run.id != cfg.get("agent_run_id")
             or run.parent_id is not None or run.id != run.root_id or binding.get("review_only")
-            or owner.id != cfg.get("budget_root_id") or owner.id != binding.get("experiment_budget_root_id")
-            or owner.input_data["research"]["task_id"] != binding.get("task_id")
-            or run.budgets["model_requests"] > owner.budgets["model_requests"]):
+            or root_id != binding.get("experiment_budget_root_id")
+            or not branch or branch.task_id != binding.get("task_id")
+            or run.input_data.get("delegation") is not False or run.input_data.get("knowledge_only") is not True
+            or run.request_key != f"experiment:{sid}:{cfg['grant_id']}:{cfg.get('used_total_executions')}"
+            or not isinstance(run.budgets, dict) or run.budgets.keys() != limits.keys()
+            or any(type(v) is not int or not 0 <= v <= limits[k] for k, v in run.budgets.items())):
         raise RunStopped("实验自动迭代已中止或预算身份失效。")
-    return owner.id
+    return root_id
 
 
-def _remaining(session, jobs, owner):
+def run_usage(session, root_id):
+    """展示与控额共用同一口径。明细过期后，摘要中的授权标识仍关联累计用量。"""
+    used_tools, used_ms = session.execute(select(
+        func.coalesce(func.sum(Run.tool_calls), 0), func.coalesce(func.sum(Run.active_ms), 0),
+    ).where(
+        Run.origin == "automatic",
+        func.coalesce(
+            Run.input_data["research"]["experiment_budget_root_id"].as_string(),
+            Run.details_summary["experiment_budget_root_id"].as_string(),
+        ) == root_id,
+    )).one()
+    return used_tools, (used_ms + 999) // 1000
+
+
+def _remaining(session, jobs, cfg):
+    root_id, budgets = _grant(cfg)
     ledger = getattr(jobs, "experiment_ledger", None)
     if ledger is None:
         raise ModelBudgetExceeded("无法核对根预算。")
     # 只有独立账本连接故障可降级为停循环，不能吞掉主库事务的错误。
     try:
-        usage = ledger.summary(owner.id)
-    except SQLAlchemyError:
+        usage = ledger.summary(root_id)
+    except (SQLAlchemyError, OSError):
         raise ModelBudgetExceeded("暂时无法核对根任务预算。") from None
-    budgets = owner.budgets.copy()
-    if usage["root_used"] >= min(budgets["model_requests"], usage["root_limit"] or budgets["model_requests"]):
+    if usage["root_limit"] is not None:
+        budgets["model_requests"] = min(budgets["model_requests"], usage["root_limit"])
+    if usage["root_used"] >= budgets["model_requests"]:
         raise ModelBudgetExceeded("根任务模型预算耗尽。")
-    # 每轮候选代码只需要本地读写实验，不授予搜索/转委派；耗时和工具额度按原根与全体续轮合计。
-    used_tools, used_ms = session.execute(select(
-        func.coalesce(func.sum(Run.tool_calls), 0), func.coalesce(func.sum(Run.active_ms), 0),
-    ).where(Run.origin == "automatic",
-            Run.input_data["research"]["experiment_budget_root_id"].as_string() == owner.id)).one()
-    budgets["tool_calls"] -= owner.tool_calls + used_tools
-    budgets["active_seconds"] -= (jobs._active_ms(owner) + used_ms + 999) // 1000
+    # 每轮候选代码只需要本地读写实验，不授予搜索/转委派；耗时和工具额度按同一授权下的全部轮次累计。
+    used_tools, used_seconds = run_usage(session, root_id)
+    budgets["tool_calls"] -= used_tools
+    budgets["active_seconds"] -= used_seconds
     budgets["searches"] = 0
     if min(budgets["tool_calls"], budgets["active_seconds"]) <= 0:
         raise ModelBudgetExceeded("根任务工具或时间预算耗尽。")
@@ -93,16 +123,18 @@ def _remaining(session, jobs, owner):
 
 def refresh_budget(session, jobs, run):
     """领取已通过 guard 的续跑时重新核算；排队期间的消耗不再可用。"""
-    root_id = run.input_data["research"].get("experiment_budget_root_id")
+    root_id = validate_agent(session, run)
     if not root_id:
         return
     try:
-        remaining = _remaining(session, jobs, session.get(Run, root_id))
+        series = session.get(ResearchExperimentSeries, run.input_data["research"]["experiment_series_id"])
+        remaining = _remaining(session, jobs, series.auto_loop_config)
     except ModelBudgetExceeded as exc:
         raise RunStopped(str(exc)) from exc
     # Run.budgets 是本轮累计上限。重复领取时已花费部分只能计一次，不抬高原上限。
     run.budgets = {
         **run.budgets,
+        "model_requests": min(run.budgets["model_requests"], remaining["model_requests"]),
         "tool_calls": min(run.budgets["tool_calls"], run.tool_calls + remaining["tool_calls"]),
         "active_seconds": min(run.budgets["active_seconds"], run.active_ms // 1000 + remaining["active_seconds"]),
     }
@@ -118,7 +150,10 @@ def background(session, binding):
     rows = session.scalars(select(ResearchExperiment).where(
         ResearchExperiment.series_id == series.id,
     ).order_by(ResearchExperiment.iteration_no.desc()).limit(8))
+    from knowledgeops_agent.research.experiment_views import design_context
+
     return {"auto_loop": {
+        **design_context(session, series),
         "series_id": series.id, "leaderboard": [
             {"id": row.id, "iteration_no": row.iteration_no, "verdict": row.verdict,
              "primary_value": (row.metrics or {}).get("primary_value")} for row in rows
@@ -141,20 +176,19 @@ def _queue(session, jobs, task, branch, series):
         stop(series, "任务、分支或会话已不可用。")
         return
     try:
-        owner = _owner(session, series)
-        budgets = _remaining(session, jobs, owner)
+        budgets = _remaining(session, jobs, cfg)
     except (ModelBudgetExceeded, RunStopped):
-        stop(series, "原始根任务预算已耗尽或不可用，未增加额度。")
+        stop(series, "实验授权预算已耗尽或不可用，未增加额度。")
         return
     binding = admit(session, chat.id)
     if (not binding or binding["branch_id"] != branch.id or binding.get("review_only")
-            or owner.input_data["research"].get("task_id") != binding.get("task_id")):
+            or task.id != binding.get("task_id")):
         stop(series, "原研发授权不再有效。")
         return
     run_id = new_id()
     binding = {
         **binding, "task_title": task.title, "experiment_series_id": series.id,
-        "experiment_budget_root_id": owner.id,
+        "experiment_budget_root_id": cfg["budget_root_id"],
     }
     run = Run(
         id=run_id, root_id=run_id, checkpoint_id=run_id, conversation_id=chat.id,
@@ -186,9 +220,11 @@ def start(session, jobs, task, branch, series, body):
         if type(value) is not int or not low <= value <= high:
             raise ValueError("自动迭代限制超出范围。")
         limits[name] = value
+    grant_id = new_id()
     series.auto_loop_config = {
-        **limits, "enabled": True, "status": "running", "stop_reason": None, "grant_id": new_id(),
-        "budget_root_id": series.created_by_run_id, "used_valid_runs": 0, "used_total_executions": 0,
+        **limits, "enabled": True, "status": "running", "stop_reason": None, "grant_id": grant_id,
+        "grant_budgets": grant_limits(limits["max_total_executions"]),
+        "budget_root_id": f"exp-loop:{grant_id}", "used_valid_runs": 0, "used_total_executions": 0,
         "consecutive_no_improve": 0, "crash_retries": 0,
     }
     _queue(session, jobs, task, branch, series)

@@ -50,7 +50,7 @@ from knowledgeops_agent.research.service import (
 )
 
 __all__ = [
-    "act", "auto_loop", "awaits_experiment", "blockers", "cancel_branch", "create_series",
+    "act", "change_series", "auto_loop", "awaits_experiment", "blockers", "cancel_branch", "create_series",
     "execute", "get_artifact", "get_attempt", "get_series", "list_attempts", "list_series",
     "lock_series", "propose_run", "recover", "view",
 ]
@@ -70,13 +70,14 @@ def _enabled(jobs):
         raise ResearchConflict("experiment_unavailable", "当前部署没有启用隔离实验执行器。")
 
 
-def _emit(session, task, branch, series, row=None):
+def _emit(session, task, branch, series, row=None, *, deleted=False):
     chat_id = loop.active_chat(session, task, branch)
     if chat_id:
         append_conversation_event(session, chat_id, "research_experiment_updated", {
             "task_id": task.id, "branch_id": branch.id, "series_id": series.id if series else None,
             "attempt_id": row.id if row else None, "experiment_id": row.id if row else None,
-            "status": row.status if row else series.status, "verdict": row.verdict if row else None,
+            "status": "deleted" if deleted else row.status if row else series.status,
+            "verdict": row.verdict if row else None,
             "auto_loop_status": series.auto_loop_config.get("status") if series else None,
         }, bridge=session.info.get("conversation_event_bridge"))
 
@@ -110,8 +111,12 @@ def _payload(value):
 
 
 def create_series(jobs, run_id, worker_id, call_id, target_node_id, title, goal, verifier_script,
-                  metric_spec, inputs=None, timeout_seconds=None):
+                  metric_spec, *, design_plan, inputs=None, timeout_seconds=None):
     _enabled(jobs)
+    from knowledgeops_agent.research.contracts import ExperimentDesignPlan
+
+    plan = ExperimentDesignPlan.model_validate(design_plan).model_dump()
+    assets.preflight(verifier_script, verifier=True)
     spec = metrics.validate_spec(_payload(metric_spec))
     items = [_payload(item) for item in inputs] if inputs is not None else []
     timeout = jobs.sandbox_default_timeout_seconds if timeout_seconds is None else timeout_seconds
@@ -120,7 +125,7 @@ def create_series(jobs, run_id, worker_id, call_id, target_node_id, title, goal,
     if not call_id or not title.strip() or len(title) > 200 or not goal.strip() or len(goal) > 6000:
         raise ValueError("请填写合法的实验标题、目标和调用标识。")
     key = "research:series:create:" + fingerprint([run_id, call_id])
-    digest = fingerprint([target_node_id, title, goal, verifier_script, spec, items, timeout])
+    digest = fingerprint([target_node_id, title, goal, verifier_script, spec, items, timeout, plan])
     with jobs.sessions.begin() as session:
         if (prior := _read_receipt(session, key, digest)) is not None:
             return prior
@@ -144,12 +149,93 @@ def create_series(jobs, run_id, worker_id, call_id, target_node_id, title, goal,
         series = ResearchExperimentSeries(
             id=sid, branch_id=branch.id, target_node_id=target_node_id, title=title, goal=goal,
             verifier_key=verifier_key, verifier_sha256=sha, input_manifest=manifest,
-            metric_spec=spec, timeout_seconds=timeout, created_by_run_id=root.id,
+            design_plan=plan, metric_spec=spec, timeout_seconds=timeout, created_by_run_id=root.id,
         )
         session.add(series)
         session.flush()
-        result = _save_receipt(session, key, digest, series_view(session, series))
+        result = _save_receipt(session, key, digest, series_view(session, series, ledger=getattr(jobs, "experiment_ledger", None)))
         _emit(session, task, branch, series)
+        return result
+
+
+def change_series(sessions, task_id, series_id, body, *, action, jobs):
+    """与锁定、审批和自动迭代串行。回执只存文件指针，重放读取当次裁判。"""
+    key = f"research:series:{action}:" + fingerprint([task_id, series_id, body.operation_id])
+    digest = fingerprint(body.model_dump(exclude={"operation_id"}, exclude_unset=True))
+    with sessions.begin() as session:
+        lock_control(session)
+        prior = _read_receipt(session, key, digest)
+        if prior is not None:
+            if action == "update":
+                result = dict(prior)
+                storage = result.pop("verifier_key")
+                # 同请求重放可从已比对过摘要的请求恢复正文。仅改元数据时需读取原文件。
+                if body.verifier_script is not None:
+                    result["verifier_script"] = body.verifier_script
+                else:
+                    try:
+                        result["verifier_script"] = assets.read_verified(
+                            session.info["file_store"], storage, result["verifier_sha256"], assets.SCRIPT_LIMIT,
+                        ).decode()
+                    except FileNotFoundError:
+                        _conflict("该修订的裁判已回收，请刷新系列。")
+                return result
+            return prior
+        task, branch, series = series_for(session, task_id, series_id)
+        _writable(task, branch)
+        if task.control_version != body.expected_control_version:
+            _conflict("任务控制版本已变化，请刷新。")
+        attempts = select(ResearchExperiment.id).where(ResearchExperiment.series_id == series_id).limit(1)
+        if action == "archive":
+            if series.status not in ("draft", "locked"):
+                _conflict("系列已归档。")
+            if series.auto_loop_config.get("enabled") or session.scalar(
+                attempts.where(ResearchExperiment.status.in_(PENDING + IN_FLIGHT))
+            ):
+                raise ResearchConflict("experiment_busy", "请先停止自动迭代并处理在途运行。")
+            series.status, series.updated_at = "archived", jobs.now()
+            result = series_view(session, series, ledger=getattr(jobs, "experiment_ledger", None))
+        elif action == "delete":
+            if series.status != "draft" or session.scalar(attempts):
+                _conflict("只能删除从未运行过的空草稿。")
+            session.delete(series)
+            result = {"deleted": True, "series_id": series_id}
+        elif action == "update":
+            if series.status != "draft":
+                _conflict("仅可修订尚未锁定的草稿。")
+            head = session.get(ResearchRevision, branch.head_revision_id)
+            if not maps.researchable_node(maps.load(session, head), series.target_node_id):
+                _conflict("目标节点已删除或不再活跃。")
+            _scope(session, branch, series.target_node_id)
+            if body.input_visibilities is not None:
+                changes = body.input_visibilities
+                if not changes or not changes.keys() <= {item["name"] for item in series.input_manifest}:
+                    raise ValueError("请指定至少一个已冻结的输入文件名。")
+                # 只更换投递目录，保留未涉及的旧清单原貌及全部文件指针和摘要。
+                series.input_manifest = [
+                    {**item, "visibility": changes[item["name"]]} if item["name"] in changes else item
+                    for item in series.input_manifest
+                ]
+            if body.verifier_script is not None:
+                assets.preflight(body.verifier_script, verifier=True)
+                series.verifier_key, series.verifier_sha256 = assets.put_script(session, series.id, body.verifier_script)
+            if body.metric_spec is not None:
+                series.metric_spec = metrics.validate_spec(body.metric_spec.model_dump())
+            if body.design_plan is not None:
+                series.design_plan = body.design_plan.model_dump()
+            for field in ("title", "goal", "timeout_seconds"):
+                if field in body.model_fields_set:
+                    setattr(series, field, getattr(body, field))
+            series.updated_at = jobs.now()
+            result = series_view(session, series, detail=True, ledger=getattr(jobs, "experiment_ledger", None))
+        else:
+            raise ValueError("未知系列操作。")
+        receipt = result
+        if action == "update":
+            receipt = {k: v for k, v in result.items() if k != "verifier_script"}
+            receipt["verifier_key"] = series.verifier_key
+        _save_receipt(session, key, digest, receipt)
+        _emit(session, task, branch, series, deleted=action == "delete")
         return result
 
 
@@ -167,7 +253,7 @@ def lock_series(sessions, task_id, series_id, body, *, jobs):
         _scope(session, branch, series.target_node_id)
         series.status, series.locked_at = "locked", jobs.now()
         series.updated_at = series.locked_at
-        result = _save_receipt(session, key, digest, series_view(session, series))
+        result = _save_receipt(session, key, digest, series_view(session, series, ledger=getattr(jobs, "experiment_ledger", None)))
         _emit(session, task, branch, series)
         return result
 
@@ -201,7 +287,7 @@ def auto_loop(sessions, task_id, series_id, body, *, jobs):
                     _cancel(row, "用户已中止自动迭代。")
                     _emit(session, task, branch, series, row)
         series.updated_at = jobs.now()
-        result = _save_receipt(session, key, digest, series_view(session, series))
+        result = _save_receipt(session, key, digest, series_view(session, series, ledger=getattr(jobs, "experiment_ledger", None)))
         _emit(session, task, branch, series)
         return result
 
@@ -264,6 +350,7 @@ def propose_run(jobs, run_id, worker_id, call_id, series_id, hypothesis_delta, e
         if series.status != "locked":
             _conflict("请先锁定实验裁判。")
         eid = new_id()
+        assets.preflight(experiment_script, verifier=False)
         storage, sha = assets.put_script(session, series.id, experiment_script, eid)
         session.expire_all()
         lock_control(session)
@@ -570,9 +657,15 @@ def recover_in_session(session, jobs):
     )):
         branch = session.get(ResearchBranch, series.branch_id)
         task = session.get(ResearchTask, branch.task_id)
-        active = series.auto_loop_config.get("active_attempt_id")
+        cfg = series.auto_loop_config
+        agent_id = cfg.get("agent_run_id") or cfg.get("pending_run_id")
+        agent = session.get(Run, agent_id) if agent_id else None
+        active = cfg.get("active_attempt_id")
         row = session.get(ResearchExperiment, active) if active else None
         loop.stop(series, reason)
+        if (agent and agent.origin == "automatic" and agent.status in {"queued", "running", "paused", "interrupted"}
+                and agent.input_data.get("research", {}).get("experiment_series_id") == series.id):
+            jobs.cancel(agent.id, session=session, stop_reason=reason)
         if row and row.series_id == series.id and row.branch_id == branch.id and row.status == "approved":
             _cancel(row, reason)
             _drain(session, jobs, branch)

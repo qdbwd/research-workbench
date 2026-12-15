@@ -129,7 +129,19 @@ def _selected_ids(policy: dict, *, is_root: bool) -> set[str]:
 def read_policy(session) -> dict:
     """可复用调用方事务读取当前指针；运行资源冻结与其他资源保持同一事务。"""
     row = session.get(ToolPolicy, POLICY_ID)
-    return deepcopy(row.content) if row is not None else baseline_policy()
+    return _current_tools(row.content) if row is not None else baseline_policy()
+
+
+def _current_tools(original):
+    policy = deepcopy(original)
+    # 旧策略及修订不可改写，仅在当前策略投影中移除已退役的授权。
+    retired = "builtin:continue_research"
+    for key in ("enabled", "tool_epochs", "main_epochs"):
+        policy.get(key, {}).pop(retired, None)
+    for key in ("main_tools", "resolved_main_tools"):
+        if policy.get(key) is not None:
+            policy[key] = [item for item in policy[key] if item != retired]
+    return policy
 
 
 def advance_main_epochs(current: dict, updated: dict) -> None:
@@ -250,7 +262,8 @@ class ToolPolicyService:
                 if binding["revision"] == 0
                 else None
             )
-            if original is None or content_hash(binding) != content_hash(original):
+            # 老快照必须匹配原件，新快照仅可少掉退役项。绝不先过滤调用方提供的绑定。
+            if original is None or content_hash(binding) not in {content_hash(original), content_hash(_current_tools(original))}:
                 raise PermissionError("工具策略与冻结历史不符")
             current = read_policy(session)
         if include_browser:

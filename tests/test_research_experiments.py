@@ -5,6 +5,7 @@ import json
 from threading import Event, Thread
 
 import pytest
+from fixtures.research_experiment_provider import DESIGN
 from sqlalchemy import select
 from test_research_execution import client as research_client
 from test_research_execution import create_task, submit
@@ -64,11 +65,11 @@ def _with_run(services, chat, call, operation, *args, **kwargs):
 def draft(services, chat, node_id, *, call="create", inputs=None, direction="maximize"):
     return _with_run(
         services, chat, call, experiments.create_series, node_id, "对照组", "比较执行结果",
-        "import json\nfrom pathlib import Path\nfrom experiment import value\n"
+        "import json\nfrom pathlib import Path\nvalue = json.load(open('work/value.json'))\n"
         "Path('out/metrics.json').write_text(json.dumps(dict(score=value, latency=1)))\n",
         {"primary_metric": "score", "direction": direction, "seed": 42,
          "constraints": [{"metric": "latency", "op": "<=", "value": 100}]},
-        inputs=inputs,
+        inputs=inputs, design_plan=DESIGN,
     )
 
 
@@ -190,11 +191,12 @@ def test_e03_read_only_multisource_freeze_rejects_cross_scope_deleted_and_oversi
         {"name": "表.txt", "kind": "source_body", "version_id": source["version_id"]},
         {"name": "doc.md", "kind": "knowledge_body", "version_id": vid},
         {"name": "inline.txt", "kind": "inline_text", "content": "数据"},
-        {"name": "inline.json", "kind": "inline_json", "content": {"x": 12}},
+        {"name": "inline.json", "visibility": "verifier_only", "kind": "inline_json", "content": {"x": 12}},
     ]
     sid = draft(services, chat, node, inputs=inputs)["id"]
     locked = lock(client, base, sid)
     assert len(locked["input_manifest"]) == 5
+    assert [x["visibility"] for x in locked["input_manifest"]] == ["shared"] * 4 + ["verifier_only"]
     eid = propose(services, chat, sid)["id"]
     action(client, base, eid, "approve")
     with services.sessions.begin() as session:
@@ -206,6 +208,7 @@ def test_e03_read_only_multisource_freeze_rejects_cross_scope_deleted_and_oversi
         session.get(KnowledgeDocument, did).deleted_at = utcnow()
     invalid = [
         inputs[:1], inputs[2:3], [{**inputs[0], "version_id": new_id()}], [inputs[3]] * 2,
+        [inputs[3], {**inputs[3], "visibility":"verifier_only"}],
         *[[{**inputs[3], "name": name}] for name in ("../a", "a\\b", "manifest.json", "/etc/a", "a\n")],
         [{**inputs[3], "name": f"{i}.txt"} for i in range(21)],
         [{**inputs[3], "content": "a" * (8 * 1024**2 + 1)}],
@@ -216,6 +219,7 @@ def test_e03_read_only_multisource_freeze_rejects_cross_scope_deleted_and_oversi
     assert len(client.get(base + "/experiment-series").json()) == 1
 
     def frozen(request):
+        assert request.visibility["inline.json"] == "verifier_only"
         assert request.seed == 42 and request.attempt_id == eid
         assert request.inputs == {"a.csv": original, "表.txt": "统计表正文".encode(),
                                   "doc.md": "知识正文".encode(), "inline.txt": "数据".encode(),
@@ -304,8 +308,8 @@ def test_e10_bounded_authority_retry_early_stop_and_hard_limit(client, services,
             run = session.get(Run, rid)
             assert run.origin == "automatic" and run.conversation_id == chat
             creator = session.get(ResearchExperimentSeries, sid).created_by_run_id
-            assert cfg["budget_root_id"] == creator
-            assert run.budgets["model_requests"] == session.get(Run, creator).budgets["model_requests"]
+            assert cfg["budget_root_id"] == "exp-loop:" + cfg["grant_id"] != creator
+            assert run.budgets["model_requests"] == cfg["grant_budgets"]["model_requests"] == cfg["max_total_executions"] * 6
             assert run.input_data["research"]["experiment_series_id"] == sid
         assert services.jobs.claim("auto", run_id=rid, generation=1)
         row = experiments.propose_run(services.jobs, rid, "auto", "next", sid, "调整", "value=1")

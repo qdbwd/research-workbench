@@ -1,0 +1,309 @@
+{
+  "conversations": [
+    {
+      "id": "3a841fa2-cbb6-4444-8973-bbe4b8d793ae",
+      "title": "诊断验收",
+      "pinned": false,
+      "created_at": "2026-12-15T09:24:14.940985+00:00",
+      "deleted_at": null,
+      "project_id": null,
+      "activity_at": "2026-12-15T09:24:15.027666+00:00",
+      "archived_at": null,
+      "creation_key": null,
+      "manual_unread": false,
+      "user_sequence": 2,
+      "deletion_state": "active",
+      "project_revision": 0,
+      "runtime_revision": 0,
+      "runtime_settings": {},
+      "messages_revision": 3,
+      "execution_sequence": 2,
+      "latest_snapshot_id": "e984849f-e1fd-4637-9a52-0e0277ac4e56",
+      "creation_fingerprint": null,
+      "latest_root_sequence": 2,
+      "deletion_requested_at": null,
+      "forked_from_message_id": null,
+      "latest_execution_sequence": 2,
+      "selected_learning_task_id": null,
+      "forked_from_conversation_id": null
+    }
+  ],
+  "research_tasks": [
+    {
+      "id": "53f3fc05-431a-4928-83f5-c97a574e2b00",
+      "title": "检查内部问答的证据在哪一步丢失",
+      "status": "open",
+      "created_at": "2026-12-15T09:24:14.982174+00:00",
+      "deleted_at": null,
+      "write_version": 1,
+      "main_branch_id": "b7bdfd0e-0dc1-42fc-b90b-8ef6590e9dcc",
+      "control_version": 2,
+      "write_branch_id": null,
+      "home_conversation_id": "3a841fa2-cbb6-4444-8973-bbe4b8d793ae"
+    }
+  ],
+  "research_branch_conversations": [
+    {
+      "id": "da137d01-b873-4908-a4ad-60bea264e959",
+      "status": "active",
+      "branch_id": "b7bdfd0e-0dc1-42fc-b90b-8ef6590e9dcc",
+      "created_at": "2026-12-15T09:24:14.989123+00:00",
+      "superseded_at": null,
+      "conversation_id": "3a841fa2-cbb6-4444-8973-bbe4b8d793ae",
+      "research_task_id": "53f3fc05-431a-4928-83f5-c97a574e2b00"
+    }
+  ],
+  "research_branches": [
+    {
+      "id": "b7bdfd0e-0dc1-42fc-b90b-8ef6590e9dcc",
+      "name": "main",
+      "task_id": "53f3fc05-431a-4928-83f5-c97a574e2b00",
+      "archived_at": null,
+      "fork_commit_id": null,
+      "head_revision_id": "0dc5b1d7-8e41-48ec-9556-69befc4083ed",
+      "pending_delivery_id": null
+    }
+  ],
+  "research_revisions": [
+    {
+      "id": "7a7bf632-16bf-48f7-bf61-b70131a3b53a",
+      "actor": "user",
+      "state": {
+        "brief": {
+          "goal": "检查内部问答的证据在哪一步丢失",
+          "scope": "",
+          "blockers": "",
+          "dead_ends": "",
+          "constraints": "",
+          "next_action": "",
+          "key_decisions": "",
+          "acceptance_criteria": ""
+        },
+        "phase": "exploration",
+        "deliveries": [],
+        "extensions": {},
+        "focus_refs": [],
+        "handoff_md": "# 检查内部问答的证据在哪一步丢失 · 研发交接\n\n<!-- AUTO-SYNC:START -->\n## 当前阶段与目标\n\n探索澄清。检查内部问答的证据在哪一步丢失\n\n## 简报核心进展与下一步\n\n已登记研发目标，待补固定证据。\n\n## 研究地图议题清单\n\n暂无议题记录。\n\n## 已排除方向 / 踩坑记录\n\n暂无记录。\n\n## 待核实缺口 / 阻塞\n\n暂无阻塞项。\n<!-- AUTO-SYNC:END -->\n\n## 隐性上下文与偏好\n\n待补充已确认的约束、偏好和运行环境。\n\n## 下一会话建议首步\n\n先核对研究地图与当前简报，选择一个可验证的首要议题。\n",
+        "material_refs": [],
+        "provenance_refs": [],
+        "capability_reason": "",
+        "capability_source": null,
+        "method_bundle_ref": "a38e5efa7e866f0c6c5b57224aa2f59f76822854304cab59db20dff7f5d1cda7",
+        "research_rules_md": "# 研发工作守则\n\n## 证据优先\n\n- 先读固定版本和原始依据，再写结论。把实测结果、工作假设和仍待核对的事项分开。\n- 在研究地图维护关键议题、依据和状态。记录已排除方向、触发条件和反例，方便后续判断何时需要复核。\n- 实验、模型预算和外部写入须遵守应用中的实际授权。\n\n## 标准交接规范\n\n1. 核对当前分支的研究地图与简报，补齐阶段、结论、阻塞和下一步。\n2. 更新 HANDOFF.md，固定证据入口、已排除方向、隐性上下文及下一会话建议首步。\n3. 在对话概述接续要点，并指出需真人确认的未决事项。\n\n## 课题专属约束\n\n在这里补充本项目的环境、范围、命名和验收约束。\n",
+        "active_capabilities": [],
+        "capability_override": null,
+        "context_initialized": false,
+        "method_dependencies": []
+      },
+      "number": 1,
+      "origin": "activation",
+      "reason": "用户在会话中启用研发",
+      "branch_id": "b7bdfd0e-0dc1-42fc-b90b-8ef6590e9dcc",
+      "created_at": "2026-12-15T09:24:14.987459+00:00",
+      "content_hash": "f0e1d0d4f926cfae4ca057f9bf4a3bc817964fd9195f72bfc5485f70df4addd3",
+      "schema_version": 1,
+      "parent_revision_id": null
+    },
+    {
+      "id": "0dc5b1d7-8e41-48ec-9556-69befc4083ed",
+      "actor": "user",
+      "state": {
+        "brief": {
+          "goal": "检查内部问答的证据在哪一步丢失",
+          "scope": "",
+          "blockers": "",
+          "dead_ends": "",
+          "constraints": "",
+          "next_action": "",
+          "key_decisions": "",
+          "acceptance_criteria": ""
+        },
+        "phase": "exploration",
+        "map_ref": "b31bc1242b7e7539057bd37151dab3b18d553c7567d3d0148b38d7eb602943b4",
+        "deliveries": [],
+        "extensions": {},
+        "focus_refs": [],
+        "handoff_md": "# 检查内部问答的证据在哪一步丢失 · 研发交接\n\n<!-- AUTO-SYNC:START -->\n## 当前阶段与目标\n\n探索澄清。检查内部问答的证据在哪一步丢失\n\n## 简报核心进展与下一步\n\n已登记研发目标，待补固定证据。\n\n## 研究地图议题清单\n\n暂无议题记录。\n\n## 已排除方向 / 踩坑记录\n\n暂无记录。\n\n## 待核实缺口 / 阻塞\n\n暂无阻塞项。\n<!-- AUTO-SYNC:END -->\n\n## 隐性上下文与偏好\n\n待补充已确认的约束、偏好和运行环境。\n\n## 下一会话建议首步\n\n先核对研究地图与当前简报，选择一个可验证的首要议题。\n",
+        "material_refs": [],
+        "provenance_refs": [],
+        "capability_reason": "",
+        "capability_source": null,
+        "method_bundle_ref": "a38e5efa7e866f0c6c5b57224aa2f59f76822854304cab59db20dff7f5d1cda7",
+        "research_rules_md": "# 研发工作守则\n\n## 证据优先\n\n- 先读固定版本和原始依据，再写结论。把实测结果、工作假设和仍待核对的事项分开。\n- 在研究地图维护关键议题、依据和状态。记录已排除方向、触发条件和反例，方便后续判断何时需要复核。\n- 实验、模型预算和外部写入须遵守应用中的实际授权。\n\n## 标准交接规范\n\n1. 核对当前分支的研究地图与简报，补齐阶段、结论、阻塞和下一步。\n2. 更新 HANDOFF.md，固定证据入口、已排除方向、隐性上下文及下一会话建议首步。\n3. 在对话概述接续要点，并指出需真人确认的未决事项。\n\n## 课题专属约束\n\n在这里补充本项目的环境、范围、命名和验收约束。\n",
+        "active_capabilities": [],
+        "capability_override": null,
+        "context_initialized": false,
+        "method_dependencies": []
+      },
+      "number": 2,
+      "origin": "map_edit",
+      "reason": "保存研究主题：比较吞吐量",
+      "branch_id": "b7bdfd0e-0dc1-42fc-b90b-8ef6590e9dcc",
+      "created_at": "2026-12-15T09:24:15.008856+00:00",
+      "content_hash": "0de032008c9c5060cacfdbbececa6d320fb6cef3f9e2e2a31852ba33a87bfac1",
+      "schema_version": 1,
+      "parent_revision_id": "7a7bf632-16bf-48f7-bf61-b70131a3b53a"
+    }
+  ],
+  "research_maps": [
+    {
+      "id": "b31bc1242b7e7539057bd37151dab3b18d553c7567d3d0148b38d7eb602943b4",
+      "content": {
+        "nodes": {
+          "ce573c05-07fb-4ecf-8c65-d8712a69ee11": {
+            "id": "ce573c05-07fb-4ecf-8c65-d8712a69ee11",
+            "reason": "",
+            "status": "open",
+            "details": "",
+            "related": [],
+            "criteria": "固定样本对照",
+            "question": "比较吞吐量",
+            "required": true,
+            "parent_id": null,
+            "ruled_out": "",
+            "conclusion": "",
+            "evidence_ids": []
+          }
+        },
+        "schema_version": 1
+      }
+    }
+  ],
+  "research_experiment_series": [
+    {
+      "id": "9ab16a21-c00a-41eb-a9a6-f80ef993874e",
+      "goal": "验证",
+      "title": "对照组",
+      "status": "draft",
+      "branch_id": "b7bdfd0e-0dc1-42fc-b90b-8ef6590e9dcc",
+      "locked_at": null,
+      "created_at": "2026-12-15T09:24:15.125041+00:00",
+      "updated_at": "2026-12-15T09:24:15.125042+00:00",
+      "metric_spec": {
+        "seed": 42,
+        "direction": "maximize",
+        "constraints": [],
+        "primary_metric": "score"
+      },
+      "runner_kind": "python-sandbox-v1",
+      "verifier_key": "research/experiments/9ab16a21-c00a-41eb-a9a6-f80ef993874e/verifier.py",
+      "input_manifest": [
+        {
+          "kind": "inline_text",
+          "name": "sample.json",
+          "bytes": 2,
+          "ref_id": null,
+          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "version_id": null,
+          "storage_key": "research/experiments/9ab16a21-c00a-41eb-a9a6-f80ef993874e/inputs/4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        }
+      ],
+      "target_node_id": "ce573c05-07fb-4ecf-8c65-d8712a69ee11",
+      "timeout_seconds": 30,
+      "verifier_sha256": "d89cda996a7f58f62a10d06efb4bfd0a06c4a2f48dcbb6e49c3ebb3b58f32708",
+      "auto_loop_config": {},
+      "created_by_run_id": "36b6f366-4377-4a48-be33-e87cd8c50d3c",
+      "baseline_experiment_id": null
+    }
+  ],
+  "research_permits": [
+    {
+      "id": "97a447e6-a1a0-489c-8592-a4c84ec00a76",
+      "usage": {
+        "searches": 0,
+        "active_ms": 0,
+        "tool_calls": 0,
+        "model_requests": 0
+      },
+      "reason": null,
+      "status": "active",
+      "budgets": {
+        "searches": 0,
+        "tool_calls": 5,
+        "active_seconds": 120,
+        "model_requests": 3
+      },
+      "task_id": "53f3fc05-431a-4928-83f5-c97a574e2b00",
+      "branch_id": "b7bdfd0e-0dc1-42fc-b90b-8ef6590e9dcc",
+      "created_at": "2026-12-15T09:24:15.216559+00:00",
+      "latest_run_id": "d85e3ed4-6df4-4255-9189-ac93ac9fccf6",
+      "scope_revision_id": "0dc5b1d7-8e41-48ec-9556-69befc4083ed"
+    }
+  ],
+  "runs": [
+    {
+      "id": "d85e3ed4-6df4-4255-9189-ac93ac9fccf6",
+      "kind": "agent",
+      "task": "研发协调器依据用户已确认的授权安排本次工作。只在固定简报和授权范围内推进。\n按简报开展研发。",
+      "origin": "automatic",
+      "status": "queued",
+      "budgets": {
+        "searches": 0,
+        "tool_calls": 5,
+        "active_seconds": 120,
+        "model_requests": 3
+      },
+      "outcome": {},
+      "root_id": "d85e3ed4-6df4-4255-9189-ac93ac9fccf6",
+      "searches": 0,
+      "active_ms": 0,
+      "parent_id": null,
+      "result_at": null,
+      "worker_id": null,
+      "created_at": "2026-12-15T09:24:15.221754+00:00",
+      "generation": 1,
+      "input_data": {
+        "research": {
+          "task_id": "53f3fc05-431a-4928-83f5-c97a574e2b00",
+          "branch_id": "b7bdfd0e-0dc1-42fc-b90b-8ef6590e9dcc",
+          "permit_id": "97a447e6-a1a0-489c-8592-a4c84ec00a76",
+          "task_title": "检查内部问答的证据在哪一步丢失",
+          "branch_name": "main",
+          "automatic_round": 1,
+          "control_version": 2,
+          "research_revision_id": "0dc5b1d7-8e41-48ec-9556-69befc4083ed"
+        },
+        "delegation": true,
+        "source_ids": [],
+        "knowledge_only": true,
+        "publication_mode": "preview",
+        "runtime_settings": {
+          "revision": 0,
+          "permission_mode": "ask",
+          "reasoning_effort": "default"
+        }
+      },
+      "tool_calls": 0,
+      "finished_at": null,
+      "request_key": "research:97a447e6-a1a0-489c-8592-a4c84ec00a76:start",
+      "stop_reason": null,
+      "active_since": null,
+      "heartbeat_at": null,
+      "checkpoint_id": "d85e3ed4-6df4-4255-9189-ac93ac9fccf6",
+      "event_sequence": 1,
+      "format_version": 2,
+      "result_version": 0,
+      "authority_epoch": 0,
+      "conversation_id": "3a841fa2-cbb6-4444-8973-bbe4b8d793ae",
+      "details_summary": {},
+      "lifecycle_state": "active",
+      "user_deleted_at": null,
+      "cancel_requested": false,
+      "learning_task_id": null,
+      "learning_unit_id": null,
+      "input_fingerprint": null,
+      "continuation_bound": false,
+      "details_expires_at": null,
+      "execution_sequence": null,
+      "retention_adopted_at": null,
+      "conversation_sequence": null,
+      "learning_accounted_ms": 0,
+      "research_accounted_ms": 0,
+      "retention_eligible_at": null,
+      "submission_fingerprint": null,
+      "applied_authority_epoch": 0,
+      "continuation_snapshot_id": null
+    }
+  ],
+  "verifier": "import json\nfrom pathlib import Path\nPath('out/metrics.json').write_text(json.dumps(dict(score=int(Path('work/pred').read_text()))))"
+}

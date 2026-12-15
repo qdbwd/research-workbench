@@ -137,7 +137,7 @@ class ResearchExperimentProvider(ExecutionProvider):
                 "target_node_id": node["id"], "title": QUESTION, "goal": "区分上下文漏选与回答误用。",
                 "inputs": [{"kind": "source_body", "name": "cases.json", "version_id": self.source["version_id"]}],
                 "metric_spec": {"primary_metric": "hit_count", "direction": "maximize", "seed": 42},
-                "verifier_script": VERIFIER,
+                "verifier_script": VERIFIER, "design_plan": DESIGN,
             }
         assert self._result(messages, "create_experiment_series")["status"] == "draft"
         return "请核对只读输入材料与评测裁判后锁定系列。"
@@ -177,3 +177,12 @@ class ResearchExperimentProvider(ExecutionProvider):
                 "source_version_ids": [self.source["version_id"]], "evidence_ids": ids,
             }
         raise AssertionError("提交成果后应停在固定验收状态，不再调用模型")
+
+
+DESIGN = {
+    "hypothesis": "提升候选召回能够减少上下文遗漏，影响策略选择",
+    "baseline_plan": "第一轮使用未经修改的现有排序基线",
+    "controlled_variables": "固定原始样本和随机种子，仅改变排序权重",
+    "data_validity": "使用固定的多类问题，留出集答案不供候选读取",
+    "verifier_checks": "独立核对每条记录的完整性及真实命中数",
+}

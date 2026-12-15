@@ -13,10 +13,18 @@ from knowledgeops_agent.persistence import models as db
 SETTLED = frozenset({"completed", "cancelled", "failed", "budget_exhausted"})
 
 
-class LifecycleLedger(Protocol):
-    def pending_root_calls(self, root_id: str, *, include_reserved: bool = True) -> list[str]: ...
+def experiment_budget_root(run: db.Run) -> str | None:
+    """仅新版自动轮次共享独立预算。旧聊天根和普通 Run 沿用原清理路径。"""
+    key = run.input_data.get("research", {}).get("experiment_budget_root_id")
+    if run.origin == "automatic" and isinstance(key, str) and key.startswith("exp-loop:"):
+        return key
+    return None
 
-    def settled_root_at(self, root_id: str) -> datetime | None: ...
+
+class LifecycleLedger(Protocol):
+    def pending_root_calls(self, root_id: str, *, include_reserved: bool = True, run_ids: list[str] | None = None) -> list[str]: ...
+
+    def settled_root_at(self, root_id: str, *, run_ids: list[str] | None = None) -> datetime | None: ...
 
 
 class LifecycleService:
@@ -94,10 +102,15 @@ class LifecycleService:
             if row.updated_at is not None:
                 settled.append(row.updated_at)
         try:
-            calls = (self.ledger.pending_root_calls(root.id, include_reserved=False) if allow_live_reservations
-                     else self.ledger.pending_root_calls(root.id))
+            if grant := experiment_budget_root(root):
+                # 实验预占必须结清，不能因兄弟正在运行而放过崩溃残留请求。
+                calls = self.ledger.pending_root_calls(grant, run_ids=ids)
+                model_settled = self.ledger.settled_root_at(grant, run_ids=ids)
+            else:
+                calls = (self.ledger.pending_root_calls(root.id, include_reserved=False) if allow_live_reservations
+                         else self.ledger.pending_root_calls(root.id))
+                model_settled = self.ledger.settled_root_at(root.id)
             blockers.extend(f"model_request:{identity}:unknown" for identity in calls)
-            model_settled = self.ledger.settled_root_at(root.id)
             if model_settled is not None:
                 settled.append(model_settled)
         except Exception:

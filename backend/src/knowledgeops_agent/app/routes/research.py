@@ -8,7 +8,6 @@ from pydantic import Field
 
 from knowledgeops_agent.app.dependencies import reasoning_service, svc
 from knowledgeops_agent.research import (
-    autonomy,
     commits,
     deliveries,
     docs,
@@ -24,8 +23,8 @@ from knowledgeops_agent.research.contracts import (
     AutoLoopControlInput,
     BindResearchConversation,
     CommitAdoptionPreview,
-    ControlAutonomy,
     ControlResearch,
+    DeleteExperimentSeriesView,
     DeleteResearchBranch,
     DeleteResearchBranchResponse,
     DeliveryToKnowledgeDraft,
@@ -56,6 +55,7 @@ from knowledgeops_agent.research.contracts import (
     SetResearchFocus,
     StartResearch,
     SwitchResearchWriteBranch,
+    UpdateExperimentSeriesInput,
     UpdateMethods,
     UpdateResearchDocs,
     UpdateResearchMaterial,
@@ -146,22 +146,6 @@ def unbind_research_conversation(task_id: str, body: ResearchCommand, request: R
     return service(request).unbind_conversation(task_id, body)
 
 
-@router.get("/api/research-tasks/{task_id}/autonomy")
-def research_autonomy(task_id: str, request: Request):
-    from knowledgeops_agent.persistence.models import ResearchTask
-
-    with svc(request).sessions() as session:
-        task = session.get(ResearchTask, task_id)
-        if task is None or task.deleted_at is not None:
-            raise KeyError("没有找到该研发任务。")
-        return autonomy.view(autonomy.latest(session, task_id, task.writing_branch_id))
-
-
-@router.post("/api/research-tasks/{task_id}/autonomy")
-def control_autonomy(task_id: str, body: ControlAutonomy, request: Request):
-    dependencies = svc(request)
-    return autonomy.control(dependencies.sessions, dependencies.jobs, task_id, body)
-
 
 @router.get(
     "/api/research-tasks/{task_id}/map", response_model=ResearchMapView, response_model_exclude_unset=True,
@@ -235,12 +219,37 @@ def research_delivery(task_id: str, delivery_id: Identity, request: Request):
 def research_experiment_series(
     task_id: str, request: Request, branch_id: Identity | None = None, target_node_id: ExperimentNodeId | None = None,
 ):
-    return experiments.list_series(svc(request).sessions, task_id, branch_id=branch_id, target_node_id=target_node_id)
+    deps = svc(request)
+    return experiments.list_series(
+        deps.sessions, task_id, branch_id=branch_id, target_node_id=target_node_id, ledger=getattr(deps.jobs, "experiment_ledger", None),
+    )
 
 
 @router.get("/api/research-tasks/{task_id}/experiment-series/{series_id}", response_model=ExperimentSeriesDetailView)
 def research_experiment_series_detail(task_id: str, series_id: Identity, request: Request):
-    return experiments.get_series(svc(request).sessions, task_id, series_id)
+    deps = svc(request)
+    return experiments.get_series(deps.sessions, task_id, series_id, ledger=getattr(deps.jobs, "experiment_ledger", None))
+
+
+@router.patch("/api/research-tasks/{task_id}/experiment-series/{series_id}", response_model=ExperimentSeriesDetailView)
+def update_series(task_id: str, series_id: Identity, body: UpdateExperimentSeriesInput, request: Request):
+    deps = svc(request)
+    try:
+        return experiments.change_series(deps.sessions, task_id, series_id, body, action="update", jobs=deps.jobs)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.post("/api/research-tasks/{task_id}/experiment-series/{series_id}/archive", response_model=ExperimentSeriesView)
+def archive_series(task_id: str, series_id: Identity, body: ResearchCommand, request: Request):
+    deps = svc(request)
+    return experiments.change_series(deps.sessions, task_id, series_id, body, action="archive", jobs=deps.jobs)
+
+
+@router.delete("/api/research-tasks/{task_id}/experiment-series/{series_id}", response_model=DeleteExperimentSeriesView)
+def delete_series(task_id: str, series_id: Identity, body: ResearchCommand, request: Request):
+    deps = svc(request)
+    return experiments.change_series(deps.sessions, task_id, series_id, body, action="delete", jobs=deps.jobs)
 
 
 @router.post("/api/research-tasks/{task_id}/experiment-series/{series_id}/lock", response_model=ExperimentSeriesView)

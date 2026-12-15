@@ -165,8 +165,8 @@ def test_new_conversation_history_write_guard_and_reactivation(client, services)
     assert _current(client, base)["home_conversation_id"] is None
 
 
-def test_tool_docs_and_dead_ends_preserve_permit_and_legacy_map(client, services):
-    from test_research_autonomy import authorize
+def test_tool_docs_and_dead_ends_preserve_run_and_legacy_map(client, services):
+    from test_research_execution import submit
 
     from knowledgeops_agent.research.maps import diff_maps
     from knowledgeops_agent.research.tools import (
@@ -175,14 +175,13 @@ def test_tool_docs_and_dead_ends_preserve_permit_and_legacy_map(client, services
         update_research_map,
     )
 
-    _, task, base = _start(client)
+    chat, task, base = _start(client)
     added = update_node(client, task, "http-node", {"question": "哪条路线更稳？"})
     assert added.status_code == 200
     before = added.json()["map"]["nodes"][0]
     assert before["criteria"] == ""
     task = added.json()["task"]
-    granted = authorize(client, task).json()["permit"]
-    run = services.jobs.get_run(granted["run_id"])
+    run = submit(client, chat["id"])
     assert services.jobs.claim("focus-worker", run_id=run["id"], generation=run["generation"])
     update_research_map.func("save", "记录排除依据", focus_runtime(services, run, "map-one"),
                              node_id=before["id"], ruled_out="样本偏差")
@@ -198,8 +197,7 @@ def test_tool_docs_and_dead_ends_preserve_permit_and_legacy_map(client, services
     assert task["head"]["state"]["research_rules_md"] == "# 新工作守则"
     assert task["head"]["state"]["handoff_md"].startswith("#")
     assert focus["revision_id"] != docs["revision_id"] == task["head"]["id"]
-    permit = client.get(base + "/autonomy").json()
-    assert (permit["status"], permit["scope_revision_id"]) == ("active", docs["revision_id"])
+    assert services.jobs.get_run(run["id"])["input"]["research"]["research_revision_id"] == docs["revision_id"]
     latest_map = client.get(base + "/map").json()
     after = next(node for node in latest_map["nodes"] if node["id"] == before["id"])
     assert next(node for node in latest_map["nodes"] if node["id"] != before["id"])["criteria"] == ""
@@ -211,7 +209,6 @@ def test_tool_docs_and_dead_ends_preserve_permit_and_legacy_map(client, services
     saved = client.post(base + "/docs", json={**_revision_request(task, "http-docs"), "handoff_md": "人工交接"})
     assert saved.status_code == 200, saved.text
     assert saved.json()["head"]["state"]["research_rules_md"] == "# 新工作守则"
-    assert client.get(base + "/autonomy").json()["status"] == "active"
     closed = client.post(base + "/control", json={
         "operation_id": "close", "action": "cancel", "expected_control_version": task["control_version"],
     }).json()
@@ -363,7 +360,6 @@ def test_material_classification_and_read_only_export_degrade_safely(client, ser
     from knowledgeops_agent.persistence.models import (
         ResearchDelivery,
         ResearchExperiment,
-        ResearchPermit,
         Source,
         SourceVersion,
         utcnow,
@@ -379,14 +375,10 @@ def test_material_classification_and_read_only_export_degrade_safely(client, ser
     task = append_legacy_brief(services, task, {"dead_ends": "应排除不完整输入"})
     if "head" not in task:
         task = _current(client, base)
-    with services.sessions.begin() as session:
-        session.add(ResearchPermit(id="exec23-material-permit", task_id=task["id"], branch_id=task["main_branch_id"],
-                                   scope_revision_id=task["head"]["id"], status="active", budgets={}, usage={}))
     body = {**_revision_request(task, "categorize"), "source_version_id": material, "category": "reference", "note": "只作反例"}
     saved = client.post(base + "/materials", json=body)
     assert saved.status_code == 200, saved.text
     assert client.post(base + "/materials", json=body).json() == saved.json()
-    assert client.get(base + "/autonomy").json()["status"] == "active"
     assert client.post(base + "/materials", json={**body, "operation_id": "old"}).status_code == 409
     assert client.post(base + "/materials", json={**_revision_request(saved.json(), "unknown"), "source_version_id": "unknown"}).status_code == 404
     task = saved.json()

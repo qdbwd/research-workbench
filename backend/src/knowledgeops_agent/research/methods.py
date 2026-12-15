@@ -1,5 +1,7 @@
 """加载部署方法，然后通过内容摘要固定本任务实际使用的版本。"""
 
+import hashlib
+import json
 from typing import get_args
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -16,12 +18,16 @@ PHASE_LABELS = dict(zip(PHASES, ("探索澄清", "调研拆解", "验证核查",
 LEGACY_METHODS = {"common", "exploration", *CAPABILITIES}
 STAGE_METHODS = {"common", *PHASES}
 
+# 只识别实际发布的 0073 内置模板，不按修订号猜测用户是否修改过。
+_INITIAL_TEMPLATE_SHA256 = "f3d20bb62b1cff85f89a8a0b3f6f73d2df62c625687a84c6c7c876d8cbf4bec1"
 EXPERIMENT_GUIDANCE = (
-    "仅在实测会改变选择时，调用 create_experiment_series 为当前节点起草实验系列。"
-    "设计客观只读裁判，固定随机种子、输入材料、主指标方向和硬约束。"
-    "两阶段隔离：experiment.py 读取 input/manifest.json 的 seed 与 files，只把候选结果写到 work/；"
-    "verifier.py 在独立进程读取只读 input/ 与 work/，不得导入 experiment，须校验候选数据并独立算分，"
-    "仅由裁判把数值指标写入 out/metrics.json。"
+    '六要素科学实验协议\n'
+    '① 仅当文献无法拍板、实测会改变决策、可量化且能用纯计算复现、前提稳定时立项。\n'
+    '② 用 create_experiment_series 填写 design_plan 的可证伪假设、基线方案、控制变量、数据有效性和裁判检查。\n'
+    '③ Baseline-First。用户锁定裁判后，第一轮先跑纯粹现状基线。\n'
+    '④ 单变量对照。每轮只改一个因素，显式传 parent_experiment_id，依据榜单、ruled_out 和报错修订。\n'
+    '⑤ 使用代表性样本，拒绝玩具数据。聚合成 JSONL/CSV，最多 20 文件、合计 8 MiB。留出集答案标 visibility="verifier_only"，仅裁判可读 judge_input/。\n'
+    '⑥ 固定主指标方向、反向护栏与随机种子。experiment.py 读 input/manifest.json 的 seed 与 files，只写 work/；只读裁判 verifier.py 独立读取 input/、judge_input/ 与 work/，不得导入 experiment，校验结构与完整性，拒绝硬编码刷分，独立算分写 out/metrics.json。\n'
     "等用户锁定裁判后用 propose_experiment_run 提交本轮假设改动与脚本；"
     "未获有效有界自动迭代许可时逐轮等待人工批准，不得绕行 Shell。"
     "以 read_experiment_series 的指标榜单和 read_research_experiment 的实测指标、"
@@ -36,7 +42,6 @@ RESEARCH_DUTIES = (
     "遇到目标范围歧义、多方案路线取舍或关键前提缺失时，优先调用 ask_clarification 提供清晰选项向用户确认，不要凭猜测直接锁死路线。"
     "阶段或研发简报需要更新时，单独调用 set_research_focus。随对话更新目标、议题、阶段结论和下一步，初始引子和历史修订继续可读。"
     "用户锁定阶段或固定专业方法时保持其选择，仍可更新简报正文。"
-    "只有已确认的自主授权允许用 continue_research 记录下一轮的具体工作。"
     "记录下一步后结束本轮，待回复、待审批或范围不清时先停下来。"
     "除非用户明确要求直接出终版并提交验收，否则首轮完成资料核对与研究地图初版拆解后，先向用户汇报阶段进展、未决取舍与下一步建议，不要擅自在首轮直接调用 submit_research_delivery 锁死工作区。"
     "达到约定交付要求时，单独调用 submit_research_delivery 冻结成果并停止，等待用户验收；"
@@ -78,9 +83,10 @@ def deployment_bundle():
 def settings_view(session):
     # 0073 初始模板与历史方法包都是恢复合同。仅扩展内置默认，绝不回写数据库或覆盖用户定制。
     template = deployment_bundle()["methods"]
-    defaults = {**template, "validation": template["validation"] + "\n\n实验核验规则：" + EXPERIMENT_GUIDANCE}
+    defaults = {**template, "validation": template["validation"].split("\n\n六要素科学实验协议")[0] + "\n\n" + EXPERIMENT_GUIDANCE}
     row = session.get(ResearchMethodSettings, "default")
-    builtin = row is None or (row.revision == 1 and row.methods == template)
+    initial = row and hashlib.sha256(json.dumps(row.methods, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+    builtin = row is None or (row.revision == 1 and (row.methods == template or initial == _INITIAL_TEMPLATE_SHA256))
     return {
         "revision": row.revision if row else 1,
         "methods": defaults if builtin else row.methods,

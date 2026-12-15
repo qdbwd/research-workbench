@@ -10,7 +10,6 @@ from knowledgeops_agent.persistence.models import (
     ResearchExperiment,
 )
 from knowledgeops_agent.research import (
-    autonomy,
     branch_conversations,
     commits,
     deliveries,
@@ -79,7 +78,6 @@ def project(session, task, head, branch):
             "uncommitted_node_changes": node_changes, "uncommitted_brief_changed": brief_changed,
             "uncommitted_total": node_changes + len(difference["brief_diff"]) + len(difference["assets"]),
         },
-        "autonomy": autonomy.view(autonomy.latest(session, task.id, branch.id)),
         "has_accepted_delivery": _has_delivery(session, task.id, ["accepted"]),
         "latest_delivery": deliveries.summary(session, latest) if latest else None,
         "stage_prompts": {

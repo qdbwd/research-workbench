@@ -29,7 +29,7 @@ PATTERNS = {
     "collaboration": rf"learning/collaboration/{_ID}\.json",
     "file_operation": rf"artifacts/file-operations/{_ID}/content",
     "research_experiment_asset": (
-        rf"research/experiments/{_ID}/(?:verifier\.py|inputs/{_SHA}|runs/{_ID}/"
+        rf"research/experiments/{_ID}/(?:verifier\.py|judges/{_SHA}\.py|inputs/{_SHA}|runs/{_ID}/"
         rf"(?:experiment\.py|stdout\.log|stderr\.log|metrics\.json|{_SHA}\.(?:png|csv|txt|json)))"
     ),
 }

@@ -29,6 +29,7 @@ class RunnerRequest:
     timeout_seconds: int = 30
     seed: int = 0
     experiment_sha256: str = ""
+    visibility: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,7 +74,7 @@ def _payload(request: RunnerRequest) -> bytes:
         "experiment_sha256": script_sha256,
         "seed": request.seed,
         "inputs": [
-            {"name": name, "sha256": _sha(data), "data": base64.b64encode(data).decode()}
+            {"name": name, "visibility": request.visibility.get(name, "shared"), "sha256": _sha(data), "data": base64.b64encode(data).decode()}
             for name, data in request.inputs.items()
         ],
     }

@@ -87,6 +87,7 @@ def restrict_files(stage: str) -> None:
         if stage == "experiment":
             grant("work", flat | MAKE_SYM)
         else:
+            grant("judge_input", READ | LIST)
             grant("work", READ | LIST)
             grant("out", flat | MAKE_SYM)
         checked(LIBC.syscall(RESTRICT_SELF, C.c_long(fd), C.c_ulong(0)))

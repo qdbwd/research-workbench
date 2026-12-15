@@ -52,30 +52,23 @@ def focus_runtime(services, run, call_id, *, worker="focus-worker"):
     ))
 
 
-def test_set_research_focus_advances_matching_permit_without_changing_budget(client, services):
-    from test_research_autonomy import authorize
+def test_set_research_focus_advances_revision_without_changing_budget(client, services):
 
     from knowledgeops_agent.research.tools import set_research_focus
 
-    _, task = create_task(client)
-    base = f"/api/research-tasks/{task['id']}"
-    grant = authorize(client, task)
-    assert grant.is_success, grant.text
-    permit = grant.json()["permit"]
-    run = services.jobs.get_run(permit["run_id"])
+    chat, task = create_task(client)
+    run = submit(client, chat)
     assert services.jobs.claim("focus-worker", run_id=run["id"], generation=run["generation"])
-    before = client.get(base + "/autonomy").json()
-    assert before["scope_revision_id"] == task["head"]["id"]
+    before = task["head"]["id"]
     result = set_research_focus.func(
         phase="investigation", reason="修订本次核对范围", scope="核对连接池",
         runtime=focus_runtime(services, run, "permit-moves"),
     )
-    current = client.get(base + "/autonomy").json()
-    assert current == {**before, "scope_revision_id": result["revision_id"]}
-    assert result["revision_id"] != before["scope_revision_id"]
+    assert result["revision_id"] != before
     latest = services.jobs.get_run(run["id"])
     assert latest["status"] == "running" and latest["generation"] == run["generation"]
-    assert latest["input"]["research"]["research_revision_id"] == current["scope_revision_id"]
+    assert latest["input"]["research"]["research_revision_id"] == result["revision_id"]
+    assert latest["budgets"] == run["budgets"]
 
 
 @pytest.mark.parametrize("invalidate", [None, "before", "during"])

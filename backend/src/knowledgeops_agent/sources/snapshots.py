@@ -616,7 +616,6 @@ class WebSnapshotService:
 
             anchored_to_branch = False
             if target_branch is not None and target_task is not None and anchored_refs:
-                from knowledgeops_agent.research import autonomy
                 from knowledgeops_agent.research.service import _append, notify_revision
 
                 head = session.get(ResearchRevision, target_branch.head_revision_id)
@@ -637,12 +636,6 @@ class WebSnapshotService:
                         reason=f"从参考网页保留并锚定 {len(additions)} 份外部资料",
                         origin="material_attach",
                         actor="user",
-                    )
-                    autonomy.invalidate(
-                        session,
-                        target_task.id,
-                        "用户保留并锚定了新外部参考资料，原自主许可已失效。",
-                        branch_id=target_branch.id,
                     )
                     notify_revision(session, target_task, target_branch, new_head)
                     anchored_to_branch = True

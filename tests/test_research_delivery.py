@@ -5,8 +5,7 @@ import json
 import pytest
 from langchain_core.messages import AIMessageChunk
 from langgraph.checkpoint.memory import InMemorySaver
-from test_research_autonomy import authorize
-from test_research_execution import BriefReader, create_task
+from test_research_execution import BriefReader, create_task, submit
 from test_research_execution import client as research_client
 from test_research_execution import services as research_services
 
@@ -23,7 +22,7 @@ services = research_services
     ("request_changes", "changes_requested", "open", False, False),
     ("accept", "accepted", "open", True, False),
 ])
-def test_review_fixed_delivery_and_stop_autonomy(
+def test_review_fixed_delivery_and_stop(
     client, services, action, delivery_status, task_status, switch_branch, precommit,
 ):
     chat, task = create_task(client)
@@ -48,9 +47,7 @@ def test_review_fixed_delivery_and_stop_autonomy(
 
     provider = DeliveryProvider()
     services.gateway.enabled, services.gateway.client = True, provider
-    grant = authorize(client, task)
-    assert grant.status_code == 200, grant.text
-    root_id = grant.json()["permit"]["run_id"]
+    root_id = submit(client, chat)["id"]
     if switch_branch:
         main = f"{base}/branches/{task['main_branch_id']}"
         preview = client.get(main + "/commit-preview").json()
@@ -108,12 +105,6 @@ def test_review_fixed_delivery_and_stop_autonomy(
     else:
         assert delivery["source_revision_id"] == current["head"]["id"]
         assert current["status"] == "awaiting_acceptance"
-    permit = client.get(base + "/autonomy").json()
-    if switch_branch:
-        assert permit is None
-    else:
-        assert permit["status"] == "revoked"
-        assert permit["run_id"] == root_id
 
     body = {
         "operation_id": "review",
@@ -137,7 +128,6 @@ def test_review_fixed_delivery_and_stop_autonomy(
     assert reviewed.json()["task"]["status"] == task_status
     assert reviewed.json()["delivery"]["status"] == delivery_status
     assert reviewed.json()["delivery"]["content"] == delivery["content"]
-    assert client.get(base + "/autonomy").json() == permit
     jobs = client.get(f"/api/evolution/jobs?conversation_id={chat}").json()
     if action == "accept":
         milestone_id = reviewed.json()["acceptance_commit_id"]
@@ -217,11 +207,6 @@ def test_review_fixed_delivery_and_stop_autonomy(
         assert started.json()["head"]["state"] == fixed["snapshot"]["revision"]["state"]
         assert client.post(restart, json=operation).json() == started.json()
         assert client.get(main + "/commits/" + fixed["id"]).json() == fixed
-        assert client.get(base + "/autonomy").json() is None
-        with services.sessions() as session:
-            from knowledgeops_agent.persistence.models import ResearchPermit
-
-            assert session.get(ResearchPermit, permit["id"]).status == "revoked"
         assert services.jobs.claim("no-implicit-restart") is None
         reentered_chat = started.json()["home_conversation_id"]
         assert reentered_chat != chat

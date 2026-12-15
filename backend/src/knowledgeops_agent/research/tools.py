@@ -8,10 +8,10 @@ from pydantic import BeforeValidator, Field
 from knowledgeops_agent.app.conversations import fingerprint
 from knowledgeops_agent.app.runs.children import unsettled_children
 from knowledgeops_agent.persistence.models import OperationReceipt, ResearchRevision, ResearchTask
-from knowledgeops_agent.research.autonomy import _matches_scope, active_permit, latest
 from knowledgeops_agent.research.contracts import (
     BriefText,
     DeliveryContent,
+    ExperimentDesignPlan,
     ExperimentInputFile,
     ExperimentMetricSpec,
     ExperimentNodeId,
@@ -79,7 +79,7 @@ def _run_summary(row):
 def _series_summary(series):
     result = {k: series[k] for k in (
         "id", "title", "goal", "target_node_id", "runner_kind", "status", "verifier_sha256",
-        "metric_spec", "timeout_seconds", "baseline_experiment_id", "run_counts", "best_summary",
+        "design_plan", "ruled_out", "metric_spec", "timeout_seconds", "baseline_experiment_id", "run_counts", "best_summary",
     ) if k in series}
     result["input_manifest"] = _public_experiment_files(series["input_manifest"])
     if "leaderboard" in series:
@@ -94,6 +94,7 @@ def create_experiment_series(
     goal: GoalText,
     verifier_script: Annotated[str, Field(min_length=1, max_length=262144)],
     metric_spec: ExperimentMetricSpec,
+    design_plan: ExperimentDesignPlan,
     runtime: ToolRuntime[Any],
     inputs: Annotated[list[ExperimentInputFile], Field(max_length=20)] | None = None,
     timeout_seconds: Annotated[int, Field(strict=True, ge=1, le=120)] | None = None,
@@ -101,7 +102,7 @@ def create_experiment_series(
     """为当前地图节点起草实验系列，等用户锁定；不能代替用户审批。
 
     用输入版本号或内联数据，最多 20 个平面文件、合计 8 MiB。候选阶段读 input/ 并写 work/。
-    独立裁判 verifier.py 读取只读 input/ 和 work/，使用 input/manifest.json 固定的随机种子，
+    独立裁判 verifier.py 读取只读 input/、judge_input/（verifier_only）和 work/，使用 input/manifest.json 固定的随机种子，
     校验候选数据并独立计分，不导入 experiment。把数值写成 out/metrics.json 的扁平对象。
     锁定后改变口径须另建系列。
     """
@@ -114,7 +115,7 @@ def create_experiment_series(
     files = [ExperimentInputFile.model_validate(item).model_dump(exclude_unset=True) for item in inputs or []]
     return _series_summary(create_series(
         context.jobs, context.run_id, context.worker_id, runtime.tool_call_id,
-        target_node_id, title, goal, verifier_script, spec, inputs=files, timeout_seconds=timeout_seconds,
+        target_node_id, title, goal, verifier_script, spec, design_plan=design_plan, inputs=files, timeout_seconds=timeout_seconds,
     ))
 
 
@@ -316,7 +317,7 @@ def submit_research_delivery(
     详细推导留在研究地图中，在 diagnosis、recommendations 中自然引用 object_link。
     提交交付不会自动将临时网页快照写入材料库；引用临时网页时传入 web_snapshot_ids 或在正文
     使用 /api/web-snapshots/{id} 即可，是否永久保留到材料库由用户决定。
-    交付触发收尾并停止自主推进；只在约定成果准备好时使用，不适用于阶段性进展或普通答复。
+    交付触发收尾；只在约定成果准备好时使用，不适用于阶段性进展或普通答复。
     """
     from knowledgeops_agent.research.deliveries import submit
 
@@ -333,41 +334,6 @@ def submit_research_delivery(
         web_snapshot_ids=web_snapshot_ids or [],
     ).model_dump()
     return submit(context.jobs, context.run_id, context.worker_id, runtime.tool_call_id, content)
-
-
-@tool
-def continue_research(
-    next_action: Annotated[str, Field(min_length=1, max_length=2000)],
-    runtime: ToolRuntime[Any],
-) -> dict:
-    """记录确有必要在下一轮独立推进的具体工作。仅在存在用户自主授权时使用。
-
-    记录后给出本轮结果并结束。需要用户回答、审批或修订范围时不要调用。
-    这不是立即执行、增加额度或批准实验的操作。
-    """
-    context = runtime.context
-    action = next_action.strip()
-    if context.run_id != context.root_id or not runtime.tool_call_id or not action:
-        raise ValueError("仅研发主运行可记录明确的续跑步骤。")
-    key = "research:next:" + fingerprint([context.run_id, runtime.tool_call_id])
-    request_hash = fingerprint(action)
-    with context.jobs.sessions.begin() as session:
-        root, _ = context.jobs.execution_guard(session, context.run_id, context.worker_id)
-        if active_permit(session, root) is None:
-            raise ValueError("当前没有用户确认的自主授权。")
-        prior = _read_receipt(session, key, request_hash)
-        if prior is not None:
-            return prior
-        binding = root.input_data["research"]
-        existing = root.input_data.get("research_next")
-        if existing and existing["revision_id"] == binding["research_revision_id"]:
-            raise ValueError("当前运行已记录过下一步，请先给出本轮结果。")
-        intent = {
-            "action": action, "revision_id": binding["research_revision_id"],
-            "control_version": binding["control_version"],
-        }
-        root.input_data = {**root.input_data, "research_next": intent}
-        return _save_receipt(session, key, request_hash, {"recorded": True, **intent})
 
 
 @tool
@@ -461,8 +427,6 @@ def set_research_focus(
         if focus_changed:
             if unsettled_children(session, root.id):
                 raise ValueError("先收齐当前子任务或明确取消，再调整研究焦点。")
-            permit = latest(session, branch.task_id, branch.id)
-            follows_head = permit and permit.status == "active" and _matches_scope(session, permit, head)
             head = _append(
                 session, branch, {
                     **head.state,
@@ -476,8 +440,6 @@ def set_research_focus(
                 parent=head, reason=reason, origin="model_focus", actor="assistant",
                 run_change={"run_id": root.id, "filled_brief_fields": filled_fields},
             )
-            if follows_head:
-                permit.scope_revision_id = head.id
             root.input_data = {
                 **root.input_data, "research": {**binding, "research_revision_id": head.id},
             }

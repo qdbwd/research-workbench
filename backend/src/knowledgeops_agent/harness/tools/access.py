@@ -69,6 +69,8 @@ def unavailable_tools(context, *, visible_packs_only: bool = False) -> dict[str,
     denied: dict[str, str] = {}
     for item in tool_options():
         # 仅在旧 Layout 0 的禁用项原位置保留名称，绝不注册旧提案 handler 或授予许可。
+        if frozen_tools is None and item["name"] == "submit_research_delivery":
+            denied["continue_research"] = "工具已关闭、未被角色选择或本运行的许可已撤回"
         if frozen_tools is None and item["name"] == "read_research_experiment":
             denied["propose_research_experiment"] = "工具已关闭、未被角色选择或本运行的许可已撤回"
         if item["id"] not in allowed and (

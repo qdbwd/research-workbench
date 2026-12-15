@@ -15,7 +15,11 @@ from sqlalchemy import delete, func, or_, select, tuple_
 from knowledgeops_agent.app.lifecycle.continuity import plan_protocol_backfill
 from knowledgeops_agent.app.lifecycle.idempotency import freeze_request
 from knowledgeops_agent.app.lifecycle.jobs import CleanupJobs, job_view
-from knowledgeops_agent.app.lifecycle.service import SETTLED, LifecycleService
+from knowledgeops_agent.app.lifecycle.service import (
+    SETTLED,
+    LifecycleService,
+    experiment_budget_root,
+)
 from knowledgeops_agent.app.runs.control import lock_control
 from knowledgeops_agent.persistence import models as db
 
@@ -60,7 +64,9 @@ class RunDetailCleaner:
         updates = {}
         if not blockers and preserve_protocol:
             try:
-                records = self.ledger.records(root_id=root.id)
+                grant = experiment_budget_root(root)
+                records = (self.ledger.records(root_id=grant, run_ids=[r.id for r in group])
+                           if grant else self.ledger.records(root_id=root.id))
                 for run in group:
                     changes, reasons = plan_protocol_backfill(session, run, records)
                     updates.update(changes)
@@ -151,10 +157,10 @@ class RunDetailCleaner:
 
     @staticmethod
     def _research_references_run(session, run_ids, active_task):
-        # 基于确定性归属关系保护活跃未删研发任务关联的交付、实验、许可与修订运行。
+        # 基于确定性归属关系保护活跃未删研发任务关联的交付、实验与修订运行。
         branch, task = db.ResearchBranch, db.ResearchTask
         delivery, experiment = db.ResearchDelivery, db.ResearchExperiment
-        permit, rev = db.ResearchPermit, db.ResearchRevision
+        rev = db.ResearchRevision
         return bool(
             session.scalar(
                 select(delivery.id)
@@ -168,12 +174,6 @@ class RunDetailCleaner:
                 .join(branch, branch.id == experiment.branch_id)
                 .join(task, task.id == branch.task_id)
                 .where(*active_task, branch.archived_at.is_(None), experiment.propose_run_id.in_(run_ids))
-                .limit(1)
-            )
-            or session.scalar(
-                select(permit.id)
-                .join(task, task.id == permit.task_id)
-                .where(*active_task, permit.latest_run_id.in_(run_ids))
                 .limit(1)
             )
             or session.scalar(
@@ -345,7 +345,8 @@ class RunDetailCleaner:
                 if root.lifecycle_state != "cleaning":
                     raise ValueError("cleanup root is not sealed for detail removal")
                 if job.phase == "seal":
-                    self.ledger.seal_root(root.id)
+                    if not experiment_budget_root(root):
+                        self.ledger.seal_root(root.id)
                     self.jobs.advance_in(job, phase="checkpoints")
                 elif job.phase == "checkpoints":
                     assert saver is not None
@@ -355,7 +356,9 @@ class RunDetailCleaner:
                     self.jobs.advance_in(job, phase="checkpoints" if more else "requests",
                                          cursor={"after": rows[-1].id} if more else {})
                 elif job.phase == "requests":
-                    result = self.ledger.purge_root_details(root.id, limit=self.batch_size)
+                    grant = experiment_budget_root(root)
+                    result = (self._purge_experiment_requests(session, root, grant) if grant else
+                              self.ledger.purge_root_details(root.id, limit=self.batch_size))
                     self.jobs.advance_in(job, phase="requests" if result["remaining"] else "runtime_records")
                 elif job.phase == "runtime_records":
                     self._runtime_step(session, root, job)
@@ -371,6 +374,28 @@ class RunDetailCleaner:
         except Exception as error:
             self.jobs.fail(claim["id"], claim["claim_token"], error)
         return self.jobs.get(claim["id"])
+
+    def _purge_experiment_requests(self, session, root, grant):
+        """控制锁内逐轮回收。只在最后一轮清完且授权已停用时封存独立账本。"""
+        result = self.ledger.purge_experiment_run_details(grant, root.id, limit=self.batch_size)
+        if result["remaining"]:
+            return result
+        # 准入即为 cleaning，不能把正在清理的兄弟误判为已完成。用摘要标记明细已清，
+        # 同时使输入脱敏后仍能汇总本轮工具次数与耗时；不保留任务或材料内容。
+        root.details_summary = {**root.details_summary, "experiment_budget_root_id": grant}
+        cfg = db.ResearchExperimentSeries.auto_loop_config
+        enabled = session.scalar(select(db.ResearchExperimentSeries.id).where(
+            cfg["budget_root_id"].as_string() == grant, cfg["enabled"].as_boolean().is_(True),
+        ).limit(1))
+        other = session.scalar(select(db.Run.id).where(
+            db.Run.id != root.id, db.Run.origin == "automatic",
+            db.Run.input_data["research"]["experiment_budget_root_id"].as_string() == grant,
+            db.Run.lifecycle_state.not_in(("expired", "deleted")),
+            db.Run.details_summary["experiment_budget_root_id"].as_string().is_distinct_from(grant),
+        ).limit(1))
+        if not enabled and not other:
+            self.ledger.seal_root(grant)
+        return result
 
     def _run_batch(self, session, root_id: str, cursor: dict):
         query = select(db.Run).where(db.Run.root_id == root_id)

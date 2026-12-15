@@ -268,7 +268,13 @@ def send_message(conversation_id: str, body: MessageInput, request: Request):
         # 保持已有提交回执摘要兼容，只有实际使用替换时才加入新字段。
         excluded.update(("replace_paused_run_id", "replace_paused_generation"))
     payload = body.model_dump(exclude=excluded)
-    accepted = dependencies.jobs.lookup_submission(conversation_id, body.request_key, body=payload)
+    fields = set(body.budgets.model_fields_set)
+    # 显式传入普通默认值对研发/深搜也有独立含义。对未指定字段保持历史 HTTP 摘要。
+    if fields:
+        payload["explicit_budget_fields"] = sorted(fields)
+    accepted = dependencies.jobs.lookup_submission(
+        conversation_id, body.request_key, body=payload, explicit_budget_fields=fields,
+    )
     if accepted is not None:
         return accepted
     from knowledgeops_agent.harness.permissions.settings import ExecutionSettings
@@ -295,7 +301,7 @@ def send_message(conversation_id: str, body: MessageInput, request: Request):
         collection_ids=body.collection_ids,
         deep_search=body.deep_search,
         search_focus=body.search_focus,
-        explicit_searches_budget="searches" in body.budgets.model_fields_set,
+        explicit_budget_fields=fields,
         budgets=body.budgets.model_dump(),
         learning_task_id=body.learning_task_id,
         submission_fingerprint=fingerprint([conversation_id, payload]),

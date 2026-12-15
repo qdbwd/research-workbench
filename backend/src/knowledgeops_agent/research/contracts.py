@@ -169,27 +169,6 @@ class RenameResearchBranch(Input):
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 
 
-class ResearchBudget(Input):
-    """授权表单必须明确提供每项上限，不从部署设置隐式补足。"""
-
-    model_requests: Annotated[int, Field(strict=True, ge=1, le=600)]
-    tool_calls: Annotated[int, Field(strict=True, ge=1, le=2000)]
-    searches: Annotated[int, Field(strict=True, ge=0, le=200)]
-    active_seconds: Annotated[int, Field(strict=True, ge=1, le=7200)]
-
-
-class ControlAutonomy(ResearchCommand):
-    expected_revision_id: Identity
-    action: Literal["grant", "resume"]
-    budgets: ResearchBudget | None = None
-
-    @model_validator(mode="after")
-    def explicit_new_limits(self):
-        if (self.action == "grant") != (self.budgets is not None):
-            raise ValueError("只在授权新一段研发时明确填写新的额度。")
-        return self
-
-
 PromptKey = Literal["common", "exploration", "investigation", "validation", "synthesis"]
 PromptText = Annotated[str, Field(min_length=1, max_length=10000, pattern=r"\S")]
 
@@ -292,11 +271,47 @@ class ExperimentMetricSpec(Input):
     seed: Annotated[int, Field(strict=True, ge=0, le=4294967295)] = 0
 
 
+DesignText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=10, max_length=1500)]
+
+
+class ExperimentDesignPlan(Input):
+    hypothesis: DesignText
+    baseline_plan: DesignText
+    controlled_variables: DesignText
+    data_validity: DesignText
+    verifier_checks: DesignText
+
+
+class UpdateExperimentSeriesInput(ResearchCommand):
+    # 保留脚本首行缩进，避免在预检前改变用户代码。
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=False)
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)] | None = None
+    goal: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=6000)] | None = None
+    design_plan: ExperimentDesignPlan | None = None
+    metric_spec: ExperimentMetricSpec | None = None
+    timeout_seconds: Annotated[int, Field(strict=True, ge=1, le=120)] | None = None
+    verifier_script: Annotated[str, Field(min_length=1, max_length=262144)] | None = None
+    input_visibilities: dict[str, Literal["shared", "verifier_only"]] | None = None
+
+    @model_validator(mode="after")
+    def require_edits(self):
+        fields = self.model_fields_set - {"operation_id", "expected_control_version"}
+        if not self.operation_id.strip() or not fields or any(getattr(self, k) is None for k in fields):
+            raise ValueError("请提供操作编号和至少一项非空修订。")
+        return self
+
+
+class DeleteExperimentSeriesView(BaseModel):
+    deleted: Literal[True]
+    series_id: str
+
+
 class ExperimentInputFile(BaseModel):
     # 内联数据须逐字保留：不能沿用一般输入的 str_strip_whitespace。
     model_config = ConfigDict(extra="forbid")
 
     name: Annotated[str, Field(min_length=1, max_length=200)]
+    visibility: Literal["shared", "verifier_only"] = "shared"
     kind: Literal["source_body", "source_original", "knowledge_body", "inline_text", "inline_json"]
     version_id: Identity | None = None
     content: str | list | dict | int | float | bool | None = None
@@ -333,7 +348,15 @@ class ExperimentAction(Input):
         return self
 
 
+class AutoLoopUsageView(BaseModel):
+    model_requests: int | None
+    tool_calls: int
+    active_seconds: int
+
+
 class ExperimentSeriesView(BaseModel):
+    auto_loop_usage: AutoLoopUsageView | None = None
+    design_plan: ExperimentDesignPlan | None = None
     id: str
     branch_id: str
     target_node_id: str
@@ -398,6 +421,7 @@ class ExperimentRunListView(BaseModel):
 
 
 class ExperimentSeriesDetailView(ExperimentSeriesView):
+    ruled_out: str = ""
     verifier_script: str
     leaderboard: list[ExperimentRunView]
 

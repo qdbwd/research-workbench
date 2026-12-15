@@ -15,14 +15,13 @@ from knowledgeops_agent.persistence.models import (
     ResearchDelivery,
     ResearchExperiment,
     ResearchExperimentSeries,
-    ResearchPermit,
     ResearchRevision,
     ResearchTask,
     Run,
     new_id,
     utcnow,
 )
-from knowledgeops_agent.research import autonomy, branch_conversations, maps
+from knowledgeops_agent.research import branch_conversations, maps
 from knowledgeops_agent.research import experiments as experiment_service
 from knowledgeops_agent.research.docs import DEFAULT_RESEARCH_RULES_MD
 from knowledgeops_agent.research.service import (
@@ -231,7 +230,6 @@ def delete_branch(sessions, task_id, branch_id, body):
             raise ResearchConflict("branch_conflict", "该分支进展已变化，请刷新确认后再删除。", task=task, branch=branch)
 
         affected = _release_terminal_writing_branch(session, task, branch)
-        session.execute(delete(ResearchPermit).where(ResearchPermit.branch_id == branch_id))
         session.execute(update(ResearchExperimentSeries).where(
             ResearchExperimentSeries.branch_id == branch_id).values(baseline_experiment_id=None))
         experiments = select(ResearchExperiment.id).where(ResearchExperiment.branch_id == branch_id)
@@ -280,7 +278,6 @@ def archive(sessions, task_id, branch_id, body):
         if branch.archived_at is None:
             branch.archived_at = utcnow()
             experiment_service.cancel_branch(session, branch.id, "研发分支已归档。")
-            autonomy.invalidate(session, task.id, "研发分支已归档。", branch_id=branch.id)
         result = _save_receipt(session, key, request_hash, _branch_view(session, branch))
         _notify_writer_released(session, task, affected)
         return result
@@ -362,13 +359,15 @@ def restart(sessions, task_id, branch_id, body):
 
 def _pointers(items):
     """只允许冻结来源和不可变文件地址；不复制输入内文、运行日志或预览数据。"""
-    keys = ("name", "kind", "ref_id", "version_id", "storage_key", "sha256", "bytes", "mime_type")
+    keys = ("name", "kind", "ref_id", "version_id", "storage_key", "sha256", "bytes", "mime_type", "visibility")
     return [{k: item[k] for k in keys if k in item} for item in items]
 
 
 def _series_snapshot(row):
     return {
         "id": row.id, "branch_id": row.branch_id, "target_node_id": row.target_node_id,
+        # 0074 快照不含此键；仅在真正填写设计后才产生工作区差异。
+        **({"design_plan": row.design_plan} if row.design_plan is not None else {}),
         "title": row.title, "status": row.status, "runner_kind": row.runner_kind,
         "verifier_key": row.verifier_key, "verifier_sha256": row.verifier_sha256,
         "input_manifest": _pointers(row.input_manifest), "timeout_seconds": row.timeout_seconds,
@@ -850,8 +849,6 @@ def restore(sessions, task_id, branch_id, body):
         # 地图与其采纳记录、阶段与其固定方法一起恢复；资产记录仍由原分支持有。
         state = {key: value for key, value in head.state.items() if key not in fields}
         state.update({key: value for key, value in source.state.items() if key in fields})
-        if any(head.state["brief"].get(key, "") != state["brief"].get(key, "") for key in autonomy.SCOPE_KEYS):
-            autonomy.invalidate(session, task.id, "工作区恢复了研究范围，请核对后重新授权。", branch_id=branch.id)
         restored = _append(session, branch, state, parent=head,
                            reason=f"恢复到固定快照 #{target.snapshot_hash[:7]}", origin="restore")
         writing = _branch(session, task, task.writing_branch_id)
