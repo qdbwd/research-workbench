@@ -25,7 +25,7 @@ export function WorkspaceFilePage() {
   if (!endpoint) {
     return (
       <>
-        <BackLink to="/sources">返回材料与交付</BackLink>
+        <BackLink to="/sources">返回材料与来源</BackLink>
         <Empty title="未指定工作区文件">
           请从材料与交付页或运行产物详情中选择要查看的工作区文件。
         </Empty>
@@ -36,7 +36,7 @@ export function WorkspaceFilePage() {
   if (!result.data) {
     return (
       <>
-        <BackLink to="/sources">返回材料与交付</BackLink>
+        <BackLink to="/sources">返回材料与来源</BackLink>
         <ResourceUnavailable status={result.errorStatus} message={result.error} />
       </>
     );

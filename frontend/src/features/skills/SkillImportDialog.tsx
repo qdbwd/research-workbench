@@ -149,7 +149,7 @@ export function SkillImportDialog({
             disabled={busy || !preview || Boolean(preview.preview.missing_metadata.length)}
             onClick={() => void commit()}
           >
-            {skill ? '确认更新' : '确认导入（停用）'}
+            {skill ? '确认更新' : '导入并保持停用'}
           </Button>
         </>
       }
@@ -163,15 +163,15 @@ export function SkillImportDialog({
         </p>
       )}
       <ErrorBox message={error} />
-      <fieldset disabled={busy} className="m-0 grid gap-4 border-0 p-0">
-        <div className="grid gap-4">
+      <fieldset disabled={busy} className="m-0 grid min-w-0 gap-4 border-0 p-0">
+        <div className="grid gap-4 md:grid-cols-2">
           <label className="grid min-w-0 gap-2 text-sm">
             选择 SKILL.md 或 ZIP
             <input
               type="file"
               accept=".md,.zip"
               onChange={(event) => choose(event.target.files)}
-              className="w-full min-w-0 rounded-lg border border-line p-2 text-xs"
+              className="file-picker"
             />
           </label>
           <label className="grid min-w-0 gap-2 text-sm">
@@ -183,15 +183,15 @@ export function SkillImportDialog({
                 node?.setAttribute('webkitdirectory', '');
               }}
               onChange={(event) => choose(event.target.files)}
-              className="w-full min-w-0 rounded-lg border border-line p-2 text-xs"
+              className="file-picker"
             />
           </label>
         </div>
         <p className="my-0 text-xs text-muted" role="status">
           {files.length ? `已选择 ${files.length} 个文件` : '尚未选择文件'}
         </p>
-        <div className="grid gap-4">
-          <label className="grid gap-2 text-sm">
+        <div className="grid gap-4 md:grid-cols-2">
+          <label className="grid content-start gap-2 text-sm">
             技能名称
             <input
               aria-label="技能名称"
@@ -206,7 +206,7 @@ export function SkillImportDialog({
             />
             <span className="text-xs text-muted">小写英文、数字与连字符；更新时保持名称。</span>
           </label>
-          <label className="grid gap-2 text-sm">
+          <label className="grid content-start gap-2 text-sm">
             用途说明
             <textarea
               rows={3}

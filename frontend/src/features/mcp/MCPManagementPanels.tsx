@@ -169,6 +169,7 @@ export function MCPImportDialog({
         选择 JSON 文件
         <input
           type="file"
+          className="file-picker"
           accept=".json,application/json"
           onChange={async (event) => {
             const file = event.target.files?.[0];

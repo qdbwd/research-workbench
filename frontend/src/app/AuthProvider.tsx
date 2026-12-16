@@ -132,7 +132,7 @@ export function AccountBar() {
         <span className="text-[11px] text-muted">访问保护已开启</span>
       </div>
       <Button
-        className="button-quiet text-xs"
+        className="button-quiet text-xs max-md:min-h-9"
         onClick={() => {
           setError('');
           show(true);

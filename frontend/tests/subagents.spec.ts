@@ -22,7 +22,7 @@ test('subagent configuration persists revisions, conflict recovery and deleted h
   await expect(page.getByRole('button', { name: '查看历史', exact: true })).toHaveCount(0);
   await page.getByRole('link', { name: '新建子智能体', exact: true }).click();
   await expect(page).toHaveURL(/\/subagents\/new$/);
-  const form = page.getByRole('form', { name: '创建子Agent', exact: true });
+  const form = page.getByRole('form', { name: '新建子智能体', exact: true });
   await form.getByLabel('稳定名称', { exact: true }).fill('browser-reviewer');
   await form.getByLabel('显示名称', { exact: true }).fill('浏览器夹具核对员');
   await form.getByLabel('用途说明', { exact: true }).fill('仅浏览器验收配置，非模型运行');
@@ -31,7 +31,7 @@ test('subagent configuration persists revisions, conflict recovery and deleted h
   await expect(page.getByRole('checkbox', { name: '读取材料正文', exact: true })).not.toBeChecked();
   await page.getByRole('checkbox', { name: '读取材料正文', exact: true }).check();
   await page.getByRole('button', { name: '完成', exact: true }).click();
-  await form.getByRole('button', { name: '选择Skills' }).click();
+  await form.getByRole('button', { name: '选择技能' }).click();
   await page.getByRole('checkbox', { name: '证据核对', exact: true }).check();
   await page.getByRole('button', { name: '完成', exact: true }).click();
   await form.getByRole('checkbox', { name: '创建后启用', exact: true }).check();
@@ -39,7 +39,7 @@ test('subagent configuration persists revisions, conflict recovery and deleted h
   const createdResponse = page.waitForResponse(
     (r) => r.url().endsWith('/api/subagents') && r.request().method() === 'POST',
   );
-  await form.getByRole('button', { name: '创建子Agent', exact: true }).click();
+  await form.getByRole('button', { name: '新建子智能体', exact: true }).click();
   const createdHttp = await createdResponse;
   expect(createdHttp.status()).toBe(201);
   const created = await createdHttp.json();
@@ -178,7 +178,7 @@ test('optional template has full editing controls and leaving protects drafts on
 }) => {
   const before = await (await page.request.get('/api/subagents')).json();
   await page.goto('/subagents/new?template=researcher');
-  const form = page.getByRole('form', { name: '创建子Agent', exact: true });
+  const form = page.getByRole('form', { name: '新建子智能体', exact: true });
   // 模板现在是旧直达地址。先建立一次真实的应用内历史记录，再覆盖浏览器 POP。
   await expect(form.getByLabel('稳定名称')).toHaveValue('researcher');
   await page.getByRole('link', { name: '智能体设置', exact: true }).click();
@@ -210,21 +210,21 @@ test('optional template has full editing controls and leaving protects drafts on
   await nativeDialog.dismiss();
   await expect(form.getByLabel('角色提示')).toHaveValue('保留我自己的角色提示。');
   await page.setViewportSize({ width: 390, height: 844 });
-  await form.getByRole('button', { name: '选择Skills' }).click();
-  const picker = page.getByRole('dialog', { name: 'Skills', exact: true });
+  await form.getByRole('button', { name: '选择技能' }).click();
+  const picker = page.getByRole('dialog', { name: '技能', exact: true });
   await picker.getByRole('searchbox').fill('evidence-check');
   await expect(picker.getByRole('checkbox', { name: '证据核对', exact: true })).toBeChecked();
   await page.screenshot({ path: `${evidenceDir}/selector-mobile.png`, fullPage: false });
   await page.keyboard.press('Escape');
   await expect(picker).toHaveCount(0);
-  await expect(form.getByRole('button', { name: '选择Skills' })).toBeFocused();
+  await expect(form.getByRole('button', { name: '选择技能' })).toBeFocused();
   await form.getByRole('checkbox', { name: '创建后启用', exact: true }).check();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await page.screenshot({ path: `${evidenceDir}/editor-mobile.png`, fullPage: true });
   const createdResponse = page.waitForResponse(
     (r) => r.url().endsWith('/api/subagents') && r.request().method() === 'POST',
   );
-  await form.getByRole('button', { name: '创建子Agent', exact: true }).click();
+  await form.getByRole('button', { name: '新建子智能体', exact: true }).click();
   const created = await (await createdResponse).json();
   expect(created).toMatchObject({ name: 'researcher', enabled: true, builtin: false });
   const card = page.getByRole('region', { name: '我的研究者', exact: true });

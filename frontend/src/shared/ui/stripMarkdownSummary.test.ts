@@ -1,5 +1,12 @@
 import { expect, it } from 'vitest';
 import { stripMarkdownSummary as strip } from './stripMarkdownSummary';
+
+it('keeps link labels when a list excerpt ends mid-URL and omits code-only excerpts', () => {
+  expect(strip('## 参见 [全文](/sources/abc) 和 [附录](/sources/uuid…')).toBe('参见 全文 和 附录');
+  expect(strip('~~~js\nconst x = 1;\n~~~')).toBe('');
+  expect(strip('  ')).toBe('');
+});
+
 it('preserves prose and labels in mixed GFM, including truncated fences', () => {
   const summary = strip(
     [

@@ -34,15 +34,17 @@ test('profile import preview, comparison, rollback, export and task reuse remain
   ).json();
   await page.goto(`/learning-profiles?task_id=${destination.id}`);
   const panel = page
-    .locator('section.card')
-    .filter({ has: page.getByRole('heading', { name: '任务个性化配置', exact: true }) })
+    .locator('section')
+    .filter({ has: page.getByRole('heading', { name: '本任务个性化偏好', exact: true }) })
     .first();
+  const openMenu = () => panel.getByRole('button', { name: '更多操作', exact: true }).click();
+  const action = (name: string) => panel.getByRole('menuitem', { name, exact: true });
   const content = panel.getByRole('textbox', { name: '人工配置正文', exact: true });
   await content.fill('人工设定：先给例子，再说明边界。');
   const saved = page.waitForResponse(
     (r) => r.url().includes('/api/learning-profiles/') && r.request().method() === 'PATCH',
   );
-  await panel.getByRole('button', { name: '保存配置', exact: true }).click();
+  await panel.getByRole('button', { name: '保存偏好', exact: true }).click();
   const version = await (await saved).json();
   await expect(panel.getByText(new RegExp(`修订 ${version.revision}`))).toBeVisible();
   await panel.getByLabel('导入 Markdown / SKILL.md').setInputFiles({
@@ -55,7 +57,11 @@ test('profile import preview, comparison, rollback, export and task reuse remain
   await expect(content).toHaveValue('人工设定：先给例子，再说明边界。');
   await panel.getByRole('button', { name: '确认应用导入', exact: true }).click();
   await expect(content).toHaveValue(/关注失败案例/);
-  await panel.getByRole('button', { name: '比较与恢复版本', exact: true }).click();
+  await openMenu();
+  await action('版本历史与恢复').click();
+  const comparison = panel.locator('label').filter({ hasText: '比较历史版本' });
+  await expect(comparison).toHaveCSS('text-align', 'left');
+  await expect(comparison).toHaveCSS('align-items', 'flex-start');
   await chooseSelect(panel
     .getByRole('combobox', { name: '比较历史版本', exact: true }), String(version.revision));
   await expect(
@@ -65,15 +71,18 @@ test('profile import preview, comparison, rollback, export and task reuse remain
     .getByRole('button', { name: `恢复为修订 ${version.revision} 的内容`, exact: true })
     .click();
   await expect(content).toHaveValue('人工设定：先给例子，再说明边界。');
-  const exported = await page.request.get(
-    (await panel.getByRole('link', { name: '导出人工配置' }).getAttribute('href'))!,
-  );
+  await openMenu();
+  const exported = await page.request.get((await action('导出当前配置').getAttribute('href'))!);
   expect(await exported.text()).toContain('人工设定：先给例子，再说明边界。');
-  await panel.getByRole('button', { name: '停用配置', exact: true }).click();
-  await expect(panel.getByRole('button', { name: '启用配置', exact: true })).toBeVisible();
+  await action('停用当前自定义风格').click();
+  await expect(panel.getByText(/^已停用 · 修订/)).toBeVisible();
+  await openMenu();
+  await expect(action('启用当前自定义风格')).toBeVisible();
   await page.reload();
-  await expect(panel.getByRole('button', { name: '启用配置', exact: true })).toBeVisible();
-  await panel.getByRole('button', { name: '启用配置', exact: true }).click();
+  await openMenu();
+  await expect(action('启用当前自定义风格')).toBeVisible();
+  await action('启用当前自定义风格').click();
+  await expect(panel.getByText(/^已启用 · 修订/)).toBeVisible();
   await page.getByText('比较、恢复或复用任务要求', { exact: true }).click();
   await chooseSelect(page.getByRole('combobox', { name: '来源任务', exact: true }), source.id);
   await chooseSelect(page

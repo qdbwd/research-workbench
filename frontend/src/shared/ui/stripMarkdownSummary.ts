@@ -1,4 +1,4 @@
-/** 列表只收到 600 字符的前缀，未闭合的代码块也不展示。 */
+/** 列表摘录可能截断链接或代码块。保留链接文字，隐藏地址和代码块。 */
 export function stripMarkdownSummary(md: string) {
   let fence = '';
   return md
@@ -17,7 +17,7 @@ export function stripMarkdownSummary(md: string) {
       if (/^(?:[-_*]{3,}|[| :\t-]*\|[| :\t-]*)$/.test(body)) return '';
       return body
         .replace(/^#{1,6}\s+|^(?:[-+*]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/, '')
-        .replace(/!?\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, '$1')
+        .replace(/!?\[([^\]]*)\]\((?:[^()]|\([^()]*\))*(?:\)|$|\([^()]*$)/g, '$1')
         .replace(/\*{1,3}([^*]+?)\*{1,3}|~~([^~]+)~~/g, '$1$2')
         .replace(/(?<!\w)_{1,2}([^_]+)_{1,2}(?!\w)/g, '$1')
         .replace(/`+/g, '')

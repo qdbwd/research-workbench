@@ -118,7 +118,7 @@ function ChildCard({ child, run, changed }: { child: ChildRun; run: Run; changed
           <Badge status={child.status} />
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <DetailDialog title="已发送的补充要求" onOpenChange={setShowInstructions}>
+          <DetailDialog className="max-md:[&>button]:min-h-9" title="已发送的补充要求" onOpenChange={setShowInstructions}>
             <ErrorBox message={instructions.error} />
             {instructions.loading && <p className="muted text-muted">正在读取…</p>}
             {instructions.data?.length === 0 && (
@@ -148,7 +148,7 @@ function ChildCard({ child, run, changed }: { child: ChildRun; run: Run; changed
               取消这个子任务
             </Button>
           )}
-          <Link className="button button-secondary button-compact" to={`/runs/${child.task_id}`}>
+          <Link className="button button-secondary button-compact max-md:min-h-9" to={`/runs/${child.task_id}`}>
             查看子任务详情 ↗
           </Link>
         </div>

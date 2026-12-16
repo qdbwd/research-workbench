@@ -139,7 +139,7 @@ function PolicyEditor({
   return (
     <form
       aria-label="工具策略配置"
-      className="mt-5 space-y-5"
+      className="mt-5 space-y-5 pb-20"
       onSubmit={(event) => {
         event.preventDefault();
         if (changed && !busy && !refreshing) void save();

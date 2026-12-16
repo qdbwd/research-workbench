@@ -75,7 +75,7 @@ function Choices({
         id: item.name,
         display_name: item.display_name || item.label,
         detail_url:
-          title === 'Skills'
+          title === '技能'
             ? `/api/skills/${encodeURIComponent(item.name)}`
             : title === '工具'
               ? `/api/tools/detail?tool_id=${encodeURIComponent(`builtin:${item.name}`)}`
@@ -153,7 +153,7 @@ export function RoleFields({
           onChange={(event) => onChange({ ...value, system_prompt: event.target.value })}
         />
       </label>
-      <div className="two-columns grid grid-cols-2 gap-5.5 max-lg:gap-[15px] max-md:grid-cols-1">
+      <div className="grid grid-cols-3 gap-5.5 max-lg:grid-cols-1 max-lg:gap-[15px]">
         <Choices
           title="工具组"
           options={(options.tool_groups ?? []).map((group) => ({
@@ -176,7 +176,7 @@ export function RoleFields({
           onChange={(tools) => onChange({ ...value, tools })}
         />
         <Choices
-          title="Skills"
+          title="技能"
           options={options.skills}
           selected={value.skills}
           disabled={disabled}
@@ -185,13 +185,12 @@ export function RoleFields({
       </div>
       {selectedGroups.includes('mcp') && (
         <p className="muted text-muted small text-xs">
-          MCP 成员在新任务开始时取自已允许的只读服务目录；可在“工具与能力”查看。
+          MCP 成员在新任务开始时取自已允许的只读服务目录；可在“内置工具”查看。
           不增加外部服务或写入权限，既有任务保持原冻结范围。
         </p>
       )}
       <p className="muted text-muted small text-xs">
-        工具组和单独选择的工具合并，Skills
-        需另行选择。核心系统规则始终生效；联网还受主任务开关限制。
+        工具组和单独选择的工具合并，技能需另行选择。核心系统规则始终生效；联网还受主任务开关限制。
       </p>
     </>
   );

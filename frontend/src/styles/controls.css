@@ -37,6 +37,14 @@
   .button-compact { @apply rounded-[7px] px-2.5 py-[5px] text-xs leading-[1.25]; }
   .button-pill { @apply rounded-full; }
 
+  .file-picker {
+    @apply w-full min-w-0 cursor-pointer truncate rounded-lg border border-dashed border-line bg-canvas p-2 text-xs text-control transition-colors hover:border-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-50;
+    &::file-selector-button {
+      cursor: inherit;
+      @apply mr-2 rounded-md border border-line bg-white px-3 py-1.5 font-medium text-brand;
+    }
+  }
+
   .ui-select { @apply relative inline-block max-w-full; }
   .ui-select-trigger {
     @apply inline-flex min-h-9 w-full cursor-pointer items-center justify-between gap-2.5 rounded-[10px] border border-line bg-white px-3 py-1.5 text-left text-[13px] font-normal text-ink;

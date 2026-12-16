@@ -22,7 +22,7 @@ test('manage a complete skill through preview, read, enable, update, export and 
   });
   await dialog.getByRole('button', { name: '检查并预览' }).click();
   await expect(dialog.getByText('请补填名称和用途，然后重新检查。')).toBeVisible();
-  await expect(dialog.getByRole('button', { name: '确认导入（停用）' })).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: '导入并保持停用' })).toBeDisabled();
   await dialog.getByLabel('技能名称', { exact: true }).fill(name);
   await dialog.getByLabel('用途说明').fill('验证完整技能管理。');
   await dialog.getByRole('button', { name: '检查并预览' }).click();
@@ -32,7 +32,7 @@ test('manage a complete skill through preview, read, enable, update, export and 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: info.outputPath('skill-import-mobile.png') });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await dialog.getByRole('button', { name: '确认导入（停用）' }).click();
+  await dialog.getByRole('button', { name: '导入并保持停用' }).click();
   await expect(dialog).toHaveCount(0);
   let card = page.getByRole('article', { name, exact: true });
   await expect(card).toBeVisible();

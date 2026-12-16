@@ -3,12 +3,19 @@ import { Link } from 'react-router-dom';
 import { Search } from 'lucide-react';
 import { usePagedResource } from '../../shared/api/api';
 import { useWorkspace } from '../../shared/state/workspace';
+import { stripMarkdownSummary } from '../../shared/ui/stripMarkdownSummary';
 import { Button } from '../../shared/ui/Button';
 import { Empty, ErrorBox, Loading, PageTitle } from '../../shared/ui/components';
 import type { Conversation } from '../../shared/types/types';
 import { ConversationDeletionHistory } from './ConversationDeletionHistory';
 
 type ConversationResult = Conversation & { activity_at: string | null; excerpt: string; match_message_id: string | null };
+
+// 首条消息可能被截作标题。仅清理明显的 Markdown 标题或链接，保留普通标题中的序号和分隔符。
+function conversationTitle(title: string) {
+  if (!/^#{1,6}\s|\[[^\]]*\]\(/.test(title)) return title;
+  return stripMarkdownSummary(title) || '查看会话';
+}
 
 export function ConversationsPage() {
   const { version, refresh } = useWorkspace();
@@ -38,10 +45,10 @@ export function ConversationsPage() {
       <div className="grid gap-3">
         {rows.data.map((row) => (
           <article key={row.id} className="min-w-0 rounded-xl border border-line bg-white p-5">
-            <Link className="block break-words text-base font-semibold" to={`/chat/${row.id}`}>{row.title}</Link>
+            <Link className="block break-words text-base font-semibold" to={`/chat/${row.id}`}>{conversationTitle(row.title)}</Link>
             {row.excerpt && <Link className="mt-2 block line-clamp-3 whitespace-pre-wrap break-words text-sm text-muted hover:text-ink"
               to={`/chat/${row.id}${row.match_message_id ? `?message=${encodeURIComponent(row.match_message_id)}` : ''}`}>
-              {row.excerpt}
+              {stripMarkdownSummary(row.excerpt) || (row.match_message_id ? '查看匹配消息' : '查看会话内容')}
             </Link>}
             {row.activity_at && <time className="mt-3 block text-xs text-muted" dateTime={row.activity_at}>{new Date(row.activity_at).toLocaleString()}</time>}
           </article>

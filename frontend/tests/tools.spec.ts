@@ -184,7 +184,7 @@ test('role selections use the same picker and old preview URLs open the precise 
 }) => {
   await page.goto('/subagents');
   await page.getByRole('link', { name: '新建子智能体', exact: true }).click();
-  const form = page.getByRole('form', { name: '创建子Agent', exact: true });
+  const form = page.getByRole('form', { name: '新建子智能体', exact: true });
   await form.getByLabel('稳定名称', { exact: true }).fill('browser-group-reviewer');
   await form.getByLabel('显示名称', { exact: true }).fill('工具组核对员');
   await form.getByLabel('用途说明', { exact: true }).fill('只读核对材料');
@@ -195,7 +195,7 @@ test('role selections use the same picker and old preview URLs open the precise 
   const createdHttp = page.waitForResponse(
     (r) => r.url().endsWith('/api/subagents') && r.request().method() === 'POST',
   );
-  await form.getByRole('button', { name: '创建子Agent', exact: true }).click();
+  await form.getByRole('button', { name: '新建子智能体', exact: true }).click();
   const created = await (await createdHttp).json();
   expect(created).toMatchObject({
     tools: [],

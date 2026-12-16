@@ -11,6 +11,27 @@ const run = { id: 'root', parent_id: null, conversation_id: 'chat', task: '等�
   created_at: '2026-10-24T00:00:00Z', href: '/runs/root', answer: '已经保存的结果一', result_version: 1,
   unread: true, attention: true, attention_reasons: ['unknown'], children: [], child_count: 0 };
 
+it('distinguishes an empty run type filter from an empty view', async () => {
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url.startsWith('/api/asset-deletions')) return Response.json([]);
+    if (url.startsWith('/api/activity?')) return Response.json({
+      revision: 1, counts: { all: 0, active: 0, attention: 0, unread: 0 },
+      management: { attention: 0, items: [] }, conversations: {},
+    });
+    return Response.json({ items: [], next_cursor: null });
+  });
+  render(<MemoryRouter><ApplicationActivity conversationIds={[]} version={0}>
+    <ActivityRunsPage />
+  </ApplicationActivity></MemoryRouter>);
+  expect(await screen.findByText('暂无待处理任务')).toBeVisible();
+  await userEvent.click(screen.getByLabelText('运行类型'));
+  await userEvent.click(await screen.findByRole('option', { name: '仅后台复盘任务' }));
+  expect(await screen.findByText('暂无匹配记录')).toBeVisible();
+  await userEvent.click(screen.getByLabelText('运行类型'));
+  await userEvent.click(await screen.findByRole('option', { name: '全部运行类型' }));
+  expect(await screen.findByText('暂无全部任务')).toBeVisible();
+});
+
 it('keeps review actions, pagination, cleanup and selection from attention',async()=>{
  const requests=vi.fn(async(url:string)=>{
  if(url.startsWith('/api/asset-deletions'))return Response.json([])

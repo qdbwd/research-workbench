@@ -101,12 +101,12 @@ function RoleEditor({
   return (
     <>
       <form
-        aria-label={role ? `编辑 ${role.display_name}` : '创建子Agent'}
+        aria-label={role ? `编辑 ${role.display_name}` : '新建子智能体'}
         onSubmit={(event) => {
           event.preventDefault();
           void save();
         }}
-        className="space-y-5 pb-4"
+        className="space-y-5 pb-20"
       >
         <section className="rounded-2xl border border-line bg-white p-6 max-md:p-4">
           <h2 className="mt-0 text-lg font-semibold">基本信息与能力</h2>
@@ -163,7 +163,7 @@ function RoleEditor({
               取消
             </Button>
             <Button type="submit" disabled={busy || (!!role && !dirty)}>
-              {role ? '保存配置' : '创建子Agent'}
+              {role ? '保存配置' : '新建子智能体'}
             </Button>
           </div>
         </div>
@@ -248,10 +248,10 @@ export function SubagentEditorPage() {
   return (
     <>
       <BackLink to="/subagents">返回子智能体</BackLink>
-      <PageTitle title={definitionId ? '编辑子Agent' : '创建子Agent'} titleActions={guide.trigger} />
+      <PageTitle title={definitionId ? '编辑子智能体' : '新建子智能体'} titleActions={guide.trigger} />
       {guide.panel}
       <p className="text-muted">
-        设置角色的任务分工、提示与可用能力。子Agent保持只读，继承主任务模型并共享预算。
+        设置角色的任务分工、提示与可用能力。子智能体保持只读，继承主任务模型并共享预算。
       </p>
       <ErrorBox message={error} />
       {error && (

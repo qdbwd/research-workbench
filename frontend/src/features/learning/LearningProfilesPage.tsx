@@ -469,7 +469,7 @@ function ProfileEditor({
       {history && (
         <div className="grid gap-3 rounded-xl border border-line bg-canvas p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <label className="m-0 flex items-center gap-2 text-xs font-medium text-control">
+            <label className="m-0 flex items-start gap-2 text-left text-xs font-medium text-control">
               比较历史版本
               <Select
                 className="w-[150px]"

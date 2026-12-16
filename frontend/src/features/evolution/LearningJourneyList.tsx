@@ -283,7 +283,7 @@ export function ChangeStateSelect({ items, value, onChange, curator = false }: {
 }
 
 export function TimelineEmpty({ title, children }: { title: string; children?: ReactNode }) {
-  return <div className="px-[18px] py-[34px] text-center text-muted">
+  return <div className="cursor-default px-[18px] py-[34px] text-center text-muted">
     <p className="mt-0 mb-1.5 text-sm font-semibold text-ink">{title}</p>
     {children && <p className="m-0 text-[12.5px]">{children}</p>}
   </div>;

@@ -1,6 +1,7 @@
 import { DeleteRecord, VersionNotice } from '../../shared/ui/VersionActions';
 import { PreviewSplit, usePreviewTabs } from '../chat/preview/usePreviewTabs';
 import { Select } from '../../shared/ui/Select';
+import { stripMarkdownSummary } from '../../shared/ui/stripMarkdownSummary';
 import { Button } from '../../shared/ui/Button';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -48,13 +49,13 @@ export function KnowledgePage() {
       <KnowledgeTabs />
       <div className="row flex items-center gap-3 between justify-between toolbar mb-6 flex-wrap">
         <form
-          className="search flex min-w-0 max-w-[620px] flex-1 items-center gap-2"
+          className="search flex min-w-0 max-w-[620px] flex-1 items-center gap-2 max-md:contents"
           onSubmit={(e) => {
             e.preventDefault();
-            setSearch(query);
+            setSearch(query.trim());
           }}
         >
-          <div className="relative min-w-0 flex-1"><input
+          <div className="relative min-w-0 flex-1 max-md:w-full max-md:flex-none"><input
             type="search"
             className="pr-9"
             aria-label="检索知识库"
@@ -97,7 +98,12 @@ export function KnowledgePage() {
                 <p className="my-1 text-xs text-control">
                   {[item.category, item.archived ? '已归档' : item.version ? `V${item.version}` : '', ...(item.tags ?? []).slice(0, 3)].filter(Boolean).join(' · ')}
                 </p>
-                <p className="m-0 line-clamp-2 text-sm text-control [overflow-wrap:anywhere]">{item.summary || item.snippet || item.body?.slice(0, 120)}</p>
+                <p className="m-0 line-clamp-2 text-sm text-control [overflow-wrap:anywhere]">
+                  {stripMarkdownSummary(item.summary ?? '') ||
+                    stripMarkdownSummary(item.snippet ?? '') ||
+                    stripMarkdownSummary(item.body?.slice(0, 120) ?? '') ||
+                    '暂无摘要'}
+                </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
               <Link className="button button-secondary text-xs" to={`/knowledge/${item.id || item.document_id}`} aria-label={`阅读文章：${item.title}`}>阅读文章</Link>

@@ -116,9 +116,9 @@ function open(path = '/subagents') {
   render(<App />);
 }
 async function createForm() {
-  if (!screen.queryByRole('form', { name: '创建子Agent' }))
+  if (!screen.queryByRole('form', { name: '新建子智能体' }))
     await userEvent.click(await screen.findByRole('link', { name: '新建子智能体' }));
-  return within(await screen.findByRole('form', { name: '创建子Agent' }));
+  return within(await screen.findByRole('form', { name: '新建子智能体' }));
 }
 async function fillCreate() {
   const form = await createForm();
@@ -141,7 +141,7 @@ it('creates a role with a tool group without silently selecting individual tools
   await userEvent.click(form.getByRole('button', { name: '选择工具组' }));
   await userEvent.click(screen.getByRole('checkbox', { name: '材料读取' }));
   await userEvent.click(screen.getByRole('button', { name: '完成' }));
-  await userEvent.click(form.getByRole('button', { name: '创建子Agent' }));
+  await userEvent.click(form.getByRole('button', { name: '新建子智能体' }));
   await waitFor(() => expect(sent).toHaveLength(1));
   expect(sent[0].body).toMatchObject({
     tools: [],
@@ -160,7 +160,7 @@ it('shows inherited MCP by default and persists an explicit removal', async () =
   expect(option).toBeChecked();
   await userEvent.click(option);
   await userEvent.click(screen.getByRole('button', { name: '完成' }));
-  await userEvent.click(form.getByRole('button', { name: '创建子Agent' }));
+  await userEvent.click(form.getByRole('button', { name: '新建子智能体' }));
   await waitFor(() => expect(sent).toHaveLength(1));
   expect(sent[0].body.tool_groups).toEqual([]);
 });
@@ -215,12 +215,12 @@ it('creates only explicitly selected tools and skills, with no implicit defaults
   expect(screen.getByRole('checkbox', { name: /read_source/ })).not.toBeChecked();
   await userEvent.click(screen.getByRole('checkbox', { name: /search_knowledge/ }));
   await userEvent.click(screen.getByRole('button', { name: '完成' }));
-  await userEvent.click(form.getByRole('button', { name: '选择Skills' }));
+  await userEvent.click(form.getByRole('button', { name: '选择技能' }));
   expect(screen.getByRole('checkbox', { name: /evidence-check/ })).not.toBeChecked();
   await userEvent.click(screen.getByRole('checkbox', { name: /evidence-check/ }));
   await userEvent.click(screen.getByRole('button', { name: '完成' }));
   await userEvent.click(form.getByRole('checkbox', { name: '创建后启用' }));
-  await userEvent.click(form.getByRole('button', { name: '创建子Agent' }));
+  await userEvent.click(form.getByRole('button', { name: '新建子智能体' }));
   await waitFor(() => expect(sent).toHaveLength(1));
   expect(sent[0]).toEqual({
     url: '/api/subagents',
@@ -236,7 +236,7 @@ it('creates only explicitly selected tools and skills, with no implicit defaults
     },
   });
   expect(await screen.findByRole('region', { name: '事实核对' })).toBeVisible();
-  expect(screen.queryByRole('form', { name: '创建子Agent' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('form', { name: '新建子智能体' })).not.toBeInTheDocument();
 });
 
 it('sends empty tool and skill allowlists as empty, including when editing an existing role', async () => {
@@ -250,7 +250,7 @@ it('sends empty tool and skill allowlists as empty, including when editing an ex
   await userEvent.click(form.getByRole('button', { name: '选择工具' }));
   await userEvent.click(screen.getByRole('checkbox', { name: /read_source/ }));
   await userEvent.click(screen.getByRole('button', { name: '完成' }));
-  await userEvent.click(form.getByRole('button', { name: '选择Skills' }));
+  await userEvent.click(form.getByRole('button', { name: '选择技能' }));
   await userEvent.click(screen.getByRole('checkbox', { name: /evidence-check/ }));
   await userEvent.click(screen.getByRole('button', { name: '完成' }));
   await userEvent.clear(form.getByLabelText('角色提示'));
@@ -358,7 +358,7 @@ it('shows list errors and prevents editing when the options catalog cannot load'
   expect(screen.queryByRole('form')).not.toBeInTheDocument();
   retryOptions = true;
   await userEvent.click(screen.getByRole('button', { name: '重试加载' }));
-  expect(await screen.findByRole('form', { name: '创建子Agent' })).toBeVisible();
+  expect(await screen.findByRole('form', { name: '新建子智能体' })).toBeVisible();
 });
 it('keeps a rejected creation intact and sends genuinely empty allowlists when no option is selected', async () => {
   const { fetcher, sent } = serve([]);
@@ -372,7 +372,7 @@ it('keeps a rejected creation intact and sends genuinely empty allowlists when n
   });
   open();
   const form = await fillCreate();
-  await userEvent.click(form.getByRole('button', { name: '创建子Agent' }));
+  await userEvent.click(form.getByRole('button', { name: '新建子智能体' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('此稳定名称已被使用');
   expect(sent[0].body).toMatchObject({ tools: [], skills: [] as string[], enabled: false });
   expect(form.getByLabelText('稳定名称')).toHaveValue('fact-checker');
@@ -407,12 +407,12 @@ it('shows a history loading failure and can retry without changing any configura
 it('preserves the old template URL and saves it as an editable ordinary role', async () => {
   const { sent } = serve();
   open('/subagents/new?template=researcher');
-  const form = within(await screen.findByRole('form', { name: '创建子Agent' }));
+  const form = within(await screen.findByRole('form', { name: '新建子智能体' }));
   expect(form.getByLabelText('稳定名称')).toHaveValue('researcher');
   expect(form.getByLabelText('创建后启用')).not.toBeChecked();
   expect(sent).toHaveLength(0);
   await userEvent.type(form.getByLabelText('显示名称'), '甲');
-  await userEvent.click(form.getByRole('button', { name: '创建子Agent' }));
+  await userEvent.click(form.getByRole('button', { name: '新建子智能体' }));
   const card = within(await screen.findByRole('region', { name: '只读研究者甲' }));
   expect(card.getByRole('link', { name: '编辑配置' })).toBeVisible();
   expect(card.getByRole('button', { name: '删除' })).toBeVisible();

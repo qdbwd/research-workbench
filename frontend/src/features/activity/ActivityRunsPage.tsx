@@ -1,6 +1,6 @@
 import { Users, AlertTriangle, RefreshCw } from 'lucide-react';
 import { statusText } from '../../shared/api/api';
-import { stripMarkdownSummary } from './stripMarkdownSummary';
+import { stripMarkdownSummary } from '../../shared/ui/stripMarkdownSummary';
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { messageOf, send, usePagedResource } from '../../shared/api/api';
@@ -253,7 +253,7 @@ function RunList({ view, runType }: { view: View; runType: RunType }) {
       </div>
       {rows.loading && !rows.data.length && <Loading />}
       {!rows.loading && !rows.error && !rows.data.length && (
-        <Empty title={`暂无${views.find(([id]) => id === view)?.[1]}任务`}>
+        <Empty title={runType === 'all' ? `暂无${views.find(([id]) => id === view)?.[1]}任务` : '暂无匹配记录'}>
           可以通过上方分类查看其他任务。{view === 'attention' && '已读不会隐藏仍需处理的事项。'}
         </Empty>
       )}

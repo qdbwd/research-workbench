@@ -596,7 +596,7 @@ export function PreferencesPage() {
   const visibleRows = rows.data || (memView === 'active' && searchPath && matches.data)
     ? sourceRows.filter(row =>
       (slot === 'all' || slotOf(row) === slot) && (
-        (memView === 'active' && Boolean(searchPath)) || (
+        memView === 'trash' || Boolean(searchPath) || (
           row.content.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
           && row.topic.toLocaleLowerCase().includes(topic.trim().toLocaleLowerCase())
         )
@@ -735,10 +735,10 @@ export function PreferencesPage() {
                 回收站（{trashCount}）
               </button>
             </div>
-            <form className="flex min-w-0 flex-wrap items-center gap-2"
+            {memView === 'active' && <form className="flex min-w-0 flex-wrap items-center gap-2"
               onSubmit={event => {
                 event.preventDefault();
-                if (memView === 'trash' || !query.trim()) { setSearchPath(null); return; }
+                if (!query.trim()) { setSearchPath(null); return; }
                 const search = new URLSearchParams({ query: query.trim(), topic: topic.trim(), limit: '20' });
                 setSearchPath('/api/memories/search?' + search.toString());
               }}>
@@ -746,10 +746,10 @@ export function PreferencesPage() {
                 value={query} onChange={event => { setQuery(event.target.value); setSearchPath(null); }} maxLength={500} />
               <input aria-label="适用主题（可选）" className={inputClass + ' min-[641px]:w-[140px]'} placeholder="适用主题（可选）"
                 value={topic} onChange={event => { setTopic(event.target.value); setSearchPath(null); }} maxLength={200} />
-              {memView === 'active' && <Button type="submit" variant="secondary" compact className="min-h-8" disabled={!query.trim() && !topic.trim()}>检索</Button>}
+              <Button type="submit" variant="secondary" compact className="min-h-8" disabled={!query.trim() && !topic.trim()}>检索</Button>
               {(searchPath || query || topic) && <Button type="button" variant="secondary" compact className={quiet}
                 onClick={() => { setQuery(''); setTopic(''); setSearchPath(null); }}>重置</Button>}
-            </form>
+            </form>}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {memView === 'trash' && trashCount > 0 && (
@@ -784,7 +784,7 @@ export function PreferencesPage() {
         {(searchPath ? matches.loading : rows.loading) && !visibleRows && <Loading />}
         {visibleRows?.length === 0 && <div className="rounded-xl border border-line bg-white">
           <TimelineEmpty title={memView === 'trash'
-            ? (query || topic || slot !== 'all' ? '回收站中没有匹配的记忆' : '回收站为空')
+            ? (slot !== 'all' ? '回收站中没有匹配的记忆' : '回收站为空')
             : (searchPath || query || topic || slot !== 'all' ? '当前筛选下没有匹配的记忆' : '还没有长期记忆')}>
             {memView === 'trash'
               ? '已移入回收站的记忆会在这里保留 30 天，期间可随时恢复或彻底删除。'
