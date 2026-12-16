@@ -12,7 +12,28 @@ x-backend: &backend
   environment: &backend-environment
     DATABASE_URL: postgresql+psycopg://knowledgeops:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/knowledgeops
     ACCOUNTING_DATABASE_URL: postgresql+psycopg://knowledgeops:${POSTGRES_PASSWORD}@postgres:5432/knowledgeops_accounting
-    # 内部路径属于挂载/备份合同；用户通过 AGENT_WORKSPACE_HOST 配置宿主位置。
+    AUTH_ENABLED: "${AUTH_ENABLED:-false}"
+    AUTH_ALLOW_INSECURE_REMOTE: "${AUTH_ALLOW_INSECURE_REMOTE:-false}"
+    AUTH_ADMIN_USERNAME: "${AUTH_ADMIN_USERNAME-admin}"
+    AUTH_ADMIN_PASSWORD: "${AUTH_ADMIN_PASSWORD:-}"
+    AUTH_ADMIN_PASSWORD_HASH: "${AUTH_ADMIN_PASSWORD_HASH:-}"
+    AUTH_SESSION_SECRET: "${AUTH_SESSION_SECRET:-}"
+    AUTH_SESSION_TTL_SECONDS: "${AUTH_SESSION_TTL_SECONDS:-604800}"
+    AUTH_COOKIE_SECURE: "${AUTH_COOKIE_SECURE:-auto}"
+    RATE_LIMIT_ENABLED: "${RATE_LIMIT_ENABLED:-true}"
+    RATE_LIMIT_LOGIN_PER_MINUTE: "${RATE_LIMIT_LOGIN_PER_MINUTE:-10}"
+    RATE_LIMIT_WRITE_PER_MINUTE: "${RATE_LIMIT_WRITE_PER_MINUTE:-30}"
+    TRUSTED_PROXY_IPS: "${TRUSTED_PROXY_IPS-127.0.0.1,::1,172.16.0.0/12,10.0.0.0/8,192.168.0.0/16}"
+    MODEL_MAX_RETRIES: "${MODEL_MAX_RETRIES:-2}"
+    MODEL_RETRY_BASE_DELAY_SECONDS: "${MODEL_RETRY_BASE_DELAY_SECONDS:-1.0}"
+    MODEL_RETRY_MAX_DELAY_SECONDS: "${MODEL_RETRY_MAX_DELAY_SECONDS:-8.0}"
+    MODEL_FALLBACK_ENABLED: "${MODEL_FALLBACK_ENABLED:-false}"
+    MODEL_FALLBACK_PROVIDER: "${MODEL_FALLBACK_PROVIDER:-openai-compatible}"
+    MODEL_FALLBACK_BASE_URL: "${MODEL_FALLBACK_BASE_URL:-}"
+    MODEL_FALLBACK_API_KEY: "${MODEL_FALLBACK_API_KEY:-}"
+    MODEL_FALLBACK_MODEL: "${MODEL_FALLBACK_MODEL:-}"
+    MODEL_FALLBACK_CAPACITY_PATH: "${MODEL_FALLBACK_CAPACITY_PATH:-}"
+    # 生产数据仅挂命名卷，开发宿主路径由 compose.dev.yaml 覆盖。
     WORKSPACE_ROOT: /data/agent-workspace
     SOURCE_STORAGE_ROOT: /data/agent-workspace/uploads/originals
     SKILLS_DIRECTORY: /workspace/skills
@@ -25,10 +46,9 @@ x-backend: &backend
     SANDBOX_MAX_CONCURRENCY: ${SANDBOX_MAX_CONCURRENCY:-2}
     SANDBOX_DEFAULT_TIMEOUT_SECONDS: ${SANDBOX_DEFAULT_TIMEOUT_SECONDS:-30}
   volumes:
-    - ${AGENT_WORKSPACE_HOST:-./data/agent-workspace}:/data/agent-workspace
-    - ${CONFIG_HOST_DIRECTORY:-./config}:/workspace/config:ro
-    - ${SKILLS_HOST_DIRECTORY:-./skills}:/workspace/skills
-    - ./mcp:/workspace/mcp
+    - agent-workspace:/data/agent-workspace
+    - agent-skills:/workspace/skills
+    - agent-mcp:/workspace/mcp
   init: true
   stop_grace_period: 30s
 
@@ -42,17 +62,17 @@ services:
       WEB_SEARCH_EXTERNAL_ENABLED: "false"
     volumes:
       - source-data:/data/sources:ro
-      - ${AGENT_WORKSPACE_HOST:-./data/agent-workspace}:/data/agent-workspace
-      - ${CONFIG_HOST_DIRECTORY:-./config}:/workspace/config:ro
-      - ${SKILLS_HOST_DIRECTORY:-./skills}:/workspace/skills
-      - ./mcp:/workspace/mcp
+      - agent-workspace:/data/agent-workspace
+      - agent-skills:/workspace/skills
+      - agent-mcp:/workspace/mcp
     depends_on:
       postgres: {condition: service_healthy}
       redis: {condition: service_healthy}
 
   api:
+    restart: unless-stopped
     <<: *backend
-    command: ["sh", "-c", "exec uvicorn knowledgeops_agent.api:app --host 0.0.0.0 --port 8000 --log-level ${APP_LOG_LEVEL:-info} --timeout-graceful-shutdown 10"]
+    command: ["sh", "-c", "exec uvicorn knowledgeops_agent.api:app --host 0.0.0.0 --port 8000 --no-proxy-headers --log-level ${APP_LOG_LEVEL:-info} --timeout-graceful-shutdown 10"]
     depends_on:
       init: {condition: service_completed_successfully}
     healthcheck:
@@ -63,6 +83,7 @@ services:
       retries: 20
 
   worker:
+    restart: unless-stopped
     <<: *backend
     networks: [app_net, sandbox_net]
     command: ["python", "-m", "knowledgeops_agent.worker"]
@@ -71,11 +92,12 @@ services:
       init: {condition: service_completed_successfully}
 
   web:
+    restart: unless-stopped
     networks: [app_net]
     image: knowledgeops-agent-web:local
     build: {context: ./frontend, target: production}
     ports:
-      - "127.0.0.1:${KNOWLEDGEOPS_PORT:-8787}:80"
+      - "${KNOWLEDGEOPS_BIND_HOST:-127.0.0.1}:${KNOWLEDGEOPS_PORT:-8787}:80"
     depends_on:
       api: {condition: service_healthy}
     healthcheck:
@@ -117,6 +139,7 @@ services:
       SANDBOX_MAX_CONCURRENCY: ${SANDBOX_MAX_CONCURRENCY:-2}
 
   postgres:
+    restart: unless-stopped
     networks: [app_net]
     image: paradedb/paradedb:0.26.1-pg17@sha256:c1c147499c6649739d7977f1e47db149578c894f35249953acdd7680ccbae75b
     command: ["postgres", "-c", "shared_preload_libraries=pg_search,pg_cron,pg_stat_statements"]
@@ -127,7 +150,6 @@ services:
       POSTGRES_DB: knowledgeops
     volumes:
       - postgres-data:/var/lib/postgresql/data
-      - ./infra/postgres-init.sql:/docker-entrypoint-initdb.d/10-project-databases.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U knowledgeops -d knowledgeops"]
       interval: 3s
@@ -135,6 +157,7 @@ services:
       retries: 30
 
   redis:
+    restart: unless-stopped
     networks: [app_net]
     image: redis:7.4-alpine
     command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory-policy", "noeviction"]
@@ -151,6 +174,9 @@ networks:
     internal: true
 
 volumes:
+  agent-workspace:
+  agent-skills:
+  agent-mcp:
   postgres-data:
   redis-data:
   source-data:

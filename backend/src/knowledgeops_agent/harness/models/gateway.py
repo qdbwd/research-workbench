@@ -9,10 +9,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
+import random
 import re
 from collections.abc import Callable, Sequence
+from copy import copy
 from datetime import UTC, datetime
-from time import monotonic
+from time import monotonic, sleep
 from typing import Any
 from uuid import uuid4
 
@@ -43,8 +46,10 @@ from sqlalchemy.engine import Engine
 
 from knowledgeops_agent.harness.context.capacity import ModelCapacity
 from knowledgeops_agent.harness.models.reasoning import default_output_tokens
+from knowledgeops_agent.harness.models.resilience import classify_model_error
 from knowledgeops_agent.harness.models.streaming import consume_stream
 
+logger = logging.getLogger(__name__)
 accounting_metadata = MetaData()
 ACCOUNTING_SCOPE = "knowledgeops-v1-2026-10-08"
 SETTLED_REQUESTS = ("succeeded", "failed", "cancelled")
@@ -414,6 +419,64 @@ class ModelLedger:
         self.total_limit = total_limit
         self.legacy_project_accounting = legacy_project_accounting
 
+    def health_summary(self, window_hours: int, *, fallback_configured: bool,
+                       fallback_model: str | None, primary_model: str = "unknown",
+                       primary_provider: str = "unknown") -> dict:
+        """同一只读快照统计总量和分渠道耗时。旧版 JSON 数组及无 resilience 的行均按主渠道处理。"""
+        if window_hours not in (24, 168):
+            raise ValueError("invalid model health window")
+        now = datetime.now(UTC)
+        params = {"scope": self.scope, "hours": window_hours, "now": now,
+                  "model": primary_model, "provider": primary_provider}
+        base = """
+            WITH attempts AS (
+                SELECT id, created_at, purpose, status, first_token_ms, duration_ms,
+                       split_part(error, ':', 1) AS category,
+                       COALESCE(request->'resilience'->>'channel', 'primary') AS channel,
+                       COALESCE(request->'resilience'->>'model', request->>'model',
+                                request->'capacity'->>'model', :model) AS model,
+                       COALESCE(request->'resilience'->>'provider', request->>'provider', :provider) AS provider,
+                       COALESCE(CAST(request->'resilience'->>'attempt' AS integer), 1) AS attempt
+                FROM model_requests WHERE scope = :scope
+                  AND created_at >= :now - :hours * interval '1 hour' AND created_at <= :now
+            )
+        """
+        with self.engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+            rows = conn.execute(text(base + """
+                SELECT channel, model, provider, count(*) AS total_requests,
+                       count(*) FILTER (WHERE status='succeeded') AS succeeded,
+                       count(*) FILTER (WHERE status='failed') AS failed,
+                       count(*) FILTER (WHERE status='cancelled') AS cancelled,
+                       count(*) FILTER (WHERE channel='primary' AND attempt>=2) AS retry_attempts,
+                       count(*) FILTER (WHERE channel='fallback') AS fallback_switches,
+                       avg(first_token_ms) AS avg_first_token_ms, avg(duration_ms) AS avg_duration_ms,
+                       percentile_cont(0.95) WITHIN GROUP (ORDER BY first_token_ms) AS p95_first_token_ms,
+                       percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms) AS p95_duration_ms
+                FROM attempts GROUP BY GROUPING SETS ((), (channel,model,provider))
+                ORDER BY channel DESC NULLS FIRST, model, provider
+            """), params).mappings().all()
+            failures = conn.execute(text(base + """
+                SELECT id, created_at, channel, model, purpose, attempt, category FROM attempts
+                WHERE status='failed' ORDER BY created_at DESC, id DESC LIMIT 20
+            """), params).mappings().all()
+        summary = {k:v for k,v in rows[0].items() if k not in ("channel", "model", "provider")}
+        total = summary["total_requests"]
+        # 只展示允许的类别文案，旧回执可能含已轮换、无法再靠当前密钥清单过滤的凭据。
+        reasons = {"timeout":"上游响应超时", "connection":"上游连接异常", "rate_limit":"上游请求受限",
+                   "client_error":"上游拒绝请求", "upstream_5xx":"上游服务异常",
+                   "stream_interrupted":"响应流中断", "unknown":"模型请求失败"}
+        recent = []
+        for row in failures:
+            category = row["category"] if row["category"] in reasons else "unknown"
+            recent.append({**{k:v for k,v in row.items() if k!="category"},
+                           "created_at":row["created_at"].isoformat(), "error_category":category,
+                           "error_summary":reasons[category]})
+        return {**summary, "window":"24h" if window_hours==24 else "7d", "generated_at":now.isoformat(),
+                "success_rate":summary["succeeded"]/total if total else None,
+                "fallback_configured":fallback_configured, "fallback_model":fallback_model,
+                "channels":[{k:v for k,v in row.items() if k not in ("retry_attempts","fallback_switches")}
+                            for row in rows[1:]], "recent_failures":recent}
+
     def pending_root_calls(self, root_id: str, *, include_reserved: bool = True, run_ids: list[str] | None = None) -> list[str]:
         """清理资格只读接口；未确认结局的预占不能随终态任务一起遗忘。"""
         with self.engine.connect() as connection:
@@ -525,6 +588,7 @@ class ModelLedger:
         root_reserve: int = 0,
         call_id: str | None = None,
         input_hash: str | None = None,
+        allow_retry_from: str | None = None,
     ) -> tuple[str, bool]:
         """原子预占根任务预算，提交事务后才能接触供应商。
 
@@ -575,9 +639,12 @@ class ModelLedger:
                     .one_or_none()
                 )
                 if prior:
-                    if prior["input_hash"] != input_hash:
+                    if prior["input_hash"] != input_hash and prior["reservation_id"] != allow_retry_from:
                         raise ModelReplayConflict("same model call ID has different input")
-                    return prior["reservation_id"], False
+                    if prior["reservation_id"] != allow_retry_from:
+                        return prior["reservation_id"], False
+                elif allow_retry_from is not None:
+                    raise ModelReplayConflict("retry link no longer exists")
             if self.legacy_project_accounting:
                 total_limit = _effective_total_limit(quota["total_limit"], self.total_limit)
                 if total_limit is not None and quota["used"] >= total_limit:
@@ -598,6 +665,20 @@ class ModelLedger:
                 .mappings()
                 .one()
             )
+            if allow_retry_from is not None:
+                # scope → 根预算 → 已失败回执。无 call_id 的独立调用也校验同根身份。
+                failed = connection.scalar(select(requests.c.id).where(
+                    requests.c.scope == self.scope, requests.c.root_id == root_id,
+                    requests.c.run_id == run_id, requests.c.id == allow_retry_from,
+                    requests.c.purpose == purpose,
+                    requests.c.status == "failed", requests.c.first_token_ms.is_(None),
+                ).with_for_update())
+                if failed is None:
+                    if call_id is not None:
+                        if prior["input_hash"] != input_hash:
+                            raise ModelReplayConflict("same model call ID has different input")
+                        return allow_retry_from, False
+                    raise ModelReplayConflict("retry requires a failed attempt")
             if root["used"] >= max(0, min(root["request_limit"], root_limit) - root_reserve):
                 raise ModelBudgetExceeded("root model request budget exhausted")
             if self.legacy_project_accounting:
@@ -639,7 +720,14 @@ class ModelLedger:
                     created_at=datetime.now(UTC),
                 )
             )
-            if call_id is not None:
+            if call_id is not None and allow_retry_from is not None:
+                moved = connection.execute(update(call_links).where(
+                    call_links.c.scope == self.scope, call_links.c.run_id == run_id,
+                    call_links.c.call_id == call_id, call_links.c.reservation_id == allow_retry_from,
+                ).values(reservation_id=reservation, input_hash=input_hash))
+                if moved.rowcount != 1:
+                    raise ModelReplayConflict("retry link changed")
+            elif call_id is not None:
                 connection.execute(
                     call_links.insert().values(
                         scope=self.scope,
@@ -828,6 +916,25 @@ def _reasoning_chunk_text(chunk: Any) -> str:
     return ""
 
 
+def _notify_progress(callback: Callable[[dict], None] | None, event: str, info: dict) -> None:
+    """进度通知失败不改变调用结局。异常文本及事件内容可能包含敏感信息。"""
+    if callback is None:
+        return
+    try:
+        callback(info)
+    except Exception:
+        logger.warning("模型进度通知失败，继续执行（%s）", event)
+
+
+class _RetryableFailure(Exception):
+    """仅从明确失败且未出流的供应商尝试返回，不捕获账本和守卫异常。"""
+
+    def __init__(self, reservation, reason, error):
+        self.reservation = reservation
+        self.reason = reason
+        self.error = error
+
+
 class ModelGateway:
     """包围真实客户端的同步入口；客户端替身只用于离线测试。
 
@@ -843,12 +950,30 @@ class ModelGateway:
         client: Any,
         sensitive_values: Sequence[str] = (),
         capacity: ModelCapacity | None = None,
+        provider: str = "deepseek",
+        max_retries: int = 0,
+        retry_base_delay_seconds: float = 1.0,
+        retry_max_delay_seconds: float = 8.0,
+        fallback_client: Any = None,
+        fallback_capacity: ModelCapacity | None = None,
+        fallback_provider: str = "openai-compatible",
+        fallback_model: str | None = None,
+        sleep_fn: Callable[[float], None] = sleep,
     ) -> None:
         self.ledger = ledger
         self.enabled = enabled
         self.client = client
         self.sensitive_values = [value for value in sensitive_values if value]
         self.capacity = capacity or ModelCapacity()
+        self.provider = provider
+        self.max_retries = max_retries
+        self.retry_base_delay_seconds = retry_base_delay_seconds
+        self.retry_max_delay_seconds = retry_max_delay_seconds
+        self.sleep_fn = sleep_fn
+        self.fallback_client = fallback_client
+        self.fallback_capacity = fallback_capacity
+        self.fallback_provider = fallback_provider
+        self.fallback_model = fallback_model
         self.budget_root_id: str | None = None
         self.attempt_guard: Callable[[str, str, str], None] | None = None
 
@@ -881,15 +1006,18 @@ class ModelGateway:
         on_stream_progress: Callable[[], None] | None = None,
         call_id: str | None = None,
         audit_redactor: Callable[[Any], Any] | None = None,
+        on_retry: Callable[[dict], None] | None = None,
+        on_fallback: Callable[[dict], None] | None = None,
         **kwargs: Any,
     ) -> AIMessage:
-        """执行一次尝试，不隐式重试；失败也在持久账本占一次额度。"""
+        """每轮独立占额。恢复身份只取原始请求，切备适配不得改写这份指纹。"""
         def redact_audit(value: Any) -> Any:
             safe = self._redact(value)
             return audit_redactor(safe) if audit_redactor is not None else safe
 
         if not self.enabled:
             raise ModelCallsDisabled("model calls are disabled")
+        explicit_max_tokens = "max_tokens" in kwargs
         kwargs = self.request_parameters(kwargs)
         packet = self.request_packet(messages, tools=tools, **kwargs)
         payload = self.provider_payload(messages, tools=tools, **kwargs)
@@ -904,12 +1032,102 @@ class ModelGateway:
                 separators=(",", ":"),
             ).encode()
         ).hexdigest()
+        attempt, prior, reason = 1, None, None
+        target = self
+        switch_event = None
+        while True:
+            fallback = target is not self
+            info = {
+                "channel": "fallback" if fallback else "primary",
+                "provider": target.provider,
+                "model": self.fallback_model if fallback else self.capacity.model,
+                "attempt": attempt, "retry_of": prior, "retry_reason": reason,
+            }
+            try:
+                return target._attempt(
+                    messages, root_id=root_id, run_id=run_id, purpose=purpose,
+                    root_limit=root_limit, root_reserve=root_reserve, call_id=call_id,
+                    request=redact_audit({**packet, "stream": stream, "capacity": capacity, "resilience": info}),
+                    fingerprint=fingerprint, prior=prior, tools=tools, stream=stream, kwargs=kwargs,
+                    on_fallback=on_fallback, switch_event=switch_event,
+                    on_chunk=on_chunk, on_reasoning=on_reasoning, on_stream_tick=on_stream_tick,
+                    on_stream_progress=on_stream_progress, redact_audit=redact_audit,
+                )
+            except _RetryableFailure as failure:
+                if fallback or (attempt > self.max_retries and self.fallback_client is None):
+                    raise ModelCallFailed(failure.error) from None
+                prior, reason = failure.reservation, failure.reason.category
+                retry_after = failure.reason.retry_after
+
+            # 预检避免预算已满仍提示重试和等待。并发争用仍以 reserve_call 的行锁校验为准。
+            budget = self.ledger.summary(self.budget_root_id or root_id)
+            limit = min(root_limit, budget["root_limit"] or root_limit) - root_reserve
+            if budget["root_used"] >= limit:
+                raise ModelBudgetExceeded("root model request budget exhausted")
+            if attempt <= self.max_retries:
+                base = self.retry_base_delay_seconds * 2**(attempt-1)
+                delay = min(max(retry_after, base * random.uniform(1, 1.1)), self.retry_max_delay_seconds)
+                _notify_progress(on_retry, "model_retrying", {
+                    "call_id": call_id, "attempt": attempt + 1, "max_attempts": self.max_retries + 1,
+                    "delay_seconds": delay, "reason": reason,
+                })
+                self._wait_for_retry(delay, on_stream_tick, on_stream_progress)
+            else:
+                # 独立视图避免并行运行切换彼此的客户端或覆盖主模型已冻结的容量。
+                target = copy(self)
+                target.client = self.fallback_client
+                target.provider = self.fallback_provider
+                target.capacity = self.fallback_capacity or self.capacity
+                kwargs = dict(kwargs)
+                if target.provider != "deepseek":
+                    for key in ("thinking", "reasoning_effort"):
+                        kwargs.pop(key, None)
+                    extra = dict(kwargs.pop("extra_body", None) or {})
+                    extra.pop("thinking", None)
+                    extra.pop("reasoning_effort", None)
+                    if extra:
+                        kwargs["extra_body"] = extra
+                if not explicit_max_tokens:
+                    kwargs.pop("max_tokens", None)
+                    kwargs = target.request_parameters(kwargs)
+                packet = target.request_packet(messages, tools=tools, **kwargs)
+                payload = target.provider_payload(messages, tools=tools, **kwargs)
+                capacity = target.capacity.validate_request(payload, kwargs["max_tokens"])
+                if on_stream_tick:
+                    on_stream_tick()
+                switch_event = redact_audit({
+                    "call_id": call_id, "reason": reason,
+                    "from_model": self.capacity.model, "to_model": self.fallback_model,
+                })
+            attempt += 1
+
+    def _wait_for_retry(self, delay, tick, progress) -> None:
+        """按下次取消检查的剩余时间切片，等待中持续向看门狗报告进展。"""
+        remaining = tick() if tick else None
+        while delay > 0:
+            interval = min(0.25, delay)
+            if remaining is not None:
+                # 到期的回调不能导致零时长忙等。
+                interval = min(interval, max(0.001, remaining))
+            if progress:
+                progress()
+            self.sleep_fn(interval)
+            delay -= interval
+            if tick:
+                remaining = tick()
+
+    def _attempt(
+        self, messages, *, root_id, run_id, purpose, root_limit, root_reserve, call_id, request,
+        fingerprint, prior, tools, stream, kwargs, on_chunk, on_reasoning, on_stream_tick,
+        on_stream_progress, redact_audit, on_fallback, switch_event,
+    ) -> AIMessage:
         # 自动迭代只改变记账身份；运行撤权、工作者和幂等身份始终校验本次真实控制根。
         reservation, is_new = self.ledger.reserve_call(
             self.budget_root_id or root_id,
             run_id,
             purpose,
-            redact_audit({**packet, "stream": stream, "capacity": capacity}),
+            request,
+            allow_retry_from=prior,
             root_limit=root_limit,
             root_reserve=root_reserve,
             call_id=call_id,
@@ -941,12 +1159,16 @@ class ModelGateway:
                     duration_ms=0,
                 )
                 raise
+        # 仅在预算与业务守卫均通过后通知切备，通知失败不终结预占。
+        if switch_event is not None:
+            _notify_progress(on_fallback, "model_fallback", switch_event)
         try:
             client = self.client.bind_tools(list(tools)) if tools else self.client
             if stream:
                 # 首个有文本、思考片段或工具参数的块才算首响应，不把空 metadata 块当 token。
                 def receive(chunk):
                     nonlocal first_token_ms, combined
+                    combined = chunk if combined is None else combined + chunk
                     reasoning = _reasoning_chunk_text(chunk)
                     if on_stream_progress and (chunk.content or reasoning or chunk.tool_call_chunks):
                         on_stream_progress()
@@ -954,7 +1176,6 @@ class ModelGateway:
                         chunk.content or reasoning or chunk.tool_call_chunks
                     ):
                         first_token_ms = (monotonic() - started) * 1000
-                    combined = chunk if combined is None else combined + chunk
                     if on_reasoning is not None and reasoning:
                         on_reasoning(self._redact(reasoning))
                     if on_chunk is not None and isinstance(chunk.content, str) and chunk.content:
@@ -978,7 +1199,10 @@ class ModelGateway:
             )
             raise
         except Exception as exc:
-            safe_error = redact_audit(f"{type(exc).__name__}: {exc}")[:2000]
+            kind = classify_model_error(exc)
+            interrupted = first_token_ms is not None or combined is not None
+            category = "stream_interrupted" if interrupted else kind.category
+            safe_error = redact_audit(f"{category}: {type(exc).__name__}: {exc}")[:2000]
             self.ledger.finish(
                 reservation,
                 error=safe_error,
@@ -986,6 +1210,8 @@ class ModelGateway:
                 duration_ms=(monotonic() - started) * 1000,
                 first_token_ms=first_token_ms,
             )
+            if kind.retryable and not interrupted:
+                raise _RetryableFailure(reservation, kind, safe_error) from None
             raise ModelCallFailed(safe_error) from None
         self.ledger.finish(
             reservation,

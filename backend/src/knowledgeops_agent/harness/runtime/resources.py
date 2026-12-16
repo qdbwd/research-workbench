@@ -495,13 +495,10 @@ def prepare_resources(context) -> dict:
     context.resources = manifest
     context.knowledge_policy_metadata = KnowledgePolicy(**manifest["policy"]).metadata
     current = context.gateway
-    context.gateway = ModelGateway(
-        current.ledger,
-        enabled=current.enabled,
-        client=current.client,
-        sensitive_values=current.sensitive_values,
-        capacity=ModelCapacity.from_snapshot(manifest["model"]["capacity"]),
-    )
-    context.gateway.attempt_guard = current.attempt_guard
+    from copy import copy
+
+    # 保留网关的重试策略、主备客户端与逐次守卫，仅覆盖当前运行的冻结容量。
+    context.gateway = copy(current)
+    context.gateway.capacity = ModelCapacity.from_snapshot(manifest["model"]["capacity"])
     context.gateway.budget_root_id = service.budget_root_id
     return manifest

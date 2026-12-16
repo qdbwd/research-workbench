@@ -9,6 +9,11 @@ if [ "${1:-production}" = "development" ]; then
 fi
 export MODEL_CALLS_ENABLED=false
 if [ "${1:-production}" != "guarded" ]; then
+    if [ "${1:-production}" = "development" ]; then
+        python scripts/ensure_databases.py --include-test
+    else
+        python scripts/ensure_databases.py
+    fi
     exec python -m knowledgeops_agent.persistence.maintenance -- sh scripts/bootstrap.sh guarded
 fi
 alembic upgrade head

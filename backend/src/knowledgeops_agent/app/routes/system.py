@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import BaseModel
 from sqlalchemy import text
 
 from knowledgeops_agent.app.dependencies import reasoning_service, svc
@@ -39,11 +42,90 @@ def maintenance_backups(request: Request, limit: int = Query(default=20, ge=1, l
     return svc(request).backup_records.list(limit)
 
 
-@router.get("/api/settings")
+class ModelChannelHealth(BaseModel):
+    channel: Literal["primary", "fallback"]
+    model: str
+    provider: str
+    total_requests: int
+    succeeded: int
+    failed: int
+    cancelled: int
+    avg_first_token_ms: float | None
+    p95_first_token_ms: float | None
+    avg_duration_ms: float | None
+    p95_duration_ms: float | None
+
+
+class ModelFailureSummary(BaseModel):
+    id: str
+    created_at: str
+    channel: Literal["primary", "fallback"]
+    model: str
+    purpose: str
+    attempt: int
+    error_category: str
+    error_summary: str
+
+
+class ModelHealthResponse(BaseModel):
+    window: Literal["24h", "7d"]
+    generated_at: str
+    total_requests: int
+    succeeded: int
+    failed: int
+    cancelled: int
+    success_rate: float | None
+    avg_first_token_ms: float | None
+    p95_first_token_ms: float | None
+    avg_duration_ms: float | None
+    p95_duration_ms: float | None
+    retry_attempts: int
+    fallback_switches: int
+    fallback_configured: bool
+    fallback_model: str | None
+    channels: list[ModelChannelHealth]
+    recent_failures: list[ModelFailureSummary]
+
+
+class SettingsResponse(BaseModel):
+    model: str
+    model_calls_enabled: bool
+    data_scope: Literal["verification", "project"]
+    auth_enabled: bool
+    rate_limit_enabled: bool
+    fallback_configured: bool
+    fallback_model: str | None
+
+
+def _fallback(settings):
+    return {
+        "fallback_configured": settings.model_fallback_enabled,
+        "fallback_model": settings.model_fallback_model or None
+        if settings.model_fallback_enabled
+        else None,
+    }
+
+
+@router.get("/api/system/model-health", response_model=ModelHealthResponse)
+def model_health(request: Request, window: Literal["24h", "7d"] = "24h"):
+    deps = svc(request)
+    result = deps.gateway.ledger.health_summary(
+        24 if window == "24h" else 168,
+        primary_model=deps.settings.agent_model,
+        primary_provider=deps.settings.model_provider,
+        **_fallback(deps.settings),
+    )
+    return deps.gateway._redact(result)
+
+
+@router.get("/api/settings", response_model=SettingsResponse)
 def settings(request: Request):
     dependencies = svc(request)
     return {
         "model": dependencies.settings.agent_model,
+        "auth_enabled": dependencies.settings.auth_enabled,
+        "rate_limit_enabled": dependencies.settings.rate_limit_enabled,
+        **_fallback(dependencies.settings),
         "model_calls_enabled": dependencies.gateway.enabled,
         "data_scope": "verification"
         if dependencies.engine.url.database == "knowledgeops_test"

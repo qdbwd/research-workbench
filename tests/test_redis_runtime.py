@@ -15,6 +15,7 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 
 from knowledgeops_agent.app.runs.events import RedisEventBridge, iter_run_events
 from knowledgeops_agent.app.runs.service import RunService
+from knowledgeops_agent.core.config import Settings
 from knowledgeops_agent.persistence.checkpoints import CachedPostgresSaver
 from knowledgeops_agent.persistence.redis import RedisBlobCache
 
@@ -345,8 +346,10 @@ def test_sse_http_contract_with_redis_enabled(business_sessions, redis_case):
         jobs=jobs,
         event_bridge=bridge,
         sessions=business_sessions,
-        settings=SimpleNamespace(
-            workspace_root=None, api_allowed_hosts="testserver,localhost,127.0.0.1"
+        runtime_redis=redis,
+        engine=business_sessions.kw["bind"],
+        settings=Settings(
+            _env_file=None, workspace_root=None, api_allowed_hosts="localhost,127.0.0.1"
         ),
         # 注入服务不持有真实维护租约时，用非 None 占位表示"已由外层持有"，
         # 避免测试去获取正式库的写入保护；中间件仍会调用只读检查。

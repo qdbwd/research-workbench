@@ -5,6 +5,9 @@
 """
 
 import json
+import logging
+import os
+from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -120,12 +123,36 @@ class ModelCapacity(BaseModel):
         return evidence
 
 
-def load_model_capacity(model: str, base_url: str) -> ModelCapacity:
-    """仅对核实过的端点和模型启用配置；同名别名不能自动继承其他渠道容量。"""
+def load_model_capacity(
+    model: str, base_url: str, *, fallback: bool = False, fallback_path: str | None = None,
+) -> ModelCapacity:
+    """主档案和已提供的备用档案严格校验，缺少独立档案的异构备用使用保守估算。"""
     path = resource_path(
         "MODEL_CAPACITY_PATH", bundled_resource("config/model-capacity.json")
     )
+    host = urlsplit(base_url).hostname
+    if not host:
+        raise ValueError("missing model endpoint host")
+    estimate_allowed = False
+    if fallback:
+        if fallback_path is None:
+            fallback_path = os.getenv("MODEL_FALLBACK_CAPACITY_PATH", "")
+        sibling = path.with_name("model-capacity-fallback.json")
+        if fallback_path.strip():
+            path = Path(fallback_path.strip()).expanduser()
+        elif sibling.exists():
+            path = sibling
+        else:
+            estimate_allowed = True
     profile = ModelCapacity.model_validate_json(path.read_text(encoding="utf-8"))
-    if model != profile.model or urlsplit(base_url).hostname != profile.endpoint_host:
+    if model == profile.model and host == profile.endpoint_host:
+        return profile
+    if not estimate_allowed:
         raise ValueError("verified model capacity profile does not match the configured endpoint")
-    return profile
+
+    logging.getLogger(__name__).warning("异构备用模型缺少独立容量档案，使用保守的 UTF-8 字节估算")
+    return ModelCapacity(
+        model=model, endpoint_host=host, token_counter="utf8_bytes_plus_framing_v1",
+        context_window=131072, working_window=65536, max_output_tokens=8192, output_reserve=4096,
+        source="conservative fallback estimate", verified_at="",
+    )

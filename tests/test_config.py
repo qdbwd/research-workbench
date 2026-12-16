@@ -31,6 +31,7 @@ def test_operational_settings_from_file_reach_model_client(tmp_path, monkeypatch
         "openai_base_url": "https://models.example.test/v1",
         "model_timeout_seconds": 73.0,
         "api_allowed_hosts": "localhost,config.example.test",
+        "auth_allow_insecure_remote": True,  # 非本机示例域名显式选择免登，仅验证配置装载。
         "app_log_level": "error",
         "workspace_execute_timeout": 91,
         "runtime_redis_url": "redis://config.example.test:6379/2",

@@ -6,6 +6,7 @@
 
 import re
 from functools import lru_cache
+from ipaddress import ip_network
 from pathlib import Path
 from typing import Literal
 from urllib.parse import unquote, urlsplit
@@ -116,6 +117,27 @@ class Settings(BaseSettings):
     reranker_model: str = ""
     reranker_timeout_seconds: float = Field(default=10.0, gt=0, le=120)
     api_allowed_hosts: str = "localhost,127.0.0.1,::1"
+    auth_enabled: bool = False
+    auth_allow_insecure_remote: bool = False
+    auth_admin_username: str = "admin"
+    auth_admin_password: SecretStr = SecretStr("")
+    auth_admin_password_hash: SecretStr = SecretStr("")
+    auth_session_secret: SecretStr = SecretStr("")
+    auth_session_ttl_seconds: int = Field(604800, ge=300, le=2592000)
+    auth_cookie_secure: Literal["auto", "true", "false"] = "auto"
+    rate_limit_enabled: bool = True
+    rate_limit_login_per_minute: int = Field(10, ge=1)
+    rate_limit_write_per_minute: int = Field(30, ge=1)
+    trusted_proxy_ips: str = "127.0.0.1,::1,172.16.0.0/12,10.0.0.0/8,192.168.0.0/16"
+    model_max_retries: int = Field(2, ge=0, le=5)
+    model_retry_base_delay_seconds: float = Field(1.0, ge=0.05, le=10)
+    model_retry_max_delay_seconds: float = Field(8.0, ge=0.1, le=30)
+    model_fallback_enabled: bool = False
+    model_fallback_provider: Literal["deepseek", "openai-compatible"] = "openai-compatible"
+    model_fallback_base_url: str = Field("", repr=False)
+    model_fallback_api_key: SecretStr = SecretStr("")
+    model_fallback_model: str = ""
+    model_fallback_capacity_path: str = ""
     # 与 Uvicorn/Celery 共同支持的级别保持一致，避免仅 API 读取了应用日志配置。
     app_log_level: Literal["critical", "error", "warning", "info", "debug"] = "info"
 
@@ -196,6 +218,47 @@ class Settings(BaseSettings):
         )
 
     @model_validator(mode="after")
+    def check_access_and_retries(self):
+        local = {"localhost", "127.0.0.1", "::1"}
+        if not (self.auth_enabled or self.auth_allow_insecure_remote) and set(self.api_allowed_hosts.split(",")) - local:
+            raise ValueError("API_ALLOWED_HOSTS 含非本机地址，须先开启 AUTH_ENABLED 并设置管理员密码")
+        for network in self.trusted_proxy_ips.split(","):
+            if network.strip():
+                ip_network(network.strip(), strict=False)
+        self.auth_admin_username = self.auth_admin_username.strip()
+        secret = self.auth_session_secret.get_secret_value()
+        if secret and len(secret.strip()) < 16:
+            raise ValueError("AUTH_SESSION_SECRET 至少 16 字符")
+        if self.auth_enabled:
+            if not 1 <= len(self.auth_admin_username) <= 64:
+                raise ValueError("管理员用户名须为 1 至 64 字符")
+            hashed = self.auth_admin_password_hash.get_secret_value()
+            password = self.auth_admin_password.get_secret_value().strip()
+            if hashed:
+                if not re.fullmatch(r"scrypt\$(?:[a-fA-F0-9]{2}){8,64}\$[a-fA-F0-9]{64}", hashed):
+                    raise ValueError("AUTH_ADMIN_PASSWORD_HASH 格式无效")
+            elif len(password) < 8 or password.casefold() in {
+                "password", "changeme", "12345678", "admin123", "admin1234", "qwerty123",
+                "password123", "123456789", "1234567890", "change_me", "change-me", "administrator",
+            } or len(set(password)) == 1:
+                raise ValueError("管理员密码至少 8 字符，不能使用弱口令或占位符")
+        if self.model_retry_max_delay_seconds < self.model_retry_base_delay_seconds:
+            raise ValueError("重试等待上限不得小于基准间隔")
+        if self.model_calls_enabled and self.model_fallback_enabled:
+            from pydantic import AnyHttpUrl
+
+            try:
+                url = AnyHttpUrl(self.model_fallback_base_url)
+                if (url.username or url.password or not urlsplit(self.model_fallback_base_url).hostname
+                        or any(char.isspace() for char in self.model_fallback_base_url)):
+                    raise ValueError
+            except ValueError:
+                raise ValueError("MODEL_FALLBACK_BASE_URL 必须是无凭据的 HTTP(S) 地址") from None
+            if not self.model_fallback_api_key.get_secret_value().strip() or not self.model_fallback_model.strip():
+                raise ValueError("请配置 MODEL_FALLBACK_API_KEY 和 MODEL_FALLBACK_MODEL")
+        return self
+
+    @model_validator(mode="after")
     def require_online_credentials(self):
         """只在在线模式要求密钥；离线数据库/页面检查无需供应商凭据。"""
         if self.model_calls_enabled:
@@ -252,8 +315,25 @@ def create_gateway(settings: Settings):
     client = None
     if settings.model_calls_enabled:
         client = create_chat_client(settings)
+    fallback_client = fallback_capacity = None
+    if settings.model_calls_enabled and settings.model_fallback_enabled:
+        backup = settings.model_copy(update={
+            "model_provider": settings.model_fallback_provider,
+            "agent_model": settings.model_fallback_model,
+            "openai_api_key": settings.model_fallback_api_key,
+            "openai_base_url": settings.model_fallback_base_url,
+        })
+        fallback_capacity = load_model_capacity(
+            backup.agent_model, backup.openai_base_url, fallback=True,
+            fallback_path=settings.model_fallback_capacity_path,
+        )
+        fallback_client = create_chat_client(backup)
     sensitive = [
         settings.openai_api_key.get_secret_value(),
+        settings.auth_admin_password.get_secret_value(),
+        settings.auth_admin_password_hash.get_secret_value(),
+        settings.auth_session_secret.get_secret_value(),
+        settings.model_fallback_api_key.get_secret_value(),
         settings.github_token.get_secret_value(),
         settings.tavily_api_key.get_secret_value(),
         settings.brave_search_api_key.get_secret_value(),
@@ -272,6 +352,14 @@ def create_gateway(settings: Settings):
         ModelLedger(engine),
         enabled=settings.model_calls_enabled,
         client=client,
+        provider=settings.model_provider,
+        max_retries=settings.model_max_retries,
+        retry_base_delay_seconds=settings.model_retry_base_delay_seconds,
+        retry_max_delay_seconds=settings.model_retry_max_delay_seconds,
+        fallback_client=fallback_client,
+        fallback_capacity=fallback_capacity,
+        fallback_provider=settings.model_fallback_provider,
+        fallback_model=settings.model_fallback_model or None,
         sensitive_values=[value for value in sensitive if value],
         capacity=load_model_capacity(settings.agent_model, settings.openai_base_url)
         if settings.model_calls_enabled

@@ -18,10 +18,13 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
 
+from knowledgeops_agent.app.auth import COOKIE, AuthService
 from knowledgeops_agent.app.dependencies import svc
 from knowledgeops_agent.app.mcp_operations import MCPPreparationPublisher
+from knowledgeops_agent.app.rate_limit import PUBLIC, RateLimiter, bucket
 from knowledgeops_agent.app.routes.activity import router as activity_router
 from knowledgeops_agent.app.routes.assets import router as assets_router
+from knowledgeops_agent.app.routes.auth import router as auth_router
 from knowledgeops_agent.app.routes.changesets import router as changesets_router
 from knowledgeops_agent.app.routes.conversations import router as conversations_router
 from knowledgeops_agent.app.routes.evolution import router as evolution_router
@@ -53,6 +56,8 @@ def create_app(*, services: Services | None = None, publish_jobs: bool = True) -
     @asynccontextmanager
     async def application_lifespan(app: FastAPI, dependencies: Services):
         app.state.services = dependencies
+        app.state.auth = AuthService(dependencies.settings)
+        app.state.limiter = RateLimiter(dependencies)
         if dependencies.settings.workspace_root and dependencies.sessions.kw.get("info", {}).get(
             "file_store"
         ):
@@ -133,7 +138,7 @@ def create_app(*, services: Services | None = None, publish_jobs: bool = True) -
 
     app = FastAPI(title="KnowledgeOps", version="0.1.0", lifespan=lifespan)
 
-    def failure(request: Request, status: int, detail: str, code: str, action: str) -> JSONResponse:
+    def failure(request: Request, status: int, detail: str, code: str, action: str, *, meta=None) -> JSONResponse:
         """统一错误分类：稳定 code、可引用的 request_id 和恢复动作。
 
         只增加分类字段，不改变各业务原本的 detail、状态码或是否允许重试；
@@ -144,16 +149,22 @@ def create_app(*, services: Services | None = None, publish_jobs: bool = True) -
                 "detail": detail,
                 "code": code,
                 "action": action,
+                **({"meta": meta} if meta else {}),
                 "request_id": getattr(request.state, "request_id", ""),
             },
             status_code=status,
+            headers={"X-Request-Id": request.state.request_id},
         )
 
+    app.state.failure = failure
+    app.include_router(auth_router)
     app.include_router(learning_router())
     app.include_router(execution_router)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, error: RequestValidationError):
+        if request.scope["path"] == "/api/auth/login":
+            return failure(request, 422, "登录参数无效", "invalid_request", "请检查用户名和密码")
         # 新MCP导入/密钥表单会短暂携带原值，验证响应不能回显input/context。
         if request.url.path.startswith('/api/mcp/'):
             return failure(request, 422, 'MCP请求格式无效，请检查字段和参数类型',
@@ -197,6 +208,8 @@ def create_app(*, services: Services | None = None, publish_jobs: bool = True) -
         if not valid:
             return failure(request, 400, "untrusted request host", "untrusted_host",
                            "用允许的宿主地址打开应用后再试")
+        limiter = app.state.limiter
+        ip, request.state.https = limiter.client(request)
         origin = request.headers.get("origin")
         if origin:
             try:
@@ -207,7 +220,7 @@ def create_app(*, services: Services | None = None, publish_jobs: bool = True) -
                                "cross_origin", "从应用自身的页面发起请求")
             if (
                 parsed.netloc.lower() != host.lower()
-                or parsed.scheme != request.url.scheme
+                or parsed.scheme != ("https" if request.state.https else "http")
                 or parsed.path not in {"", "/"}
                 or parsed.username
                 or parsed.password
@@ -219,6 +232,22 @@ def create_app(*, services: Services | None = None, publish_jobs: bool = True) -
         if request.headers.get("sec-fetch-site") == "cross-site":
             return failure(request, 403, "cross-site request is not allowed",
                            "cross_origin", "从应用自身的页面发起请求")
+        path = request.scope["path"]
+        auth = app.state.auth
+        # 默认保护所有入口，包括框架自带文档和将来新增的非 API 路径。
+        if (
+            auth.enabled
+            and (request.method, path) not in PUBLIC
+            and auth.expires(request.cookies.get(COOKIE)) is None
+        ):
+            return failure(request, 401, "请先登录管理员账号", "auth_required", "前往登录页完成验证")
+        if limiter.settings.rate_limit_enabled and (name := await bucket(request)):
+            wait = await asyncio.to_thread(limiter.check, name, ip)
+            if wait:
+                response = failure(request, 429, "操作过于频繁，请稍后再试", "rate_limited",
+                                   f"请等待 {wait} 秒后重试", meta={"retry_after_seconds": wait, "bucket": name})
+                response.headers["Retry-After"] = str(wait)
+                return response
         response = await call_next(request)
         response.headers["X-Request-Id"] = request.state.request_id
         return response

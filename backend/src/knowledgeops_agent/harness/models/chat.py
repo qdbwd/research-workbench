@@ -58,9 +58,17 @@ class LedgerChatModel(BaseChatModel):
         kwargs.update(run_reasoning_parameters(context))
         from knowledgeops_agent.harness.models.steps import bind_step_request
 
+        explicit_max_tokens = "max_tokens" in kwargs
         call_id, messages, tools, kwargs = bind_step_request(
             context, messages, tools, {**({"stop": stop} if stop else {}), **kwargs},
         )
+        # 步骤快照会预填自动输出上限。仅在主模型能精确重现冻结值时恢复其自动语义，
+        # 让网关按备用容量重算，不改动快照、原请求指纹或调用方显式限制。
+        if call_id and not explicit_max_tokens and "max_tokens" in kwargs:
+            automatic = dict(kwargs)
+            frozen = automatic.pop("max_tokens")
+            if context.gateway.request_parameters(automatic)["max_tokens"] == frozen:
+                kwargs = automatic
         event_scope = {"call_id": call_id or new_id()}
         fragments: list[str] = []
         pending_kind = ""
@@ -117,6 +125,12 @@ class LedgerChatModel(BaseChatModel):
                 on_chunk=lambda content: collect("model_delta", content),
                 on_reasoning=lambda content: collect("reasoning_delta", content),
                 on_stream_tick=tick,
+                on_retry=lambda info: context.jobs.append_event(
+                    context.run_id, "model_retrying", {**info, **event_scope},
+                ),
+                on_fallback=lambda info: context.jobs.append_event(
+                    context.run_id, "model_fallback", {**info, **event_scope},
+                ),
                 on_stream_progress=lambda: context.jobs.note_progress(context.run_id),
                 call_id=call_id,
                 **kwargs,
