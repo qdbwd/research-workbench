@@ -22,6 +22,7 @@ import { useWorkspace } from '../../shared/state/workspace';
 import { useActivityDirectoryIds, useApplicationActivity } from '../activity/ApplicationActivity';
 import { ContextUsage } from './ContextUsage';
 import type { ComposerAddon } from './ComposerControls';
+import {useWriteCooldown} from './drafts/writeCooldown';
 import { Composer } from './Composer';
 import { ComposerProjectPicker } from './ComposerProjectPicker';
 import { DeleteConversationDialog } from './DeleteConversationDialog';
@@ -517,7 +518,8 @@ export function ChatShell({
     finally { setBusy(false); }
   }
 
-  const submitDisabled = busy || archived || checkingArchive || settingBusy ||
+  const cooldown = useWriteCooldown();
+  const submitDisabled = (!editing && cooldown > 0) || busy || archived || checkingArchive || settingBusy ||
     !currentDraft.trim() || !composerState.ready || !composerState.record ||
     (!composerState.persisted && !composerState.saving) ||
     Boolean(composerState.record?.pending || composerState.record?.deleted) ||
@@ -719,6 +721,7 @@ export function ChatShell({
               )}
               <Composer
                 withBanner={hasComposerTray}
+                cooldown={editing ? 0 : cooldown}
                 input={messageInput}
                 value={currentDraft}
                 readOnly={Boolean(submission?.readOnly || checkingArchive || !composerState.ready || composerState.record?.deleted)}

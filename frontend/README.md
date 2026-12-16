@@ -5,9 +5,10 @@
 ```text
 src/
 ├── main.tsx               浏览器入口
-├── app/                   路由、侧栏、应用装配、活动状态与跨页面测试
+├── app/                   路由、侧栏、鉴权壳层（AuthProvider）、应用装配、活动状态与跨页面测试
 ├── features/              页面、专用组件及就近的组件测试
 │   ├── activity/          全局活动通知与运行概览
+│   ├── auth/              单实例管理员登录页（开启访问保护时启用）
 │   ├── chat/              聊天外壳（ChatShell）、流式时间线、右侧分栏预览与输入框草稿
 │   ├── knowledge/         知识目录、版本正文、向量知识库与在线/深度搜索设置
 │   ├── changes/           草稿审阅与发布变更
@@ -22,9 +23,10 @@ src/
 │   ├── mcp/               MCP 候选、依赖准备、凭据、测试授权及移除清理
 │   ├── skills/            完整技能包导入/试读、启停、更新、导出和移除
 │   ├── subagents/         角色定义、独立创建/编辑页、共用字段与模板选择
-│   └── system/            系统就绪状态与备份核验维护页
+│   └── system/            系统就绪状态、访问保护与模型稳定性观测、备份核验维护页
 ├── shared/
-│   ├── api/               HTTP 请求、分页、ApiError 与加载 Hook
+│   ├── api/               HTTP 请求、分页、ApiError、限流冷却与加载 Hook
+│   ├── auth/              单实例会话状态、安全 next 跳转校验与 SSE 401 探测
 │   ├── types/             多页面共用的业务类型
 │   ├── state/             工作区/实验跨页刷新通知
 │   └── ui/                Button、Select、Switch、StatusPill、Dialog、DocumentReader、FeatureGuide、Workbench、SettingsRow、ResizeHandle 等基础组件

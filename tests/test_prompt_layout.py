@@ -564,7 +564,13 @@ def test_legacy_v0_unbound_next_step_matches_7bef6bb_byte_for_byte(
         str(legacy_ctx.workspace_root): "/tmp/legacy-v0-workspace",
     }
     norm_step = _replace_json(step_snapshot, replacements)
-    request_packet_only = {k: v for k, v in records[0]["request"].items() if k != "capacity"}
+    assert records[0]["request"]["resilience"] == {
+        "channel": "primary", "provider": "deepseek", "model": "deepseek-flash",
+        "attempt": 1, "retry_of": None, "retry_reason": None,
+    }
+    request_packet_only = {
+        k: v for k, v in records[0]["request"].items() if k not in {"capacity", "resilience"}
+    }
     norm_packet = _replace_json(request_packet_only, replacements)
     norm_wire = _replace_json(wire_payloads[0], replacements)
 

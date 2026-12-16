@@ -1,3 +1,4 @@
+import { request } from '../../../shared/auth/auth';
 import { VersionNotice } from '../../../shared/ui/VersionActions';
 import { useEffect, useState, type ComponentProps } from 'react';
 import { Link } from 'react-router-dom';
@@ -37,7 +38,7 @@ function Screenshot({ spec }: { spec: PreviewTabSpec }) {
     setImage(undefined);
     void (async () => {
       try {
-        const response = await fetch(spec.endpoint, { signal: controller.signal });
+        const response = await request(spec.endpoint, { signal: controller.signal });
         if (!response.ok) {
           if (!controller.signal.aborted) setFailure({ message: `读取截图失败（${response.status}）`, status: response.status });
           return;

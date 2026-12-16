@@ -1,3 +1,4 @@
+import { request } from '../../../shared/auth/auth';
 import { VersionNotice } from '../../../shared/ui/VersionActions';
 import type { ChangeSet, Knowledge } from '../../../shared/types/types';
 import { Empty, Markdown } from '../../../shared/ui/components';
@@ -22,7 +23,7 @@ function TextArtifact({endpoint}:{endpoint:string}){
   const [content,setContent]=useState('正在读取…');
   useEffect(()=>{
     const controller=new AbortController();
-    void fetch(endpoint,{signal:controller.signal}).then(async response=>{
+    void request(endpoint,{signal:controller.signal}).then(async response=>{
       if(!response.ok) throw new Error();
       const text=await response.text();
       if(!controller.signal.aborted) setContent(text);

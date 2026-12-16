@@ -96,29 +96,40 @@ test('async children can be guided and cancelled and results resume the parent w
   expect((await (await page.request.post(`/api/__offline/async/${run.id}`)).json()).status).toBe('waiting_children');
   const children = await (await page.request.get(`/api/runs/${run.id}/children`)).json();
   await page.goto(`/chat/${conv.id}`);
-  await expect(page.getByRole('heading', { name: '子任务协作' })).toBeVisible();
-  const first = page.locator('.child-run').filter({ hasText: children[0].task });
+  await expect(page.getByText('并行核对两份资料并整合', { exact: true }).first()).toBeVisible();
+  // 聊天保留原会话，管理与回执核对在任务详情完成。
+  const detail = await page.context().newPage();
+  detail.on('pageerror', error => errors.push(error.message));
+  await detail.goto(`/runs/${run.id}`);
+  await expect(detail.getByRole('heading', { name: '子任务协作' })).toBeVisible();
+  const first = detail.locator('.child-run').filter({ hasText: children[0].task });
   await first.getByRole('textbox', { name: '给这个子任务补充要求' }).fill('明确说明知识的适用条件');
+  const sent = detail.waitForResponse(response => response.url().endsWith('/instructions') &&
+    response.request().method() === 'POST' && response.ok());
   await first.getByRole('button', { name: '发送补充' }).click();
-  await page.reload();
+  await sent;
+  await detail.reload();
   await first.getByText('已发送的补充要求', { exact: true }).click();
-  await expect(first.getByText('明确说明知识的适用条件', { exact: true })).toBeVisible();
-  await expect(first.getByText('你 · 等待安全点应用', { exact: true })).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath('async-children-desktop.png'), fullPage: true });
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.screenshot({ path: testInfo.outputPath('async-children-mobile.png'), fullPage: true });
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-  await page.getByRole('button', { name: '关闭已发送的补充要求' }).click();
-  const second = page.locator('.child-run').filter({ hasText: children[1].task });
+  await expect(detail.getByRole('dialog').getByText('明确说明知识的适用条件', { exact: true })).toBeVisible();
+  await expect(detail.getByRole('dialog').getByText('你 · 等待安全点应用', { exact: true })).toBeVisible();
+  await detail.screenshot({ path: testInfo.outputPath('async-children-desktop.png'), fullPage: true });
+  await detail.setViewportSize({ width: 390, height: 844 });
+  await detail.screenshot({ path: testInfo.outputPath('async-children-mobile.png'), fullPage: true });
+  expect(await detail.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await detail.getByRole('button', { name: '关闭已发送的补充要求' }).click();
+  const second = detail.locator('.child-run').filter({ hasText: children[1].task });
   await second.getByRole('button', { name: '取消这个子任务' }).click();
   await expect(second.getByText('已取消', { exact: true })).toBeVisible();
-  expect((await (await page.request.get(`/api/runs/${children[0].task_id}`)).json()).status).toBe('queued');
-  expect((await (await page.request.post(`/api/__offline/async/${children[0].task_id}`)).json()).status).toBe('completed');
-  expect((await (await page.request.get(`/api/runs/${run.id}`)).json()).status).toBe('queued');
-  expect((await (await page.request.post(`/api/__offline/async/${run.id}`)).json()).status).toBe('completed');
+  expect((await (await detail.request.get(`/api/runs/${children[0].task_id}`)).json()).status).toBe('queued');
+  expect((await (await detail.request.post(`/api/__offline/async/${children[0].task_id}`)).json()).status).toBe('completed');
+  expect((await (await detail.request.get(`/api/runs/${run.id}`)).json()).status).toBe('queued');
+  expect((await (await detail.request.post(`/api/__offline/async/${run.id}`)).json()).status).toBe('completed');
   // 不刷新页面，SSE 或队列状态刷新必须让主结果和子状态出现。
-  await expect(page.getByText('已整合两份子任务结果，并保留各自适用条件。', { exact: true })).toBeVisible();
+  await expect(detail.getByText('已整合两份子任务结果，并保留各自适用条件。', { exact: true })).toBeVisible();
   await expect(first.getByText('已结束', { exact: true })).toBeVisible();
+  // 离线提供者可能在等待前和恢复后发出同文步骤，按持久消息身份校验最终回答。
+  await expect(page.locator('article[data-message-id]').getByText('已整合两份子任务结果，并保留各自适用条件。', { exact: true })).toBeVisible();
+  await detail.close();
   expect(errors).toEqual([]);
 });
 

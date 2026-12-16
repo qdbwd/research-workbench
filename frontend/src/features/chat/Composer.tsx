@@ -1,11 +1,13 @@
-import { useLayoutEffect, type ComponentProps, type ReactNode, type RefObject } from 'react';
+import { Clock } from 'lucide-react';
+import { useState, useId, useLayoutEffect, type ComponentProps, type ReactNode, type RefObject } from 'react';
 import { Button } from '../../shared/ui/Button';
 import { ComposerControls } from './ComposerControls';
 
 export function Composer({
-  withBanner, input, value, readOnly, submitDisabled, queueEditPosition, editing, placeholder,
+  cooldown, withBanner, input, value, readOnly, submitDisabled, queueEditPosition, editing, placeholder,
   beforeInput, notice, onEdit, onCancelEdit, onSubmit, controls,
 }: {
+  cooldown?: number;
   withBanner: boolean;
   input: RefObject<HTMLTextAreaElement | null>;
   value: string;
@@ -21,6 +23,7 @@ export function Composer({
   onSubmit: (steer?: boolean) => void;
   controls?: ComponentProps<typeof ComposerControls>;
 }) {
+  const cooldownId = useId();
   useLayoutEffect(() => {
     const el = input.current;
     if (!el) return;
@@ -64,6 +67,21 @@ export function Composer({
         }
       }} />
     {notice}
-    {controls && <ComposerControls {...controls} />}
+    {!!cooldown && <CooldownNotice seconds={cooldown} id={cooldownId} />}
+    {controls && <ComposerControls {...controls} cooldownId={cooldown ? cooldownId : undefined} />}
   </form>;
+}
+
+function CooldownNotice({ seconds, id }: { seconds: number; id: string }) {
+  const [dismissed, dismiss] = useState(false);
+  if (dismissed) {
+    return <div id={id} className="mt-1.5 text-xs text-muted tabular-nums">
+      限流冷却中，剩余 {seconds} 秒后可重新发送（草稿已完整保留）。
+    </div>;
+  }
+  return <div id={id} role="alert" className="mt-2 flex items-center gap-2 rounded-lg border border-[#fde68a] bg-[#fef3c7] px-3 py-2 text-xs text-[#b45309] tabular-nums">
+    <Clock size={15} className="shrink-0"/>
+    <span className="flex-1">操作过于频繁，请在 <strong>{seconds} 秒</strong> 后再发送（输入框草稿已完整保留）。</span>
+    <Button type="button" className="button-quiet text-xs" compact onClick={() => dismiss(true)}>知道了</Button>
+  </div>;
 }

@@ -164,7 +164,7 @@ export function SkillImportDialog({
       )}
       <ErrorBox message={error} />
       <fieldset disabled={busy} className="m-0 grid gap-4 border-0 p-0">
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid gap-4">
           <label className="grid min-w-0 gap-2 text-sm">
             选择 SKILL.md 或 ZIP
             <input
@@ -190,7 +190,7 @@ export function SkillImportDialog({
         <p className="my-0 text-xs text-muted" role="status">
           {files.length ? `已选择 ${files.length} 个文件` : '尚未选择文件'}
         </p>
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid gap-4">
           <label className="grid gap-2 text-sm">
             技能名称
             <input

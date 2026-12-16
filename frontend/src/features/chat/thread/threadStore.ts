@@ -1,3 +1,4 @@
+import { probeSessionOnStreamError } from '../../../shared/auth/auth';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, messageOf } from '../../../shared/api/api';
 import type { SearchFocus } from '../../../shared/types/search';
@@ -18,7 +19,13 @@ export type RunPreferences = {
 };
 export type ThreadItem = {
   id: string;
-  kind: 'reasoning' | 'tool_call' | 'subagent' | 'steer' | 'assistant_text' | 'turn_attachment' | 'user_message';
+  reason?: string;
+  attempt?: number;
+  max_attempts?: number;
+  delay_seconds?: number;
+  from_model?: string;
+  to_model?: string;
+  kind: 'model_resilience' | 'reasoning' | 'tool_call' | 'subagent' | 'steer' | 'assistant_text' | 'turn_attachment' | 'user_message';
   content?: string;
   status?: string;
   aborted?: boolean;
@@ -195,7 +202,10 @@ export function useThreadStore(conversationId: string | undefined, anchor: strin
         retryDelay = 500;
         publish({ ...current.current, reconnecting: false });
       };
-      connection.onerror = () => {
+      connection.onerror = async () => {
+        if (!isCurrent()) return;
+        const probe = probeSessionOnStreamError(connection);
+        if (probe && await probe) { clearRetry(); return; }
         if (!isCurrent()) return;
         publish({ ...current.current, reconnecting: true });
         // CONNECTING 由浏览器原生重连。遇到非 200 等终止错误才重建事件源。

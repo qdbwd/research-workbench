@@ -15,7 +15,7 @@ afterEach(() => {
 });
 
 it('keeps the sidebar navigation without a global usage guide drawer', async () => {
-  vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url === '/api/client-state'
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url === '/api/auth/session' ? {auth_enabled:false, authenticated:true,username:null,session_expires_at:null} : url === '/api/client-state'
     ? { namespace: 'sidebar-test', contract_version: 1 } : url.includes('/page') ? { items: [], next_cursor: null } : [])));
   const { default: App } = await import('./App');
   const view = render(<App />);

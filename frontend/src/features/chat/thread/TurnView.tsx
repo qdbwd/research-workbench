@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Check, ChevronDown, ChevronRight, Copy, FileText, GitFork, Globe2, Pencil, Search, Terminal, Users } from 'lucide-react';
+import { ArrowLeftRight, Clock, Check, ChevronDown, ChevronRight, Copy, FileText, GitFork, Globe2, Pencil, Search, Terminal, Users } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Button } from '../../../shared/ui/Button';
 import { Markdown, type OpenMarkdownFile } from '../../../shared/ui/components';
@@ -7,6 +7,7 @@ import { toolLabel } from '../../../shared/toolLabels';
 import type { Message } from '../../../shared/types/types';
 import type { ThreadItem, ThreadTurn } from './threadStore';
 
+const reasons:Record<string,string>={timeout:'上游响应超时',connection:'上游连接异常',upstream_5xx:'上游服务异常',rate_limit:'上游请求受限',stream_interrupted:'响应流中断'}
 const miniButton = 'inline-flex h-7 min-w-7 shrink-0 cursor-pointer items-center justify-center rounded-[7px] border border-transparent px-1.5 text-muted hover:bg-[#f3f4f6] hover:text-ink hover:no-underline disabled:opacity-45';
 const timeLabel = (value: string) => new Date(value).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 type EditMessage = (id: string, text: string) => Promise<void>;
@@ -184,7 +185,7 @@ export function TurnView({ turn, anchor, onOpenFile, onEdit, onFork, detailsStat
     : turn.status === 'interrupted' ? (turn.stop_reason?.startsWith('服务重启') ? '服务重启已中断' : '已中断')
     : turn.status === 'budget_exhausted' ? '预算已用尽' : turn.status === 'failed' ? '执行失败'
     : turn.status === 'cancelled' ? '已停止' : '';
-  const parts = groupTimeline(turn.items);
+  const parts = groupTimeline(turn.items.filter(item=>item.kind!=='model_resilience'||item.to_model||(inProgress&&item.status==='running')));
   const activePart = [...parts].reverse().find((item) => Array.isArray(item) || item.kind !== 'steer' || item.status !== 'pending');
   const time = turn.finished_at ?? turn.created_at;
   const silentStart = turn.kind === 'research_start' && turn.status === 'completed'
@@ -205,6 +206,15 @@ export function TurnView({ turn, anchor, onOpenFile, onEdit, onFork, detailsStat
       {parts.map((item) => {
         if (Array.isArray(item)) return <ProcessGroup key={item[0].id} items={item}
           running={inProgress && item === activePart} />;
+        if(item.kind==='model_resilience'){
+          const retry=item.status==='running'
+          const Icon=retry?Clock:ArrowLeftRight
+          return <div key={item.id} role="status" data-item-id={item.id} className={'inline-flex max-w-full items-start gap-2 self-start rounded-[10px] border px-3 py-2 text-[12.5px] leading-relaxed tabular-nums [overflow-wrap:anywhere] '+(retry?'border-[#fde68a] bg-[#fef3c7] text-[#b45309]':'border-line bg-canvas text-control')}>
+            <Icon size={15} className="mt-0.5 shrink-0"/>
+            {retry?<span>模型服务繁忙（{reasons[item.reason??'']??item.reason}），正在等待 {item.delay_seconds?.toFixed(1)} 秒后进行第 {item.attempt} / {item.max_attempts} 次尝试… 可点右下角停止按钮中断。</span>
+            :<span>主模型 <code>{item.from_model}</code> 连续繁忙，已切换至备用模型 <code>{item.to_model}</code> 继续生成</span>}
+          </div>
+        }
         if (item.kind === 'steer' || item.kind === 'user_message') {
           if (item.status === 'stale') return null;
           return <UserBubble key={item.id} message={{ id: item.message_id ?? item.id, content: item.content ?? '', created_at: item.created_at ?? '' }}

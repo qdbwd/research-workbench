@@ -36,6 +36,8 @@ def main():
     with admin.begin() as connection:
         connection.execute(text(f'CREATE SCHEMA "{schema}"'))
     engine = create_engine(admin.url, connect_args={"options": f"-csearch_path={schema} -clock_timeout=5000 -cstatement_timeout=15000"})
+    protected = os.getenv("BROWSER_TEST_MODE") == "protected"
+    limiter_redis = None
     jobs = None
     try:
         with engine.begin() as connection:
@@ -86,6 +88,20 @@ def main():
             settings = Settings(
                 _env_file=None,
                 model_calls_enabled=False,
+                database_url=os.environ["TEST_DATABASE_URL"],
+                accounting_database_url=os.environ["TEST_DATABASE_URL"],
+                celery_broker_url="redis://redis:6379/15",
+                runtime_redis_url="redis://redis:6379/15",
+                auth_enabled=protected,
+                auth_admin_username="admin",
+                auth_admin_password=os.environ["BROWSER_TEST_PASSWORD"] if protected else "",
+                auth_admin_password_hash="",
+                auth_session_secret=uuid4().hex,
+                rate_limit_enabled=True,
+                model_fallback_enabled=os.getenv("BROWSER_TEST_MODE") in {"operations", "protected"},
+                model_fallback_model="reserve",
+                rate_limit_login_per_minute=3 if protected else 10,
+                rate_limit_write_per_minute=1 if protected else 30,
                 workspace_root=Path(storage) / "workspace",
                 source_storage_root=Path(storage),
                 sandbox_enabled=os.environ.get("KNOWLEDGEOPS_TEST_SANDBOX") == "1",
@@ -109,6 +125,12 @@ def main():
                 sources,
                 ModelGateway(ModelLedger(engine, scope=schema), enabled=False, client=None),
             )
+            if protected:
+                from knowledgeops_agent.persistence.redis import database_namespace, redis_client
+
+                prefix = database_namespace(engine)
+                limiter_redis = redis_client(settings.runtime_redis_url)
+                services.runtime_redis = limiter_redis
             outputs = settings.workspace_root / 'outputs'
             outputs.mkdir(parents=True, exist_ok=True)
             (outputs / 'reader-example.py').write_text('def example():\n    value = 1\n    return value\n', encoding='utf-8')
@@ -217,6 +239,10 @@ def main():
                     "judge": {"score": 100, "supported": True},
                 },
             )
+            if os.getenv("BROWSER_TEST_MODE") in {"operations", "protected"}:
+                from fixtures.operations import seed_operations
+
+                seed_operations(jobs, services.gateway.ledger)
             app = create_app(services=services, publish_jobs=False)
             from fixtures.learning_provider import LearningProvider
             from langgraph.checkpoint.memory import InMemorySaver
@@ -1180,10 +1206,13 @@ def main():
                 return {"cleaned": len(rows)}
 
             @app.post("/api/__offline/question/{run_id}")
-            def execute_question_offline(run_id: str):
+            def execute_question_offline(run_id: str, three_options: bool = False):
                 from fixtures.reliability_provider import QuestionsProvider
 
-                services.gateway.client, services.gateway.enabled = QuestionsProvider(), True
+                provider = QuestionsProvider()
+                if three_options:
+                    provider.options.append("按章节区分读者")
+                services.gateway.client, services.gateway.enabled = provider, True
                 try:
                     run = jobs.get_run(run_id)
                     return execute_run(run_id, run["generation"], services=services,
@@ -1210,7 +1239,7 @@ def main():
                     services.gateway.enabled = False
 
             @app.post("/api/__offline/execution/{run_id}")
-            def execute_command_offline(run_id: str, lose_receipt: bool = False):
+            def execute_command_offline(run_id: str, lose_receipt: bool = False, simple: bool = False):
                 from fixtures.execution_provider import ExecutionProvider
 
                 from knowledgeops_agent.harness.permissions.receipts import CommandJournal
@@ -1226,7 +1255,8 @@ def main():
                         if item["condition"] == "workspace"
                     },
                 )
-                services.gateway.client, services.gateway.enabled = ExecutionProvider(), True
+                provider = ExecutionProvider("git status --short") if simple else ExecutionProvider()
+                services.gateway.client, services.gateway.enabled = provider, True
                 original = CommandJournal.finish
                 if lose_receipt:
 
@@ -1250,7 +1280,7 @@ def main():
             uvicorn.run(
                 app,
                 host="127.0.0.1",
-                port=8001,
+                port=8002 if protected else 8001,
                 log_level="warning",
             )
     finally:
@@ -1258,6 +1288,11 @@ def main():
             if jobs is not None:
                 jobs.close_mcp_sessions()
         finally:
+            if limiter_redis is not None:
+                # 仅回收本实例 UUID schema 产生的限流键。
+                for key in limiter_redis.scan_iter(match=prefix + ":ratelimit:v1:*"):
+                    limiter_redis.unlink(key)
+                limiter_redis.close()
             engine.dispose()
             with admin.begin() as connection:
                 connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))

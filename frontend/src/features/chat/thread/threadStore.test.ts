@@ -1,3 +1,4 @@
+import {setProtected, unauthorized} from '../../../shared/auth/auth';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { reduceThreadEvent, useThreadStore, type ThreadSnapshot } from './threadStore';
@@ -127,6 +128,25 @@ afterEach(() => {
   vi.unstubAllGlobals();
   TestEventSource.instances = [];
 });
+
+it('protected stream closes without reconnecting after session loss',async()=>{
+  vi.useFakeTimers()
+  vi.stubGlobal('EventSource',TestEventSource)
+  vi.stubGlobal('fetch',vi.fn(async(url:string)=>Response.json(url.endsWith('session')?{auth_enabled:true,authenticated:false}:snapshot())))
+  const expired=vi.fn()
+  window.addEventListener(unauthorized,expired)
+  setProtected(true)
+  try{
+   renderHook(()=>useThreadStore('thread',null))
+   await act(async()=>vi.advanceTimersByTimeAsync(0))
+   const [initial]=TestEventSource.instances
+   const close=vi.spyOn(initial,'close')
+   await act(async()=>{initial.fail(TestEventSource.CLOSED);await vi.advanceTimersByTimeAsync(6000)})
+   expect(close).toHaveBeenCalled()
+   expect(expired).toHaveBeenCalledOnce()
+   expect(TestEventSource.instances).toHaveLength(1)
+  }finally{setProtected(false);window.removeEventListener(unauthorized,expired)}
+})
 
 it('CLOSED 从最新游标退避重连，浏览器自动重连和已取消订阅不另起连接', async () => {
   vi.useFakeTimers();

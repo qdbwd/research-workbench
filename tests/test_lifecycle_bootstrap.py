@@ -30,14 +30,16 @@ def test_bootstrap_migrates_both_databases_and_stops_on_accounting_failure(tmp_p
         capture_output=True, text=True, timeout=10,
     )
     calls = log.read_text().splitlines()
-    assert calls[:4] == [
+    assert calls[:5] == [
+        "python|scripts/ensure_databases.py|false",
         "python|-m knowledgeops_agent.persistence.maintenance -- sh scripts/bootstrap.sh guarded|false",
         "alembic|upgrade head|false",
         "python|scripts/initialize_skills.py|false",
         "python|scripts/migrate_accounting.py --lifecycle|false",
     ]
     if accounting_fails:
-        assert result.returncode == 19 and len(calls) == 4
+        assert result.returncode == 19 and len(calls) == 5
     else:
         assert result.returncode == 0, result.stderr
-        assert calls[4].startswith("python|scripts/migrate_workspace.py ")
+        assert calls[5].startswith("python|scripts/migrate_workspace.py ")
+        assert calls[5].endswith("|false")

@@ -56,6 +56,7 @@ test.describe('后台失败入口', () => {
     // 页面只展示最近三个子摘要时，整组原因仍必须出现（回归此前漏原因的修正）。
     const group = page.getByRole('article').filter({ hasText: `aggregate-${seed.token}` });
     await expect(group.getByText('执行结果待核对')).toBeVisible();
+    await group.getByRole('button', { name: '展开子任务列表' }).click();
     await expect(group.getByText(`aggregate_child_2-${seed.token}`)).toHaveCount(0);
     await expect(group.getByText('查看全部 5 个子任务 →')).toBeVisible();
 

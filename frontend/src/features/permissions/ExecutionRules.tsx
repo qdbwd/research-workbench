@@ -1,3 +1,4 @@
+import { request } from '../../shared/auth/auth';
 import { Select } from '../../shared/ui/Select';
 import { Button } from '../../shared/ui/Button';
 import { useState } from 'react';
@@ -108,7 +109,7 @@ export function ExecutionRules() {
                   setBusy(true);
                   setError('');
                   try {
-                    const response = await fetch(
+                    const response = await request(
                       `/api/execution-rules/${row.id}?expected_revision=${row.revision}`,
                       { method: 'DELETE' },
                     );

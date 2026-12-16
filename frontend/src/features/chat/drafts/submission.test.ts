@@ -7,6 +7,21 @@ import { ComposerSession } from './session';
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+it('keeps draft, sources and newer edits on 429 without releasing uncertain submissions', async()=>{
+ for(const cid of [undefined,'chat']){
+ const {store,row}=await prepared(cid)
+ await store.save(row.scope,{...row.data,content:'后来追加'})
+ const http={get:vi.fn(),post:vi.fn().mockRejectedValue(new ApiError('频繁',429,undefined,undefined,undefined,undefined,2))}
+ const result=await dispatchSubmission(store,row.scope,true,http)
+ expect(result.data).toMatchObject({content:'后来追加',selected:['source']})
+ expect(result.pending).toBeNull()
+ }
+ const {store,row}=await prepared('uncertain')
+ await store.updatePending(row.scope,row.pending!.id,{uncertain:true})
+ const result=await dispatchSubmission(store,row.scope,true,{get:vi.fn(),post:vi.fn().mockRejectedValue(new ApiError('频繁',429))})
+ expect(result.pending).toMatchObject({id:row.pending!.id,uncertain:true})
+})
+
 async function prepared(conversationId?: string) {
   const store = new DraftStore(crypto.randomUUID());
   let row = await store.open({ conversationId });

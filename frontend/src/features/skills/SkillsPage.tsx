@@ -1,3 +1,4 @@
+import { request } from '../../shared/auth/auth';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Upload } from 'lucide-react';
@@ -126,7 +127,7 @@ export function SkillsPage() {
     setBusy(true);
     setError('');
     try {
-      const response = await fetch(`/api/skills/${encodeURIComponent(skill.name)}/export`);
+      const response = await request(`/api/skills/${encodeURIComponent(skill.name)}/export`);
       if (!response.ok) {
         const result = await response.json();
         throw new Error(result.detail || '导出失败');

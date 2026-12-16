@@ -1,3 +1,5 @@
+import { CircleCheck, CircleAlert, Clock, RefreshCw } from 'lucide-react';
+import { ModelHealth } from './ModelHealth';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useResource } from '../../shared/api/api';
@@ -21,6 +23,7 @@ export type Readiness = {
       directories: { ok: boolean; items: Record<string, boolean | string> };
     };
     execution: {
+      detail?: string;
       ok: boolean;
       state: 'ready' | 'busy' | 'offline';
       worker_lease: boolean;
@@ -28,7 +31,13 @@ export type Readiness = {
       heartbeat_seconds: number | null;
       redis: Record<string, { ok: boolean; detail?: string }>;
     };
-    backlog: { ok: boolean; queued_runs: number; due_dispatches: number; retrying_dispatches: number };
+    backlog: {
+      detail?: string;
+      ok: boolean;
+      queued_runs: number;
+      due_dispatches: number;
+      retrying_dispatches: number;
+    };
   };
 };
 
@@ -52,7 +61,12 @@ export type BackupRecord = {
   operations: { id: string; kind: string; state: string; phase: string; database: string }[];
   restore: { checked: boolean; passed: boolean; failed_checks: string[]; database: string };
 };
-export type BackupRecords = { available: boolean; detail?: string; items: BackupRecord[]; truncated: boolean };
+export type BackupRecords = {
+  available: boolean;
+  detail?: string;
+  items: BackupRecord[];
+  truncated: boolean;
+};
 
 const backupStatus: Record<BackupRecord['status'], string> = {
   verified: '已校验并有隔离恢复',
@@ -64,24 +78,44 @@ type RowTone = 'ok' | 'idle' | 'error';
 
 const toneText: Record<RowTone, string> = { ok: '正常', idle: '空闲', error: '未就绪' };
 
-function Row({ label, ok, tone, detail }: { label: string; ok?: boolean; tone?: RowTone; detail?: string }) {
+function Row({
+  label,
+  ok,
+  tone,
+  detail,
+}: {
+  label: string;
+  ok?: boolean;
+  tone?: RowTone;
+  detail?: React.ReactNode;
+}) {
   const resolved: RowTone = tone ?? (ok ? 'ok' : 'error');
+  const Icon = resolved === 'idle' ? Clock : resolved === 'ok' ? CircleCheck : CircleAlert;
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line py-2.5 last:border-b-0">
-      <span className="w-24 shrink-0 text-xs font-medium text-control">{label}</span>
+      <span className="w-[126px] shrink-0 max-md:w-28 text-xs font-medium text-control">
+        {label}
+      </span>
       <StatusPill tone={resolved === 'ok' ? 'success' : resolved === 'idle' ? 'neutral' : 'danger'}>
+        <Icon className="mr-1" size={13} aria-hidden="true" />
         {toneText[resolved]}
       </StatusPill>
-      {detail && <span className="min-w-0 flex-1 break-words text-xs text-muted">{detail}</span>}
+      {detail && (
+        <span className="min-w-0 flex-1 [overflow-wrap:anywhere] text-xs text-muted max-md:basis-full">
+          {detail}
+        </span>
+      )}
     </div>
   );
 }
 
 export function SystemPage() {
   const [tick, setTick] = useState(0);
+  const [refresh, recheck] = useState(0);
   const guide = useFeatureGuide('使用说明', {
     purpose: '查看数据库、Redis、后台队列与执行器心跳等运行健康状态，以及近期备份核验记录。',
     steps: [
+      '基础依赖、队列与备份每 5 秒检查一次。模型稳定性只在打开页面、切换时间窗、重新检查或重试时更新。',
       '服务重启后中断的后台任务不会自动重跑，请前往「运行记录」按需手动恢复。',
     ],
   });
@@ -96,153 +130,283 @@ export function SystemPage() {
   }, []);
 
   const layers = data?.layers;
-  const statusTone = data?.status === 'ready' ? 'success' : data?.status === 'blocked' ? 'danger' : 'warning';
+  const statusTone =
+    data?.status === 'ready' ? 'success' : data?.status === 'blocked' ? 'danger' : 'warning';
   const verifiedBackups = backups.data?.available
     ? backups.data.items.filter((item) => item.status === 'verified').length
     : null;
-  const heartbeatTone: RowTone = layers?.execution.heartbeat_seconds !== null
-    ? 'ok'
-    : layers?.execution.state === 'offline'
-      ? 'error'
-      : layers?.execution.active_runs === 0
-        ? 'idle'
-        : 'error';
+  const heartbeatTone: RowTone =
+    layers?.execution.heartbeat_seconds != null
+      ? 'ok'
+      : layers?.execution.state === 'offline'
+        ? 'error'
+        : layers?.execution.active_runs === 0
+          ? 'idle'
+          : 'error';
   return (
     <>
       <PageTitle title="系统与维护">
-        <Button className="button-secondary" onClick={() => setTick((value) => value + 1)}>重新检查</Button>
+        {guide.trigger}
+        <Button
+          className="button-secondary"
+          onClick={() => {
+            setTick((v) => v + 1);
+            recheck((v) => v + 1);
+          }}
+        >
+          <RefreshCw size={15} />
+          重新检查
+        </Button>
       </PageTitle>
+      {guide.panel}
       <ErrorBox message={error} />
       <p className="mt-0 mb-4 text-xs text-muted">
-        任务进度与结果仍以运行记录为准；本页只读展示当前运行条件，不领取、批准或恢复任何任务。
+        只读呈现系统运行条件、访问保护、模型服务稳定性与备份记录，不领取、批准或恢复任何任务。
       </p>
       {loading && !data && <Loading />}
       {data && layers && (
-        <div className="grid gap-4">
-          <section className="card rounded-xl border border-line bg-white p-5 max-md:p-4" aria-label="总体状态">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="grid grid-cols-1 gap-[18px]">
+          <section
+            className="card overflow-hidden rounded-xl border border-line bg-white tabular-nums"
+            aria-label="总体状态"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-canvas px-5 py-3.5 max-md:px-3.5">
               <div className="flex flex-wrap items-center gap-2.5">
                 <StatusPill tone={statusTone}>{statusText[data.status]}</StatusPill>
-                <h2 className="m-0 text-base font-semibold">总体状态：{statusText[data.status]}</h2>
+                <h2
+                  className="m-0 text-[13px] font-medium"
+                  aria-label={'总体状态：' + statusText[data.status]}
+                >
+                  {data.status === 'ready'
+                    ? '全部基础服务与后台执行器在线'
+                    : data.status === 'blocked'
+                      ? '基础依赖存在异常，请先排查'
+                      : '请检查执行器与队列'}
+                </h2>
               </div>
               <span className="text-xs text-muted">
-                检查时间 {new Date(data.checked_at * 1000).toLocaleString()}
+                检查时间 {new Date(data.checked_at * 1000).toLocaleString('zh-CN')}
                 {data.cached ? '（短缓存）' : ''}
               </span>
             </div>
-            <div className="mt-4 grid grid-cols-2 gap-2.5 md:grid-cols-4 [&>div]:min-w-0 [&>div]:rounded-lg [&>div]:bg-canvas [&>div]:px-3 [&>div]:py-2.5">
+            <div className="grid grid-cols-2 md:grid-cols-4 [&>div]:min-w-0 [&>div]:border-line [&>div]:px-5 [&>div]:py-3.5 max-md:[&>div]:px-3.5 md:[&>div:not(:last-child)]:border-r max-md:[&>div:nth-child(odd)]:border-r max-md:[&>div:nth-child(-n+2)]:border-b [&_small]:text-xs [&_small]:text-muted">
               <div>
                 <span className="block text-[11px] text-muted">数据库版本</span>
-                <strong className="mt-0.5 block font-mono text-base text-ink">
+                <strong className="mt-1 block leading-tight font-mono text-xl text-ink">
                   {layers.foundation.migration.current ?? '未就绪'}
                 </strong>
+                <small>
+                  {layers.foundation.migration.ok ? '与当前代码一致' : '请检查迁移状态'}
+                </small>
               </div>
               <div>
                 <span className="block text-[11px] text-muted">执行器状态</span>
-                <strong className="mt-0.5 block text-sm font-semibold text-ink">
-                  {layers.execution.state === 'ready' ? '空闲可接单' : layers.execution.state === 'busy' ? `执行中 (${layers.execution.active_runs})` : '离线'}
+                <strong className="mt-1 block leading-tight text-sm font-semibold text-ink">
+                  {layers.execution.state === 'ready'
+                    ? '空闲可接单'
+                    : layers.execution.state === 'busy'
+                      ? `执行中 (${layers.execution.active_runs})`
+                      : '离线'}
                 </strong>
+                <small>{layers.execution.worker_lease ? 'Worker 租约有效' : '无有效租约'}</small>
               </div>
               <div>
                 <span className="block text-[11px] text-muted">排队与积压</span>
-                <strong className="mt-0.5 block text-base text-ink">
-                  {layers.backlog.queued_runs} <small className="text-xs font-normal text-muted">个排队</small>
+                <strong className="mt-1 block leading-tight text-xl text-ink">
+                  {layers.backlog.queued_runs ?? '—'}{' '}
+                  <small className="text-xs font-normal text-muted">个排队</small>
                 </strong>
+                <small>
+                  {layers.backlog.due_dispatches ?? '—'} 待投递 ·{' '}
+                  {layers.backlog.retrying_dispatches ?? '—'} 重试
+                </small>
               </div>
               <div>
                 <span className="block text-[11px] text-muted">已校验备份</span>
-                <strong className="mt-0.5 block text-base text-ink">
+                <strong className="mt-1 block leading-tight text-xl text-ink">
                   {verifiedBackups === null ? '—' : `${verifiedBackups} 份`}
                 </strong>
+                <small>
+                  {verifiedBackups === null
+                    ? '暂无可用记录'
+                    : `共 ${backups.data?.items.length} 份记录`}
+                </small>
               </div>
             </div>
           </section>
 
-          <div className="grid gap-4 md:grid-cols-2">
-            <section className="card min-w-0 rounded-xl border border-line bg-white p-5 max-md:p-4" aria-label="基础依赖">
-              <h2 className="m-0 mb-2 text-base font-semibold">基础依赖</h2>
+          <ModelHealth refresh={refresh} />
+          <div className="grid gap-[18px] md:grid-cols-2">
+            <section
+              className="card min-w-0 rounded-xl border border-line bg-white p-5 max-md:p-4"
+              aria-label="基础依赖"
+            >
+              <h2 className="m-0 mb-2 flex items-center justify-between text-base font-semibold">
+                基础依赖{' '}
+                <span className="text-xs text-control">
+                  {
+                    [
+                      layers.process,
+                      layers.foundation.database,
+                      layers.foundation.migration,
+                      layers.foundation.receipts,
+                      layers.foundation.directories,
+                    ].filter((item) => item.ok).length
+                  }{' '}
+                  / 5 正常
+                </span>
+              </h2>
               <Row label="API 进程" ok={layers.process.ok} detail="能响应请求即表示进程存活" />
-              <Row label="业务库" ok={layers.foundation.database.ok} detail={layers.foundation.database.detail || 'PostgreSQL 业务库可连接'} />
-              <Row label="数据库版本" ok={layers.foundation.migration.ok}
-                detail={layers.foundation.migration.ok
-                  ? `当前 ${layers.foundation.migration.current}`
-                  : layers.foundation.migration.detail
-                    ?? `当前 ${layers.foundation.migration.current ?? '未知'} / 期望 ${layers.foundation.migration.head ?? '未知'}`} />
-              <Row label="回执库" ok={layers.foundation.receipts.ok} detail={layers.foundation.receipts.detail || '独立模型账本库可连接'} />
-              <Row label="工作目录" ok={layers.foundation.directories.ok}
+              <Row
+                label="业务库"
+                ok={layers.foundation.database.ok}
+                detail={layers.foundation.database.detail || 'PostgreSQL 业务库可连接'}
+              />
+              <Row
+                label="数据库版本"
+                ok={layers.foundation.migration.ok}
+                detail={
+                  layers.foundation.migration.ok
+                    ? `当前 ${layers.foundation.migration.current}`
+                    : (layers.foundation.migration.detail ??
+                      `当前 ${layers.foundation.migration.current ?? '未知'} / 期望 ${layers.foundation.migration.head ?? '未知'}`)
+                }
+              />
+              <Row
+                label="回执库"
+                ok={layers.foundation.receipts.ok}
+                detail={layers.foundation.receipts.detail || '独立模型账本库可连接'}
+              />
+              <Row
+                label="工作目录"
+                ok={layers.foundation.directories.ok}
                 detail={Object.entries(layers.foundation.directories.items ?? {})
                   .filter(([key]) => key.endsWith('_path'))
                   .map(([key, value]) => `${key.replace('_path', '')}: ${value || '未配置'}`)
-                  .join('；')} />
+                  .join('；')}
+              />
             </section>
 
-            <div className="grid min-w-0 gap-4">
-              <section className="card min-w-0 rounded-xl border border-line bg-white p-5 max-md:p-4" aria-label="执行就绪">
-                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="m-0 text-base font-semibold">执行就绪</h2>
-                  <span className="text-xs text-control">{executionText[layers.execution.state]}</span>
-                </div>
-                <Row label="Worker 租约" ok={layers.execution.worker_lease} detail="同一库只允许一个 Worker 实例" />
-                <Row label="正在执行" ok detail={`${layers.execution.active_runs} 个任务`} />
-                <Row label="最近心跳" tone={heartbeatTone}
-                  detail={layers.execution.heartbeat_seconds === null
-                    ? (layers.execution.state === 'offline' ? 'Worker 未启动' : '当前无在途任务（空闲正常）')
-                    : `${layers.execution.heartbeat_seconds} 秒前`} />
-                {Object.entries(layers.execution.redis ?? {}).map(([name, item]) => (
-                  <Row key={name} label={name === 'broker' ? '任务队列' : '实时通道'} ok={item.ok}
-                    detail={item.ok ? (name === 'broker' ? 'Celery Broker (Redis) 已连接' : 'SSE 事件桥 (Redis) 已连接') : item.detail} />
-                ))}
-              </section>
+            <section
+              className="card min-w-0 rounded-xl border border-line bg-white p-5 max-md:p-4"
+              aria-label="执行器与队列"
+            >
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="m-0 text-base font-semibold">执行器与队列</h2>
+                <Link className="button button-secondary button-compact" to="/runs">
+                  查看运行记录 ↗
+                </Link>
+              </div>
+              <Row
+                label="Worker 执行器"
+                ok={layers.execution.state === 'ready' || layers.execution.state === 'busy'}
+                detail={
+                  layers.execution.detail ??
+                  executionText[layers.execution.state] +
+                    ' · ' +
+                    layers.execution.active_runs +
+                    ' 个在途任务'
+                }
+              />
+              <Row
+                label="Worker 租约"
+                ok={layers.execution.worker_lease}
+                detail="同一库只允许一个 Worker 实例"
+              />
 
-              <section className="card min-w-0 rounded-xl border border-line bg-white p-5 max-md:p-4" aria-label="排队与积压">
-                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="m-0 text-base font-semibold">排队与积压</h2>
-                    {guide.trigger}
-                  </div>
-                  <Link className="button button-secondary button-compact" to="/runs">查看运行记录 ↗</Link>
-                </div>
-                {guide.panel}
-                <Row label="排队任务" ok detail={`${layers.backlog.queued_runs} 个`} />
-                <Row label="待投递" ok={layers.backlog.due_dispatches === 0}
-                  detail={`${layers.backlog.due_dispatches} 个到期未发出`} />
-                <Row label="投递重试" ok={layers.backlog.retrying_dispatches === 0}
-                  detail={`${layers.backlog.retrying_dispatches} 个正在重试`} />
-              </section>
-            </div>
+              <Row
+                label="最近心跳"
+                tone={heartbeatTone}
+                detail={
+                  layers.execution.heartbeat_seconds == null
+                    ? !layers.execution.state
+                      ? '心跳不可用'
+                      : layers.execution.state === 'offline'
+                        ? 'Worker 未启动'
+                        : '当前无在途任务（空闲正常）'
+                    : `${layers.execution.heartbeat_seconds} 秒前`
+                }
+              />
+              {Object.entries(layers.execution.redis ?? {}).map(([name, item]) => (
+                <Row
+                  key={name}
+                  label={name === 'broker' ? 'Redis 队列（broker）' : 'Redis 事件（events）'}
+                  ok={item.ok}
+                  detail={
+                    item.ok
+                      ? name === 'broker'
+                        ? 'Celery Broker (Redis) 已连接'
+                        : 'SSE 事件桥 (Redis) 已连接'
+                      : item.detail
+                  }
+                />
+              ))}
+              <Row
+                label="排队与投递积压"
+                ok={
+                  layers.backlog.ok &&
+                  layers.backlog.due_dispatches === 0 &&
+                  layers.backlog.retrying_dispatches === 0
+                }
+                detail={
+                  layers.backlog.detail ?? (
+                    <>
+                      <span>{layers.backlog.queued_runs ?? '—'} 个</span>排队 ·{' '}
+                      {layers.backlog.due_dispatches ?? '—'} 待投递 ·{' '}
+                      {layers.backlog.retrying_dispatches ?? '—'} 重试
+                    </>
+                  )
+                }
+              />
+            </section>
           </div>
 
-          <section className="card min-w-0 rounded-xl border border-line bg-white p-5 max-md:p-4" aria-label="备份与恢复">
-            <h2 className="m-0 mb-2 text-base font-semibold">备份与恢复</h2>
+          <section
+            className="card min-w-0 rounded-xl border border-line bg-white p-5 max-md:p-4"
+            aria-label="备份与恢复"
+          >
+            <h2 className="m-0 mb-2 text-base font-semibold">备份与恢复核验</h2>
             <ErrorBox message={backups.error} />
             {backups.loading && !backups.data && <Loading />}
             {backups.data && !backups.data.available && (
-              <p className="m-0 text-sm text-muted">{backups.data.detail}。</p>
+              <p className="m-0 text-sm text-muted">
+                {backups.data.detail || '未检测到备份目录或备份记录'}。
+              </p>
             )}
             {backups.data?.available && (
               <>
-                {backups.data.items.length === 0 && <p className="m-0 text-sm text-muted">尚无备份记录。</p>}
+                {backups.data.items.length === 0 && (
+                  <p className="m-0 text-sm text-muted">尚无备份记录。</p>
+                )}
                 {backups.data.items.length > 0 && (
-                  <div className="scrollbar-subtle max-h-[260px] divide-y divide-line overflow-y-auto overscroll-contain pr-1">
+                  <div className="scrollbar-subtle max-h-[260px] divide-y divide-line overflow-y-auto overscroll-contain pr-1 max-md:overscroll-auto [overflow-wrap:anywhere]">
                     {backups.data.items.map((record) => (
                       <div key={record.id} className="py-2.5 first:pt-1 last:pb-1">
                         <div className="flex flex-wrap items-center gap-2 text-sm">
                           <span className="font-mono text-xs">{record.id}</span>
                           <span className="text-xs text-muted">
-                            {record.created_at ? new Date(record.created_at).toLocaleString() : '时间未知'}
+                            {record.created_at
+                              ? new Date(record.created_at).toLocaleString('zh-CN')
+                              : '时间未知'}
                           </span>
-                          {record.format && <span className="text-xs text-muted">格式 {record.format}</span>}
-                          <StatusPill tone={record.status === 'verified' ? 'success' : 'warning'}>
+                          {record.format && (
+                            <span className="text-xs text-muted">格式 {record.format}</span>
+                          )}
+                          <StatusPill tone={record.status === 'verified' ? 'success' : record.status === 'incomplete' ? 'danger' : 'warning'}>
                             {backupStatus[record.status]}
                           </StatusPill>
                         </div>
                         <p className="mt-1 mb-0 text-xs text-muted">
                           {record.detail}
-                          {record.restore.failed_checks.length > 0 && `；未通过：${record.restore.failed_checks.join('、')}`}
+                          {record.restore.failed_checks.length > 0 &&
+                            `；未通过：${record.restore.failed_checks.join('、')}`}
                         </p>
                         {record.operations.map((operation) => (
                           <p key={operation.id} className="m-0 text-xs text-muted">
                             操作 {operation.kind} · {operation.state}
+                            {operation.phase && operation.phase !== operation.state
+                              ? ' · ' + operation.phase
+                              : ''}
                             {operation.database ? ` · ${operation.database}` : ''}
                           </p>
                         ))}
@@ -250,12 +414,15 @@ export function SystemPage() {
                     ))}
                   </div>
                 )}
-                {backups.data.truncated && <p className="mt-2 mb-0 text-xs text-muted">仅显示最近的记录。</p>}
+                {backups.data.truncated && (
+                  <p className="mt-2 mb-0 text-xs text-muted">仅显示最近的记录。</p>
+                )}
               </>
             )}
             <p className="mt-3 mb-0 border-t border-line pt-2.5 text-xs text-muted">
-              创建与校验由本机命令执行（<code>./scripts/backup.ps1</code>、独立校验 <code>./scripts/verify_backup.ps1</code>）；
-              网页只读展示结果，不控制 Docker，也不覆盖正式库。
+              创建与校验由本机命令执行（<code>./scripts/backup.ps1</code>、独立校验{' '}
+              <code>./scripts/verify_backup.ps1</code>）； 网页只读展示结果，不控制
+              Docker，也不覆盖正式库。
             </p>
           </section>
         </div>

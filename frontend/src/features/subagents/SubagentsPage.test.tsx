@@ -60,6 +60,7 @@ function serve(initial: Role[] = [], conflict = false, mcp = false) {
         .filter((row) => !row.deleted);
       return Response.json(updated);
     }
+    if (url === '/api/auth/session') return Response.json({auth_enabled:false, authenticated:true, username:null, session_expires_at:null});
     if (url === '/api/settings')
       return Response.json({
         model: 'offline',
@@ -191,7 +192,7 @@ it('preserves frozen group membership when only editing the prompt and links to 
 it('opens a concise directory with optional templates and no forced role or inline form', async () => {
   serve();
   open('/preferences');
-  await userEvent.click(screen.getByRole('link', { name: '智能体设置' }));
+  await userEvent.click(await screen.findByRole('link', { name: '智能体设置' }));
   await userEvent.click(screen.getByRole('link', { name: '子智能体' }));
   expect(await screen.findByRole('heading', { name: '子智能体管理', level: 2 })).toBeVisible();
   expect(await screen.findByText('尚无子Agent配置')).toBeVisible();

@@ -32,6 +32,7 @@ function serve(conflict = false) {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === '/api/auth/session') return Response.json({auth_enabled:false, authenticated:true, username:null, session_expires_at:null});
       if (path === '/api/settings')
         return Response.json({
           model: 'offline',

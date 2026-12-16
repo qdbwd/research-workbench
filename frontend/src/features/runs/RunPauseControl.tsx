@@ -24,7 +24,7 @@ export function RunPauseControl({ run, onChanged, toolbar = false, onError }: {
   const button = (
       <Button
         className={toolbar
-          ? 'button-secondary button-compact shrink-0 whitespace-nowrap border-[#cde0d8] bg-[#eef5f2] text-xs text-brand'
+          ? 'button-secondary button-compact shrink-0 whitespace-nowrap text-xs'
           : 'quiet button-quiet small shrink-0 whitespace-nowrap text-xs'}
         disabled={busy || pending || run.cancel_requested}
         onClick={async () => {

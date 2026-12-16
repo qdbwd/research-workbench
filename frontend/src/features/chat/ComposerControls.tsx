@@ -45,6 +45,7 @@ type Props = {
   addons?: ComposerAddon[];
   toolbarAddon?: ReactNode;
   submitLabel?: string;
+  cooldownId?: string;
   onManageMaterials?: () => void;
   composerReady: boolean;
   permission: string;
@@ -483,7 +484,7 @@ export function ComposerControls(props: Props) {
 
           {props.steer && <Button type="button" variant="secondary" compact
             className="h-8 shrink-0 rounded-full px-2.5 text-xs text-brand max-md:px-1.5 max-[480px]:size-[30px] max-[480px]:justify-center max-[480px]:p-0"
-            aria-label="插话引导当前任务" title="插话引导（Alt+Enter）" disabled={props.steer.disabled}
+            aria-label="插话引导当前任务" title="插话引导（Alt+Enter）" disabled={props.steer.disabled} aria-describedby={props.cooldownId}
             onClick={props.steer.activate}><CornerDownLeft size={14} aria-hidden="true" /><span className="max-[480px]:hidden">插话</span></Button>}
           {props.primary ? <Button type="button"
             className={`icon-button size-8 shrink-0 rounded-full p-1.5 ${props.primary.kind === 'stop' ? 'border-[#f3c8c4]! bg-[#fdf2f2]! text-[#a03e36]!' : ''}`}
@@ -493,7 +494,7 @@ export function ComposerControls(props: Props) {
             {props.primary.kind === 'stop' ? <Square size={13} fill="currentColor" aria-hidden="true" /> : <Play size={15} fill="currentColor" aria-hidden="true" />}
           </Button> : <Button
             className="send icon-button size-8 shrink-0 rounded-full p-1.5"
-            disabled={props.disabled}
+            disabled={props.disabled} aria-describedby={props.cooldownId}
             type="submit"
             aria-label={props.editingQueued ? '保存排队修改' : props.submitLabel ?? (props.queueing ? '加入排队' : '发送')}
             title={props.busy ? '提交中…' : props.queueing ? 'Enter 加入排队' : 'Enter 发送，Shift + Enter 换行'}

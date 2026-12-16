@@ -1,10 +1,17 @@
 import { Button } from '../../shared/ui/Button';
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
-import { ArrowUpRight, RotateCcw, Square } from 'lucide-react';
+import { RefreshCw, ArrowUpRight, RotateCcw, Square } from 'lucide-react';
 import { messageOf, send, statusText, terminal, useResource } from '../../shared/api/api';
 import { RunPauseControl } from './RunPauseControl';
-import { Badge, ErrorBox, Loading, Markdown, PageTitle, ResourceUnavailable } from '../../shared/ui/components';
+import {
+  Badge,
+  ErrorBox,
+  Loading,
+  Markdown,
+  PageTitle,
+  ResourceUnavailable,
+} from '../../shared/ui/components';
 import { BackLink } from '../../shared/ui/Workbench';
 import { StatusPill } from '../../shared/ui/StatusPill';
 import type { Budgets, Run } from '../../shared/types/types';
@@ -16,7 +23,6 @@ import { RunDiagnostics } from './RunDiagnostics';
 import { useRunDetails } from './useRunDetails';
 import { DeleteRunButton, RemovedRun } from './DeleteRun';
 import { isAutomaticResearch, runKindLabels, runTitle } from './runPresentation';
-
 
 export { ActivityRunsPage as RunsPage } from '../activity/ActivityRunsPage';
 
@@ -35,20 +41,33 @@ function RunResult({ answer }: { answer: string }) {
     observer.observe(content);
     return () => observer.disconnect();
   }, [answer]);
-  return <section className="mb-5 min-w-0 rounded-xl border border-line bg-white p-5 max-md:p-4">
-    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-      <h2 className="m-0 text-base font-semibold">本次结果</h2>
-      {overflowing && <Button className="button-quiet text-xs" aria-expanded={expanded}
-        onClick={() => setExpanded((value) => !value)}>
-        {expanded ? '收起为定高滚动' : '展开全高'}
-      </Button>}
-    </div>
-    <div ref={body} className={`min-w-0 [&_pre]:overflow-x-auto ${overflowing
-      ? `rounded-lg border border-line bg-[#fafbf9] p-4 ${expanded ? '' : 'scrollbar-subtle max-h-[300px] overflow-y-auto overscroll-contain'}`
-      : ''}`} tabIndex={overflowing && !expanded ? 0 : undefined}>
-      <Markdown text={answer} />
-    </div>
-  </section>;
+  return (
+    <section className="mb-5 min-w-0 rounded-xl border border-line bg-white p-5 max-md:p-4">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="m-0 text-base font-semibold">本次结果</h2>
+        {overflowing && (
+          <Button
+            className="button-quiet text-xs"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((value) => !value)}
+          >
+            {expanded ? '收起为定高滚动' : '展开全高'}
+          </Button>
+        )}
+      </div>
+      <div
+        ref={body}
+        className={`min-w-0 [&_pre]:overflow-x-auto ${
+          overflowing
+            ? `rounded-lg border border-line bg-[#fafbf9] p-4 ${expanded ? '' : 'scrollbar-subtle max-h-[300px] overflow-y-auto overscroll-contain'}`
+            : ''
+        }`}
+        tabIndex={overflowing && !expanded ? 0 : undefined}
+      >
+        <Markdown text={answer} />
+      </div>
+    </section>
+  );
 }
 
 function ResumeControls({ run, onChanged }: { run: Run; onChanged: () => void }) {
@@ -140,11 +159,22 @@ export function RunPage() {
       <>
         <BackLink to="/runs">返回运行记录</BackLink>
         <PageTitle title="研发任务登记">
-          {run.outcome.research_task_id && <Link className="button button-secondary" to={`/research/${run.outcome.research_task_id}`}>打开研发工作台</Link>}
+          {run.outcome.research_task_id && (
+            <Link
+              className="button button-secondary"
+              to={`/research/${run.outcome.research_task_id}`}
+            >
+              打开研发工作台
+            </Link>
+          )}
         </PageTitle>
         <section className="rounded-xl border border-line bg-white p-5">
           <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{run.task}</p>
-          {run.conversation_id && <Link className="mt-3 inline-block" to={`/chat/${run.conversation_id}`}>返回会话</Link>}
+          {run.conversation_id && (
+            <Link className="mt-3 inline-block" to={`/chat/${run.conversation_id}`}>
+              返回会话
+            </Link>
+          )}
         </section>
       </>
     );
@@ -172,99 +202,154 @@ export function RunPage() {
         <TaskActivity key={`activity:${run.id}`} run={run} refreshKey={detailsKey} />
       </>
     );
-  const tone = ['paused', 'waiting_input', 'waiting_children'].includes(run.status) ? 'warning'
-    : ['completed', 'running'].includes(run.status) ? 'success' : terminal(run.status) ? 'danger' : 'neutral';
+  const tone = ['paused', 'waiting_input', 'waiting_children'].includes(run.status)
+    ? 'warning'
+    : ['completed', 'running'].includes(run.status)
+      ? 'success'
+      : terminal(run.status)
+        ? 'danger'
+        : 'neutral';
   return (
     <>
       <BackLink to="/runs">返回运行记录</BackLink>
-      <PageTitle title="任务详情">
-        <div className="flex flex-wrap items-center gap-2">
-          <DeleteRunButton run={run} leave />
-          <Button className="secondary button-secondary" onClick={refresh}>
-            刷新
-          </Button>
-        </div>
-      </PageTitle>
-      <ErrorBox message={error || result.error} />
-      {run.status === 'queued' && <RunBlocking runId={run.id} />}
-      <section className="mb-5 min-w-0 rounded-xl border border-line bg-white p-5 max-md:p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line pb-3 text-xs">
+      <div role="group" aria-label="运行操作">
+        <PageTitle title="任务详情">
           <div className="flex flex-wrap items-center gap-2">
-            <StatusPill tone={tone}>{statusText[run.status] ?? run.status}</StatusPill>
-            <span className="rounded-full border border-line bg-canvas px-2 py-0.5 text-control">
-              {isAutomaticResearch(run) ? '研发自动任务' : runKindLabels[run.kind]}
-            </span>
-            <time dateTime={run.created_at} className="text-muted">{new Date(run.created_at).toLocaleString('zh-CN')}</time>
-          </div>
-          <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5" role="group" aria-label="运行操作">
-            <RunPauseControl key={run.id} run={run} onChanged={refresh} toolbar onError={setError} />
-            {!terminal(run.status) && <Button type="button" variant="secondary" compact
-              className="border-[#f5c2c0] bg-[#fef2f2] text-xs text-danger" disabled={stopping || run.cancel_requested}
-              onClick={async () => {
-                setStopping(true);
-                setError('');
-                try {
-                  await send(`/api/runs/${run.id}/cancel`);
-                  refresh();
-                } catch (failure) {
-                  setError(messageOf(failure));
-                } finally { setStopping(false); }
-              }}>
-              <Square size={12} aria-hidden="true" /> 停止本次任务
-            </Button>}
-            {run.conversation_id && <Link className="button button-secondary button-compact text-xs" to={`/chat/${run.conversation_id}`}>
-              回到对话 <ArrowUpRight size={13} aria-hidden="true" />
-            </Link>}
-            {run.outcome.source_id && (
-              <Link className="button button-secondary button-compact text-xs" to={`/sources/${run.outcome.source_id}`}>查看来源材料 →</Link>
+            <RunPauseControl
+              key={run.id}
+              run={run}
+              onChanged={refresh}
+              toolbar
+              onError={setError}
+            />
+            {!terminal(run.status) && (
+              <Button
+                type="button"
+                variant="danger"
+                compact
+                disabled={stopping || run.cancel_requested}
+                onClick={async () => {
+                  setStopping(true);
+                  setError('');
+                  try {
+                    await send(`/api/runs/${run.id}/cancel`);
+                    refresh();
+                  } catch (failure) {
+                    setError(messageOf(failure));
+                  } finally {
+                    setStopping(false);
+                  }
+                }}
+              >
+                <Square size={12} aria-hidden="true" /> 停止本次任务
+              </Button>
             )}
+            <DeleteRunButton run={run} leave />
+            <Button variant="secondary" compact onClick={refresh}>
+              <RefreshCw size={14} />
+              刷新
+            </Button>
           </div>
-        </div>
-        <h2 className="mt-3.5 mb-1 text-[17px] font-semibold whitespace-pre-wrap [overflow-wrap:anywhere]">{runTitle(run)}</h2>
-        {run.input?.research?.branch_name && <p className="mt-0 mb-3.5 text-xs text-muted">分支 {run.input.research.branch_name}</p>}
-        <div className="grid grid-cols-2 gap-2 md:grid-cols-4 [&>div]:min-w-0 [&>div]:rounded-lg [&>div]:bg-canvas [&>div]:px-3 [&>div]:py-2 [&_strong]:block [&_strong]:text-xl [&_strong]:font-semibold [&_strong]:text-brand [&_small]:text-xs [&_small]:font-normal [&_small]:text-control [&_span]:text-xs [&_span]:text-muted">
-            <div>
-              <strong>
-                {run.model_usage?.root_used ?? '—'}
-                {run.kind !== 'material' && <small> / {run.budgets.model_requests}</small>}
-              </strong>
-              <span>模型请求</span>
+        </PageTitle>
+        <ErrorBox message={error || result.error} />
+        {run.status === 'queued' && <RunBlocking runId={run.id} />}
+        <section
+          aria-label="任务摘要"
+          className="mb-5 min-w-0 rounded-xl border border-line bg-white p-5 max-md:p-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line pb-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <StatusPill tone={tone}>{statusText[run.status] ?? run.status}</StatusPill>
+              <span className="rounded-full border border-line bg-canvas px-2 py-0.5 text-control">
+                {isAutomaticResearch(run) ? '研发自动任务' : runKindLabels[run.kind]}
+              </span>
+              <time dateTime={run.created_at} className="text-muted">
+                {new Date(run.created_at).toLocaleString('zh-CN')}
+              </time>
             </div>
-            <div>
-              <strong>
-                {run.tool_calls}
-                <small> / {run.budgets.tool_calls}</small>
-              </strong>
-              <span>工具尝试</span>
+            <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
+              {run.conversation_id && (
+                <Link
+                  className="button button-secondary button-compact text-xs"
+                  to={`/chat/${run.conversation_id}`}
+                >
+                  回到对话 <ArrowUpRight size={13} aria-hidden="true" />
+                </Link>
+              )}
+              {run.outcome.source_id && (
+                <Link
+                  className="button button-secondary button-compact text-xs"
+                  to={`/sources/${run.outcome.source_id}`}
+                >
+                  查看来源材料 →
+                </Link>
+              )}
             </div>
-            <div>
-              <strong>
-                {run.searches}
-                <small> / {run.budgets.searches}</small>
-              </strong>
-              <span>搜索调用</span>
-            </div>
-            <div>
-              <strong>
-                {(run.active_ms / 1000).toFixed(1)}
-                <small> 秒</small>
-              </strong>
-              <span>活跃执行时间</span>
-            </div>
-        </div>
-        {run.kind === 'material' && <p className="mt-2 mb-0 text-xs text-muted">材料下载与解析不调用大模型。</p>}
-        {run.stop_reason && (
-          <p className="notice border-l-[3px] border-[#c0a76b] bg-[#f5f0e0] px-4 py-3 text-[13px] [overflow-wrap:anywhere]">
-            停止原因：{run.stop_reason}
-          </p>
-        )}
-      </section>
-      <div className="mb-4 inline-flex max-w-full flex-wrap rounded-xl border border-line bg-white p-1 text-xs font-medium" role="tablist" aria-label="任务视图">
+          </div>
+          <h2 className="mt-3.5 mb-1 text-base leading-normal font-semibold whitespace-pre-wrap [overflow-wrap:anywhere]">
+            {runTitle(run)}
+          </h2>
+          {run.input?.research?.branch_name && (
+            <p className="mt-0 mb-3.5 text-xs text-muted">分支 {run.input.research.branch_name}</p>
+          )}
+          <div className="mt-3.5 grid grid-cols-2 gap-3 tabular-nums md:grid-cols-4">
+            {(
+              [
+                ['模型请求', run.model_usage?.root_used, run.budgets.model_requests],
+                ['工具尝试', run.tool_calls, run.budgets.tool_calls],
+                ['搜索调用', run.searches, run.budgets.searches],
+                ['活跃执行时间', run.active_ms / 1000, run.budgets.active_seconds],
+              ] as const
+            ).map(([label, used, limit], index) => {
+              const material = run.kind === 'material';
+              const ratio = limit && used != null ? Math.min(100, (100 * used) / limit) : 0;
+              return (
+                <div key={label} className="min-w-0 rounded-[10px] bg-canvas px-[13px] py-[11px]">
+                  <strong className="block text-xl leading-tight font-semibold text-ink">
+                    {used == null ? '—' : index === 3 ? used.toFixed(1) : used}
+                    <small className="text-xs font-normal text-muted">
+                      {material && index === 0 ? '' : ' / ' + limit}
+                      {index === 3 ? ' 秒' : ''}
+                    </small>
+                  </strong>
+                  <div className="mt-1 flex justify-between text-[11.5px] text-muted">
+                    <span>{label}</span>
+                    {!material && used != null && limit > 0 && <span>{Math.round(ratio)}%</span>}
+                  </div>
+                  {!material && (
+                    <div className="mt-[7px] h-1 overflow-hidden rounded-full bg-line">
+                      <span
+                        className={
+                          'block h-full rounded-full ' + (ratio >= 90 ? 'bg-[#b45309]' : 'bg-brand')
+                        }
+                        style={{ width: ratio + '%' }}
+                      />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          {run.kind === 'material' && (
+            <p className="mt-2 mb-0 text-xs text-muted">材料下载与解析不调用大模型。</p>
+          )}
+          {run.stop_reason && (
+            <p className="notice border-l-[3px] border-[#c0a76b] bg-[#f5f0e0] px-4 py-3 text-[13px] [overflow-wrap:anywhere]">
+              停止原因：{run.stop_reason}
+            </p>
+          )}
+        </section>
+      </div>
+      <div
+        className="mb-4 flex gap-5 border-b border-line text-[13px] font-medium"
+        role="tablist"
+        aria-label="任务视图"
+      >
         <button
           type="button"
           role="tab"
           aria-selected={viewTab === 'overview'}
-          className={`rounded-lg px-3 py-1.5 ${viewTab === 'overview' ? 'bg-brand text-white' : 'text-control hover:bg-canvas'}`}
+          className="-mb-px border-b-2 border-transparent px-1 py-2.5 text-control hover:text-brand aria-selected:border-brand aria-selected:text-brand"
           onClick={() => setViewTab('overview')}
         >
           概览与产出
@@ -273,7 +358,7 @@ export function RunPage() {
           type="button"
           role="tab"
           aria-selected={viewTab === 'diagnostics'}
-          className={`rounded-lg px-3 py-1.5 ${viewTab === 'diagnostics' ? 'bg-brand text-white' : 'text-control hover:bg-canvas'}`}
+          className="-mb-px border-b-2 border-transparent px-1 py-2.5 text-control hover:text-brand aria-selected:border-brand aria-selected:text-brand"
           onClick={() => setViewTab('diagnostics')}
         >
           深度诊断
@@ -285,7 +370,7 @@ export function RunPage() {
         <>
           <ExecutionApprovals run={run} refreshKey={key} onChanged={refresh} />
           <RunQuestions run={run} refreshKey={key} onChanged={refresh} />
-          <RunChildren run={run} refreshKey={key} onChanged={refresh} />
+          <RunChildren key={`children:${run.id}`} run={run} refreshKey={key} onChanged={refresh} />
           {terminal(run.status) &&
             run.status !== 'completed' &&
             run.resumable !== false &&
@@ -303,7 +388,13 @@ export function RunPage() {
 
 export function RunArtifactPage() {
   const { runId, artifactId } = useParams();
-  return <RunArtifactView key={`${runId ?? ''}:${artifactId ?? ''}`} runId={runId} artifactId={artifactId} />;
+  return (
+    <RunArtifactView
+      key={`${runId ?? ''}:${artifactId ?? ''}`}
+      runId={runId}
+      artifactId={artifactId}
+    />
+  );
 }
 
 function RunArtifactView({ runId, artifactId }: { runId?: string; artifactId?: string }) {
@@ -311,7 +402,10 @@ function RunArtifactView({ runId, artifactId }: { runId?: string; artifactId?: s
   const [promoting, setPromoting] = useState<'library' | 'workspace' | null>(null);
   const [promoteError, setPromoteError] = useState('');
   const [savedSourceUrl, setSavedSourceUrl] = useState<string | null>(null);
-  const [savedWorkspace, setSavedWorkspace] = useState<{ workspace_path: string; viewer_url: string } | null>(null);
+  const [savedWorkspace, setSavedWorkspace] = useState<{
+    workspace_path: string;
+    viewer_url: string;
+  } | null>(null);
   const promoteAbort = useRef<AbortController | null>(null);
   useEffect(() => () => promoteAbort.current?.abort(), []);
   const result = useResource<{
@@ -353,7 +447,10 @@ function RunArtifactView({ runId, artifactId }: { runId?: string; artifactId?: s
       if (target === 'library' && response.source_url) {
         setSavedSourceUrl(response.source_url);
       } else if (target === 'workspace' && response.viewer_url && response.workspace_path) {
-        setSavedWorkspace({ workspace_path: response.workspace_path, viewer_url: response.viewer_url });
+        setSavedWorkspace({
+          workspace_path: response.workspace_path,
+          viewer_url: response.viewer_url,
+        });
       }
     } catch (failure) {
       if (!controller.signal.aborted) setPromoteError(messageOf(failure));
@@ -395,7 +492,10 @@ function RunArtifactView({ runId, artifactId }: { runId?: string; artifactId?: s
       {(libraryUrl || savedWorkspace) && (
         <div className="mb-4 flex min-w-0 flex-wrap items-center gap-3 rounded-lg border border-[#cde0d8] bg-[#f6faf8] px-4 py-3 text-sm">
           {libraryUrl && (
-            <Link className="button button-secondary button-compact shrink-0 text-xs" to={libraryUrl}>
+            <Link
+              className="button button-secondary button-compact shrink-0 text-xs"
+              to={libraryUrl}
+            >
               已保存到材料库 · 查看材料 →
             </Link>
           )}
@@ -471,9 +571,15 @@ function RunBlocking({ runId }: { runId: string }) {
   const { data, error } = useResource<RunBlockingState>(`/api/readiness/runs/${runId}`);
   if (error || !data || data.claimable) return null;
   return (
-    <p className="notice border-l-[3px] border-[#c0a76b] bg-[#f5f0e0] px-4 py-3 text-[13px] [overflow-wrap:anywhere]" role="status">
+    <p
+      className="notice border-l-[3px] border-[#c0a76b] bg-[#f5f0e0] px-4 py-3 text-[13px] [overflow-wrap:anywhere]"
+      role="status"
+    >
       还在排队：{data.detail}
-      {data.action ? ` · ${data.action}` : ''} <Link className="button button-secondary button-compact" to={data.href}>前往处理入口 →</Link>
+      {data.action ? ` · ${data.action}` : ''}{' '}
+      <Link className="button button-secondary button-compact" to={data.href}>
+        前往处理入口 →
+      </Link>
     </p>
   );
 }

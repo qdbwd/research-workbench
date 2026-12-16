@@ -1,5 +1,7 @@
 import { LayoutContext, useWorkspaceLayout } from '../shared/ui/layoutPreferences';
 import { ResizeHandle } from '../shared/ui/ResizeHandle';
+import {AuthProvider, AccountBar} from './AuthProvider'
+import {LoginPage} from '../features/auth/LoginPage'
 import { useCallback, useMemo, useState } from 'react';
 import {
   createBrowserRouter,
@@ -146,6 +148,7 @@ function WorkspaceLayout() {
               <Button className="button-quiet hidden justify-start gap-1.5 text-xs max-md:inline-flex"
                 type="button" onClick={() => setShowRecent(true)}><List size={16} /> 最近对话</Button>
             </nav>
+            <AccountBar />
             {showRecent && <Dialog title="最近对话" onClose={() => setShowRecent(false)}
               footer={<Link to="/conversations" className="button button-secondary" onClick={() => setShowRecent(false)}>查看全部会话</Link>}>
               <div className="mobile-conversations">
@@ -183,6 +186,8 @@ export default function App() {
   const [router] = useState(() =>
     createBrowserRouter(
       createRoutesFromElements(
+        <Route element={<AuthProvider />}>
+        <Route path="/login" element={<LoginPage />} />
         <Route element={<WorkspaceLayout />}>
           <Route path="/" element={<ConfiguredChatPage />} />
           {import.meta.env.DEV && <Route path="/dev/ui" element={<WorkbenchPreview />} />}
@@ -232,6 +237,7 @@ export default function App() {
               </p>
             }
           />
+        </Route>
         </Route>,
       ),
     ),

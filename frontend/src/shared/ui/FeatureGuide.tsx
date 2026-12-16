@@ -24,7 +24,7 @@ export function useFeatureGuide(
   const [open, setOpen] = useState(initiallyOpen);
   const id = useId();
   return {
-    trigger: <Button type="button" variant="brand" compact pill aria-expanded={open} aria-controls={id}
+    trigger: <Button type="button" variant="secondary" compact pill aria-expanded={open} aria-controls={id}
       onClick={() => setOpen(value => !value)}>
       <span>{label}</span>
       <span aria-hidden="true" className="inline-flex size-4 items-center justify-center rounded-full border border-brand/40 text-[10px] font-bold leading-none">?</span>

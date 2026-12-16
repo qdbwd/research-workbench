@@ -1,3 +1,4 @@
+import {limitWrites} from './writeCooldown';
 import { api, ApiError, messageOf, send } from '../../../shared/api/api';
 import type { DraftRecord, DraftStore } from './store';
 
@@ -142,6 +143,10 @@ export async function dispatchSubmission(store: SubmissionStore, scope: string, 
     if (!accepted.id) throw new Error('发送响应缺少任务身份。');
     return store.complete(scope, id, accepted.id);
   } catch (failure) {
+    if (failure instanceof ApiError && failure.status === 429) {
+      limitWrites(failure.retryAfterSeconds);
+      if (fresh && !pending?.uncertain) return store.updatePending(scope, id, 'rate_limited');
+    }
     // 首次请求的明确参数/权限拒绝可回到编辑；曾有丢失响应时继续保护原身份。
     const rejected = !pending?.uncertain && failure instanceof ApiError
       && ([400, 403, 404, 422].includes(failure.status)

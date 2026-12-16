@@ -34,7 +34,7 @@ PROMPT_EVENTS = {
     "approval_invalidated": "approval_resolved",
     "mcp_prepared": "approval_opened", "mcp_reviewed": "approval_opened", "mcp_decision": "approval_resolved",
 }
-MODEL_EVENTS = {"model_started", "reasoning_delta", "model_delta", "model_finished", "model_aborted"}
+MODEL_EVENTS = {"model_retrying", "model_fallback", "model_started", "reasoning_delta", "model_delta", "model_finished", "model_aborted"}
 TOOL_EVENTS = {"tool_started", "tool_finished", "tool_replayed", "tool_skipped", "browser_capture"}
 CHILD_EVENTS = {"child_started", "child_updated", "child_finished", "child_dispatched"}
 PROJECTED = set(TURN_EVENTS) | set(STEER_EVENTS) | set(PROMPT_EVENTS) | MODEL_EVENTS | TOOL_EVENTS | CHILD_EVENTS
@@ -128,22 +128,46 @@ def _item(kind, identity, **fields):
     return {"item": {"id": identity, "kind": kind, **fields}}
 
 
+def _has_open_retry(session, row, step):
+    # 只看上一个模型事件，避免每段增量都持久化一次空的完成通知。
+    previous = session.scalar(select(RunEvent).where(
+        RunEvent.run_id == row.run_id, RunEvent.sequence < row.sequence, RunEvent.kind.in_(MODEL_EVENTS),
+    ).order_by(RunEvent.sequence.desc()).limit(1))
+    return (previous is not None and previous.kind == "model_retrying"
+            and (_step_key(session, previous) or "stream") == step)
+
+
 def _model_items(session, row):
     step = _step_key(session, row) or "stream"
     reasoning = f"reasoning:{row.run_id}:{step}"
     answer = f"answer:{row.run_id}:{step}"
     if row.kind == "model_started":
         return [("item_started", _item("reasoning", reasoning, status="running"))]
+    retry = f"retrying:{row.run_id}:{step}"
+    if row.kind == "model_retrying":
+        fields = ("attempt", "max_attempts", "delay_seconds", "reason")
+        return [("item_started", _item("model_resilience", retry, status="running",
+                                       **{key: row.data.get(key) for key in fields}))]
+    settled = []
+    if _has_open_retry(session, row, step):
+        settled.append(("item_completed", {
+            **_item("model_resilience", retry, status="completed"), "existing_only": True,
+        }))
+    if row.kind == "model_fallback":
+        # 先关闭重试再展示切备，SSE 分帧送达时也不会同时显示两枚芯片。
+        return settled + [("item_completed", _item("model_resilience", f"fallback:{row.run_id}:{step}",
+                                         status="completed", reason=row.data.get("reason"),
+                                         from_model=row.data.get("from_model"), to_model=row.data.get("to_model")))]
     if row.kind in {"reasoning_delta", "model_delta"}:
         is_reasoning = row.kind == "reasoning_delta"
         item = _item("reasoning" if is_reasoning else "assistant_text", reasoning if is_reasoning else answer)
         content = str(row.data.get("text", ""))
         return [("item_delta", {**item, "delta": content[start:start + 4000]})
-                for start in range(0, len(content), 4000)]
+                for start in range(0, len(content), 4000)] + settled
     aborted = row.kind == "model_aborted"
     return [("item_completed", _item("reasoning", reasoning, status="completed")),
             ("item_completed", {**_item("assistant_text", answer, status="completed", aborted=aborted),
-                                "existing_only": True})]
+                                "existing_only": True})] + settled
 
 
 def _preview(value):

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
+import {request} from '../auth/auth';
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -8,6 +10,7 @@ export class ApiError extends Error {
     public requestId?: string,
     public action?: string,
     public meta?: Record<string, unknown>,
+    public retryAfterSeconds?: number,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -16,10 +19,13 @@ export class ApiError extends Error {
 
 /** 所有页面共用错误处理；保留后端给出的冲突/权限原因，网络错误另行说明。 */
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const response = await fetch(path, options);
+  const response = await request(path, options);
   if (!response.ok) {
     const body = await response.json().catch(() => ({ detail: `HTTP ${response.status}` }));
     const detail = typeof body.detail === 'string' ? body.detail : JSON.stringify(body.detail);
+    const seconds = body?.meta?.retry_after_seconds;
+    const header = response.headers?.get('Retry-After');
+    const fallback = header && /^\d+$/.test(header) ? Number(header) : 0;
     throw new ApiError(
       detail ?? `请求失败 (${response.status})`,
       response.status,
@@ -27,6 +33,8 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
       body.request_id,
       body.action,
       body.meta,
+      Number.isFinite(seconds) && seconds > 0 ? seconds :
+        Number.isFinite(fallback) && fallback > 0 ? fallback : undefined,
     );
   }
   if (response.status === 204) return undefined as T;

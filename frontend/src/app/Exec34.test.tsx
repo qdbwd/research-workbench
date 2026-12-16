@@ -16,6 +16,7 @@ beforeEach(() => {
   const namespace = crypto.randomUUID();
   vi.stubGlobal('innerWidth', 1440);
   vi.stubGlobal('fetch', async (url: string) => {
+    if(url==='/api/auth/session') return Response.json({auth_enabled:false, authenticated:true, username:null, session_expires_at:null});
     if (url === '/api/client-state') return Response.json({ namespace, contract_version: 1 });
     if (url === '/api/model-capabilities') return Response.json({ levels: ['low', 'high'], default_level: 'low', can_disable: true });
     if (url.includes('/snapshot')) return Response.json(testSnapshot(url.split('/')[3], { turns: [testTurn({

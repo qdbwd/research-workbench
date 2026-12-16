@@ -1,3 +1,4 @@
+import { probeSessionOnStreamError } from '../../shared/auth/auth';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Activity, ChevronDown, ChevronRight, Square } from 'lucide-react';
@@ -283,7 +284,10 @@ export function LiveRunPanel({
       source.close();
       onChanged();
     });
-    source.onerror = () => setConnection('连接暂时断开，正在重连；后台任务仍可继续。');
+    source.onerror = () => {
+      void probeSessionOnStreamError(source);
+      setConnection('连接暂时断开，正在重连；后台任务仍可继续。');
+    };
     const timer = window.setInterval(() => {
       Promise.all([
         api<Run>(`/api/runs/${initial.id}`),

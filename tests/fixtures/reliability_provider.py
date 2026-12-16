@@ -11,6 +11,7 @@ class QuestionsProvider:
 
     def __init__(self):
         self.requests = []
+        self.options = ["初学者", "有经验的读者"]
 
     def bind_tools(self, tools):
         return self
@@ -22,7 +23,7 @@ class QuestionsProvider:
             return
         yield AIMessageChunk(content="", tool_call_chunks=[
             {"index": 0, "id": "question-call", "name": "ask_clarification", "args": json.dumps({
-                "question": "说明面向初学者还是有经验的读者？", "options": ["初学者", "有经验的读者"],
+                "question": "说明面向初学者还是有经验的读者？", "options": self.options,
             })},
             {"index": 1, "id": "premature-write", "name": "write_file", "args": json.dumps({
                 "file_path": "/work/premature.txt", "content": "must-not-run",

@@ -1,3 +1,4 @@
+import { probeSessionOnStreamError } from '../../shared/auth/auth';
 import { useEffect } from 'react';
 import { api, send } from '../../shared/api/api';
 import { researchApi, researchPath } from './api';
@@ -148,6 +149,8 @@ export function useExperimentStream(chat?:string|null) {
     void api<{event_cursor:number}>(path+'/snapshot',{signal:controller.signal}).then(({event_cursor})=>{
       if(controller.signal.aborted || !Number.isInteger(event_cursor)) return;
       stream=new EventSource(path+'/events?after='+event_cursor);
+      const source=stream;
+      source.onerror=()=>{void probeSessionOnStreamError(source)};
       stream.addEventListener('conversation',event=>{
         if(controller.signal.aborted) return;
         const item=JSON.parse(event.data);

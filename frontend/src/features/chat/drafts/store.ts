@@ -321,12 +321,15 @@ export class DraftStore {
     });
   }
 
-  updatePending(scope: string, id: string, patch: Partial<Pick<PendingSubmission, 'stage' | 'state' | 'error' | 'needsSettings' | 'uncertain'>>) {
+  updatePending(scope: string, id: string, patch: Partial<Pick<PendingSubmission, 'stage' | 'state' | 'error' | 'needsSettings' | 'uncertain'>> | 'rate_limited') {
     return transaction('readwrite', async (rows) => {
       const row = await this.load(rows, scope);
       this.writable(row);
       if (row.pending?.id !== id) return row;
-      Object.assign(row.pending, patch);
+      // 同一事务核实请求身份与最新不确定状态，限流只解除本次明确未受理的提交。
+      if (patch === 'rate_limited') {
+        if (!row.pending.uncertain) row.pending = null;
+      } else Object.assign(row.pending, patch);
       return this.put(rows, row);
     });
   }

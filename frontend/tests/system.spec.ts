@@ -9,7 +9,7 @@ test('system page separates foundation readiness from worker readiness', async (
   await expect(foundation).toContainText('数据库版本');
   // 浏览器验收服务器没有 Worker 进程：执行层必须如实显示未就绪，
   // 而不是因为 API 能响应就宣称整体可用。
-  const execution = page.getByRole('region', { name: '执行就绪' });
+  const execution = page.getByRole('region', { name: '执行器与队列' });
   await expect(execution).toContainText(/Worker (未启动或已停止|空闲，可接单|正在执行任务)/);
   // 备份记录只读：列出本机命令产生的结果与状态，不提供下载或执行入口。
   const backups = page.getByRole('region', { name: '备份与恢复' });

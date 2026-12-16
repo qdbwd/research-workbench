@@ -15,7 +15,7 @@ from knowledgeops_agent.persistence.models import Base
 
 config = context.config
 if config.config_file_name:
-    fileConfig(config.config_file_name)
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 
 def include_object(obj, name, type_, reflected, compare_to):

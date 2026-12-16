@@ -21,6 +21,56 @@ type ChildRun = {
 type Instruction = { id: string; content: string; origin: string; status: string };
 const openStates = ['queued', 'running', 'paused', 'waiting_input', 'waiting_children'];
 
+function ChildBlock({ text, answer = false }: { text: string; answer?: boolean }) {
+  const [expanded, toggle] = useState(false);
+  const header = answer ? '子任务产出' : '委派任务说明';
+  const height = answer ? 'max-h-[224px]' : 'max-h-[156px]';
+  return (
+    <div className="min-w-0 overflow-hidden rounded-[10px] border border-line">
+      <div className="flex flex-wrap items-center justify-between gap-1 border-b border-line bg-white px-3 py-[7px] text-xs font-medium text-control">
+        {header}
+        {!expanded && '（定高局部滚动）'}
+        <button
+          type="button"
+          aria-expanded={expanded}
+          className="min-h-8 shrink-0 rounded-md px-2 text-xs text-brand hover:bg-canvas max-md:min-h-9"
+          onClick={() => toggle((v) => !v)}
+        >
+          {expanded ? '收起为定高滚动' : '展开全高'}
+        </button>
+      </div>
+      <div className="relative">
+        <div
+          role="region"
+          aria-label={header}
+          tabIndex={expanded ? undefined : 0}
+          className={
+            'min-w-0 px-3 py-2.5 text-[12.5px] leading-[1.65] [overflow-wrap:anywhere] [&_pre]:overflow-x-auto ' +
+            (answer
+              ? 'bg-white [&_.markdown]:text-[12.5px]'
+              : 'child-task bg-canvas whitespace-pre-wrap') +
+            (expanded
+              ? ''
+              : ' scrollbar-subtle overflow-y-auto overscroll-contain max-md:overscroll-auto ' +
+                height)
+          }
+        >
+          {answer ? <Markdown text={text} /> : text}
+        </div>
+        {!expanded && (
+          <div
+            aria-hidden="true"
+            className={
+              'pointer-events-none absolute right-1.5 bottom-0 left-0 h-[26px] bg-linear-to-b from-transparent ' +
+              (answer ? 'to-white/80' : 'to-canvas/80')
+            }
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
 function ChildCard({ child, run, changed }: { child: ChildRun; run: Run; changed: () => void }) {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -61,23 +111,58 @@ function ChildCard({ child, run, changed }: { child: ChildRun; run: Run; changed
   }
 
   return (
-    <article className="child-run min-w-0 border-t border-line py-4 first-of-type:border-t-0 [&_textarea]:w-full [&_details]:mt-4">
+    <article className="child-run grid min-w-0 grid-cols-1 gap-2.5 [overflow-wrap:anywhere] border-t border-line py-4 first-of-type:border-t-0 [&_textarea]:w-full">
       <div className="row flex items-center gap-3 between justify-between wrap flex-wrap">
-        <strong>{child.agent_name}</strong>
-        <span className="row flex items-center gap-3 wrap flex-wrap">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <strong className="font-mono text-[13.5px]">{child.agent_name}</strong>
           <Badge status={child.status} />
-          <Link className="button button-secondary button-compact" to={`/runs/${child.task_id}`}>查看详情</Link>
-        </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <DetailDialog title="已发送的补充要求" onOpenChange={setShowInstructions}>
+            <ErrorBox message={instructions.error} />
+            {instructions.loading && <p className="muted text-muted">正在读取…</p>}
+            {instructions.data?.length === 0 && (
+              <p className="muted text-muted">还没有追加要求。</p>
+            )}
+            {instructions.data?.map((entry) => (
+              <div
+                key={entry.id}
+                className="child-instruction py-[0.6rem] [&>p]:whitespace-pre-wrap [&>p]:[overflow-wrap:anywhere]"
+              >
+                <span className="muted text-muted small text-xs">
+                  {entry.origin === 'human' ? '你' : '主 Agent'} ·{' '}
+                  {entry.status === 'applied' ? '已应用' : '等待安全点应用'}
+                </span>
+                <p>{entry.content}</p>
+              </div>
+            ))}
+          </DetailDialog>
+          {editable && (
+            <Button
+              variant="danger"
+              compact
+              type="button"
+              disabled={busy}
+              onClick={() => void act('cancel')}
+            >
+              取消这个子任务
+            </Button>
+          )}
+          <Link className="button button-secondary button-compact" to={`/runs/${child.task_id}`}>
+            查看子任务详情 ↗
+          </Link>
+        </div>
       </div>
-      <p className="child-task whitespace-pre-wrap [overflow-wrap:anywhere]">{child.task}</p>
+      <ChildBlock text={child.task} />
       {child.cancel_requested && openStates.includes(child.status) && (
         <p className="muted text-muted">正在停止这个子任务，保留已执行结果。</p>
       )}
       {child.error && <p className="muted text-muted small text-xs">{child.error}</p>}
-      {child.answer && <Markdown text={child.answer} />}
+      {child.answer && <ChildBlock answer text={child.answer} />}
       <ErrorBox message={error} />
       {editable && (
         <form
+          className="rounded-lg bg-canvas p-3 text-[13px]"
           onSubmit={(event) => {
             event.preventDefault();
             void act('instructions');
@@ -106,34 +191,9 @@ function ChildCard({ child, run, changed }: { child: ChildRun; run: Run; changed
             >
               发送补充
             </Button>
-            <Button
-              className="quiet button-quiet small text-xs"
-              type="button"
-              disabled={busy}
-              onClick={() => void act('cancel')}
-            >
-              取消这个子任务
-            </Button>
           </div>
         </form>
       )}
-      <DetailDialog className="mt-5" title="已发送的补充要求" onOpenChange={setShowInstructions}>
-        <ErrorBox message={instructions.error} />
-        {instructions.loading && <p className="muted text-muted">正在读取…</p>}
-        {instructions.data?.length === 0 && <p className="muted text-muted">还没有追加要求。</p>}
-        {instructions.data?.map((entry) => (
-          <div
-            key={entry.id}
-            className="child-instruction py-[0.6rem] [&>p]:whitespace-pre-wrap [&>p]:[overflow-wrap:anywhere]"
-          >
-            <span className="muted text-muted small text-xs">
-              {entry.origin === 'human' ? '你' : '主 Agent'} ·{' '}
-              {entry.status === 'applied' ? '已应用' : '等待安全点应用'}
-            </span>
-            <p>{entry.content}</p>
-          </div>
-        ))}
-      </DetailDialog>
     </article>
   );
 }
@@ -167,9 +227,12 @@ export function RunChildren({
   if (!result.data?.length) return <ErrorBox message={result.error} />;
   return (
     <section className="card mb-5.5 rounded-[11px] border border-line bg-white p-6.5 max-md:p-4.5">
-      <h2>子任务协作</h2>
+      <h2 className="m-0 text-base font-semibold">
+        子任务协作{' '}
+        <span className="font-normal text-muted tabular-nums">({result.data.length})</span>
+      </h2>
       <p className="muted text-muted small text-xs">
-        子 Agent 独立处理分工，结果交回主 Agent；你可以随时补充要求或取消其中一个。
+        子 Agent 独立处理分工。长指令与长产出默认在各自区域内滚动，可按需展开全高。
       </p>
       <ErrorBox message={result.error} />
       {result.data.map((child) => (

@@ -50,7 +50,7 @@ test('global switches, browser detail and main tool configuration match the appr
   const save = policy.getByRole('button', { name: '保存工具配置' });
   await policy.getByRole('button', { name: '管理全部工具' }).click();
   const picker = page.getByRole('dialog', { name: '全局工具开关', exact: true });
-  await openGuide(picker, '开关说明');
+  await openGuide(picker, '使用说明');
   await expect(picker.getByText(/内置工具随应用提供/)).toBeVisible();
   const filter = picker.getByRole('combobox', { name: '分组筛选' });
   await expect(filter).toContainText('筛选：全部分组');
@@ -93,14 +93,14 @@ test('global switches, browser detail and main tool configuration match the appr
 
   await policy.getByRole('button', { name: '管理全部 Skills' }).click();
   const skills = page.getByRole('dialog', { name: '全局 Skills 开关', exact: true });
-  await openGuide(skills, '开关说明');
+  await openGuide(skills, '使用说明');
   await expect(skills.getByRole('region', { name: '全部技能', exact: true }).getByRole('checkbox').first()).toBeVisible();
   await capture(page, 'global-skills');
   await skills.getByRole('button', { name: '完成', exact: true }).click();
 
   await policy.getByRole('button', { name: '配置选择' }).click();
   const main = page.getByRole('dialog', { name: '主智能体工具', exact: true });
-  await openGuide(main, '配置说明');
+  await openGuide(main, '使用说明');
   const inherit = main.getByRole('checkbox', { name: '继承全局默认本地工具选择' });
   if (!(await inherit.isChecked())) await inherit.check();
   await expect(main.getByRole('button', { name: '选择工具组' })).toBeDisabled();
@@ -123,7 +123,7 @@ test('management toolbars, guides and single-column cards match the approved lay
   await page.goto('/tools');
   await page.getByRole('button', { name: '管理工具组' }).click();
   const groups = page.getByRole('dialog', { name: '管理工具组', exact: true });
-  await openGuide(groups, '工具组说明');
+  await openGuide(groups, '使用说明');
   await sameRow(groups.getByRole('searchbox', { name: '搜索工具组' }),
     groups.getByRole('button', { name: '创建工具组', exact: true }));
   const groupCard = groups.getByRole('article').first();
@@ -132,10 +132,10 @@ test('management toolbars, guides and single-column cards match the approved lay
   expect((await members.boundingBox())!.height).toBe((await groupCard.getByRole('button', { name: /^编辑/ }).boundingBox())!.height);
   await capture(page, 'tool-groups');
   await page.goto('/tools/groups');
-  await openGuide(page, '工具组说明');
+  await openGuide(page, '使用说明');
 
   await page.goto('/skills');
-  await openGuide(page, '技能说明');
+  await openGuide(page, '使用说明');
   const search = page.getByRole('searchbox', { name: '搜索技能' });
   const archived = page.getByRole('checkbox', { name: '显示已归档' });
   await sameRow(search, archived);
@@ -149,12 +149,6 @@ test('management toolbars, guides and single-column cards match the approved lay
   expect(importBox.y).toBeGreaterThan(archiveBox.y);
   await capture(page, 'skills');
 
-  await page.goto('/system');
-  const backlog = page.getByRole('region', { name: '排队与积压' });
-  await openGuide(backlog, '运维说明');
-  await bordered(backlog.getByRole('link', { name: '查看运行记录 ↗' }));
-  await capture(page, 'system-backlog', backlog);
-
   const roles = ['资料查证助手', '材料审阅助手'];
   const suffix = crypto.randomUUID().slice(0, 8);
   const names = roles.map((_, index) => 'a2-reader-' + index + '-' + suffix);
@@ -166,7 +160,7 @@ test('management toolbars, guides and single-column cards match the approved lay
     expect(response.status()).toBe(201);
   }
   await page.goto('/subagents');
-  await openGuide(page, '子智能体说明');
+  await openGuide(page, '使用说明');
   const [first, second] = roles.map((name, index) => page.getByRole('region', { name, exact: true })
     .filter({ has: page.getByText(names[index], { exact: true }) }));
   await expect(first).toBeVisible();
@@ -186,7 +180,7 @@ test('management toolbars, guides and single-column cards match the approved lay
   expect(mobileAction.y).toBeGreaterThanOrEqual(mobileHeading.y + mobileHeading.height);
   await capture(page, 'subagents');
   await edit.click();
-  await openGuide(page, '子智能体说明');
+  await openGuide(page, '使用说明');
 
   const response = await page.request.post('/api/conversations', { data: { title: '检查点机制专题' } });
   expect(response.ok()).toBeTruthy();
@@ -197,30 +191,37 @@ test('management toolbars, guides and single-column cards match the approved lay
   expect(task.ok()).toBeTruthy();
   const { id: taskId } = await task.json();
   await page.goto('/learning');
-  await openGuide(page, '功能说明');
-  await expect(page.getByText('与研发工作台的区别')).toBeVisible();
+  await openGuide(page, '使用说明');
+  await expect(page.getByText('把长篇资料或专题拆成有序学习单元，通过整理、读者追问和审读沉淀为知识文章。')).toBeVisible();
   const configuration = page.getByRole('link', { name: '编辑通用学习配置' });
   await bordered(configuration);
-  const taskDetails = page.getByRole('link', { name: '查看单元详情 ↗' })
+  const taskDetails = page.getByRole('link', { name: '查看详情' })
     .and(page.locator('a[href="/learning/' + taskId + '"]'));
   await bordered(taskDetails);
   await capture(page, 'learning');
   await taskDetails.click();
-  await expect(page.getByRole('button', { name: '功能说明', exact: true })).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByRole('button', { name: '使用说明', exact: true })).toHaveAttribute('aria-expanded', 'false');
   await page.getByRole('link', { name: '返回学习与整理' }).click();
   await configuration.click();
-  await openGuide(page, '功能说明');
-  const exportConfig = page.getByRole('link', { name: '导出人工配置', exact: true }).first();
-  const profileActions = exportConfig.locator('..');
+  await openGuide(page, '使用说明');
+  // 保存保留在卡片，其余操作已经移入菜单。分别核验触发器和同组菜单项的高度。
+  const more = page.getByRole('button', { name: '更多操作', exact: true });
+  const save = page.getByRole('button', { name: '保存偏好', exact: true });
+  await more.click();
+  const menu = page.getByRole('menu', { name: '学习风格更多操作' });
+  const exportConfig = menu.getByRole('menuitem', { name: '导出当前配置' });
   const actions = [
-    profileActions.getByRole('button', { name: '保存配置', exact: true }),
-    profileActions.getByRole('button', { name: /^(停用|启用)配置$/ }),
+    menu.getByRole('menuitem', { name: /^(停用|启用)当前自定义风格$/ }),
     exportConfig,
-    profileActions.getByRole('button', { name: '比较与恢复版本', exact: true }),
+    menu.getByRole('menuitem', { name: '版本历史与恢复' }),
   ];
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: width === 1440 ? 1000 : 844 });
-    await bordered(exportConfig);
+    await bordered(more);
+    await bordered(menu);
+    await expect(save).toBeEnabled();
+    await expect(exportConfig).toHaveAttribute('href', /\/api\/learning-profiles\/.+\/export$/);
+    for (const action of actions) await expect(action).toBeVisible();
     const heights = await Promise.all(actions.map(action => action.evaluate(node => node.getBoundingClientRect().height)));
     expect(new Set(heights).size).toBe(1);
   }
@@ -240,7 +241,7 @@ test('knowledge review and sources keep full-width rows with bordered actions', 
   await expect(page.getByRole('heading', { name: '审阅知识变更' })).toBeVisible();
 
   await page.goto('/sources');
-  await openGuide(page, '材料说明');
+  await openGuide(page, '使用说明');
   const source = page.getByRole('article').filter({ has: page.getByRole('heading', { name: '生命周期独立资料' }) });
   const original = source.getByRole('link', { name: '查看原文' });
   await bordered(original);
@@ -262,16 +263,11 @@ test('approval card shows exact command and confirmation scopes at both widths',
   await bordered(approval.getByRole('button', { name: '拒绝执行' }));
   const remember = approval.getByRole('button', { name: '批准并记住此命令' });
   await expect(remember).toHaveCount(0);
-  // 真实离线命令含重定向，不能记规则。给视图提供合同的简单命令审批样例，禁止在该样例提交决定。
-  await page.route('**/api/runs/' + runId + '/approvals', async route => {
-    const response = await route.fetch();
-    const data = await response.json();
-    const action = data.actions[0];
-    action.arguments.command = 'git status --short';
-    action.rule_candidate = { argv: ['git', 'status', '--short'], cwd: action.cwd, match: 'exact' };
-    await route.fulfill({ response, json: data });
-  });
-  await page.reload();
+  // 含重定向的命令不可记忆，另起真实简单命令审批验证两种授权范围。
+  const simple = await startRun(page, '核对可记忆命令');
+  const pending = await page.request.post('/api/__offline/execution/' + simple.runId + '?simple=true');
+  expect((await pending.json()).outcome.kind).toBe('waiting_approval');
+  await page.goto('/runs/' + simple.runId);
   const command = approval.locator('pre');
   await expect(command).toContainText('git status --short');
   await expect(command).toHaveCSS('padding-left', '0px');
@@ -288,17 +284,11 @@ test('approval card shows exact command and confirmation scopes at both widths',
 test('numbered question options and free input send a single revision-bound response', async ({ page }) => {
   test.setTimeout(60000);
   const { runId } = await startRun(page, '整理说明前核对读者');
-  const seeded = await page.request.post('/api/__offline/question/' + runId);
+  const seeded = await page.request.post('/api/__offline/question/' + runId + '?three_options=true');
   expect((await seeded.json()).status).toBe('waiting_input');
   const questionsUrl = '/api/runs/' + runId + '/questions';
-  // 真实离线夹具提供两项。只为呈现合同的三项布局补第三项，提交仍交给真实测试 API。
-  await page.route('**' + questionsUrl, async route => {
-    const response = await route.fetch();
-    const [question] = await response.json();
-    question.request.options.push('按章节区分读者');
-    await route.fulfill({ response, json: [question] });
-  });
   const [stored] = await (await page.request.get(questionsUrl)).json();
+  expect(stored.request.options).toEqual(['初学者', '有经验的读者', '按章节区分读者']);
   await page.goto('/runs/' + runId);
   const card = page.getByRole('article').filter({ has: page.getByRole('button', { name: '提交回答' }) });
   const options = ['初学者', '有经验的读者', '按章节区分读者'].map(name => card.getByRole('button', { name, exact: true }));
@@ -316,4 +306,12 @@ test('numbered question options and free input send a single revision-bound resp
   const saved = await response;
   expect(saved.ok()).toBeTruthy();
   expect(saved.request().postDataJSON()).toEqual({ expected_revision: stored.revision, kind: 'text', value: '先介绍概念，再给实践例子' });
+});
+
+test('system guide and run link remain accessible at both widths',async({page})=>{
+  await page.goto('/system');
+  const backlog = page.getByRole('region', { name: '执行器与队列' });
+  await openGuide(page.locator('.page-title'), '使用说明');
+  await bordered(backlog.getByRole('link', { name: '查看运行记录 ↗' }));
+  await capture(page, 'system-backlog', backlog);
 });

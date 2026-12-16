@@ -11,6 +11,29 @@ const run = { id: 'root', parent_id: null, conversation_id: 'chat', task: '等�
   created_at: '2026-10-24T00:00:00Z', href: '/runs/root', answer: '已经保存的结果一', result_version: 1,
   unread: true, attention: true, attention_reasons: ['unknown'], children: [], child_count: 0 };
 
+it('keeps review actions, pagination, cleanup and selection from attention',async()=>{
+ const requests=vi.fn(async(url:string)=>{
+ if(url.startsWith('/api/asset-deletions'))return Response.json([])
+ if(url.startsWith('/api/activity?'))return Response.json({revision:1,counts:{all:2,active:0,attention:0,unread:1},management:{attention:0,items:[]},conversations:{}})
+ if(url.includes('/activity/runs?view=all&run_type=evolution'))return Response.json({items:[{...run,kind:'evolution_review',task:'复盘内容',attention:false,child_count:2,children:[],answer:'~~~sql\nSELECT 1\n~~~'}],next_cursor:'more'})
+ return Response.json({items:[],next_cursor:null})
+ })
+ vi.stubGlobal('fetch',requests)
+ render(<MemoryRouter><ApplicationActivity conversationIds={[]} version={0}><ActivityRunsPage/></ApplicationActivity></MemoryRouter>)
+ await userEvent.click(screen.getByLabelText('运行类型'))
+ await userEvent.click(await screen.findByRole('option',{name:'仅后台复盘任务'}))
+ expect(await screen.findByRole('link',{name:'深度诊断'})).toHaveAttribute('href','/runs/root/diagnostics')
+ expect(screen.getByText('复盘内容').closest('article')?.querySelector('p.line-clamp-2')).toBeNull()
+ expect(screen.queryByRole('button',{name:'展开子任务列表'})).toBeNull()
+ expect(screen.getByRole('link',{name:'复盘记录'})).toHaveAttribute('href','/memories?tab=review')
+ expect(screen.getByRole('button',{name:'全部 2'})).toHaveAttribute('aria-pressed','true')
+ expect(screen.getByText('复盘内容').closest('article')?.querySelectorAll('.button:not(.button-secondary,.button-quiet,.button-danger)')).toHaveLength(0)
+ await userEvent.click(screen.getByRole('button',{name:'加载更多运行'}))
+ expect(requests.mock.calls.some(([url])=>url.endsWith('cursor=more'))).toBe(true)
+ await userEvent.click(screen.getByRole('button',{name:'清理已结束旧记录'}))
+ expect(await screen.findByRole('dialog')).toBeVisible()
+})
+
 it('acknowledges only the displayed version and leaves a newer result unread without recovering execution', async () => {
   let latest = run;
   const requests = vi.fn(async (url: string, options?: RequestInit) => {
