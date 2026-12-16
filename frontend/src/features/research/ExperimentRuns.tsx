@@ -6,7 +6,7 @@ import { Select } from '../../shared/ui/Select';
 import { ErrorBox } from '../../shared/ui/components';
 import { StatusPill } from '../../shared/ui/StatusPill';
 import { returnLinkState } from '../../shared/ui/Workbench';
-import { researchPath, revisionSuffix, type ResearchTask } from './api';
+import { researchPath, type ResearchTask } from './api';
 import type { OpenPreview } from '../chat/preview/spec';
 import { labels, runPath, verdicts, type Attempt, type Detail, type RunAction, type RunDetail } from './experimentApi';
 import { ExperimentDialog, codeClass, Diff } from './ExperimentDialog';
@@ -82,7 +82,7 @@ export function RunCard({series:s,id,task,version,branchArchived,taskReadonly,un
     <div className={row+' text-xs text-muted'}>
       {new Date(r.created_at).toLocaleString()}{r.exit_code!=null && ' · 退出码 '+r.exit_code}
       {r.reproduced_from && ' · 复现自 #'+s?.leaderboard.find(x=>x.id===r.reproduced_from)?.iteration_no}
-      <Link to={root+revisionSuffix(r.branch_id)+'/'+encodeURIComponent(r.source_revision_id)} state={back}>固定研究版本 ↗</Link>
+      <Link to={`${root}?tab=map&branch=${encodeURIComponent(r.branch_id)}&revision=${encodeURIComponent(r.source_revision_id)}`} state={back}>固定研究版本 ↗</Link>
       {r.evidence_id && <Link to={root+'/evidence/'+encodeURIComponent(r.evidence_id)} state={back}>查看实验回执和全部指标 ↗</Link>}
     </div>
     <div className="rounded-xl bg-canvas p-3"><strong className="block text-xs text-muted">{r.legacy?'实验假设':'本轮单变量假设改动'}</strong>{r.hypothesis_delta||r.hypothesis}</div>

@@ -38,7 +38,7 @@ from knowledgeops_agent.sources.ownership import claim_source, scope_predicate
 _CONTROL_TRANSITIONS = {
     "pause": ({"open"}, "paused"),
     "resume": ({"paused"}, "open"),
-    "reopen": ({"closed"}, "open"),
+    "reopen": ({"closed", "completed"}, "open"),
     "complete": ({"open"}, "completed"),
     "cancel": ({"completed", "open", "paused", "awaiting_acceptance"}, "closed"),
 }

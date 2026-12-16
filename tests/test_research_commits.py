@@ -1,5 +1,6 @@
 """正式提交只由用户产生，使用真实 API、隔离 PG 与固定资料。"""
 
+import pytest
 from fixtures.research_revisions import append_legacy_brief
 from test_api_worker import client as api_client
 from test_api_worker import services as api_services
@@ -589,7 +590,8 @@ def test_restore_accepts_other_branch_snapshot_only_within_same_task(client, ser
     assert client.get(f"{fork}/commits/{source['id']}").json() == source
 
 
-def test_reopen_closed_only_with_fresh_control_and_no_revival(client, services):
+@pytest.mark.parametrize("terminal", ["closed", "completed"])
+def test_reopen_terminal_with_fresh_control_and_no_revival(client, services, terminal):
     from knowledgeops_agent.persistence import models as db
 
     route, task, base, _ = _start_snapshot_task(client)
@@ -602,10 +604,13 @@ def test_reopen_closed_only_with_fresh_control_and_no_revival(client, services):
     run = client.post(route + "/messages", json={"request_key": "run", "content": "继续"}).json()
     stopped = control("cancel", 1).json()
     assert stopped["status"] == "closed"
+    if terminal == "completed":
+        with services.sessions.begin() as session:
+            session.get(db.ResearchTask, task["id"]).status = terminal
     stale = control("reopen", 1)
     assert stale.status_code == 409 and stale.json()["code"] == "control_conflict"
     opened = control("reopen", 2)
-    assert opened.status_code == 200 and opened.json()["control_version"] == 3
+    assert opened.status_code == 200 and opened.json()["control_version"] == 3, opened.text
     assert set(opened.json()) == {
         "id", "title", "status", "created_at", "home_conversation_id", "main_branch_id",
         "write_branch_id", "write_branch_name", "viewed_branch_id", "viewed_branch_name",
@@ -613,7 +618,7 @@ def test_reopen_closed_only_with_fresh_control_and_no_revival(client, services):
     }
     assert opened.json()["status"] == "open" and control("reopen", 2).json() == opened.json()
     assert services.jobs.get_run(run["id"])["status"] == "cancelled"
-    for status in ("open", "paused", "completed"):
+    for status in ("open", "paused", "awaiting_acceptance"):
         with services.sessions.begin() as session:
             session.get(db.ResearchTask, task["id"]).status = status
         refused = control("reopen", 3)
@@ -774,8 +779,9 @@ def test_delete_branch_rejects_approved_experiment(client, services):
         assert session.get(db.ResearchExperiment, experiment_id) is not None
 
 
-def test_reopen_rejects_unsettled_run_or_experiment(client, services):
-    """B3 逆向：已取消任务仍有未收尾运行或实验时，reopen 必须返回 409 task_busy。"""
+@pytest.mark.parametrize("terminal", ["closed", "completed"])
+def test_reopen_rejects_unsettled_run_or_experiment(client, services, terminal):
+    """终态任务仍有未收尾运行或实验时，reopen 必须返回 409 task_busy。"""
     from knowledgeops_agent.persistence import models as db
 
     route, task, base, _ = _start_snapshot_task(client)
@@ -788,6 +794,8 @@ def test_reopen_rejects_unsettled_run_or_experiment(client, services):
 
     exp_id = db.new_id()
     with services.sessions.begin() as session:
+        if terminal == "completed":
+            session.get(db.ResearchTask, task["id"]).status = terminal
         session.add(db.ResearchExperiment(
             id=exp_id, branch_id=task["main_branch_id"], source_revision_id=task["head"]["id"],
             source_control_version=version, propose_run_id="run", specification={}, status="running",

@@ -320,7 +320,7 @@ export const ResearchDockLip = forwardRef<
                   暂停研发
                 </button>
               )}
-              {task.status === 'closed' && <button role="menuitem" type="button" className={menuRowDefault}
+              {canRestart && <button role="menuitem" type="button" className={menuRowDefault}
                 disabled={busy} onClick={() => { setOpenMenu(null); setError(''); setReopening(true); }}>
                 <Play size={14} aria-hidden="true" />重新打开任务
               </button>}
@@ -399,7 +399,7 @@ export const ResearchDockLip = forwardRef<
       </div>}
       {completing && open && <CompleteDialog busy={busy} error={error}
         onClose={() => setCompleting(false)} onConfirm={() => void control('complete')} />}
-      {reopening && task.status === 'closed' && <ReopenDialog busy={busy} error={error}
+      {reopening && canRestart && <ReopenDialog busy={busy} error={error}
         onClose={() => setReopening(false)} onConfirm={() => void control('reopen')} />}
       {!confirmingCancel && !reopening && !completing && error && (
         <div className="w-full">

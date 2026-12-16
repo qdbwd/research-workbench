@@ -15,7 +15,7 @@ export function ReopenDialog({ busy, error, onClose, onConfirm }: {
     <Button type="button" variant="secondary" disabled={busy} onClick={onClose}>返回</Button>
     <Button type="button" disabled={busy} onClick={onConfirm}>{busy ? '正在打开…' : '确认重新打开'}</Button>
   </>}>
-    <p>任务将恢复为「进行中」，可继续在活跃分支对话与提交。已撤销的自主授权不会自动恢复，需要时请重新开启。</p>
+    <p>任务将恢复为「进行中」，可继续在活跃分支对话与提交。已中止的自动迭代不会自动恢复，需要时请重新开启。</p>
     <ErrorBox message={error} />
   </Dialog>;
 }
@@ -69,6 +69,7 @@ export function ResearchControls({ task, onChanged }: {
   }
   const open = task.status === 'open';
   const paused = task.status === 'paused';
+  const canReopen = task.status === 'closed' || task.status === 'completed';
   const canCancel = task.status === 'completed' || open || paused || task.status === 'awaiting_acceptance';
   return (
     <>
@@ -77,7 +78,7 @@ export function ResearchControls({ task, onChanged }: {
             <Button type="button" className="button-secondary text-xs" disabled={busy}
               onClick={() => void control(open ? 'pause' : 'resume')}>{open ? '暂停' : '继续'}</Button>
           )}
-          {task.status === 'closed' && <Button type="button" variant="secondary" className="text-xs text-brand"
+          {canReopen && <Button type="button" variant="secondary" className="text-xs text-brand"
             disabled={busy} onClick={() => { setError(''); setReopening(true); }}>重新打开任务</Button>}
           {open && (task.workbench?.has_accepted_delivery || task.workbench?.latest_delivery?.status === 'accepted') &&
             <Button type="button" variant="secondary" compact disabled={busy}
@@ -87,7 +88,7 @@ export function ResearchControls({ task, onChanged }: {
       </div>
       {completing && open && <CompleteDialog busy={busy} error={error}
         onClose={() => setCompleting(false)} onConfirm={() => void control('complete')} />}
-      {reopening && task.status === 'closed' && <ReopenDialog busy={busy} error={error}
+      {reopening && canReopen && <ReopenDialog busy={busy} error={error}
         onClose={() => setReopening(false)} onConfirm={() => void control('reopen')} />}
       {!confirming && !reopening && !completing && error && <div className="w-full"><ErrorBox message={error} /></div>}
       {confirming && <Dialog title="取消研发任务？" busy={busy} onClose={() => setConfirming(false)}

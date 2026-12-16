@@ -428,7 +428,7 @@ it('P2-5 切换对比保留运行详情，链接使用编码路径与耗时不�
   await click('对比基线','combobox');
   await click(/第 2 轮/,'option');
   expect(screen.getByRole('heading',{name:'第 1 轮运行详情'})).toBeVisible();
-  expect(screen.getByRole('link',{name:/固定研究版本/})).toHaveAttribute('href','/research/t/branches/b/revisions/rev%2Fold%3F');
+  expect(screen.getByRole('link',{name:/固定研究版本/})).toHaveAttribute('href','/research/t?tab=map&branch=b&revision=rev%2Fold%3F');
   expect(screen.getByRole('link',{name:/查看实验回执/})).toHaveAttribute('href','/research/t/evidence/proof%2F%231');
   expect(screen.getByRole('cell',{name:'138ms'})).toHaveClass('whitespace-nowrap');
   await act(async()=>compare.resolve(Response.json({...run,diff_against_id:'b',unified_diff:'+ 新对比结果'})));

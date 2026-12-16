@@ -247,7 +247,8 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, onSelectBranch, re
     } catch (failure) { setError(messageOf(failure)); }
   }
 
-  const readingPath = researchPath(task.id) + '?tab=map&revision=' + encodeURIComponent(selected.source_revision_id);
+  const readingPath = researchPath(task.id) + '?tab=map&branch=' + encodeURIComponent(selected.branch_id)
+    + '&revision=' + encodeURIComponent(selected.source_revision_id);
   const draftLink = effectiveDraftId ? '/knowledge/reviews/' + encodeURIComponent(effectiveDraftId) : null;
 
   const git = task.workbench?.git;

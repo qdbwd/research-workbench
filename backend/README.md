@@ -8,33 +8,38 @@ knowledgeops_agent/
 ├── app/                  Web 应用装配与后台任务
 │   ├── application.py    生命周期、请求边界、路由注册
 │   ├── dependencies.py   取得当前应用的服务
-│   ├── schemas.py        HTTP 输入字段和校验
+│   ├── schemas.py        HTTP 输入/显式 response_model 契约和校验
 │   ├── services.py       数据库、网关和业务服务装配
-│   ├── routes/           会话、知识、材料、学习、记忆、权限等 HTTP 接口
+│   ├── routes/           会话、知识、材料、研发、学习、记忆、进化、权限、系统等 HTTP 接口
 │   ├── runs/             领取、队列、执行、取消、恢复、事件、任务摘要和用户引导
 │   └── lifecycle/        保存意图、依赖图、详情/资产/配置历史及受管文件的分阶段回收
 ├── harness/              模型—工具循环及运行控制
-│   ├── runtime/          Agent 装配、状态、控制中间件、冻结资源
+│   ├── runtime/          Agent 装配（Feature Pack）、状态、控制中间件、冻结资源
 │   ├── models/           模型网关、LangChain 适配、供应商协议、响应检查
 │   ├── context/          请求组装、容量、摘要、历史补读与任务连续性
+│   ├── browser/          Playwright MCP 双模式（无头 launch / 本机 CDP attach）浏览器取证
 │   ├── tools/            工具目录/真实定义详情、可编辑组、策略/角色配置事务、过滤与可用视图
 │   ├── permissions/      人工/独立模型审批、命令规则、执行回执及会话设置
 │   ├── skills/           包导入/管理、替换恢复、首次模板、冻结和只读资源适配
 │   ├── mcp/              配置导入、固定安装/候选、密钥引用、会话复用与调用许可
 │   ├── subagents/        角色定义、委派与子运行适配
 │   └── sandbox/          本地 Shell、工作目录与文件工具
-├── knowledge/            知识服务、编辑/发布工具、文件同步、规则及引用
-├── learning/             学习任务、配置、协调、协作和预算
-├── memory/               长期记忆版本、动态类别及有界分类、召回和补读工具
-├── sources/              材料归属、导入、PDF、网页正文、固定交付和搜索工具
-├── retrieval/            共用词法查询、分段和 PG 索引
-├── persistence/          ORM、文件存储、Redis及检查点适配
+├── knowledge/            知识服务、编辑/发布工具、文件同步与领域规则
+├── research/             个人研发工作台（研究地图、类 Git 分支提交、交付与独立实验引擎调度）
+├── learning/             学习任务、读者画像、协调与协作
+├── memory/               长期记忆版本、双槽记忆、回收站、动态类别与召回工具
+├── evolution/            在线自进化（后台复盘、周期整理与变更审阅）
+├── sources/              材料上传（含 PDF/Office 解析）、4 通道网页抓取、在线与深度搜索
+├── skills/               技能领域适配与资源支持
+├── retrieval/            共用 BM25 词法查询、pgvector 向量知识库索引与混合检索
+├── persistence/          ORM、FileStore、Redis 及检查点适配
 ├── core/                 部署设置、资源定位和分页
 ├── diagnostics/          显式开发验证工具，不注册为产品页面
 ├── legacy/               早期 M0 图合同，仅由原回归测试引用
 ├── prompts/              随包分发的固定提示资源
 └── vendor/               保留出处和许可证的上游适配
 ```
+*(仓库根目录另设独立断网伴生计算沙箱服务 `sandbox/`，供研发实验引擎通过受控内部网络执行两阶段隔离脚本。)*
 
 一次请求可以按以下顺序阅读：`app/routes/conversations.py` 接收消息，`app/runs/service.py` 保存运行并建立 outbox，`app/runs/queue.py` 投递，`app/runs/worker.py` 领取并打开检查点，`harness/runtime/agent.py` 装配模型、工具和中间件。`harness/runtime/state.py` 区分持久图状态与本次运行的服务依赖，`harness/models/chat.py` 将框架调用转交统一模型网关，`harness/runtime/control.py` 检查预算、权限及中途补充消息。知识、材料、记忆和学习的工具再调用各自的业务服务。
 
@@ -52,4 +57,4 @@ python -m uvicorn knowledgeops_agent.api:app
 python -m knowledgeops_agent.worker
 ```
 
-详细运行机制仍在[开发实现说明](../docs/architecture.md)，不由这份目录导航替代。
+数据库表、事务锁序与核心状态机见 [docs/database-and-state-machines.md](../docs/database-and-state-machines.md)，重大架构取舍见 [docs/decisions/README.md](../docs/decisions/README.md)。

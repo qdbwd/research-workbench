@@ -387,18 +387,22 @@ it('mounts the historical conversation action in the composer slot and unlocks o
   await waitFor(() => expect(tray).toHaveAttribute('data-readonly', 'false'));
 });
 
-it.each(['detail', 'dock'])('requires explicit confirmation to reopen from %s', async (entry) => {
+it.each([
+  ['detail', 'closed'], ['dock', 'closed'],
+  ['detail', 'completed'], ['dock', 'completed'],
+] as const)('requires explicit confirmation to reopen from %s when %s', async (entry, status) => {
   const user = userEvent.setup();
   const changed = vi.fn();
-  const closed = { ...task, status: 'closed' as const };
+  const terminal = { ...task, status };
   const fetch = vi.fn(async () => Response.json(task));
   vi.stubGlobal('fetch', fetch);
   render(<MemoryRouter>{entry === 'dock'
-    ? <ResearchDockLip task={closed} onOpenPanel={vi.fn()} onChanged={changed} />
-    : <ResearchControls task={closed} onChanged={changed} />}</MemoryRouter>);
+    ? <ResearchDockLip task={terminal} onOpenPanel={vi.fn()} onChanged={changed} />
+    : <ResearchControls task={terminal} onChanged={changed} />}</MemoryRouter>);
   if (entry === 'dock') await user.click(screen.getByRole('button', { name: '更多研发操作' }));
   await user.click(screen.getByText('重新打开任务'));
-  expect(screen.getByRole('dialog')).toHaveTextContent('自主授权不会自动恢复');
+  expect(screen.getByRole('dialog')).toHaveTextContent('已中止的自动迭代不会自动恢复，需要时请重新开启');
+  expect(fetch).not.toHaveBeenCalledWith(expect.stringMatching(/control$/), expect.anything());
   expect(changed).not.toHaveBeenCalled();
   await user.click(screen.getByText('确认重新打开'));
   await waitFor(() => expect(changed).toHaveBeenCalledWith(task));
@@ -471,6 +475,26 @@ it('renders inline map links and shows only active deduplicated excerpts while f
   expect(screen.getByRole('link', { name: '实验回执' })).toBeVisible();
   await user.click(screen.getByLabelText('收起右侧分栏'));
   expect(screen.getByText('研究主题')).toBeVisible();
+});
+
+it('keeps the delivery branch in fixed revision and snapshot links when writing elsewhere', async () => {
+  const delivery = {
+    id: 'd', status: 'accepted', branch_id: 'main/a&b', branch_name: 'main', source_revision_id: 'rev/old',
+    content: { title: '诊断', diagnosis: '诊断结果', recommendations: '复核', materials: [] },
+    evidence: [], blockers: [],
+  };
+  vi.stubGlobal('fetch', async (url: string) => Response.json(
+    url.includes('/deliveries') ? { items: [delivery] } : { ...map, nodes: [{ ...node, id: 'node/1' }] },
+  ));
+  const user = userEvent.setup();
+  render(<MemoryRouter><EmbeddedResearchDeliveries task={{ ...task, main_branch_id: delivery.branch_id }}
+    branchId={delivery.branch_id} onChanged={vi.fn()} /></MemoryRouter>);
+  await user.click(await screen.findByRole('button', { name: /查看支撑本成果的研究地图快照/ }));
+  const card = await screen.findByRole('link', { name: /网关的限流阈值/ });
+  const fixed = '/research/task?tab=map&branch=main%2Fa%26b&revision=rev%2Fold';
+  expect(screen.getByRole('link', { name: /查看固定研究版本/ })).toHaveAttribute('href', fixed);
+  expect(screen.getByRole('link', { name: /在研究地图中打开只读视图/ })).toHaveAttribute('href', fixed);
+  expect(card).toHaveAttribute('href', fixed + '&node=node%2F1');
 });
 
 it('opens delivery Markdown and anchored materials as tabs', async () => {

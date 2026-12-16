@@ -5,36 +5,40 @@
 ```text
 src/
 ├── main.tsx               浏览器入口
-├── app/                   路由、侧栏、应用装配与跨页面测试
+├── app/                   路由、侧栏、应用装配、活动状态与跨页面测试
 ├── features/              页面、专用组件及就近的组件测试
-│   ├── chat/              聊天、上下文占用和引导消息
-│   ├── knowledge/         知识目录与正文
-│   ├── changes/           草稿与变更
-│   ├── sources/           材料正文、会话保存意图、固定交付及资产删除
+│   ├── activity/          全局活动通知与运行概览
+│   ├── chat/              聊天外壳（ChatShell）、流式时间线、右侧分栏预览与输入框草稿
+│   ├── knowledge/         知识目录、版本正文、向量知识库与在线/深度搜索设置
+│   ├── changes/           草稿审阅与发布变更
+│   ├── sources/           材料上传（含 Office/PDF）、网页抓取、版本阅读与资产清理
+│   ├── research/          个人研发工作台（5-Tab：对话/研究地图/独立实验/分支提交/资料成果）
 │   ├── runs/              任务摘要/控制、独立诊断页、子任务及产物入口
-│   ├── learning/          学习任务与两层配置
-│   ├── memory/            长期记忆、动态类别管理及后台分类状态
+│   ├── learning/          学习与整理任务及读者画像
+│   ├── memory/            长期记忆、动态类别、回收站及自进化偏好
+│   ├── evolution/         复盘中心与周期整理
 │   ├── permissions/       执行审批、未知结果和命令规则
 │   ├── tools/             工具与技能管理、按需正文/参数详情、工具组及共用能力选择器
 │   ├── mcp/               MCP 候选、依赖准备、凭据、测试授权及移除清理
 │   ├── skills/            完整技能包导入/试读、启停、更新、导出和移除
-│   └── subagents/         角色列表、独立创建/编辑页、共用字段与模板选择
+│   ├── subagents/         角色定义、独立创建/编辑页、共用字段与模板选择
+│   └── system/            系统就绪状态与备份核验维护页
 ├── shared/
-│   ├── api/               HTTP 请求、分页与加载 Hook
+│   ├── api/               HTTP 请求、分页、ApiError 与加载 Hook
 │   ├── types/             多页面共用的业务类型
-│   ├── state/             工作区刷新通知
-│   └── ui/                Markdown、状态、错误、加载及原生模态框
+│   ├── state/             工作区/实验跨页刷新通知
+│   └── ui/                Button、Select、Switch、StatusPill、Dialog、DocumentReader、FeatureGuide、Workbench、SettingsRow、ResizeHandle 等基础组件
 └── styles/                Tailwind 入口、主题、基础控件和正文排版
     ├── styles.css         入口与扫描排除
-    ├── theme.css          配色、字体、响应式断点
+    ├── theme.css          配色、字体、响应式断点（仅 md=760px / lg=1100px）
     ├── base.css           Preflight 之后的基础排版与表单默认值
-    ├── controls.css       Button 与按钮式链接的共用样式
-    └── content.css        Markdown、源码行号与材料文本
+    ├── controls.css       Button、Select 与折叠过渡共用样式
+    └── content.css        Markdown、源码行号、分栏预览与材料文本
 ```
 
 `app/App.tsx` 把 URL 映射到功能页面；页面通过 `shared/api` 调用后端，复用 `shared/ui` 展示结果。组件专属于一个功能时，继续放在对应 `features/` 下。只有多个功能实际共用的基础能力才进入 `shared/`，共享层不反向导入页面。
 
-知识库的文章与审阅入口分别为`/knowledge`、`/knowledge/reviews`，旧`/changes`地址保留重定向；运行记录独立在`/runs`。聊天删除使用确认弹窗，受理后回到新对话，布局级监视器只在后台清理失败时提示；最近会话只显示已有真人消息的会话，右键/手机菜单支持重命名。内部材料归属ID不等于已经开始一段聊天。
+知识库的文章与审阅入口分别为`/knowledge`、`/knowledge/reviews`，旧`/changes`地址保留重定向；运行记录独立在`/runs`。聊天删除使用确认弹窗，受理后回到新对话，布局级监视器只在后台清理失败时提示；最近会话展示活跃会话（含新建 0 消息活跃干净会话），右键/手机菜单支持重命名、置顶与归档。内部材料归属 ID 不等于已经开始一段聊天。
 
 组件测试与被测功能放在一起；跨页面的集合行为测试在 `app/`；真实浏览器场景仍在 `tests/`。目录调整不更改页面地址、视觉风格和用户操作流程，也没有引入新状态管理框架。
 
@@ -55,13 +59,9 @@ Tailwind 通过官方 `@tailwindcss/vite` 插件参与开发与生产构建，�
 在本项目 dev 容器的 `/workspace/frontend` 执行 `npm run build`、`npm run lint`、`npm test`。浏览器回归沿用隔离服务，覆盖聊天底栏、全文阅读和各管理页桌面/窄屏布局；见 `tests/chat-reader.spec.ts`、`tests/layout.spec.ts`、`tests/styles.spec.ts`。参考：[Vite 官方接入](https://tailwindcss.com/docs/installation/using-vite)、[主题变量](https://tailwindcss.com/docs/theme)、[Preflight](https://tailwindcss.com/docs/preflight)。
 
 
-### 组件美学分层规范
+### UI/UX 正向设计准则（单一真相源）
 
-- 独立操作区使用共享的四档边框按钮（主操作、次操作、轻量操作、危险操作），独立链接操作可复用对应按钮样式。
-- 弹出菜单和下拉选项由外层圆角容器提供边框与阴影。内部行等宽左对齐，使用背景区分悬停、焦点和选中状态。
-- 任务卡片的暂停、恢复、停止和回到对话在顶栏右上角横排，空间不足时换行。左侧展示一个当前状态徽标。
-- 聊天中已完成的助手消息尾部用一行呈现复制、分支、任务详情和完成时间。异常、取消和中断保留状态和停止原因。
-- 交互选择和折叠使用共享组件。禁止原生 `<select>`、`<details>` 和彩色 emoji，图标沿用单色细线样式。
+正向视觉美学、色彩与精确语义令牌、排版层级、8px 空间布局、四态完备、表单与监控面板、AI 原生交互、无障碍（WCAG 2.1 AA）与 A/B 预览探索机制，统一见 [DESIGN_GUIDELINES.md](DESIGN_GUIDELINES.md)。所有新建页面、交互预览与重构实现须默认对齐该准则；下文聚焦 React/DOM/Tailwind 工程防坑红线。
 
 ### 高频前端防坑红线（实战沉淀）
 
