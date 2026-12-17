@@ -104,6 +104,7 @@ def create_experiment_series(
     用输入版本号或内联数据，最多 20 个平面文件、合计 8 MiB。候选阶段读 input/ 并写 work/。
     独立裁判 verifier.py 读取只读 input/、judge_input/（verifier_only）和 work/，使用 input/manifest.json 固定的随机种子，
     校验候选数据并独立计分，不导入 experiment。把数值写成 out/metrics.json 的扁平对象。
+    调用 `create_experiment_series` 起草系列后，须先结束本轮并引导用户在「独立实验」页点击「锁定评测裁判」，严禁在同轮未锁定时直接调用 `propose_experiment_run`。
     锁定后改变口径须另建系列。
     """
     from knowledgeops_agent.research.experiments import create_series
@@ -131,6 +132,7 @@ def propose_experiment_run(
 
     experiment.py 只能读取 input/、把候选数据写到 work/；不可访问裁判或写 out/。
     沿用固定种子、输入和独立裁判。提案或排队不等于已有实测结果。
+    调用 `create_experiment_series` 起草系列后，须先结束本轮并引导用户在「独立实验」页点击「锁定评测裁判」，严禁在同轮未锁定时直接调用 `propose_experiment_run`。
     未获有效自动迭代许可时等待用户逐轮批准；禁止绕到 Shell 代跑。
     """
     from knowledgeops_agent.research.experiments import propose_run

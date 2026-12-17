@@ -366,6 +366,23 @@ export function ChangeReview({
   const [operations, setOperations] = useState(draft.operations);
   const [diffIndex, setDiffIndex] = useState<number>();
   const pending = ['draft', 'approved'].includes(draft.status);
+  const publishedArticles =
+    draft.status === 'published' && !draft.content_removed
+      ? Array.from(
+          draft.operations.reduce((map, item) => {
+            if (item.action === 'archive' || !item.document_id || map.has(item.document_id)) {
+              return map;
+            }
+            const title =
+              draft.after?.[item.document_id]?.title ||
+              item.title ||
+              draft.before?.[item.document_id]?.title ||
+              item.document_id;
+            map.set(item.document_id, title);
+            return map;
+          }, new Map<string, string>()),
+        )
+      : [];
   return (
     <div className="review">
       <div className="card mb-5.5 rounded-[11px] border border-line bg-white p-6.5 max-md:p-4.5">
@@ -379,10 +396,10 @@ export function ChangeReview({
           共 {draft.operations.length} 篇文章。
           {draft.proactive ? '这是 Agent 主动提出的维护建议。' : '以下是本次任务准备的完整变更。'}
         </p>
-        {draft.operations.map((item) => (
+        {draft.operations.map((item, index) => (
           <div
             className="impact-row flex items-center gap-[15px] border-t border-[#edf0e7] py-3 text-[13px] [&>span]:w-10 [&>span]:text-[11px] [&>span]:text-[#8c9c7e] [&>strong]:flex-1"
-            key={item.document_id}
+            key={`${item.document_id}:${index}`}
           >
             <span>{actionLabels[item.action]}</span>
             <strong>
@@ -394,11 +411,27 @@ export function ChangeReview({
             <ArrowRight size={14} />
           </div>
         ))}
+        {publishedArticles.length > 0 && (
+          <div className="mt-4 flex min-w-0 flex-wrap items-center gap-2 border-t border-line pt-4">
+            {publishedArticles.map(([id, title]) => (
+              <Link
+                key={id}
+                className="button button-secondary button-compact max-w-full min-w-0"
+                title={title}
+                to={`/knowledge/${encodeURIComponent(id)}`}
+              >
+                <span className="truncate">
+                  {publishedArticles.length === 1 ? '查看已发布文章 ↗' : `查看文章：${title} ↗`}
+                </span>
+              </Link>
+            ))}
+          </div>
+        )}
       </div>
       {operations.map((item, index) => (
         <section
           className="card article mb-5.5 rounded-[11px] border border-line bg-white px-10 py-8 max-lg:p-[25px] max-md:p-4.5 [&>.tags]:mb-5.5"
-          key={item.document_id}
+          key={`${item.document_id}:${index}`}
         >
           <h2>
             {actionLabels[item.action]} ·{' '}

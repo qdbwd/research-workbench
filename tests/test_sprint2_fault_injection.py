@@ -582,7 +582,7 @@ def test_f1_sigkill_and_watchdog_slot_release(isolated_env):
         # --- F1b: 6 线程并发池 + ProgressWatchdog 卡死释放与不饿死其余会话 ---
         # 使用真实默认 worker_concurrency=6 与 MAX_ACTIVE_ROOTS=3
         services.settings = services.settings.model_copy(
-            update={"run_stall_timeout_seconds": 1.2}
+            update={"run_stall_timeout_seconds": 2.5}
         )
         worker_threads = services.settings.worker_concurrency
         _check(
@@ -663,7 +663,7 @@ def test_f1_sigkill_and_watchdog_slot_release(isolated_env):
         }
 
         def poll_and_execute_b():
-            deadline = time.monotonic() + 12
+            deadline = time.monotonic() + 20
             while time.monotonic() < deadline:
                 result = execute_run(
                     run_queued_b["id"],
@@ -681,50 +681,53 @@ def test_f1_sigkill_and_watchdog_slot_release(isolated_env):
         gen2_worker_id = "f1b-worker-gen2"
 
         with ThreadPoolExecutor(max_workers=worker_threads) as pool:
-            fut_a = pool.submit(
-                execute_run,
-                run_stall["id"],
-                1,
-                services=services,
-                checkpointer=savers[run_stall["id"]],
-                worker_id=gen1_worker_id,
-            )
             fut_c = pool.submit(
                 execute_run, run_busy_c["id"], 1, services=services, checkpointer=savers[run_busy_c["id"]]
             )
             fut_d = pool.submit(
                 execute_run, run_busy_d["id"], 1, services=services, checkpointer=savers[run_busy_d["id"]]
             )
-            assert a_stalled.wait(10) and c_running.wait(10) and d_running.wait(10)
-            with services.sessions() as session:
-                stale_worker_id = session.get(db.Run, run_stall["id"]).worker_id
-            assert stale_worker_id == gen1_worker_id
+            try:
+                # 先确认 C/D 占用 2 个槽位并稳定流式保活，再提交停滞任务 A，避免 2-vCPU CI 三线程冷启动竞态
+                assert c_running.wait(15) and d_running.wait(15)
+                fut_a = pool.submit(
+                    execute_run,
+                    run_stall["id"],
+                    1,
+                    services=services,
+                    checkpointer=savers[run_stall["id"]],
+                    worker_id=gen1_worker_id,
+                )
+                assert a_stalled.wait(15)
+                with services.sessions() as session:
+                    stale_worker_id = session.get(db.Run, run_stall["id"]).worker_id
+                assert stale_worker_id == gen1_worker_id
 
-            # 3 个全局槽位均已占满，任务 B 此时必然无法被领取
-            probe_b_blocked = jobs.claim("probe-b-full", run_id=run_queued_b["id"], generation=1)
-            _check(
-                assertions,
-                "f1b_slot_full_blocks_b_initially",
-                probe_b_blocked is None,
-                expected=None,
-                actual=probe_b_blocked,
-            )
+                # 3 个全局槽位均已占满，任务 B 此时必然无法被领取
+                probe_b_blocked = jobs.claim("probe-b-full", run_id=run_queued_b["id"], generation=1)
+                _check(
+                    assertions,
+                    "f1b_slot_full_blocks_b_initially",
+                    probe_b_blocked is None,
+                    expected=None,
+                    actual=probe_b_blocked,
+                )
 
-            stall_wait_start = time.perf_counter()
-            fut_b = pool.submit(poll_and_execute_b)
+                stall_wait_start = time.perf_counter()
+                fut_b = pool.submit(poll_and_execute_b)
 
-            # 看门狗应在超时后主动关闭 A 流、标记 interrupted 并释放槽位
-            assert a_closed.wait(6), "ProgressWatchdog 未在超时后关闭停滞流"
-            watchdog_release_ms = round((time.perf_counter() - stall_wait_start) * 1000, 2)
-            res_a_stalled = fut_a.result(timeout=5)
-            # 在 C/D 依然占用其余 2 个槽位期间，B 必须抢到 A 释放的槽位并直接完成
-            res_b = fut_b.result(timeout=8)
-            c_still_running_when_b_done = jobs.get_run(run_busy_c["id"])["status"] == "running"
-            d_still_running_when_b_done = jobs.get_run(run_busy_d["id"])["status"] == "running"
-
-            release_cd.set()
-            res_c = fut_c.result(timeout=8)
-            res_d = fut_d.result(timeout=8)
+                # 看门狗应在超时后主动关闭 A 流、标记 interrupted 并释放槽位
+                assert a_closed.wait(10), "ProgressWatchdog 未在超时后关闭停滞流"
+                watchdog_release_ms = round((time.perf_counter() - stall_wait_start) * 1000, 2)
+                res_a_stalled = fut_a.result(timeout=10)
+                # 在 C/D 依然占用其余 2 个槽位期间，B 必须抢到 A 释放的槽位并直接完成
+                res_b = fut_b.result(timeout=15)
+                c_still_running_when_b_done = jobs.get_run(run_busy_c["id"])["status"] == "running"
+                d_still_running_when_b_done = jobs.get_run(run_busy_d["id"])["status"] == "running"
+            finally:
+                release_cd.set()
+            res_c = fut_c.result(timeout=15)
+            res_d = fut_d.result(timeout=15)
 
         with services.sessions() as session:
             stall_dispatches_before_resume = list(
@@ -785,7 +788,7 @@ def test_f1_sigkill_and_watchdog_slot_release(isolated_env):
                 worker_id=gen2_worker_id,
             )
             try:
-                assert a_gen2_running.wait(10), "任务 A 代次 2 未进入 running 状态"
+                assert a_gen2_running.wait(15), "任务 A 代次 2 未进入 running 状态"
                 with services.sessions() as session:
                     live_row = session.get(db.Run, run_stall["id"])
                     live_status_before_probes = live_row.status
@@ -805,7 +808,7 @@ def test_f1_sigkill_and_watchdog_slot_release(isolated_env):
                 status_after_stale_worker = jobs.get_run(run_stall["id"])["status"]
             finally:
                 release_a_gen2.set()
-            res_a_final = fut_a_gen2.result(timeout=10)
+            res_a_final = fut_a_gen2.result(timeout=15)
 
         _check(
             assertions,
@@ -860,7 +863,7 @@ def test_f1_sigkill_and_watchdog_slot_release(isolated_env):
             "f1b": {
                 "worker_concurrency": worker_threads,
                 "max_active_roots": jobs.max_active_roots,
-                "stall_timeout_seconds": 1.2,
+                "stall_timeout_seconds": 2.5,
                 "queued_b_blocked_when_full": True,
             },
         },

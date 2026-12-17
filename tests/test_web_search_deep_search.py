@@ -3163,3 +3163,296 @@ def test_exec36_r1_p2_3_knowledge_draft_upgrades_post_submit_retained_snapshots(
         )
         assert f"[Deleted Retained Note](/api/web-snapshots/{snap_retained_then_deleted['id']})（原链接：{snap_retained_then_deleted['url']}）" in draft_body
         assert f"/sources/{ret_del['source_id']}" not in draft_body
+
+
+def test_classify_authority_extended_official_ai_domains_and_community_guard():
+    """扩展的一线官方 AI/工程域名与 platform.* 子域归为 primary，且社区站不被 platform.* 误升。"""
+    for url in (
+        "https://claude.com/docs/overview",
+        "https://platform.claude.com/docs/en/home",
+        "https://manus.im/blog/context-engineering",
+        "https://deepseek.com/news",
+        "https://api-docs.deepseek.com/guides/reasoning_model",
+        "https://vllm.ai/blog/v1",
+        "https://sgl-project.github.io/backend/attention_backend.html",
+        "https://langchain-ai.github.io/langgraph/",
+        "https://platform.example-vendor.com/reference",
+    ):
+        assert classify_authority(url) == "primary", f"expected primary for {url}"
+
+    for community_url in (
+        "https://platform.reddit.com/r/MachineLearning",
+        "https://platform.medium.com/some-post",
+        "https://platform.zhihu.com/question/1",
+        "https://platform.stackoverflow.com/questions/1",
+        "https://platform.juejin.cn/post/1",
+    ):
+        assert classify_authority(community_url) == "community", f"community must not upgrade: {community_url}"
+
+
+def test_search_plan_question_context_surfaces_dimensions_and_preserves_gaps(services):
+    """search_plan interrupt 载荷将待确认检索维度拼入 context（保结构兼容、保留缺口且不超 2000 字）。"""
+    conv = services.jobs.create_conversation("深搜计划摘要展示")["id"]
+    run = services.jobs.enqueue(
+        conv, "调研 PG17 与 DeepSeek 缓存机制", request_key="ds-plan-ctx-1", deep_search=True
+    )
+
+    class PlanContextProvider:
+        def bind_tools(self, tools):
+            return self
+
+        def stream(self, messages, **kwargs):
+            yield AIMessageChunk(
+                content="## 检索计划\n准备按两个维度并发检索。",
+                tool_call_chunks=[
+                    {
+                        "name": "submit_search_plan",
+                        "args": json.dumps(
+                            {
+                                "dimensions": [
+                                    "Claude Prompt Caching 官方文档与 TTL 规则",
+                                    "DeepSeek Context Caching 计费与命中策略",
+                                ],
+                                "focus": "docs",
+                                "time_range": "year",
+                                "internal_gaps": "本地材料缺少 2026 年新版缓存失效边界说明。",
+                            }
+                        ),
+                        "id": "plan-ctx-call-1",
+                        "index": 0,
+                    }
+                ],
+            )
+
+    services.gateway.client = PlanContextProvider()
+    services.gateway.enabled = True
+    waiting = execute_run(run["id"], run["generation"], services=services, checkpointer=InMemorySaver())
+    assert waiting["status"] == "waiting_input"
+    [question] = RunQuestions(services.jobs).list(run["id"])
+    assert question["kind"] == "search_plan"
+    req = question["request"]
+    assert req["dimensions"] == [
+        "Claude Prompt Caching 官方文档与 TTL 规则",
+        "DeepSeek Context Caching 计费与命中策略",
+    ]
+    assert req["time_range"] == "year"
+    ctx = req["context"]
+    assert "1. Claude Prompt Caching 官方文档与 TTL 规则" in ctx
+    assert "2. DeepSeek Context Caching 计费与命中策略" in ctx
+    assert "本地材料缺少 2026 年新版缓存失效边界说明。" in ctx
+    assert len(ctx) <= 2000
+
+    # 空 internal_gaps 与超长内容同样保持要点清晰且不超过 2000 字符上限
+    conv2 = services.jobs.create_conversation("深搜计划空缺口与超长裁剪")["id"]
+    run2 = services.jobs.enqueue(conv2, "极长检索维度测试", request_key="ds-plan-ctx-2", deep_search=True)
+
+    class LongPlanProvider:
+        def bind_tools(self, tools):
+            return self
+
+        def stream(self, messages, **kwargs):
+            yield AIMessageChunk(
+                content="",
+                tool_call_chunks=[
+                    {
+                        "name": "submit_search_plan",
+                        "args": json.dumps(
+                            {
+                                "dimensions": [f"维度{i}-" + ("长" * 280) for i in range(1, 7)],
+                                "focus": "general",
+                                "internal_gaps": "缺口说明-" + ("补" * 1900),
+                            }
+                        ),
+                        "id": "plan-ctx-call-2",
+                        "index": 0,
+                    }
+                ],
+            )
+
+    services.gateway.client = LongPlanProvider()
+    waiting2 = execute_run(run2["id"], run2["generation"], services=services, checkpointer=InMemorySaver())
+    assert waiting2["status"] == "waiting_input"
+    [q2] = RunQuestions(services.jobs).list(run2["id"])
+    assert "1. 维度1-" in q2["request"]["context"]
+    assert len(q2["request"]["context"]) <= 2000
+
+    # 空 internal_gaps 仍直接展示计划检索要点，且不渲染多余的「补充说明」标题
+    conv3 = services.jobs.create_conversation("深搜计划空缺口展示")["id"]
+    run3 = services.jobs.enqueue(conv3, "仅维度计划测试", request_key="ds-plan-ctx-3", deep_search=True)
+
+    class EmptyGapPlanProvider:
+        def bind_tools(self, tools):
+            return self
+
+        def stream(self, messages, **kwargs):
+            yield AIMessageChunk(
+                content="",
+                tool_call_chunks=[
+                    {
+                        "name": "submit_search_plan",
+                        "args": json.dumps({"dimensions": ["对比 vLLM 与 SGLang 调度机制"], "focus": "code"}),
+                        "id": "plan-ctx-call-3",
+                        "index": 0,
+                    }
+                ],
+            )
+
+    services.gateway.client = EmptyGapPlanProvider()
+    waiting3 = execute_run(run3["id"], run3["generation"], services=services, checkpointer=InMemorySaver())
+    assert waiting3["status"] == "waiting_input"
+    [q3] = RunQuestions(services.jobs).list(run3["id"])
+    assert "1. 对比 vLLM 与 SGLang 调度机制" in q3["request"]["context"]
+    assert "补充说明" not in q3["request"]["context"]
+
+
+def test_legacy_pending_search_plan_reentry_preserves_raw_gaps_and_blocks_drift(services):
+    """升级前落库的旧 pending search_plan（context 仅存 raw_gaps）同 tool_call_id 重入兼容，改实质字段仍报错。"""
+    from types import SimpleNamespace
+
+    from knowledgeops_agent.harness.runtime.state import RunContext
+    from knowledgeops_agent.sources.tools import submit_search_plan
+
+    conv = services.jobs.create_conversation("旧版深搜计划重入兼容")["id"]
+    run = services.jobs.enqueue(
+        conv,
+        "恢复升级前待确认的深度搜索计划",
+        request_key="ds-legacy-reentry-1",
+        deep_search=True,
+        search_focus="docs",
+    )
+    raw_gaps = "本地知识库尚缺 2026 年官方文档对比与基准数据。"
+    dimensions = ["PG17 官方变更说明", "PG18 路线图与社区提案"]
+    legacy_tool_call_id = "legacy-plan-call-1"
+    default_cfg = WebSearchConfigV2()
+
+    # 预置真实升级前旧格式 RunQuestion：context 仅为原始 internal_gaps，无新版「计划检索要点：」拼接
+    with services.sessions.begin() as session:
+        legacy_row = RunQuestion(
+            root_id=run["id"],
+            run_id=run["id"],
+            tool_call_id=legacy_tool_call_id,
+            round=0,
+            kind="search_plan",
+            status="pending",
+            authority_epoch=0,
+            request={
+                "question": "请确认上方深度搜索计划，或直接在聊天输入框发送微调意见。",
+                "options": ["approve", "fallback_light"],
+                "context": raw_gaps,
+                "plan_id": "legacy-plan-id-001",
+                "dimensions": dimensions,
+                "focus": "docs",
+                "time_range": "year",
+                "max_read_pages": default_cfg.max_read_pages,
+                "ttl_hours": default_cfg.snapshot_ttl_hours,
+            },
+        )
+        session.add(legacy_row)
+        session.flush()
+        legacy_question_id = legacy_row.id
+
+    # 1. 同一 tool_call_id + 相同参数重入 submit_search_plan -> 通过 RunQuestions.ensure() 并不抛 ValueError，保留原 raw_gaps
+    class LegacyReentryProvider:
+        def bind_tools(self, tools):
+            return self
+
+        def stream(self, messages, **kwargs):
+            yield AIMessageChunk(
+                content="",
+                tool_call_chunks=[
+                    {
+                        "name": "submit_search_plan",
+                        "args": json.dumps(
+                            {
+                                "dimensions": dimensions,
+                                "focus": "docs",
+                                "time_range": "year",
+                                "internal_gaps": raw_gaps,
+                            }
+                        ),
+                        "id": legacy_tool_call_id,
+                        "index": 0,
+                    }
+                ],
+            )
+
+    services.gateway.client = LegacyReentryProvider()
+    services.gateway.enabled = True
+    waiting = execute_run(run["id"], run["generation"], services=services, checkpointer=InMemorySaver())
+    assert waiting["status"] == "waiting_input"
+    questions = RunQuestions(services.jobs).list(run["id"])
+    assert len(questions) == 1
+    assert questions[0]["id"] == legacy_question_id
+    assert questions[0]["status"] == "pending"
+    assert questions[0]["request"]["context"] == raw_gaps
+    assert "计划检索要点：" not in questions[0]["request"]["context"]
+
+    # 2. 同一 tool_call_id 重入但篡改实质字段（dimensions / focus / internal_gaps）仍被 RunQuestions.ensure() 拦截
+    conv_drift = services.jobs.create_conversation("旧版深搜计划漂移拦截")["id"]
+    run_drift = services.jobs.enqueue(
+        conv_drift,
+        "验证旧格式重入篡改字段报错",
+        request_key="ds-legacy-reentry-drift",
+        deep_search=True,
+        search_focus="docs",
+    )
+    claimed = services.jobs.claim("w-legacy-drift", run_id=run_drift["id"], generation=run_drift["generation"])
+    ctx = RunContext(
+        run_id=claimed["id"],
+        root_id=claimed["id"],
+        worker_id="w-legacy-drift",
+        jobs=services.jobs,
+        knowledge=services.knowledge,
+        sources=services.sources,
+        gateway=services.gateway,
+    )
+    ctx.resources = ResourceService(services.sessions).ensure(ctx)
+    with services.sessions.begin() as session:
+        session.add(
+            RunQuestion(
+                root_id=claimed["id"],
+                run_id=claimed["id"],
+                tool_call_id=legacy_tool_call_id,
+                round=0,
+                kind="search_plan",
+                status="pending",
+                authority_epoch=0,
+                request={
+                    "question": "请确认上方深度搜索计划，或直接在聊天输入框发送微调意见。",
+                    "options": ["approve", "fallback_light"],
+                    "context": raw_gaps,
+                    "plan_id": "legacy-plan-id-002",
+                    "dimensions": dimensions,
+                    "focus": "docs",
+                    "time_range": "year",
+                    "max_read_pages": default_cfg.max_read_pages,
+                    "ttl_hours": default_cfg.snapshot_ttl_hours,
+                },
+            )
+        )
+
+    runtime = SimpleNamespace(context=ctx, tool_call_id=legacy_tool_call_id)
+    with pytest.raises(ValueError, match="原问题身份不能替换为另一份内容"):
+        submit_search_plan.func(
+            dimensions=["篡改后的检索维度"],
+            runtime=runtime,
+            focus="docs",
+            time_range="year",
+            internal_gaps=raw_gaps,
+        )
+    with pytest.raises(ValueError, match="原问题身份不能替换为另一份内容"):
+        submit_search_plan.func(
+            dimensions=dimensions,
+            runtime=runtime,
+            focus="academic",
+            time_range="year",
+            internal_gaps=raw_gaps,
+        )
+    with pytest.raises(ValueError, match="原问题身份不能替换为另一份内容"):
+        submit_search_plan.func(
+            dimensions=dimensions,
+            runtime=runtime,
+            focus="docs",
+            time_range="year",
+            internal_gaps="篡改后的缺口说明",
+        )

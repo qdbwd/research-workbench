@@ -34,6 +34,7 @@ export function Board({series:s,selected,choose}:{series:Detail;selected?:string
   </tr></thead><tbody>{s.leaderboard.map(r=>{
     const delta=r.metrics?.delta_vs_baseline, best=s.baseline_experiment_id===r.id;
     const good=delta && (s.metric_spec.direction==='maximize'?delta>0:delta<0);
+    const hypothesis=r.hypothesis_delta||r.hypothesis||'';
     return <tr key={r.id} onClick={()=>choose(r.id)} className={'cursor-pointer hover:bg-canvas '+(selected===r.id?'bg-[#f3f9f6]':'')}>
       <td className={best?'shadow-[inset_3px_0_0_#225d4d]':''}><button type="button" className="cursor-pointer font-semibold text-brand" aria-pressed={selected===r.id}>#{r.iteration_no}</button>
         {best && <StatusPill tone="success">最佳</StatusPill>}</td>
@@ -41,7 +42,8 @@ export function Board({series:s,selected,choose}:{series:Detail;selected?:string
       <td className={'whitespace-nowrap '+(!delta?'text-muted':good?'text-brand':'text-danger')}>{delta==null?'—':(delta>0?'+':'')+Number(delta.toPrecision(5))}</td>
       <td className="min-w-40">{!r.metrics?'—':!s.metric_spec.constraints.length?'无约束':r.metrics.constraints_passed?'全部通过':
         <span className="text-danger">超标 {r.metrics.failed_constraints.map(c=>c.metric+'='+(r.metrics?.values[c.metric]??'缺失')+'（限 '+c.op+c.value+'）').join('、')}</span>}</td>
-      <td className="whitespace-nowrap">{r.duration_ms==null?'—':r.duration_ms+'ms'}</td><td className="min-w-36">{r.hypothesis_delta}</td>
+      <td className="whitespace-nowrap">{r.duration_ms==null?'—':r.duration_ms+'ms'}</td>
+      <td className="min-w-36"><div className="line-clamp-3 [overflow-wrap:anywhere]" title={hypothesis||undefined}>{hypothesis}</div></td>
     </tr>
   })}</tbody></table></div>
 }

@@ -1,6 +1,7 @@
 import { FOCUS_LABELS } from '../../../shared/types/search';
 import { useRef, useState } from 'react';
 import { messageOf, send } from '../../../shared/api/api';
+import { toolLabel } from '../../../shared/toolLabels';
 import { Button } from '../../../shared/ui/Button';
 import { MCPInputForm } from '../../runs/MCPInputForm';
 import type { ThreadApproval, ThreadQuestion } from './threadStore';
@@ -50,7 +51,7 @@ export function DockQuestion({ question, resolved, paused, generation }: {
       <span className="rounded-full bg-[#eef5f2] px-2 py-1">{FOCUS_LABELS[question.request.focus ?? 'general'] ?? FOCUS_LABELS.general}</span>
       <span className="rounded-full bg-canvas px-2 py-1">最多精读 {question.request.max_read_pages} 页 · 临时快照 {question.request.ttl_hours} 小时后自动清理</span>
     </div>}
-    {question.request.context && <p className="m-0 text-[12.5px] text-control [overflow-wrap:anywhere]">{question.request.context}</p>}
+    {question.request.context && <p className="m-0 whitespace-pre-line text-[12.5px] text-control [overflow-wrap:anywhere]">{question.request.context}</p>}
     {error && <p role="alert" className="m-0 text-xs text-danger">{error}</p>}
     {question.kind === 'mcp' ? <MCPInputForm requests={question.request.requests ?? []} busy={busy} paused={paused} submit={answer} />
       : <form className="grid gap-1.5" onSubmit={(event) => { event.preventDefault(); if (value && !busy) void answer(selection === 'custom' ? 'text' : 'option', value); }}>
@@ -94,10 +95,15 @@ export function DockApproval({ approval, resolved }: { approval: ThreadApproval;
     } catch (failure) { setError(messageOf(failure)); }
     finally { setBusy(false); }
   }
-  const command = approval.tool_name === 'execute' ? approval.arguments.command : JSON.stringify(approval.arguments, null, 2);
+  const command = approval.protocol !== 'mcp' && approval.tool_name === 'execute'
+    ? approval.arguments.command
+    : JSON.stringify(approval.arguments, null, 2);
+  const title = approval.protocol === 'mcp'
+    ? (approval.tool_name?.trim() ? `外部工具：${approval.tool_name.trim()}` : '调用外部工具')
+    : toolLabel(approval.tool_name);
   return <section role="region" aria-label="待批准操作" className={panel + ' border-[#eed7ab]'}>
     <div className="flex items-start justify-between gap-2">
-      <h2 className="m-0 text-[13px] font-semibold">{approval.tool_name === 'execute' ? '执行工作区命令' : approval.tool_name}</h2>
+      <h2 className="m-0 min-w-0 text-[13px] font-semibold [overflow-wrap:anywhere]">{title}</h2>
       <span className="shrink-0 rounded-full border border-[#eed7ab] bg-[#fef8ec] px-2 py-0.5 text-[11px] font-medium text-[#8a5a18]">等待批准</span>
     </div>
     <p className="m-0 text-[12.5px] text-control [overflow-wrap:anywhere]">

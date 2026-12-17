@@ -165,6 +165,34 @@ def batch_search_web(
     )
 
 
+_SEARCH_TIME_RANGE_LABELS: dict[str, str] = {
+    "day": "近 1 天",
+    "week": "近 1 周",
+    "month": "近 1 个月",
+    "year": "近 1 年",
+}
+
+
+def _build_search_plan_context(
+    dimensions: list[str],
+    *,
+    time_range: SearchTimeRange | None = None,
+    internal_gaps: str = "",
+    max_length: int = 2000,
+) -> str:
+    """将待确认深度搜索计划的检索维度、时间范围与本地缺口说明拼入可读 context（严格 <= max_length）。"""
+    parts: list[str] = []
+    if time_range:
+        parts.append(f"时间范围：{_SEARCH_TIME_RANGE_LABELS.get(time_range, time_range)}")
+    if dimensions:
+        lines = "\n".join(f"{idx}. {dim}" for idx, dim in enumerate(dimensions, start=1))
+        parts.append(f"计划检索要点：\n{lines}")
+    gaps = internal_gaps.strip()
+    if gaps:
+        parts.append(f"补充说明 / 本地资料缺口：\n{gaps}")
+    return "\n".join(parts)[:max_length].strip()
+
+
 @tool
 def submit_search_plan(
     dimensions: Annotated[list[str], Field(min_length=1, max_length=6)],
@@ -259,10 +287,24 @@ def submit_search_plan(
         }
 
     # confirm 模式：落极简 RunQuestion(kind="search_plan") 并通过 interrupt() 释放并发槽
+    raw_gaps = internal_gaps.strip()[:2000]
+    plan_context = _build_search_plan_context(
+        cleaned_dims,
+        time_range=time_range,
+        internal_gaps=internal_gaps,
+    )
+    # 兼容升级前已落库的旧 pending search_plan 重入（其 context 仅存原始 internal_gaps），防止恢复误判漂移
+    if (
+        existing_question is not None
+        and existing_question["kind"] == "search_plan"
+        and existing_question["status"] == "pending"
+        and existing_question["request"].get("context") == raw_gaps
+    ):
+        plan_context = raw_gaps
     request_payload = {
         "question": "请确认上方深度搜索计划，或直接在聊天输入框发送微调意见。",
         "options": ["approve", "fallback_light"],
-        "context": internal_gaps.strip()[:2000],
+        "context": plan_context,
         "plan_id": plan_id,
         "dimensions": cleaned_dims,
         "focus": effective_focus,

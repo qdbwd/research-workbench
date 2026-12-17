@@ -655,3 +655,25 @@ it('UX04 榜单状态判定和硬约束有窄屏最小列宽，仍可局部横�
   expect(within(screen.getByRole('table')).getByRole('cell',{name:/超标 cost=2/})).toHaveClass('min-w-40');
   expect(screen.getByRole('table').parentElement).toHaveClass('overflow-auto');
 });
+
+it('EXEC43 榜单长假设改动使用 line-clamp-3 截断并提供 title 与 legacy 回落',async()=>{
+  const longHypothesis='把检索分块窗口从 512 调整为 768 并引入滑窗重叠 128 字符，同时保持向量模型与重排参数完全一致以隔离单变量收益。'.repeat(3);
+  const legacyHypothesis='早期假设文本回落验证';
+  fixture({status:'locked',
+    leaderboard:[
+      {...run,id:'a1',iteration_no:1,status:'completed',verdict:'keep',hypothesis_delta:longHypothesis},
+      {...run,id:'a2',iteration_no:2,status:'completed',verdict:'discard',hypothesis_delta:null,hypothesis:legacyHypothesis},
+    ]});
+  page();
+  const table=await screen.findByRole('table');
+  const clamped=within(table).getByText(longHypothesis);
+  expect(clamped.tagName).toBe('DIV');
+  expect(clamped).toHaveClass('line-clamp-3','[overflow-wrap:anywhere]');
+  expect(clamped).toHaveAttribute('title',longHypothesis);
+  expect(clamped.closest('td')).toHaveClass('min-w-36');
+
+  const legacyClamped=within(table).getByText(legacyHypothesis);
+  expect(legacyClamped.tagName).toBe('DIV');
+  expect(legacyClamped).toHaveClass('line-clamp-3','[overflow-wrap:anywhere]');
+  expect(legacyClamped).toHaveAttribute('title',legacyHypothesis);
+});

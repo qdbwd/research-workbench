@@ -69,12 +69,29 @@ _BUILTIN_PRIMARY_DOMAINS = frozenset(
         "platform.openai.com",
         "docs.anthropic.com",
         "anthropic.com",
+        "claude.com",
+        "platform.claude.com",
+        "manus.im",
+        "deepseek.com",
+        "api-docs.deepseek.com",
+        "vllm.ai",
+        "sgl-project.github.io",
+        "langchain-ai.github.io",
         "ai.google.dev",
     }
 )
 
 _BUILTIN_PRIMARY_SUFFIXES = (".gov", ".gov.cn", ".edu", ".edu.cn", ".ac.uk", ".ac.jp")
-_BUILTIN_PRIMARY_SUBDOMAIN_PREFIXES = ("docs.", "doc.", "developer.", "developers.", "spec.", "specs.", "api.")
+_BUILTIN_PRIMARY_SUBDOMAIN_PREFIXES = (
+    "docs.",
+    "doc.",
+    "developer.",
+    "developers.",
+    "spec.",
+    "specs.",
+    "api.",
+    "platform.",
+)
 
 _BUILTIN_SECONDARY_DOMAINS = frozenset(
     {

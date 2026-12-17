@@ -570,3 +570,18 @@ def test_e02_real_tool_requires_reapproval_after_material_brief_change(client, s
     retried = action(client, base, attempt["id"], "reproduce")
     assert retried["status"] == "awaiting_approval" and retried["source_revision_id"] == current["head"]["id"]
     assert retried["input_sha256"] == attempt["input_sha256"] and not sent
+
+
+def test_experiment_tool_docstrings_guide_human_lock_before_propose():
+    """research Pack 实验工具说明须明确要求起草后先等人类在独立实验页锁定评测裁判。"""
+    from knowledgeops_agent.research.tools import (
+        create_experiment_series,
+        propose_experiment_run,
+    )
+
+    guidance = (
+        "调用 `create_experiment_series` 起草系列后，须先结束本轮并引导用户在「独立实验」页点击"
+        "「锁定评测裁判」，严禁在同轮未锁定时直接调用 `propose_experiment_run`"
+    )
+    assert guidance in (create_experiment_series.description or "")
+    assert guidance in (propose_experiment_run.description or "")

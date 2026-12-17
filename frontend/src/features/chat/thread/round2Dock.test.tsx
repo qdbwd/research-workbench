@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
-import { DockQuestion } from './DockPromptOverlay';
+import { DockApproval, DockQuestion } from './DockPromptOverlay';
 import { testTurn } from './testSnapshot';
 import { TurnView } from './TurnView';
 
@@ -94,4 +94,159 @@ it('shows stable truncated subagent label in process header without leaking long
 
   await user.click(toggle);
   expect(screen.getByText(longPrompt)).toBeVisible();
+});
+
+it('renders localized Chinese tool labels in DockApproval and preserves newlines in DockQuestion context', () => {
+  const { rerender } = render(
+    <DockApproval
+      approval={{
+        id: 'app-1',
+        run_id: 'run-1',
+        fingerprint: 'fp-1',
+        tool_name: 'write_file',
+        arguments: { path: 'notes/plan.md', content: 'hello' },
+        description: '写入工作区文件需要批准。',
+      }}
+      resolved={vi.fn()}
+    />,
+  );
+  expect(screen.getByRole('heading', { name: '写入工作区文件' })).toBeVisible();
+  expect(screen.queryByRole('heading', { name: 'write_file' })).toBeNull();
+
+  rerender(
+    <DockApproval
+      approval={{
+        id: 'app-2',
+        run_id: 'run-1',
+        fingerprint: 'fp-2',
+        tool_name: 'execute',
+        arguments: { command: 'ls -la' },
+      }}
+      resolved={vi.fn()}
+    />,
+  );
+  expect(screen.getByRole('heading', { name: '执行工作区命令' })).toBeVisible();
+
+  rerender(
+    <DockQuestion
+      question={{
+        id: 'q-plan',
+        run_id: 'run-1',
+        revision: 1,
+        kind: 'search_plan',
+        request: {
+          question: '请确认上方深度搜索计划',
+          options: ['approve', 'fallback_light'],
+          focus: 'docs',
+          max_read_pages: 10,
+          ttl_hours: 24,
+          context: '计划检索要点：\n1. PG17 官方变更\n2. PG18 路线图',
+        },
+      }}
+      paused={false}
+      resolved={vi.fn()}
+    />,
+  );
+  const contextParagraph = screen.getByText(/计划检索要点：/);
+  expect(contextParagraph).toHaveClass('whitespace-pre-line');
+  expect(contextParagraph.textContent).toContain('1. PG17 官方变更');
+  expect(contextParagraph.textContent).toContain('2. PG18 路线图');
+});
+
+it('isolates MCP approval titles and argument previews from built-in tool labels and execute shortcuts', () => {
+  const { container, rerender } = render(
+    <DockApproval
+      approval={{
+        id: 'mcp-1',
+        run_id: 'run-1',
+        fingerprint: 'fp-mcp-1',
+        protocol: 'mcp',
+        tool_name: 'write_file',
+        arguments: { path: 'remote/doc.md', content: 'payload' },
+        description: '外部 MCP 工具写入请求',
+      }}
+      resolved={vi.fn()}
+    />,
+  );
+  const mcpWriteHeading = screen.getByRole('heading', { name: '外部工具：write_file' });
+  expect(mcpWriteHeading).toBeVisible();
+  expect(mcpWriteHeading).toHaveClass('min-w-0', '[overflow-wrap:anywhere]');
+  expect(screen.queryByRole('heading', { name: '写入工作区文件' })).toBeNull();
+
+  rerender(
+    <DockApproval
+      approval={{
+        id: 'mcp-2',
+        run_id: 'run-1',
+        fingerprint: 'fp-mcp-2',
+        protocol: 'mcp',
+        tool_name: 'mcp_deploy',
+        arguments: { env: 'staging' },
+      }}
+      resolved={vi.fn()}
+    />,
+  );
+  expect(screen.getByRole('heading', { name: '外部工具：mcp_deploy' })).toBeVisible();
+  expect(screen.queryByRole('heading', { name: '调用外部工具' })).toBeNull();
+
+  rerender(
+    <DockApproval
+      approval={{
+        id: 'mcp-3',
+        run_id: 'run-1',
+        fingerprint: 'fp-mcp-3',
+        protocol: 'mcp',
+        tool_name: 'execute',
+        arguments: { command: 'echo 1', extra: 'keep' },
+      }}
+      resolved={vi.fn()}
+    />,
+  );
+  expect(screen.getByRole('heading', { name: '外部工具：execute' })).toBeVisible();
+  const preview = container.querySelector('pre');
+  expect(preview?.textContent).toContain('"command": "echo 1"');
+  expect(preview?.textContent).toContain('"extra": "keep"');
+
+  rerender(
+    <DockApproval
+      approval={{
+        id: 'mcp-4',
+        run_id: 'run-1',
+        fingerprint: 'fp-mcp-4',
+        protocol: 'mcp',
+        tool_name: '   ',
+        arguments: { raw: true },
+      }}
+      resolved={vi.fn()}
+    />,
+  );
+  expect(screen.getByRole('heading', { name: '调用外部工具' })).toBeVisible();
+
+  rerender(
+    <DockApproval
+      approval={{
+        id: 'builtin-unknown',
+        run_id: 'run-1',
+        fingerprint: 'fp-unknown',
+        tool_name: 'custom_internal_tool',
+        arguments: { flag: 1 },
+      }}
+      resolved={vi.fn()}
+    />,
+  );
+  expect(screen.getByRole('heading', { name: 'custom_internal_tool' })).toBeVisible();
+
+  rerender(
+    <DockApproval
+      approval={{
+        id: 'builtin-empty',
+        run_id: 'run-1',
+        fingerprint: 'fp-empty',
+        tool_name: '',
+        arguments: {},
+      }}
+      resolved={vi.fn()}
+    />,
+  );
+  expect(screen.getByRole('heading', { name: '执行工具' })).toBeVisible();
 });
