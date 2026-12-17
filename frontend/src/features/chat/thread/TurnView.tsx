@@ -9,7 +9,16 @@ import type { ThreadItem, ThreadTurn } from './threadStore';
 
 const reasons:Record<string,string>={timeout:'上游响应超时',connection:'上游连接异常',upstream_5xx:'上游服务异常',rate_limit:'上游请求受限',stream_interrupted:'响应流中断'}
 const miniButton = 'inline-flex h-7 min-w-7 shrink-0 cursor-pointer items-center justify-center rounded-[7px] border border-transparent px-1.5 text-muted hover:bg-[#f3f4f6] hover:text-ink hover:no-underline disabled:opacity-45';
-const timeLabel = (value: string) => new Date(value).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const timeLabel = (value: string) => {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  const datePart = `${date.getMonth() + 1}月${date.getDate()}日`;
+  return date.getFullYear() === new Date().getFullYear()
+    ? `${datePart} ${hh}:${mm}`
+    : `${date.getFullYear()}年${datePart} ${hh}:${mm}`;
+};
 type EditMessage = (id: string, text: string) => Promise<void>;
 export type TurnContent = Pick<ThreadTurn, 'id' | 'request_key' | 'status' | 'cancel_requested' | 'outcome' |
   'created_at' | 'finished_at' | 'stop_reason' | 'output_counts' | 'user_message' | 'items'> & { kind?: ThreadTurn['kind'] };
@@ -37,7 +46,7 @@ function UserBubble({ message, anchor, pending = false, onOpenFile, onEdit }: {
   const [edit, setEdit] = useState<string>();
   const [sending, setSending] = useState(false);
   const mini = 'grid size-6 cursor-pointer place-items-center rounded-md border border-transparent text-muted hover:border-line hover:bg-canvas hover:text-ink';
-  return <article className="message user flex flex-col items-end gap-1" data-message-id={message.id}
+  return <article className="message user group flex flex-col items-end gap-1" data-message-id={message.id}
     aria-label={anchor === message.id ? '搜索命中的消息' : undefined}>
     {edit !== undefined ? <form className="w-[min(640px,94%)] space-y-2.5 rounded-2xl border border-line bg-white px-3.5 py-3 shadow-sm"
       onSubmit={async (event) => {
@@ -65,10 +74,12 @@ function UserBubble({ message, anchor, pending = false, onOpenFile, onEdit }: {
       </div>
       <div className="flex items-center gap-1.5 pr-1 text-[11px] text-muted">
         {pending && <span>等待当前步骤完成…</span>}
-        {message.created_at && <time dateTime={message.created_at}>{timeLabel(message.created_at)}</time>}
-        <CopyButton text={message.content} label="复制消息" className={mini} />
-        {onEdit && !pending && <button type="button" className={mini} title="编辑并从此重发" aria-label="编辑并从此重发"
-          onClick={() => setEdit(message.content)}><Pencil size={14} aria-hidden="true" /></button>}
+        <span className="inline-flex items-center gap-1.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 max-md:opacity-100">
+          {message.created_at && <time dateTime={message.created_at}>{timeLabel(message.created_at)}</time>}
+          <CopyButton text={message.content} label="复制消息" className={mini} />
+          {onEdit && !pending && <button type="button" className={mini} title="编辑并从此重发" aria-label="编辑并从此重发"
+            onClick={() => setEdit(message.content)}><Pencil size={14} aria-hidden="true" /></button>}
+        </span>
       </div>
     </>}
   </article>;
@@ -193,7 +204,7 @@ export function TurnView({ turn, anchor, onOpenFile, onEdit, onFork, detailsStat
   return <section className="flex flex-col gap-2.5" data-turn-id={turn.id}>
     {turn.user_message && <UserBubble message={turn.user_message} anchor={anchor} onOpenFile={onOpenFile}
       onEdit={turn.status === 'optimistic' ? undefined : onEdit} />}
-    {!silentStart && <div className="flex flex-col gap-[9px] pl-0.5">
+    {!silentStart && <div className="group/reply flex flex-col gap-[9px] pl-0.5">
       <div className="flex items-center gap-2">
         <span className="text-xs font-semibold text-brand">研发助手</span>
         {status && <span className="inline-flex items-center gap-1.5 text-[11.5px] text-muted">
@@ -235,7 +246,7 @@ export function TurnView({ turn, anchor, onOpenFile, onEdit, onFork, detailsStat
           disabled={forkBusy} onClick={() => void onFork(answer.message_id!)}><GitFork size={14} aria-hidden="true" /></button>}
         <Link to={`/runs/${turn.id}`} state={detailsState}
           className={miniButton + ' text-xs font-medium'}>任务详情</Link>
-        {time && <time dateTime={time} className="ml-1 text-[11px]">{timeLabel(time)}</time>}
+        {time && <time dateTime={time} className="ml-1 text-[11px] opacity-0 transition-opacity duration-150 group-hover/reply:opacity-100 group-focus-within/reply:opacity-100 max-md:opacity-100">{timeLabel(time)}</time>}
       </div>}
       {footer}
       {stopReason && <p role="status" className="m-0 text-xs text-muted">{stopReason}</p>}

@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import ts from 'typescript';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ChangeSet } from '../../shared/types/types';
@@ -103,4 +103,60 @@ it('routes drafts with structural impact through review and publishes only the n
   expect(fetch).toHaveBeenCalledWith('/api/changesets/draft-18/publish', expect.objectContaining({
     method: 'POST', body: JSON.stringify({ expected_revision: 5 }),
   }));
+});
+
+it('formats same-year and cross-year timestamps and applies hover-reveal metadata classes', () => {
+  const currentYear = new Date().getFullYear();
+  const sameYearIso = new Date(currentYear, 9, 28, 15, 6).toISOString();
+  const crossYearIso = new Date(currentYear - 1, 9, 28, 9, 5).toISOString();
+
+  const { container } = render(<MemoryRouter><TurnView anchor={null} onFork={async () => {}} onEdit={async () => {}}
+    forkBusy={false} turn={{
+      id: 'turn-meta', status: 'completed', created_at: sameYearIso, finished_at: crossYearIso,
+      outcome: {}, cancel_requested: false, stop_reason: null,
+      user_message: { id: 'msg-u1', run_id: 'turn-meta', role: 'user', content: '用户提问', created_at: sameYearIso },
+      items: [
+        { id: 'steer-pending', kind: 'steer', status: 'pending', content: '排队追问', created_at: sameYearIso },
+        { id: 'ans-1', kind: 'assistant_text', message_id: 'msg-a1', content: '助手正式回复' },
+      ],
+    }} /></MemoryRouter>);
+
+  const userArticle = container.querySelector<HTMLElement>('article[data-message-id="msg-u1"]');
+  expect(userArticle).not.toBeNull();
+  expect(userArticle).toHaveClass('group');
+  const userScope = within(userArticle!);
+  const userTime = userScope.getByText('10月28日 15:06');
+  expect(userTime).toHaveAttribute('datetime', sameYearIso);
+  const userCopy = userScope.getByRole('button', { name: '复制消息' });
+  const userEdit = userScope.getByRole('button', { name: '编辑并从此重发' });
+  const userHoverWrap = userTime.parentElement;
+  expect(userHoverWrap).not.toBeNull();
+  expect(userHoverWrap).toContainElement(userCopy);
+  expect(userHoverWrap).toContainElement(userEdit);
+  expect(userHoverWrap).toHaveClass('opacity-0', 'group-hover:opacity-100', 'group-focus-within:opacity-100', 'max-md:opacity-100');
+  expect(userHoverWrap).not.toHaveClass('pointer-events-none');
+
+  const pendingArticle = container.querySelector<HTMLElement>('article[data-message-id="steer-pending"]');
+  expect(pendingArticle).not.toBeNull();
+  const pendingScope = within(pendingArticle!);
+  const pendingNotice = pendingScope.getByText('等待当前步骤完成…');
+  expect(pendingNotice).toBeVisible();
+  expect(pendingNotice.closest('.opacity-0')).toBeNull();
+  const pendingTime = pendingScope.getByText('10月28日 15:06');
+  expect(pendingTime.parentElement).toHaveClass('opacity-0', 'group-hover:opacity-100', 'group-focus-within:opacity-100', 'max-md:opacity-100');
+
+  const replyActions = screen.getByLabelText('回复操作');
+  expect(replyActions.parentElement).toHaveClass('group/reply');
+  const footerScope = within(replyActions);
+  for (const control of [
+    footerScope.getByRole('button', { name: '复制回复' }),
+    footerScope.getByRole('button', { name: '分支到新聊天' }),
+    footerScope.getByRole('link', { name: '任务详情' }),
+  ]) {
+    expect(control).not.toHaveClass('opacity-0');
+    expect(control.closest('.opacity-0')).toBeNull();
+  }
+  const assistantTime = footerScope.getByText(`${currentYear - 1}年10月28日 09:05`);
+  expect(assistantTime).toHaveAttribute('datetime', crossYearIso);
+  expect(assistantTime).toHaveClass('opacity-0', 'group-hover/reply:opacity-100', 'group-focus-within/reply:opacity-100', 'max-md:opacity-100');
 });

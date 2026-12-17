@@ -750,7 +750,7 @@ it('auto-clears unread state once upon opening an active conversation and shows 
   expect(footer.getByRole('button', { name: '复制回复' })).toBeVisible();
   expect(footer.getByRole('button', { name: '分支到新聊天' })).toBeVisible();
   expect(footer.getByRole('link', { name: '任务详情' })).toBe(detailLink);
-  await waitFor(() => expect(footer.getByText(/^\d{2}:\d{2}$/)).toHaveAttribute('datetime', finishedRun.finished_at));
+  await waitFor(() => expect(footer.getByText(/^(?:\d{4}年)?\d{1,2}月\d{1,2}日 \d{2}:\d{2}$/)).toHaveAttribute('datetime', finishedRun.finished_at));
   expect(screen.queryByText('已结束', { exact: true })).not.toBeInTheDocument();
 });
 
