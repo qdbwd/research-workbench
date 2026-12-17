@@ -8,7 +8,7 @@
 
 **以聊天为主交互、面向技术调研与知识沉淀的 AI 个人研发工作台**——将「可追溯知识库与混合 RAG」「在线深度搜索与多格式资料解析」「类 Git 多分支深度研发工作台」「两阶段防作弊断网计算沙箱」与「生产级容错治理」统一于同一条可扩展的 Agent Harness 之上。
 
-> **高清实景图文演示**：完整端到端实战案例（150 次真实 DeepSeek 调用 + GPU 混合重排 + Landlock 两阶段防作弊沙箱实验 + 知识库发布闭环）与 8 张 2× Retina 无损实拍图，请直接查阅 **[SHOWCASE.md](SHOWCASE.md)**。
+> **高清实景图文演示**：完整端到端实战案例与 8 张 2× Retina 无损实拍图见 **[SHOWCASE.md](SHOWCASE.md)**；完整日常操作手册与单实例生产部署/反代/备份/升级/排障流程见 **[USER_AND_OPS_SOP.md](USER_AND_OPS_SOP.md)**。
 
 ![对话主界面、右侧多标签分栏预览与 6 段上下文窗口面板](assets/showcase/01-chat-split-context.png)
 
@@ -195,6 +195,7 @@ docker exec -w /workspace/frontend knowledgeops-agent-dev-1 sh -c "npm run typec
 ├── assets/showcase/                  2× Retina 实机展示高清截图
 ├── compose.yaml / compose.dev.yaml   单实例生产部署与开发覆盖编排
 ├── SHOWCASE.md                       端到端真机实战画廊与实测指标解读
+├── USER_AND_OPS_SOP.md               终端用户使用指南与单实例生产运维 SOP
 └── AGENTS.md / PROJECT_CONTEXT.md    工程协作规则与当前版本接续基线
 ```
 
