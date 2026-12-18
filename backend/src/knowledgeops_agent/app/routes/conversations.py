@@ -22,6 +22,7 @@ from knowledgeops_agent.app.schemas import (
     RunViewResponse,
     ThreadSnapshotResponse,
 )
+from knowledgeops_agent.harness.context.usage import ContextUsageResponse
 
 router = APIRouter()
 
@@ -244,7 +245,7 @@ def fork_conversation(conversation_id: str, body: ConversationForkInput, request
         raise HTTPException(400, str(error)) from None
 
 
-@router.get("/api/conversations/{conversation_id}/context-usage")
+@router.get("/api/conversations/{conversation_id}/context-usage", response_model=ContextUsageResponse)
 def conversation_context_usage(conversation_id: str, request: Request):
     from knowledgeops_agent.harness.context.usage import context_usage
 

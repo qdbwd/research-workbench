@@ -35,15 +35,48 @@ def test_retains_longest_suffix_toward_80_percent_including_latest_user_and_tool
     messages += [HumanMessage("当前完整要求" * 300, id="current"),
                  AIMessage("", tool_calls=[{"id": "call", "name": "read", "args": {}}]),
                  ToolMessage("真实结果" * 100, tool_call_id="call")]
-    prefix, tail = capacity_history_split(messages, measured, profile())
+    prefix, tail = capacity_history_split(messages, measured, profile(compact_target_fraction=0.8))
     assert prefix and len(tail) > 8
     assert messages[-3:] == tail[-3:]
-    assert measured(tail)["input_tokens"] + 2400 <= 16000
-    assert measured([prefix[-1], *tail])["input_tokens"] + 2400 > 16000
+    assert measured(tail)["input_tokens"] + 2400 <= 15120
+    assert measured([prefix[-1], *tail])["input_tokens"] + 2400 > 15120
     legacy_prefix, legacy_tail = capacity_history_split(
         messages, measured, profile(input_budget_version=0)
     )
     assert len(legacy_prefix) > len(prefix) and len(legacy_tail) < len(tail)
+
+
+@pytest.mark.parametrize(("window", "fraction", "per_message", "target"), [
+    (262144, 0.8, 2100, 154009),
+    (524288, 0.15, 5000, 68198),
+])
+def test_high_reasoning_split_reclaims_space_in_one_pass(window, fraction, per_message, target):
+    capacity = ModelCapacity(working_window=window, compact_target_fraction=fraction)
+    messages = [HumanMessage("历史", id=str(i)) for i in range(91)]
+
+    def high(view):
+        size = 4000 + per_message * len(view)
+        return {"input_tokens": size, "total_tokens": size + 65536 + 4096}
+
+    assert high(messages)["total_tokens"] > window
+    prefix, tail = capacity_history_split(messages, high, capacity)
+    after = high(tail)["input_tokens"] + 2400
+    assert after <= target < after + per_message
+    assert len(prefix) > 5 and prefix + tail == messages
+    if window == 524288:
+        assert high(messages)["input_tokens"] - after >= 380000
+
+
+def test_target_below_fixed_and_summary_keeps_latest_complete_tool_group_and_v0_budget():
+    messages = [HumanMessage("a" * 1000, id=str(i)) for i in range(20)]
+    current = [HumanMessage("b" * 1300, id="current"),
+               AIMessage("", tool_calls=[{"id": "call", "name": "read", "args": {}}]),
+               ToolMessage("c" * 1000, tool_call_id="call")]
+    assert measured([])["input_tokens"] + 2400 > 2835
+    assert capacity_history_split(messages + current, measured, profile()) == (messages, current)
+    assert capacity_history_split(messages, measured, profile(input_budget_version=0)) == (
+        messages[:-2], messages[-2:],
+    )
 
 
 def test_oversized_current_input_stops_before_summary_or_model_call():

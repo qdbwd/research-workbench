@@ -31,9 +31,11 @@ API 文本字段长度、文件管理区权限、子 Agent 只读边界、根预
 
 聊天输入框可选思考强度，保存为会话默认值；新普通任务及自动学习任务冻结此选择，子Agent和恢复继承根快照。默认解析为当时已知的供应商档位；自动协调器在事务内使用已校验绑定或部署声明，不发网络请求。摘要等内部用途继续原配置。关闭思考不等于关闭模型调用。模型开关关闭时不查询远端能力，使用显式文件配置；接口返回provider/configuration/unavailable说明来源。改动模板同时为本机.env补齐MODEL_PROVIDER，保留已有凭据与其他值。
 
-不要把物理窗口、应用工作窗口和输出长度混为一项：默认继续为262,144 tokens工作窗口、90%压缩阈值。
+新运行默认使用 `working_window: 524288`（512K）。输入触发线取工作窗口的 90% 与扣除本次输出、协议预留后可用输入的较小值。协议预留为 4,096 时，默认输出预留 16,384 对应 471,859，高思考输出上限仍为 65,536，对应 454,656。
 
-新版 `model-capacity.json` 的 `input_budget_version: 1` 开启完整输入预算。`compact_target_fraction: 0.8` 是压缩后完整输入目标，必须低于触发比例；`optional_background_tokens: 16384` 和 `optional_background_fraction: 0.125` 取较小值作为压力下的可选背景目标。当前任务和有效真人要求不被当作可选资料丢弃。`deferred_mcp_tools: true` 使已获许可的MCP工具通过 `tool_search` 按需载入参数定义；显式关闭发现工具时保留直接暴露Schema的兼容路径。这些参数固定到新Run，旧容量快照保留旧算法。
+新版 `model-capacity.json` 的 `input_budget_version: 1` 开启完整输入预算。`compact_target_fraction: 0.15` 以可用输入为基数，目标包括固定开销、摘要和近期历史。目标过小时仍保留最新完整一轮和工具组。轮末未超窗时，默认要求净释放至少有效触发线的 5% 才替换工作历史。旧快照保留原窗口与比例，版本 0 沿用原历史保留算法。
+
+`optional_background_tokens: 16384` 和 `optional_background_fraction: 0.125` 取较小值作为压力下的可选背景目标。当前任务和有效真人要求不被当作可选资料丢弃。`deferred_mcp_tools: true` 使已获许可的MCP工具通过 `tool_search` 按需载入参数定义，显式关闭发现工具时保留直接暴露Schema的兼容路径。
 
 `.env` 的 `WORKSPACE_OUTPUT_LIMIT_BYTES` 默认10485760（10 MiB），限制每次短命令产物保存量，不是模型上下文额度。超限继续排空管道并报告截断；保存范围内可通过原产物入口补读。开发修改后重启 `dev.py`，生产重新创建应用容器；已有Run沿用冻结值。
 

@@ -71,7 +71,7 @@ def test_real_graph_runs_compaction_after_final_answer_crosses_the_threshold(
 def turn_end_fixture(runtime_services, *, budgets=None):
     """保留真实账本和状态，仅替换供应商；按用户要求用2万窗口省去巨量填充。
 
-    容量副本仅属于隔离测试，不修改正式256K配置。输出和协议预留也按
+    容量副本仅属于隔离测试，不修改正式配置。输出和协议预留也按
     小窗口缩小；此处验证压缩流程与失败保护，不验证真实模型摘要质量。
     """
     _, context, run = setup_run(runtime_services, budgets=budgets)
@@ -115,6 +115,47 @@ def test_turn_end_compacts_without_another_main_model_call(runtime_services):
     assert event["data"]["before"]["input_tokens"] > 18000
     assert event["data"]["after"]["input_tokens"] < 18000
     assert event["data"]["based_on_request_id"] == records[0]["id"]
+    prompt = records[1]["request"]["messages"][0]["content"]
+    headings = ["【当前目标与硬约束】", "【已核实关键事实与指针】", "【已完成进展与关键决策】",
+                "【已排除方向与踩坑记录】", "【当前未决与下一步】"]
+    positions = [prompt.index(heading) for heading in headings]
+    assert positions == sorted(positions)
+    assert "不创造授权" in prompt and "800–1200" in prompt
+
+
+@pytest.mark.parametrize(("before", "saved", "published"), [
+    (472000, 0, False), (472000, 1500, False), (472000, 23591, False),
+    (472000, 23592, True), (504000, -1, False), (504000, 0, False), (504000, 1500, True),
+])
+def test_after_turn_reclaims_enough_before_replacing_prefix(
+    runtime_services, monkeypatch, before, saved, published,
+):
+    context, run, state = turn_end_fixture(runtime_services)
+    context.gateway.capacity = context.gateway.capacity.model_copy(
+        update={"working_window": 524288, "output_reserve": 16384, "framing_reserve": 4096}
+    )
+
+    # 精确控制跨线前后净收益，仍走真实轮末切分、锚点替换、事件写入。
+    def measure(messages, **kwargs):
+        ids = {m.id or "" for m in messages}
+        if "past" in ids:
+            size = before
+        elif any(identity.startswith("summary-") for identity in ids):
+            size = before - saved
+        else:
+            size = before - 30000 if "latest" in ids else 1000
+        return {"input_tokens": size, "total_tokens": size + 20480}
+
+    monkeypatch.setattr(context.gateway, "measure", measure)
+    monkeypatch.setattr("knowledgeops_agent.harness.context.management.summarize",
+                        lambda *args: "保留原要求")
+    update = ContextMiddleware().after_agent(state, SimpleNamespace(context=context))
+    assert bool(update) is published
+    events = [e for e in context.jobs.events(run["id"]) if e["kind"] == "context_compacted"]
+    assert len(events) == int(published)
+    summaries = [a for a in context.jobs.artifacts(run["id"]) if a["kind"] == "working_summary"]
+    assert len(summaries) == int(published)
+    assert [m.id for m in state["messages"]] == ["past", "latest", "answer"]
 
 
 @pytest.mark.parametrize("case", ["short", "summary_failure", "budget_reserved"])

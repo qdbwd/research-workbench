@@ -88,12 +88,30 @@ def test_profile_is_bound_to_the_verified_endpoint():
 
     verified = load_model_capacity("deepseek-flash", "https://api.deepseek.com/v1")
     assert verified.context_window == 1048576
-    assert verified.working_window == 262144
+    assert verified.working_window == 524288
+    assert verified.compact_target_fraction == 0.15
     assert verified.output_reserve == 16384
     assert verified.summary_fraction == 0.9
     assert verified.max_output_tokens == 393216
     with pytest.raises(ValueError, match="profile"):
         load_model_capacity("deepseek-flash", "https://other-provider.invalid/v1")
+
+
+def test_effective_trigger_uses_actual_output_reserve_and_preserves_frozen_capacity():
+    from knowledgeops_agent.harness.context.capacity import ModelCapacity
+
+    payload = {"messages": [{"role": "user", "content": "hi"}]}
+    capacity = ModelCapacity()
+    assert (capacity.working_window, capacity.compact_target_fraction) == (524288, 0.15)
+    assert capacity.measure(payload)["summary_trigger_tokens"] == 471859
+    assert capacity.measure(payload, 65536)["summary_trigger_tokens"] == 454656
+    frozen = {"working_window": 262144, "compact_target_fraction": 0.8, "input_budget_version": 1}
+    restored = ModelCapacity.from_snapshot(frozen)
+    assert (restored.working_window, restored.compact_target_fraction) == (262144, 0.8)
+    assert restored.measure(payload, 65536)["summary_trigger_tokens"] == 192512
+    legacy = ModelCapacity.from_snapshot({"working_window": 262144})
+    assert legacy.input_budget_version == 0 and legacy.compact_target_fraction == 0.8
+    assert legacy.measure(payload, 65536)["summary_trigger_tokens"] == 235929
 
 
 def test_official_tokenizer_counts_model_prompt_instead_of_utf8_bytes():

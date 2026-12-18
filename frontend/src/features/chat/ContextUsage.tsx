@@ -6,12 +6,25 @@ import type { Run } from '../../shared/types/types';
 import { StatusPill } from '../../shared/ui/StatusPill';
 
 type Usage = {
-  basis?: string;
+  basis: string;
+  model: string;
+  method: string | null;
+  request_id: string | null;
+  run_id: string | null;
+  measured_at: string | null;
   input_tokens: number | null;
-  cache_read_tokens?: number | null;
-  uncached_input_tokens?: number | null;
-  cache_hit_ratio?: number | null;
-  compaction_count?: number | null;
+  cache_read_tokens: number | null;
+  uncached_input_tokens: number | null;
+  cache_hit_ratio: number | null;
+  session_input_tokens: number | null;
+  session_cache_read_tokens: number | null;
+  session_cache_hit_ratio: number | null;
+  session_cache_requests: number;
+  last_input_tokens: number | null;
+  last_cache_read_tokens: number | null;
+  last_uncached_input_tokens: number | null;
+  last_cache_hit_ratio: number | null;
+  compaction_count: number;
   model_window: number;
   working_window: number;
   percentage: number | null;
@@ -19,15 +32,20 @@ type Usage = {
   output_reserve: number;
   framing_reserve: number;
   summary_trigger_tokens: number;
-  summary_trigger_basis?: string;
-  unavailable_reason?: string;
-  components?: {
+  summary_fraction: number;
+  summary_trigger_basis: string;
+  unavailable_reason: string | null;
+  components: {
     system_rules: number;
     required_background: number;
     optional_background: number;
     history: number;
     tool_schemas: number;
     protocol_base: number;
+    estimated: boolean;
+    method: string;
+    output_reserve: number;
+    framing_reserve: number;
   } | null;
 };
 
@@ -49,6 +67,67 @@ function formatCompactTokens(value: number): string {
 function formatPct(part: number, total: number): string {
   if (total <= 0) return '0.0%';
   return `${((part / total) * 100).toFixed(1)}%`;
+}
+
+function HitRate({ ratio }: { ratio: number }) {
+  return <span className="rounded-full border border-[#cde0d8] bg-[#eef5f2] px-1.5 text-brand">
+    {ratio.toFixed(1)}%
+  </span>;
+}
+
+function CacheDetails({ data }: { data: Usage }) {
+  const { estimated, session_input_tokens: total, session_cache_read_tokens: hits,
+    session_cache_requests: count } = data;
+  const hasSession = Number.isInteger(count) && count > 0 && total != null && total > 0 &&
+    Number.isInteger(total) && hits != null && Number.isInteger(hits) && hits >= 0 && hits <= total;
+  // 旧响应只提供当前一步。压缩后的估计输入绝不能用于计算上一请求的命中率。
+  const read = data.last_cache_read_tokens ?? (estimated ? null : data.cache_read_tokens);
+  const input = data.last_input_tokens ?? (estimated ? null : data.input_tokens);
+  const added = data.last_uncached_input_tokens ?? (estimated ? null : data.uncached_input_tokens)
+    ?? (input != null && read != null ? input - read : null);
+  const ratio = data.last_cache_hit_ratio ?? (estimated ? null : data.cache_hit_ratio);
+  const hasLast = read != null && read >= 0 && added != null && added >= 0;
+  const isCompactionEstimate =
+    data.basis === 'after_turn_compaction_estimate' ||
+    data.basis === 'manual_compaction_estimate';
+  const isCurrentStep = !estimated && data.cache_read_tokens != null;
+  if (!hasLast && !hasSession && data.percentage == null) return null;
+  return (
+    <div className="mt-3 space-y-1.5 border-t border-line pt-2.5 text-xs tabular-nums">
+      {hasSession && (
+        <div className="space-y-1 rounded-lg bg-[#f8f9fa] px-2 py-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-medium text-ink">本会话累计缓存命中</span>
+            <HitRate ratio={data.session_cache_hit_ratio ?? hits / total * 100} />
+          </div>
+          <div className="text-muted">
+            {formatCompactTokens(hits)} / {formatCompactTokens(total)} · {count} 次
+          </div>
+        </div>
+      )}
+      {hasLast && <>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="font-medium text-ink">{isCurrentStep ? '缓存复用上下文' : '最近一次请求缓存复用'}</span>
+          <span className="inline-flex items-center gap-2">
+            <strong>{formatCompactTokens(read)}</strong>
+            {ratio != null && <HitRate ratio={ratio} />}
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-2 text-muted">
+          <span>{isCurrentStep ? '本步新增输入' : '最近一次新增输入'}</span><span>{formatCompactTokens(added)}</span>
+        </div>
+      </>}
+      {!hasLast && !hasSession ? (
+        <p className="m-0 text-muted">{estimated ? '当前占用为估算，暂无缓存实报。' : '模型未返回缓存复用用量。'}</p>
+      ) : estimated && (
+        <p className="m-0 text-[11px] text-muted">
+          {isCompactionEstimate
+            ? '当前窗口占用为压缩后估算，下轮请求后刷新。'
+            : '当前窗口占用为本地估算，未含本步缓存实报。'}
+        </p>
+      )}
+    </div>
+  );
 }
 
 /** 展示最近一次主模型输入占用与分段组成。只在运行或压缩期间轮询，切换会话由 useResource 取消旧请求。 */
@@ -136,9 +215,6 @@ export function ContextUsage({
   const inputTokens = data?.input_tokens ?? 0;
   const remainingTokens = known && workingWindow > 0 ? Math.max(0, workingWindow - inputTokens) : 0;
   const sourceTag = data?.estimated ? '本地估计' : '供应商用量';
-  const cacheRead = data?.estimated ? null : data?.cache_read_tokens;
-  const uncached = data?.estimated ? null : data?.uncached_input_tokens;
-  const cacheRatio = data?.estimated ? null : data?.cache_hit_ratio;
   const compactionCount = data?.compaction_count ?? 0;
   const rows = data?.components
     ? COMPONENT_META.map((item) => ({
@@ -282,22 +358,7 @@ export function ContextUsage({
           </dl>
         )}
 
-        {known && <div className="mt-3 space-y-1.5 border-t border-line pt-2.5 text-xs">
-          {typeof cacheRead === 'number' && typeof uncached === 'number' ? <>
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-medium text-ink">缓存复用上下文</span>
-              <span className="inline-flex items-center gap-2 tabular-nums">
-                <strong>{formatCompactTokens(cacheRead)}</strong>
-                {typeof cacheRatio === 'number' && <span className="rounded-full border border-[#cde0d8] bg-[#eef5f2] px-1.5 text-brand">
-                  {cacheRatio.toFixed(1) + '%'}
-                </span>}
-              </span>
-            </div>
-            <div className="flex items-center justify-between gap-2 text-muted">
-              <span>本步新增输入</span><span className="tabular-nums">{formatCompactTokens(uncached)}</span>
-            </div>
-          </> : <p className="m-0 text-muted">{data?.estimated ? '当前占用为估算，暂无缓存实报。' : '模型未返回缓存复用用量。'}</p>}
-        </div>}
+        {data && !error && <CacheDetails data={data} />}
 
         {/* 底部操作区：立即压缩上下文 */}
         <div className="context-compaction-action mt-3 border-t border-line pt-3">

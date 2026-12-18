@@ -269,3 +269,245 @@ def test_offloaded_tool_result_exposes_exact_unicode_preview_and_resume_offset(
     stored = context.jobs.artifact_content(receipt["artifact_id"], root_id=run["id"])
     assert stored == content
     assert json.loads(stored)["status"] == "ready"
+
+
+def test_single_existing_summary_is_never_resummarized(runtime_services, monkeypatch):
+    """仅有单条旧摘要加当前轮时，软触发跳过、硬超窗直抛、主动压缩跳过，均不重摘要。"""
+    from knowledgeops_agent.harness.context.capacity import ContextCapacityExceeded
+    from knowledgeops_agent.harness.context.management import (
+        ContextMiddleware,
+        capacity_history_split,
+    )
+
+    _, context, run = setup_run(runtime_services)
+    context.gateway.capacity = context.gateway.capacity.model_copy(
+        update={"working_window": 20000, "output_reserve": 1024, "framing_reserve": 512}
+    )
+    history = [
+        HumanMessage("极早历史", id="ancient"),
+        HumanMessage("当前复杂任务", id="cur"),
+        AIMessage("处理中", id="a1"),
+    ]
+    state = {
+        "messages": history,
+        "context_compaction": {
+            "last_message_id": "ancient",
+            "summary": "既有工作摘要",
+            "original_artifact_id": "orig-1",
+            "summary_artifact_id": "old",
+        },
+    }
+    view = [HumanMessage("既有工作摘要", id="summary-old"), history[1], history[2]]
+
+    def measure_soft(messages):
+        ids = {m.id or "" for m in messages}
+        if not ids:
+            return {"input_tokens": 500, "total_tokens": 2036}
+        if any(i.startswith("summary-") for i in ids):
+            return {"input_tokens": 18200, "total_tokens": 19736}
+        return {"input_tokens": 12000, "total_tokens": 13536}
+
+    assert capacity_history_split(view, measure_soft, context.gateway.capacity) == ([], view)
+
+    monkeypatch.setattr(
+        "knowledgeops_agent.harness.context.management.summarize",
+        lambda *args, **kwargs: pytest.fail("must not re-summarize a lone existing summary"),
+    )
+    update, event = ContextMiddleware()._compact(
+        context, state, history, measure_soft, strict=True
+    )
+    assert update is None and event == {}
+    assert context.jobs.artifacts(run["id"]) == []
+
+    def measure_over(messages):
+        ids = {m.id or "" for m in messages}
+        if not ids:
+            return {"input_tokens": 500, "total_tokens": 2036}
+        return {"input_tokens": 19500, "total_tokens": 21036}
+
+    with pytest.raises(ContextCapacityExceeded, match="未调用摘要"):
+        ContextMiddleware()._compact(context, state, history, measure_over, strict=True)
+    assert context.jobs.artifacts(run["id"]) == []
+
+    # 主动压缩在切出唯一既有摘要时也直接跳过，不重复调用摘要模型。
+    force_history = [
+        HumanMessage("极早历史", id="ancient"),
+        HumanMessage("当前任务", id="cur"),
+        AIMessage("步骤1", id="a1"),
+        HumanMessage("补充", id="u2"),
+        AIMessage("步骤2", id="a2"),
+    ]
+    force_update, force_event = ContextMiddleware()._compact(
+        context,
+        {**state, "messages": force_history},
+        force_history,
+        measure_soft,
+        strict=False,
+        force=True,
+    )
+    assert force_update is None
+    assert force_event == {"skipped": "当前仅有既有工作摘要，无需重复压缩。"}
+    assert context.jobs.artifacts(run["id"]) == []
+
+
+@pytest.mark.parametrize("saved", [0, -200, 1500, 23591])
+def test_strict_soft_trigger_skips_low_or_negative_reclaim_without_orphan_summary_artifact(
+    runtime_services, monkeypatch, saved
+):
+    """strict=True 未超硬窗时同样受最小净收益防抖保护，且跳过后零 working_summary 产物。"""
+    from knowledgeops_agent.harness.context.management import ContextMiddleware
+
+    _, context, run = setup_run(runtime_services)
+    context.gateway.capacity = context.gateway.capacity.model_copy(
+        update={"working_window": 524288, "output_reserve": 16384, "framing_reserve": 4096}
+    )
+    history = [
+        HumanMessage("旧讨论", id="past"),
+        HumanMessage("当前任务", id="latest"),
+    ]
+    state = {"messages": history}
+
+    def measure(messages):
+        ids = {m.id or "" for m in messages}
+        if "past" in ids:
+            size = 472000
+        elif any(i.startswith("summary-") for i in ids):
+            size = 472000 - saved
+        else:
+            size = 442000 if "latest" in ids else 1000
+        return {"input_tokens": size, "total_tokens": size + 20480}
+
+    monkeypatch.setattr(
+        "knowledgeops_agent.harness.context.management.summarize",
+        lambda *args, **kwargs: "摘要正文",
+    )
+    update, event = ContextMiddleware()._compact(context, state, history, measure, strict=True)
+    assert update is None
+    assert event == {"skipped": "净释放空间不足，保留原前缀缓存。"}
+    artifacts = context.jobs.artifacts(run["id"])
+    assert not any(a["kind"] == "working_summary" for a in artifacts)
+
+
+def test_strict_over_window_negative_reclaim_raises_and_saves_no_summary_artifact(
+    runtime_services, monkeypatch
+):
+    """strict=True 已超硬窗且摘要未能缩减占用时，拒绝负收益替换并明确报错。"""
+    from knowledgeops_agent.harness.context.capacity import ContextCapacityExceeded
+    from knowledgeops_agent.harness.context.management import ContextMiddleware
+
+    _, context, run = setup_run(runtime_services)
+    context.gateway.capacity = context.gateway.capacity.model_copy(
+        update={"working_window": 524288, "output_reserve": 16384, "framing_reserve": 4096}
+    )
+    history = [HumanMessage("旧讨论", id="past"), HumanMessage("当前任务", id="latest")]
+    state = {"messages": history}
+
+    def measure(messages):
+        ids = {m.id or "" for m in messages}
+        if "past" in ids:
+            size = 504000
+        elif any(i.startswith("summary-") for i in ids):
+            size = 504500
+        else:
+            size = 460000 if "latest" in ids else 1000
+        return {"input_tokens": size, "total_tokens": size + 20480}
+
+    monkeypatch.setattr(
+        "knowledgeops_agent.harness.context.management.summarize",
+        lambda *args, **kwargs: "冗长摘要",
+    )
+    with pytest.raises(ContextCapacityExceeded, match="摘要未能缩减上下文占用"):
+        ContextMiddleware()._compact(context, state, history, measure, strict=True)
+    assert not any(a["kind"] == "working_summary" for a in context.jobs.artifacts(run["id"]))
+
+
+@pytest.mark.parametrize("strict", [True, False])
+def test_pre_pruning_skips_before_saving_original_or_calling_summarize(
+    runtime_services, monkeypatch, strict
+):
+    """未超硬窗且理论最大可释放空间已低于门槛时，零 context_original、零 working_summary、零摘要调用。"""
+    from knowledgeops_agent.harness.context.management import ContextMiddleware
+
+    _, context, run = setup_run(runtime_services)
+    context.gateway.capacity = context.gateway.capacity.model_copy(
+        update={"working_window": 524288, "output_reserve": 16384, "framing_reserve": 4096}
+    )
+    history = [HumanMessage("短前缀", id="past"), HumanMessage("长当前任务", id="latest")]
+    state = {"messages": history}
+
+    def measure(messages):
+        ids = {m.id or "" for m in messages}
+        if "past" in ids:
+            size = 472000
+        elif "latest" in ids:
+            # 理论最大可释放仅 10000 < 23592，必被前置剪枝拦下。
+            size = 462000
+        else:
+            size = 1000
+        return {"input_tokens": size, "total_tokens": size + 20480}
+
+    monkeypatch.setattr(
+        "knowledgeops_agent.harness.context.management.summarize",
+        lambda *args, **kwargs: pytest.fail("pre-pruning must skip before summarize()"),
+    )
+    update, event = ContextMiddleware()._compact(context, state, history, measure, strict=strict)
+    assert update is None
+    assert event == {"skipped": "净释放空间不足，保留原前缀缓存。"}
+    assert context.jobs.artifacts(run["id"]) == []
+
+
+def test_force_and_legacy_v0_negative_reclaim_skip_without_working_summary_artifact(
+    runtime_services, monkeypatch
+):
+    """force 负收益跳过与旧版 v0 负收益跳过均不提交替换且不残留 working_summary 产物。"""
+    from knowledgeops_agent.harness.context.management import ContextMiddleware
+
+    _, context, run = setup_run(runtime_services)
+    history = [
+        HumanMessage("极短前文", id="u0"),
+        AIMessage("好", id="a0"),
+        HumanMessage("当前1", id="u1"),
+        AIMessage("答1", id="a1"),
+        HumanMessage("当前2", id="u2"),
+        AIMessage("答2", id="a2"),
+    ]
+    state = {"messages": history}
+
+    def measure(messages):
+        ids = {m.id or "" for m in messages}
+        if "u0" in ids:
+            size = 19000
+        elif any(i.startswith("summary-") for i in ids):
+            size = 19500
+        else:
+            size = 10000 if "u2" in ids else 500
+        return {"input_tokens": size, "total_tokens": size + 500}
+
+    monkeypatch.setattr(
+        "knowledgeops_agent.harness.context.management.summarize",
+        lambda *args, **kwargs: "比原历史更长的摘要",
+    )
+    update, event = ContextMiddleware()._compact(
+        context, state, history, measure, strict=False, force=True
+    )
+    assert update is None
+    assert event == {"skipped": "摘要没有缩短上下文，原工作历史保持不变。"}
+    assert not any(a["kind"] == "working_summary" for a in context.jobs.artifacts(run["id"]))
+
+    # 旧版 input_budget_version=0 显式打开 compact_after_turn 时也拒绝负收益替换。
+    context.gateway.capacity = context.gateway.capacity.model_copy(
+        update={
+            "working_window": 20000,
+            "output_reserve": 500,
+            "framing_reserve": 0,
+            "input_budget_version": 0,
+            "summary_trigger_basis": "total_tokens",
+            "compact_after_turn": True,
+        }
+    )
+    v0_update, v0_event = ContextMiddleware()._compact(
+        context, state, history, measure, strict=False
+    )
+    assert v0_update is None
+    assert v0_event == {"skipped": "净释放空间不足，保留原前缀缓存。"}
+    assert not any(a["kind"] == "working_summary" for a in context.jobs.artifacts(run["id"]))

@@ -20,6 +20,11 @@ class ContextCapacityExceeded(RuntimeError):
     """请求尚未发送：需要压缩旧历史、分段材料或缩小必需规则/schema。"""
 
 
+def effective_summary_trigger(working_window: int, fraction: float, reserve: int) -> int:
+    """本次实际预留可能随思考档位变化，输入触发线不得越过硬上限。"""
+    return min(int(working_window * fraction), max(0, working_window - reserve))
+
+
 class ModelCapacity(BaseModel):
     """不可变容量设置；工作窗口是成本选择，不能冒充模型本身的限制。"""
 
@@ -28,7 +33,7 @@ class ModelCapacity(BaseModel):
     endpoint_host: str = "api.deepseek.com"
     context_window: int = Field(default=1048576, gt=0)
     max_output_tokens: int = Field(default=393216, gt=0)
-    working_window: int = Field(default=262144, gt=0)
+    working_window: int = Field(default=524288, gt=0)
     output_reserve: int = Field(default=16384, gt=0)
     framing_reserve: int = Field(default=4096, ge=0)
     summary_fraction: float = Field(default=0.9, gt=0, lt=1)
@@ -38,7 +43,7 @@ class ModelCapacity(BaseModel):
     input_budget_version: int = Field(default=1, ge=0, le=1)
     # 旧模型步骤保留原请求排布及回执指纹。
     prompt_layout_version: int = Field(default=1, ge=0, le=1)
-    compact_target_fraction: float = Field(default=0.8, gt=0, lt=1)
+    compact_target_fraction: float = Field(default=0.15, gt=0, lt=1)
     optional_background_tokens: int = Field(default=16384, ge=0)
     optional_background_fraction: float = Field(default=0.125, gt=0, le=1)
     deferred_mcp_tools: bool = True
@@ -56,6 +61,8 @@ class ModelCapacity(BaseModel):
                 "token_counter": "utf8_bytes_plus_framing_v1",
                 "summary_trigger_basis": "total_tokens",
                 "compact_after_turn": False,
+                "working_window": 262144,
+                "compact_target_fraction": 0.8,
                 "input_budget_version": 0,
                 "prompt_layout_version": 0,
                 "deferred_mcp_tools": False,
@@ -106,7 +113,10 @@ class ModelCapacity(BaseModel):
             "model": self.model,
             "summary_fraction": self.summary_fraction,
             "summary_trigger_basis": self.summary_trigger_basis,
-            "summary_trigger_tokens": int(self.working_window * self.summary_fraction),
+            "summary_trigger_tokens": (
+                effective_summary_trigger(self.working_window, self.summary_fraction, reserve + self.framing_reserve)
+                if self.input_budget_version else int(self.working_window * self.summary_fraction)
+            ),
             "profile_verified_at": self.verified_at,
         }
 
