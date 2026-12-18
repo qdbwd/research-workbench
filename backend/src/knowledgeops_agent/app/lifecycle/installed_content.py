@@ -43,6 +43,7 @@ def _registered(session, root, kind, key):
             statement = select(model.id).where(model.id == series_id, used)
         return session.scalar(statement.limit(1)) is not None
     model, field = {
+        "chat_attachment": (db.ChatAttachment, db.ChatAttachment.storage_key),
         "source": (db.SourceVersion, db.SourceVersion.storage_key),
         "delivery": (db.DeliveredFile, db.DeliveredFile.storage_key),
         "artifact": (db.RunArtifact, db.RunArtifact.content_storage_key),

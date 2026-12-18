@@ -41,6 +41,7 @@ class LifecycleMaintenance:
         self.evolution_scan_after = None
         self.memory_trash_scan_after = None
         self.web_snapshots_scan_after = None
+        self.chat_attachments_scan_after = None
         self.skill_manager = skill_manager
         self.mcp_manager = mcp_manager
         store = self.sessions.kw.get("info", {}).get("file_store")
@@ -85,6 +86,7 @@ class LifecycleMaintenance:
             result["jobs_expired"] = self.jobs.prune_completed(retention_days=self.job_retention, limit=self.details.batch_size)
             result["evolution_jobs"] = self._expire_evolution_jobs()
             result["memory_trash"] = self._expire_memory_trash()
+            result["chat_attachments"] = self._expire_chat_attachments()
             result["web_snapshots"] = self._expire_web_snapshots()
         if self.skill_manager is not None:
             try:
@@ -97,6 +99,21 @@ class LifecycleMaintenance:
                 result['mcp'] = self.mcp_manager.maintain(expire=self.enabled, retention_days=self.job_retention)
             except Exception as error:
                 result['mcp'] = {'error': type(error).__name__}
+        return result
+
+    def _expire_chat_attachments(self):
+        stamp = self.now()
+        if self.chat_attachments_scan_after is not None and stamp < self.chat_attachments_scan_after:
+            return None
+        try:
+            from knowledgeops_agent.app.attachments import ChatAttachmentService
+
+            result = ChatAttachmentService(self.sessions).expire(stamp)
+            interval = 0 if result == 100 else min(900, self.interval)
+        except Exception as error:
+            result = {"error": type(error).__name__}
+            interval = self.jobs.retry_seconds
+        self.chat_attachments_scan_after = stamp + timedelta(seconds=interval)
         return result
 
     def _expire_evolution_jobs(self):

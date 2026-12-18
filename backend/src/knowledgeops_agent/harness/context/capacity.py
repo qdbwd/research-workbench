@@ -29,6 +29,7 @@ class ModelCapacity(BaseModel):
     """不可变容量设置；工作窗口是成本选择，不能冒充模型本身的限制。"""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
+    supports_vision: bool = Field(default=False)
     model: str = "deepseek-flash"
     endpoint_host: str = "api.deepseek.com"
     context_window: int = Field(default=1048576, gt=0)
@@ -92,15 +93,18 @@ class ModelCapacity(BaseModel):
         }
         method: str
         if self.token_counter == "utf8_bytes_plus_framing_v1":
+            from knowledgeops_agent.harness.models.vision import split_visual_tokens
+
+            content, visual = split_visual_tokens(content, supports_vision=self.supports_vision)
             serialized = json.dumps(
                 content, ensure_ascii=False, sort_keys=True, separators=(",", ":")
             )
-            estimate = len(serialized.encode("utf-8")) + 32 * len(payload.get("messages", []))
+            estimate = visual + len(serialized.encode("utf-8")) + 32 * len(payload.get("messages", []))
             method = self.token_counter
         else:
             from knowledgeops_agent.harness.context.tokens import count_request_tokens
 
-            estimate, method = count_request_tokens(content)
+            estimate, method = count_request_tokens(content, supports_vision=self.supports_vision)
         return {
             "estimated": True,
             "method": method,

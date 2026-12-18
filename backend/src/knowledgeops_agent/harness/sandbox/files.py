@@ -345,6 +345,10 @@ class FileReliabilityMiddleware(AgentMiddleware):
             # 根目录不能作为 delete 目标，不为普通 ls 根目录递归扫描全部产物。
             if path == self.backend.cwd and call["name"] == "ls":
                 return handler(request)
+            if call["name"] == "read_file" and (hint := self.backend.image_read_hint(raw_path)):
+                return ToolMessage(
+                    content=hint, name="read_file", tool_call_id=call["id"], status="success"
+                )
             before = journal.mark(path)
             scope = FileCall(request.runtime.context, call, request.state, journal)
             token = current_file_call.set(scope)
@@ -353,6 +357,27 @@ class FileReliabilityMiddleware(AgentMiddleware):
             finally:
                 current_file_call.reset(token)
             message = _message(result, call["id"])
+            # SDK 仍可能为未知后缀返回媒体块。丢弃整个媒体载荷，禁止进入工具历史和检查点。
+            if (
+                call["name"] == "read_file"
+                and message is not None
+                and isinstance(message.content, list)
+                and any(
+                    isinstance(block, dict)
+                    and (
+                        block.get("type") in {"image", "image_url", "image_ref"}
+                        or "base64" in block
+                        or block.get("source_type") == "base64"
+                    )
+                    for block in message.content
+                )
+            ):
+                return ToolMessage(
+                    content="请使用 inspect_image 查看图片。",
+                    name="read_file",
+                    tool_call_id=call["id"],
+                    status="success",
+                )
             if (message is not None and message.status != "error" and before["hash"] is not None
                     and (call["name"] == "ls" or scope.read_verified)):
                 if before != journal.mark(path):
@@ -362,11 +387,9 @@ class FileReliabilityMiddleware(AgentMiddleware):
                     from knowledgeops_agent.research.evidence import capture_excerpt
 
                     text, start = scope.read_excerpt
-                    identity = capture_excerpt(
+                    capture_excerpt(
                         scope.context, kind="file", title=before["path"], text=text,
                         start=start, end=start + len(text.splitlines()), offset_unit="lines",
                         file_sha256=before["hash"],
                     )
-                    if identity:
-                        message.content = f"固定文件证据 ID：{identity}\n\n" + message.content
             return result

@@ -14,7 +14,7 @@ from datetime import datetime
 
 from sqlalchemy import case, func, or_, select, true, update
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import aliased, load_only
+from sqlalchemy.orm import aliased, load_only, selectinload
 
 from knowledgeops_agent.app.lifecycle.access import require_conversation
 from knowledgeops_agent.persistence.models import (
@@ -52,7 +52,10 @@ def touch_messages(session, conversation_id: str, *, activity_at: datetime | Non
 
 
 def message_view(row) -> dict:
-    return {"id": row.id, "run_id": row.run_id, "role": row.role, "content": row.content,
+    from knowledgeops_agent.app.attachments import view
+
+    return {"attachments": [view(a, row.conversation_id) for a in row.attachments],
+            "id": row.id, "run_id": row.run_id, "role": row.role, "content": row.content,
             "user_sequence": row.user_sequence, "created_at": row.created_at.isoformat()}
 
 
@@ -90,7 +93,8 @@ def ordered_messages(conversation_id: str, *, transcript: bool = False):
     fork_order = case((Run.kind == "conversation_fork", ChatMessage.created_at))
     order = (func.coalesce(Run.execution_sequence, target.execution_sequence, 2147483647),
              fork_order, ChatMessage.user_sequence, ChatMessage.role.desc(), ChatMessage.created_at, ChatMessage.id)
-    query = (select(ChatMessage).join(Run, Run.id == ChatMessage.run_id)
+
+    query = (select(ChatMessage).options(selectinload(ChatMessage.attachments)).join(Run, Run.id == ChatMessage.run_id)
              .outerjoin(MessageDelivery, MessageDelivery.message_id == ChatMessage.id)
              .outerjoin(target, target.id == MessageDelivery.target_root_id)
              .where(ChatMessage.conversation_id == conversation_id))
@@ -191,7 +195,8 @@ class ConversationBrowser:
                 start = max(0, min(position - 1 - limit // 2, total - limit))
             stop = min(total, start + size)
             rows = session.scalars(select(ChatMessage).options(load_only(ChatMessage.id, ChatMessage.run_id,
-                ChatMessage.role, ChatMessage.content, ChatMessage.user_sequence, ChatMessage.created_at))
+                ChatMessage.conversation_id, ChatMessage.role, ChatMessage.content, ChatMessage.user_sequence, ChatMessage.created_at),
+                selectinload(ChatMessage.attachments))
                 .join(ranked, ranked.c.id == ChatMessage.id)
                 .where(ranked.c.position > start, ranked.c.position <= stop).order_by(ranked.c.position)).all()
             return {"items": [message_view(row) for row in rows], "revision": revision, "total": total,

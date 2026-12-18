@@ -31,13 +31,16 @@ def _encoding():
     return tokenizer, DeepseekV41Encoding().with_tokenizer(tokenizer)
 
 
-def count_request_tokens(payload: dict) -> tuple[int, str]:
+def count_request_tokens(payload: dict, supports_vision: bool = True) -> tuple[int, str]:
     """完整 SDK payload 走官方模板；离线替身的框架消息用同词表显式估算。
 
     官方转换器负责 system/tool schema/思考协议的模型格式转换。本项目不
     自行再造聊天模板。后者仅用于没有供应商序列化器的测试客户端，方法名不同，
     不能把测试 JSON 的计数当成供应商实际输入量。
     """
+    from knowledgeops_agent.harness.models.vision import split_visual_tokens
+
+    payload, visual = split_visual_tokens(payload, supports_vision=supports_vision)
     tokenizer, encoding = _encoding()
     messages = payload.get("messages", [])
     if all("role" in message for message in messages):
@@ -45,9 +48,9 @@ def count_request_tokens(payload: dict) -> tuple[int, str]:
         # OpenAI SDK 在 HTTP 层合并 extra_body；计数在网络发送前完成同一合并。
         request.update(request.pop("extra_body", {}) or {})
         converted = ChatCompletionRequest(request).convert(ConversionOptions())
-        return len(encoding.encode(converted.conversation)), "deepseek_v41_tokenizer_v1"
+        return visual + len(encoding.encode(converted.conversation)), "deepseek_v41_tokenizer_v1"
     serialized = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    return len(tokenizer.encode(serialized)), "deepseek_v41_json_estimate_v1"
+    return visual + len(tokenizer.encode(serialized)), "deepseek_v41_json_estimate_v1"
 
 
 def count_text_tokens(text: str) -> int:

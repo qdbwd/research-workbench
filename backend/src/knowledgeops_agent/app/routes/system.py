@@ -5,12 +5,26 @@ from __future__ import annotations
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 
 from knowledgeops_agent.app.dependencies import reasoning_service, svc
+from knowledgeops_agent.harness.models.reasoning import ReasoningProfile
+from knowledgeops_agent.harness.models.vision import MAX_BYTES, MIMES
 
 router = APIRouter()
+
+
+class VisionCapabilities(BaseModel):
+    supports_vision: bool
+    max_image_bytes: int = MAX_BYTES
+    max_images_per_message: int = 5
+    allowed_image_mime_types: list[str] = Field(default_factory=lambda: list(MIMES))
+
+
+class ModelCapabilitiesResponse(ReasoningProfile, VisionCapabilities):
+    source: str
+    note: str
 
 
 @router.get("/api/health")
@@ -87,7 +101,7 @@ class ModelHealthResponse(BaseModel):
     recent_failures: list[ModelFailureSummary]
 
 
-class SettingsResponse(BaseModel):
+class SettingsResponse(VisionCapabilities):
     model: str
     model_calls_enabled: bool
     data_scope: Literal["verification", "project"]
@@ -123,6 +137,7 @@ def settings(request: Request):
     dependencies = svc(request)
     return {
         "model": dependencies.settings.agent_model,
+        "supports_vision": dependencies.gateway.capacity.supports_vision,
         "auth_enabled": dependencies.settings.auth_enabled,
         "rate_limit_enabled": dependencies.settings.rate_limit_enabled,
         **_fallback(dependencies.settings),
@@ -133,6 +148,9 @@ def settings(request: Request):
     }
 
 
-@router.get("/api/model-capabilities")
+@router.get("/api/model-capabilities", response_model=ModelCapabilitiesResponse)
 def model_capabilities(request: Request):
-    return reasoning_service(request).catalog()
+    return {
+        **reasoning_service(request).catalog(),
+        "supports_vision": svc(request).gateway.capacity.supports_vision,
+    }

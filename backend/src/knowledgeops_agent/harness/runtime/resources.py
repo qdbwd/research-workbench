@@ -499,6 +499,8 @@ def prepare_resources(context) -> dict:
 
     # 保留网关的重试策略、主备客户端与逐次守卫，仅覆盖当前运行的冻结容量。
     context.gateway = copy(current)
+    context.gateway.file_store = context.jobs.sessions.kw.get("info", {}).get("file_store")
+    context.gateway.workspace_root = getattr(context, "workspace_root", None)
     context.gateway.capacity = ModelCapacity.from_snapshot(manifest["model"]["capacity"])
     context.gateway.budget_root_id = service.budget_root_id
     return manifest

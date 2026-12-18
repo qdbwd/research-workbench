@@ -92,8 +92,10 @@ def _run_page(session, scope, cid, cursor, message_id, limit):
 
 
 def _messages(session, ids):
+    from sqlalchemy.orm import selectinload
+
     messages = defaultdict(list)
-    for message in session.scalars(select(ChatMessage).where(
+    for message in session.scalars(select(ChatMessage).options(selectinload(ChatMessage.attachments)).where(
         ChatMessage.run_id.in_(ids), ~select(MessageDelivery.id).where(
             MessageDelivery.message_id == ChatMessage.id,
         ).exists(),
@@ -144,7 +146,7 @@ def _turn(run, messages, projected, counts):
     projected_message_ids = {item.get("message_id") for item in projected.values()}
     legacy_items = [
         {"id": f"message:{message.id}", "kind": "user_message" if message.role == "user" else "assistant_text",
-         "message_id": message.id, "content": message.content, "created_at": message.created_at.isoformat(),
+         "attachments": message_view(message)["attachments"], "message_id": message.id, "content": message.content, "created_at": message.created_at.isoformat(),
          "status": "completed"}
         for message in messages if message is not initial and message.id not in projected_message_ids
     ]

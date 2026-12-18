@@ -67,6 +67,7 @@ from knowledgeops_agent.harness.tools.catalog import (
     role_tool_names,
 )
 from knowledgeops_agent.harness.tools.discovery import build_discovery
+from knowledgeops_agent.harness.tools.vision import inspect_image
 from knowledgeops_agent.knowledge.files import sync_knowledge_files
 from knowledgeops_agent.knowledge.policy import KnowledgePolicy
 from knowledgeops_agent.knowledge.tools import (
@@ -147,6 +148,7 @@ LOCAL_TOOLS = {
         list_materials,
         inspect_material,
         read_source,
+        inspect_image,
         read_tool_result,
         history_search,
         history_read,
@@ -236,7 +238,8 @@ def build_agent(context: RunContext, *, checkpointer):
         )
         file_middleware = build_workspace_middleware(
             file_backend,
-            {key.split(":", 1)[1] for key in allowed if key.startswith("middleware:")},
+            vision_guidance="builtin:inspect_image" in allowed,
+            selected={key.split(":", 1)[1] for key in allowed if key.startswith("middleware:")},
         )
         from knowledgeops_agent.harness.sandbox.files import FileReliabilityMiddleware
 
@@ -346,8 +349,11 @@ def initial_messages(context: RunContext) -> list:
     run = context.jobs.get_run(context.run_id)
     if run["parent_id"]:
         return [HumanMessage(run["task"])]
+    from knowledgeops_agent.harness.models.vision import user_content
+
+    refs = run["input"].get("attachments", [])
     task_message = HumanMessage(
-        run["task"],
+        user_content(run["task"], refs),
         id=("application-task-" if run["origin"] == "automatic" else "user-task-") + run["id"],
         additional_kwargs={"knowledgeops_origin": run["origin"]},
     )
@@ -368,7 +374,7 @@ def initial_messages(context: RunContext) -> list:
     messages: list = []
     for item in rows:
         if item["role"] == "user":
-            messages.append(HumanMessage(item["content"], id=item["id"]))
+            messages.append(HumanMessage(user_content(item["content"], item.get("image_refs")), id=item["id"]))
             continue
         # 新消息的协议随会话保存，完整回执过期后仍能准确继续；旧消息保留原回退。
         original = context.jobs.protocol_message(item["id"])

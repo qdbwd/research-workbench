@@ -18,6 +18,7 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     Integer,
+    PrimaryKeyConstraint,
     String,
     Text,
     UniqueConstraint,
@@ -25,7 +26,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TSVECTOR
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 from sqlalchemy.types import UserDefinedType
 
 
@@ -977,7 +978,64 @@ class ModelStep(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class ChatAttachment(Base):
+    """L2 不可变文件的逻辑所有者。跨分支共享通过消息关联维持。"""
+
+    __tablename__ = "chat_attachments"
+    __table_args__ = (
+        CheckConstraint("kind IN ('image', 'document')", name="ck_chat_attachments_kind"),
+        CheckConstraint(
+            "bytes_size > 0 AND bytes_size <= 10485760", name="ck_chat_attachments_bytes"
+        ),
+        CheckConstraint(
+            "kind != 'image' OR (width IS NOT NULL AND height IS NOT NULL AND width > 0 AND height > 0)",
+            name="ck_chat_attachments_image_dims",
+        ),
+        CheckConstraint("status IN ('staged', 'attached')", name="ck_chat_attachments_status"),
+        Index("ix_chat_attachments_conv_status", "conversation_id", "status"),
+        Index("ix_chat_attachments_storage_key", "storage_key"),
+        Index("ix_chat_attachments_staged_created", "status", "created_at"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    conversation_id: Mapped[str] = mapped_column(
+        ForeignKey("conversations.id", ondelete="RESTRICT")
+    )
+    kind: Mapped[str] = mapped_column(String(16), default="image", server_default="image")
+    storage_key: Mapped[str] = mapped_column(String(256))
+    sha256: Mapped[str] = mapped_column(String(64))
+    mime_type: Mapped[str] = mapped_column(String(64))
+    filename: Mapped[str] = mapped_column(String(255))
+    bytes_size: Mapped[int] = mapped_column(Integer)
+    width: Mapped[int | None] = mapped_column(Integer)
+    height: Mapped[int | None] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(16), default="staged", server_default="staged")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ChatMessageAttachment(Base):
+    __tablename__ = "chat_message_attachments"
+    __table_args__ = (
+        PrimaryKeyConstraint("message_id", "attachment_id", name="pk_chat_message_attachments"),
+        UniqueConstraint("message_id", "position", name="uq_chat_msg_att_position"),
+        CheckConstraint("position >= 0 AND position < 5", name="ck_chat_msg_att_position"),
+        Index("ix_chat_msg_att_attachment_id", "attachment_id"),
+        Index("ix_chat_msg_att_conv_id", "conversation_id"),
+    )
+    message_id: Mapped[str] = mapped_column(ForeignKey("chat_messages.id", ondelete="CASCADE"))
+    attachment_id: Mapped[str] = mapped_column(
+        ForeignKey("chat_attachments.id", ondelete="RESTRICT")
+    )
+    conversation_id: Mapped[str] = mapped_column(
+        ForeignKey("conversations.id", ondelete="RESTRICT")
+    )
+    position: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class ChatMessage(Base):
+    attachments: Mapped[list[ChatAttachment]] = relationship(
+        secondary="chat_message_attachments", order_by=ChatMessageAttachment.position, viewonly=True,
+    )
     __tablename__ = "chat_messages"
     __table_args__ = (CheckConstraint("role IN ('user','assistant')"),)
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)

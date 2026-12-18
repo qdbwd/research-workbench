@@ -22,7 +22,7 @@ PUBLIC = {
     ("POST", "/api/auth/logout"),
 }
 WRITE = re.compile(
-    r"/api/(?:conversations(?:/[^/]+/(?:messages|steer|research-task))?|runs/[^/]+/steer|"
+    r"/api/(?:conversations(?:/[^/]+/(?:messages|attachments|steer|research-task))?|runs/[^/]+/steer|"
     r"research-tasks|sources/(?:upload|url|web|web-search))"
 )
 EXPERIMENT = re.compile(

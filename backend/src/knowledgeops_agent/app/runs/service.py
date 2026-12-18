@@ -108,6 +108,7 @@ class RunService:
         max_active_roots: int = 3,
         max_active_research: int = 1,
     ):
+        self.vision_enabled = lambda: False
         from knowledgeops_agent.harness.mcp.registry import MCPRegistry
         from knowledgeops_agent.harness.mcp.sessions import MCPSessionManager
 
@@ -374,6 +375,11 @@ class RunService:
                         "auxiliary": False,
                         **{name: body[name] for name in ("publication_mode", "knowledge_only", "delegation", "source_ids")},
                     }
+                    requested_task = body["content"]
+                    if ids := body.get("attachment_ids"):
+                        inputs["attachments"] = [{"ref_id": aid} for aid in ids]
+                        if not requested_task.strip():
+                            requested_task = f"[发送了 {len(ids)} 张图片]"
                     if body.get("learning_task_id") is not None:
                         inputs["learning_task_id"] = body["learning_task_id"]
                     if body.get("knowledge_mode"):
@@ -392,7 +398,7 @@ class RunService:
                     expected = prior.input_fingerprint or request_fingerprint(conversation_id, prior.task, old_inputs, prior.budgets)
                     fields = set(body["budgets"]) if explicit_budget_fields is None else explicit_budget_fields
                     limits = self._message_limits(body["budgets"], fields, body.get("deep_search"), prior=prior)
-                    matches = expected == request_fingerprint(conversation_id, body["content"], inputs, limits)
+                    matches = expected == request_fingerprint(conversation_id, requested_task, inputs, limits)
                 if not matches:
                     raise ValueError("idempotency key belongs to a different request")
             return self._view(prior)
@@ -431,13 +437,18 @@ class RunService:
         query = query.add_columns(MessageDelivery.target_root_id).where(or_(
             Run.execution_sequence.is_not(None), Run.id == run_id, MessageDelivery.target_root_id.is_not(None),
         ))
+        from knowledgeops_agent.app.attachments import image_ref
+
         with self.sessions() as session:
             grouped: dict[str, list[dict]] = {}
             for row, target_id in session.execute(query.order_by(*order)):
                 effective_id = target_id or row.run_id
                 if effective_id == run_id and row.role != "user":
                     continue
-                grouped.setdefault(effective_id, []).append(message_view(row))
+                item = message_view(row)
+                if row.attachments:
+                    item["image_refs"] = [image_ref(a) for a in row.attachments]
+                grouped.setdefault(effective_id, []).append(item)
         result: list[dict] = []
         for effective_id, rows in grouped.items():
             result.extend(rows)
@@ -481,10 +492,19 @@ class RunService:
         explicit_budget_fields: set[str] | None = None,
         replace_paused_run_id: str | None = None,
         replace_paused_generation: int | None = None,
+        attachment_ids: list[str] | None = None,
         session=None,
         before_queued_projection: Callable[[dict], None] | None = None,
     ) -> dict:
         """可信用户入口原子保存消息和任务；重复请求必须具有相同内容与选项。"""
+        from knowledgeops_agent.app.attachments import AttachmentConflict, bind, image_ref, resolve
+
+        attachment_ids = list(dict.fromkeys(attachment_ids or ()))
+        if len(attachment_ids) > 5:
+            raise ValueError("单条消息最多 5 张图片")
+        content = task if task.strip() else ""
+        if attachment_ids and not content:
+            task = f"[发送了 {len(attachment_ids)} 张图片]"
         if not task.strip() or len(task) > 100000 or not 1 <= len(request_key) <= 200:
             raise ValueError("nonempty task and valid request key are required")
         if publication_mode not in {"ask", "preview", "direct"}:
@@ -544,6 +564,8 @@ class RunService:
                     if prior.conversation_id != conversation_id or prior.submission_fingerprint != submission_fingerprint:
                         raise ValueError("idempotency key belongs to a different request")
                     return self._view(prior)
+                if attachment_ids:
+                    inputs["attachments"] = [{"ref_id": aid} for aid in attachment_ids]
                 limits = self._message_limits(budgets, fields, deep_search, prior=prior)
                 if prior.input_fingerprint:
                     from knowledgeops_agent.app.lifecycle.idempotency import (
@@ -560,6 +582,8 @@ class RunService:
                 # 历史任务可能带有已下线的 auxiliary=False 字段；仅规范化比较，不回写历史输入。
                 prior_inputs = {"auxiliary": False, **prior.input_data}
                 comparison_inputs = {"auxiliary": False, **inputs}
+                if "attachments" in prior_inputs:
+                    prior_inputs["attachments"] = [{"ref_id": a["ref_id"]} for a in prior_inputs["attachments"]]
                 prior_inputs.pop("runtime_settings", None)
                 prior_inputs.pop("research", None)
                 prior_inputs.pop("research_next", None)
@@ -578,6 +602,12 @@ class RunService:
                     raise ValueError("idempotency key belongs to a different request")
                 return self._view(prior)
             self.adapters.research.require_writable_conversation(session, conversation_id)
+            attachments = []
+            if attachment_ids:
+                if not self.vision_enabled():
+                    raise AttachmentConflict("vision_not_supported")
+                attachments = resolve(session, conversation, attachment_ids)
+                inputs["attachments"] = [image_ref(row) for row in attachments]
             # 确认属于新消息写入后，再在与归档共用的控制锁内校验是否已归档。
             if conversation.archived_at is not None:
                 raise ValueError("会话已归档，请先恢复后再继续对话")
@@ -652,12 +682,14 @@ class RunService:
                 conversation_id=conversation_id,
                 run_id=run_id,
                 role="user",
-                content=task,
+                content=content,
                 user_sequence=conversation.user_sequence,
                 created_at=self.now(),
             )
             session.add(message)
             session.flush()
+            if attachments:
+                bind(session, message, attachments)
             touch_messages(session, conversation_id, activity_at=message.created_at)
             if publication_mode == "direct" and "research" not in inputs:
                 session.add(TaskGrant(root_id=run_id, mode="direct", actor="user"))

@@ -50,6 +50,7 @@ class Services:
     maintenance_engine: Engine | None = None
 
     def __post_init__(self):
+        self.jobs.vision_enabled = lambda: self.gateway.capacity.supports_vision
         self.jobs.browser_config = self.settings
         self.jobs.adapters = feature_adapters()
         # 显式注入的应用实例同样绑定材料存储与非密钥实验设置。

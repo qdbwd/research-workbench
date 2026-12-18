@@ -28,6 +28,10 @@ EXPERIMENT_GUIDANCE = (
     '④ 单变量对照。每轮只改一个因素，显式传 parent_experiment_id，依据榜单、ruled_out 和报错修订。\n'
     '⑤ 使用代表性样本，拒绝玩具数据。聚合成 JSONL/CSV，最多 20 文件、合计 8 MiB。留出集答案标 visibility="verifier_only"，仅裁判可读 judge_input/。\n'
     '⑥ 固定主指标方向、反向护栏与随机种子。experiment.py 读 input/manifest.json 的 seed 与 files，只写 work/；只读裁判 verifier.py 独立读取 input/、judge_input/ 与 work/，不得导入 experiment，校验结构与完整性，拒绝硬编码刷分，独立算分写 out/metrics.json。\n'
+    "可用 inspect_image 查看实验产物图表、工作区图片和浏览器截屏。引用脚本用 "
+    "[experiment.py（第 284–325 行）](/research/<task_id>/experiments/<attempt_id>/script#L284-L325)，"
+    "裁判用 [verifier.py](/research/<task_id>/experiment-series/<series_id>/verifier#L1-L2)，"
+    "面向用户的正文禁止输出内部证据 UUID。"
     "等用户锁定裁判后用 propose_experiment_run 提交本轮假设改动与脚本；"
     "未获有效有界自动迭代许可时逐轮等待人工批准，不得绕行 Shell。"
     "以 read_experiment_series 的指标榜单和 read_research_experiment 的实测指标、"

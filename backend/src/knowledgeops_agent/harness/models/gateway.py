@@ -48,6 +48,7 @@ from knowledgeops_agent.harness.context.capacity import ModelCapacity
 from knowledgeops_agent.harness.models.reasoning import default_output_tokens
 from knowledgeops_agent.harness.models.resilience import classify_model_error
 from knowledgeops_agent.harness.models.streaming import consume_stream
+from knowledgeops_agent.harness.models.vision import INLINE_IMAGE
 
 logger = logging.getLogger(__name__)
 accounting_metadata = MetaData()
@@ -965,6 +966,8 @@ class ModelGateway:
         self.client = client
         self.sensitive_values = [value for value in sensitive_values if value]
         self.capacity = capacity or ModelCapacity()
+        self.file_store = None
+        self.workspace_root = None
         self.provider = provider
         self.max_retries = max_retries
         self.retry_base_delay_seconds = retry_base_delay_seconds
@@ -980,6 +983,12 @@ class ModelGateway:
     def _redact(self, value: Any) -> Any:
         """递归移除已知凭据，既覆盖异常文本，也覆盖可能被回显的输入输出。"""
         if isinstance(value, str):
+            # 供应商可能把请求片段原样放进异常、推理或响应，不能经回执写回图片。
+            if "data:image/" in value.lower():
+                value = INLINE_IMAGE.sub("[图片已省略]", value)
+                # 截断或非标准的图片回显没有可靠的结束边界，舍弃这个字段的值。
+                if "data:image/" in value.lower():
+                    return "[图片已省略]"
             for secret in self.sensitive_values:
                 value = value.replace(secret, "[REDACTED]")
             return value
@@ -1077,7 +1086,7 @@ class ModelGateway:
                 target = copy(self)
                 target.client = self.fallback_client
                 target.provider = self.fallback_provider
-                target.capacity = self.fallback_capacity or self.capacity
+                target.capacity = self.fallback_capacity or self.capacity.model_copy(update={"supports_vision": False})
                 kwargs = dict(kwargs)
                 if target.provider != "deepseek":
                     for key in ("thinking", "reasoning_effort"):
@@ -1163,7 +1172,13 @@ class ModelGateway:
         if switch_event is not None:
             _notify_progress(on_fallback, "model_fallback", switch_event)
         try:
+            from knowledgeops_agent.harness.models.vision import hydrate_messages_for_provider
+
             client = self.client.bind_tools(list(tools)) if tools else self.client
+            messages = hydrate_messages_for_provider(
+                messages, supports_vision=self.capacity.supports_vision,
+                file_store=self.file_store, workspace_root=self.workspace_root,
+            )
             if stream:
                 # 首个有文本、思考片段或工具参数的块才算首响应，不把空 metadata 块当 token。
                 def receive(chunk):
@@ -1189,6 +1204,13 @@ class ModelGateway:
                 response = client.invoke(list(messages), **kwargs)
             if not isinstance(response, AIMessage):
                 raise TypeError("provider did not return an AIMessage")
+            cleaned = {
+                key: self._redact(value)
+                for key, value in (("content", response.content), ("additional_kwargs", response.additional_kwargs))
+                if "data:image/" in str(value).lower()
+            }
+            if cleaned:
+                response = response.model_copy(update=cleaned)
         except ModelCallCancelled:
             self.ledger.finish(
                 reservation,
@@ -1242,7 +1264,12 @@ class ModelGateway:
         schemas = [convert_to_openai_tool(tool) for tool in tools]
         serializer = getattr(self.client, "_get_request_payload", None)
         if serializer is not None:
-            return serializer(list(messages), **({"tools": schemas} if schemas else {}), **kwargs)
+            payload = serializer(list(messages), **({"tools": schemas} if schemas else {}), **kwargs)
+            # SDK 会过滤工具元数据。仅为容量计算恢复引用，真实 HTTP 由 _attempt 独立装配。
+            for msg, serialized in zip(messages, payload["messages"], strict=False):
+                if refs := msg.additional_kwargs.get("vision_image_refs"):
+                    serialized["additional_kwargs"] = {"vision_image_refs": refs}
+            return payload
         return self.request_packet(messages, tools=tools, **kwargs)
 
     def measure(self, messages: Sequence[BaseMessage], *, tools=(), **kwargs) -> dict:

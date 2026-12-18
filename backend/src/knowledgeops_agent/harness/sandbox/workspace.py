@@ -18,6 +18,7 @@ from deepagents.backends.protocol import (
     EditResult,
     ExecuteResponse,
     FileDownloadResponse,
+    ReadResult,
     WriteResult,
 )
 from deepagents.middleware.filesystem import (
@@ -28,7 +29,7 @@ from deepagents.middleware.filesystem import (
 )
 
 from knowledgeops_agent.harness.sandbox.execution import execute_local_command
-from knowledgeops_agent.harness.sandbox.targets import mutable_path
+from knowledgeops_agent.harness.sandbox.targets import MANAGED_DIRECTORIES, mutable_path
 from knowledgeops_agent.harness.skills.resources import FrozenSkillBackend
 
 WORKSPACE_TOOLS: tuple[FsToolName, ...] = (
@@ -92,10 +93,50 @@ class WorkspaceBackend(LocalShellBackend):
             return True
         return False
 
+    def image_read_hint(self, file_path: str) -> str | None:
+        """在 SDK 按后缀包装媒体块之前分流；无后缀文件只探测文件头。"""
+        from knowledgeops_agent.harness.models.vision import decode, read_image
+
+        key = file_path.lstrip("/")
+        resolved = self._resolve_path(file_path).relative_to(self.cwd)
+        if any(p.parts and p.parts[0] in MANAGED_DIRECTORIES for p in (Path(key), resolved)):
+            return "受管目录不允许通过 read_file 读取，请使用对应的专用工具。"
+        if Path(key).suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp", ".gif"}:
+            try:
+                head = read_image(self.cwd, key, header_only=True)
+            except (OSError, ValueError):
+                return None
+            if not (
+                head.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a"))
+                or (head.startswith(b"RIFF") and head[8:12] == b"WEBP")
+            ):
+                return None
+        try:
+            data = read_image(self.cwd, key)
+            _, image = decode(data)
+        except (OSError, ValueError):
+            return "图片不可读取或超过安全限制，请检查文件后使用 inspect_image。"
+        return (
+            f"{key} 是图片文件（{image.width}×{image.height}，{len(data)} 字节）。"
+            f"请调用 inspect_image(workspace_path={key!r}) 查看真实画面。"
+        )
+
     def read(self, file_path: str, offset: int = 0, limit: int = 2000):
         if file_path.startswith("/skills/"):
             return self.skills.read(file_path, offset, limit)
+        key = file_path.lstrip("/")
+        if hint := self.image_read_hint(file_path):
+            return ReadResult(
+                file_data={"content": hint, "encoding": "utf-8"},
+                start_line=1,
+                end_line=1,
+                total_lines=1,
+            )
         result = super().read(file_path, offset, limit)
+        if result.file_data and result.file_data.get("encoding") == "base64":
+            return ReadResult(
+                error=f"二进制文件，若为图片请调用 inspect_image(workspace_path={key!r}) 查看。"
+            )
         from knowledgeops_agent.harness.sandbox.files import current_file_call
 
         scope = current_file_call.get()
@@ -196,7 +237,7 @@ class WorkspaceBackend(LocalShellBackend):
 
 
 def build_workspace_middleware(
-    backend: BackendProtocol, selected: set[str], *, max_timeout: int | None = None
+    backend: BackendProtocol, selected: set[str], *, vision_guidance: bool = False, max_timeout: int | None = None
 ):
     """只声明策略允许的上游工具，沿用已有 Runtime 的预算、撤回和结果外置。"""
     tools = [name for name in WORKSPACE_TOOLS if name in selected]
@@ -242,6 +283,9 @@ def build_workspace_middleware(
             "取消/失去任务租约/活跃时间预算耗尽时会停止命令；不要用 & 启动需要跨调用存活的后台服务。"
             "输出过长只返回截断内容；需完整日志时显式重定向到 work 下再分页读取。"
             "不得读取应用源码/配置/密钥，不得通过脚本改写管理区或绕过知识发布。"
-            "当前模型接入以文本为主；PDF 等材料先 import_file，再用材料读取工具核对来源。"
+            + ("PDF 等材料先 import_file，再用材料读取工具核对来源。"
+               "attachments 是聊天附件管理区，不得直接读写。用 inspect_image 查看工作区图片、实验产物图表与浏览器截屏。"
+               "引用代码用 [文件名（第 284–325 行）](/files?path=<相对路径>#L284-L325)，面向用户的正文禁止输出内部证据 UUID。"
+               if vision_guidance else "当前模型接入以文本为主；PDF 等材料先 import_file，再用材料读取工具核对来源。")
         ),
     )

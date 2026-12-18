@@ -340,11 +340,16 @@ def apply_decision(context, delivery: dict, result: dict) -> dict:
     return result
 
 
-def applied_messages(jobs, root_id: str) -> list[dict]:
+def applied_messages(jobs, root_id: str, *, include_images=False) -> list[dict]:
     """原始真人消息与应用回执配对。撤回/失败的投递不伪装为已看到的指令。"""
+    from sqlalchemy.orm import selectinload
+
+    from knowledgeops_agent.app.attachments import image_ref
+
     with jobs.sessions() as session:
         rows = session.execute(
             select(MessageDelivery, ChatMessage)
+            .options(*([selectinload(ChatMessage.attachments)] if include_images else []))
             .join(ChatMessage, ChatMessage.id == MessageDelivery.message_id)
             .where(
                 MessageDelivery.target_root_id == root_id,
@@ -358,6 +363,7 @@ def applied_messages(jobs, root_id: str) -> list[dict]:
                 "content": message.content,
                 "sequence": delivery.user_sequence,
                 "authority_epoch": delivery.authority_epoch,
+                **({"images": [image_ref(a) for a in message.attachments]} if include_images else {}),
             }
             for delivery, message in rows
         ]
@@ -383,9 +389,11 @@ class GuidanceMiddleware(AgentMiddleware):
                 apply_decision(context, delivery, {"mode": "ask", "published_ids": [], "learning": {}})
         # 即使DB已应用、图节点尚未checkpoint就崩溃，也从真实回执重新构造同ID消息。
         known = {message.id for message in state["messages"]}
-        applied = applied_messages(context.jobs, context.root_id)
+        from knowledgeops_agent.harness.models.vision import user_content
+
+        applied = applied_messages(context.jobs, context.root_id, include_images=True)
         messages = [
-            HumanMessage(row["content"], id="guidance-" + row["id"])
+            HumanMessage(user_content(row["content"], row["images"]), id="guidance-" + row["id"])
             for row in applied
             if "guidance-" + row["id"] not in known
         ]

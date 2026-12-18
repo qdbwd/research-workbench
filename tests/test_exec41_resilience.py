@@ -519,6 +519,10 @@ def test_s16_health(client, services):
     path = "/api/system/model-health"
     assert client.get(path + "?window=1d").status_code == 422
     assert set(client.get("/api/settings").json()) == {
+        "supports_vision",
+        "max_image_bytes",
+        "max_images_per_message",
+        "allowed_image_mime_types",
         "model",
         "model_calls_enabled",
         "data_scope",

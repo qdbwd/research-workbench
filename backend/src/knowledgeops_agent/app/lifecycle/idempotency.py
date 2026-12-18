@@ -7,6 +7,8 @@ import json
 def normalized_inputs(value: dict) -> dict:
     # 保持历史已归档 Run 的 input_fingerprint 兼容（原规范化包含 auxiliary=False）。
     result = {"auxiliary": False, **value}
+    if "attachments" in result:
+        result["attachments"] = [{"ref_id": a["ref_id"]} for a in result["attachments"]]
     result.pop("runtime_settings", None)
     result.pop("research", None)
     result.pop("research_next", None)

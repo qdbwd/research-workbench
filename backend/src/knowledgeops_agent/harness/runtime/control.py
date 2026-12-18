@@ -42,6 +42,7 @@ from knowledgeops_agent.vendor.deerflow.task_continuity_state import (
 )
 
 _SUMMARY_KEYS = {
+    "inspect_image": ("workspace_path", "artifact_name", "browser_artifact_id"),
     **dict.fromkeys(("search_references", "search_knowledge", "search_web", "memory_search", "history_search"), ("query",)),
     **dict.fromkeys(("read_file", "write_file", "edit_file", "import_file", "present_files"), ("path", "file_path")),
     **dict.fromkeys(("read_knowledge", "knowledge_history"), ("document_id", "title", "version")),

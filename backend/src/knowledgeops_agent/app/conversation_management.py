@@ -107,7 +107,9 @@ class ConversationManagement:
         key = "conversation:fork:" + fingerprint(request_key)
         digest = fingerprint([conversation_id, up_to_message_id, title, before_message_id]
                              if before_message_id else [conversation_id, up_to_message_id, title])
-        with self.sessions.begin() as session:
+        from knowledgeops_agent.knowledge.files import workspace_lock
+
+        with workspace_lock(self.sessions), self.sessions.begin() as session:
             # 分支和回执同一事务落库；与源会话删除、移动、消息写入共用锁序。
             lock_control(session)
             receipt = session.get(OperationReceipt, key)
@@ -180,15 +182,20 @@ def fork_transcript(session, source, *, title=None, up_to_message_id=None, befor
     ]
     session.add_all(clones)
     session.flush()
+    from knowledgeops_agent.app.attachments import bind, image_ref
     from knowledgeops_agent.harness.context.continuation import USER_STOP_MARKER
+    from knowledgeops_agent.harness.models.vision import user_content
 
+    for original, clone in zip(messages, clones, strict=True):
+        if original.attachments:
+            bind(session, clone, original.attachments)
     history = [
-        message_to_dict(HumanMessage(clone.content, id=clone.id))
+        message_to_dict(HumanMessage(user_content(clone.content, [image_ref(a) for a in original.attachments]), id=clone.id))
         if clone.role == "user" else message_to_dict(AIMessage(
             clone.content + (USER_STOP_MARKER if (clone.protocol_payload or {}).get("stopped_by_user") else ""),
             id=clone.id,
         ))
-        for clone in clones
+        for original, clone in zip(messages, clones, strict=True)
     ]
     content = {"messages": history, "summary": "", "artifact_ids": [], "task_notes": []}
     snapshot = ContinuationSnapshot(

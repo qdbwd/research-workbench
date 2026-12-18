@@ -4,35 +4,146 @@ from __future__ import annotations
 
 import asyncio
 from typing import Annotated, Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from starlette.datastructures import UploadFile
+from starlette.formparsers import MultiPartException, MultiPartParser
 from starlette.responses import StreamingResponse
 
+from knowledgeops_agent.app.attachments import AttachmentConflict, ChatAttachmentService
 from knowledgeops_agent.app.conversation_management import ConversationManagement, EmptyConversation
 from knowledgeops_agent.app.conversation_projects import ConversationProjects
 from knowledgeops_agent.app.conversations import ConversationBrowser, fingerprint
 from knowledgeops_agent.app.dependencies import reasoning_service, svc
 from knowledgeops_agent.app.schemas import (
+    AttachmentDeleteResponse,
+    ChatAttachmentResponse,
     ConversationForkInput,
     ConversationInput,
     ConversationUpdateInput,
     InputModel,
     MessageInput,
+    MessageView,
     RunViewResponse,
     ThreadSnapshotResponse,
 )
 from knowledgeops_agent.harness.context.usage import ContextUsageResponse
+from knowledgeops_agent.harness.models.vision import MAX_BYTES
 
 router = APIRouter()
 
 
+class _ImageUploadParser(MultiPartParser):
+    """Starlette 默认 max_part_size 只约束普通字段，文件需在临时盘写入前独立计数。"""
+
+    received = 0
+
+    def on_part_data(self, data: bytes, start: int, end: int) -> None:
+        self.received += end - start
+        if self.received > MAX_BYTES:
+            raise HTTPException(413, "图片超过 10 MiB")
+        super().on_part_data(data, start, end)
+
+
+@router.post(
+    "/api/conversations/{conversation_id}/attachments",
+    status_code=201,
+    response_model=ChatAttachmentResponse,
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "multipart/form-data": {
+                    "schema": {
+                        "type": "object",
+                        "required": ["file"],
+                        "properties": {"file": {"type": "string", "format": "binary"}},
+                    }
+                }
+            },
+        }
+    },
+)
+async def upload_attachment(conversation_id: str, request: Request):
+    deps = svc(request)
+    service = ChatAttachmentService(deps.sessions)
+    await asyncio.to_thread(service.check_conversation, conversation_id)
+    if not deps.gateway.capacity.supports_vision:
+        raise AttachmentConflict("vision_not_supported")
+    if (
+        request.headers.get("content-type", "").partition(";")[0].strip().lower()
+        != "multipart/form-data"
+    ):
+        raise HTTPException(400, "请上传单张图片")
+
+    async def bounded_stream():
+        # 附件以外只允许有限的表单封装，拒绝无限头部和尾随垃圾。
+        size = 0
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > MAX_BYTES + 65536:
+                raise HTTPException(413, "图片请求过大")
+            yield chunk
+
+    parser = _ImageUploadParser(request.headers, bounded_stream(), max_files=1, max_fields=0)
+    try:
+        form = await parser.parse()
+        try:
+            file = form.get("file")
+            if not isinstance(file, UploadFile):
+                raise HTTPException(400, "请上传单张图片")
+            return await asyncio.to_thread(
+                service.stage, conversation_id, file.filename, await file.read(MAX_BYTES + 1)
+            )
+        finally:
+            await form.close()
+    except (ValueError, MultiPartException):
+        raise HTTPException(400, "图片无效或已损坏") from None
+    except OverflowError:
+        raise HTTPException(413, "图片超过 10 MiB") from None
+
+
+@router.get(
+    "/api/conversations/{conversation_id}/attachments/{attachment_id}",
+    response_model=None,
+    response_class=Response,
+)
+def download_attachment(conversation_id: str, attachment_id: str, request: Request):
+    data, digest, mime, name = ChatAttachmentService(svc(request).sessions).download(
+        conversation_id, attachment_id
+    )
+    return Response(
+        data,
+        media_type=mime,
+        headers={
+            "Content-Disposition": "inline; filename*=UTF-8''" + quote(name, safe=""),
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, max-age=3600",
+            "ETag": f'"{digest}"',
+        },
+    )
+
+
+@router.delete(
+    "/api/conversations/{conversation_id}/attachments/{attachment_id}",
+    response_model=AttachmentDeleteResponse,
+)
+def delete_attachment(conversation_id: str, attachment_id: str, request: Request):
+    ChatAttachmentService(svc(request).sessions).remove(conversation_id, attachment_id)
+    return {"deleted": True, "attachment_id": attachment_id}
+
+
 @router.get("/api/conversations/{conversation_id}/snapshot", response_model=ThreadSnapshotResponse)
-def conversation_snapshot(conversation_id: str, request: Request,
-                          cursor: str | None = Query(default=None, max_length=1024),
-                          message_id: str | None = Query(default=None, max_length=36),
-                          queue_after: int = Query(default=0, ge=0),
-                          limit: int = Query(default=40, ge=1, le=100)):
+def conversation_snapshot(
+    conversation_id: str,
+    request: Request,
+    cursor: str | None = Query(default=None, max_length=1024),
+    message_id: str | None = Query(default=None, max_length=36),
+    queue_after: int = Query(default=0, ge=0),
+    limit: int = Query(default=40, ge=1, le=100),
+):
     from knowledgeops_agent.app.runs.thread_snapshot import thread_snapshot
 
     return thread_snapshot(svc(request).sessions, conversation_id, cursor=cursor,
@@ -215,7 +326,7 @@ def create_conversation(body: ConversationInput, request: Request):
                                                  project_id=body.project_id)
 
 
-@router.get("/api/conversations/{conversation_id}/messages")
+@router.get("/api/conversations/{conversation_id}/messages",response_model=list[MessageView])
 def messages(conversation_id: str, request: Request):
     return svc(request).jobs.messages(conversation_id)
 
@@ -257,6 +368,8 @@ def conversation_context_usage(conversation_id: str, request: Request):
 def send_message(conversation_id: str, body: MessageInput, request: Request):
     dependencies = svc(request)
     excluded = {"browser_mode"} if body.browser_mode is None else set()
+    if not body.attachment_ids:
+        excluded.add("attachment_ids")
     if body.rag_scope == "auto":
         excluded.update(("rag_scope", "collection_ids"))
     if not body.knowledge_mode:
@@ -286,6 +399,7 @@ def send_message(conversation_id: str, body: MessageInput, request: Request):
     return dependencies.jobs.enqueue(
         conversation_id,
         body.content,
+        attachment_ids=body.attachment_ids,
         request_key=body.request_key,
         publication_mode=body.publication_mode,
         knowledge_only=body.knowledge_only,

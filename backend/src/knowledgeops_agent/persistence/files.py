@@ -40,8 +40,8 @@ class FileStore:
     def put_bytes(self, key: str, data: bytes, *, session=None, purpose=None) -> str:
         """受管正文/原件显式传用途和事务，普通用户工作文件不自动纳入回收。"""
         digest = hashlib.sha256(data).hexdigest()
-        if purpose == "research_experiment_asset":
-            self._put_experiment_asset(session, key, data, digest)
+        if purpose in {"research_experiment_asset", "chat_attachment"}:
+            self._put_managed_asset(session, key, data, digest, purpose)
             return digest
         if session is not None:
             from knowledgeops_agent.persistence.installations import record_installation
@@ -68,11 +68,10 @@ class FileStore:
                     raise ValueError("immutable workspace file content mismatch") from None
         return digest
 
-    def _put_experiment_asset(self, session, key, data, digest):
+    def _put_managed_asset(self, session, key, data, digest, purpose):
         """不信任工作区已有路径；逐级拒绝链接，硬链原子安装后同步父目录。"""
         from knowledgeops_agent.persistence.installations import record_installation, validate
 
-        purpose = "research_experiment_asset"
         if session is None or not session.in_transaction():
             raise ValueError("实验资产需要受管安装事务。")
         validate(purpose, key, digest)

@@ -31,6 +31,7 @@ from knowledgeops_agent.app.schemas import (
     GuideAndResumeInput,
     PromoteArtifactInput,
     QueuedMessageInput,
+    QueuedMessageResponse,
     ResumeInput,
     RunSummaryResponse,
     SteerInput,
@@ -283,9 +284,9 @@ def get_steer_receipt(
     return steer_receipt(svc(request).jobs, run_id, request_key)
 
 
-@router.patch("/api/runs/{run_id}/queued-message")
+@router.patch("/api/runs/{run_id}/queued-message", response_model=QueuedMessageResponse)
 def edit_queued(run_id: str, body: QueuedMessageInput, request: Request):
-    return edit_queued_message(svc(request).jobs, run_id, body.content)
+    return edit_queued_message(svc(request).jobs, run_id, body.content, body.attachment_ids)
 
 
 @router.delete("/api/runs/{run_id}/queued-message")

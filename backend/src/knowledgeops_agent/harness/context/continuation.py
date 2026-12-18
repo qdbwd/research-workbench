@@ -154,6 +154,8 @@ def save_snapshot(session, run: Run, data: dict | None) -> str | None:
     messages = data.get("messages", [])
     summary = data.get("summary", "")
     if not messages:
+        from knowledgeops_agent.harness.models.vision import user_content
+
         # 纯审批和图构建前失败没有新的图状态，不能用空列表覆盖前序进展。
         # 本轮真人任务仍进入历史；确定性回执作为明确标识的材料，不伪造
         # AIMessage/reasoning_content，也不能用于重新取得发布许可。
@@ -161,7 +163,7 @@ def save_snapshot(session, run: Run, data: dict | None) -> str | None:
             *prior.get("messages", []),
             message_to_dict(
                 HumanMessage(
-                    run.task,
+                    user_content(run.task, run.input_data.get("attachments")),
                     id=("application-task-" if run.origin == "automatic" else "user-task-")
                     + run.id,
                     additional_kwargs={"knowledgeops_origin": run.origin},

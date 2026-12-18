@@ -232,34 +232,39 @@ class ConversationCleaner:
             if claim["phase"] == "conversation_runs":
                 self._runs_step(claim)
             else:
-                with workspace_lock(self.sessions), self.sessions.begin() as session:
-                    lock_control(session)
-                    job = self.jobs.owned(session, claim["id"], claim["claim_token"])
-                    conversation = session.get(db.Conversation, job.target_id)
-                    if conversation is None or conversation.deletion_state != "deleting":
-                        raise ValueError("conversation is not sealed for deletion")
-                    if job.phase == "conversation_detach":
-                        self._detach(session, conversation, job)
-                    elif job.phase == "conversation_sources":
-                        cursor = scrub_source_batch(session, conversation.id, job.cursor, self.batch_size)
-                        self.jobs.advance_in(job, phase="conversation_sources" if cursor else "conversation_messages", cursor=cursor)
-                    elif job.phase == "conversation_messages":
-                        self._messages(session, conversation, job)
-                    elif job.phase == "conversation_snapshots":
-                        self._snapshots(session, conversation, job)
-                    elif job.phase == "conversation_history":
-                        self._history(session, conversation, job)
-                    elif job.phase == "conversation_assets":
-                        self._assets(session, conversation, job)
-                    elif job.phase == "conversation_asset_files":
-                        collect_source_files(session, job.cursor.get("originals", []))
-                        collect_knowledge_version_files(session, job.cursor.get("knowledge_files", []))
-                        self.jobs.advance_in(
-                            job,
-                            phase="conversation_assets" if job.cursor.get("more") else "conversation_finalize",
-                        )
-                    elif job.phase == "conversation_finalize":
-                        self._finalize(session, conversation, job)
+                from knowledgeops_agent.app.attachments import unlink_pending
+
+                with workspace_lock(self.sessions):
+                    pending = []
+                    with self.sessions.begin() as session:
+                        lock_control(session)
+                        job = self.jobs.owned(session, claim["id"], claim["claim_token"])
+                        conversation = session.get(db.Conversation, job.target_id)
+                        if conversation is None or conversation.deletion_state != "deleting":
+                            raise ValueError("conversation is not sealed for deletion")
+                        if job.phase == "conversation_detach":
+                            self._detach(session, conversation, job)
+                        elif job.phase == "conversation_sources":
+                            cursor = scrub_source_batch(session, conversation.id, job.cursor, self.batch_size)
+                            self.jobs.advance_in(job, phase="conversation_sources" if cursor else "conversation_messages", cursor=cursor)
+                        elif job.phase == "conversation_messages":
+                            pending = self._messages(session, conversation, job)
+                        elif job.phase == "conversation_snapshots":
+                            self._snapshots(session, conversation, job)
+                        elif job.phase == "conversation_history":
+                            self._history(session, conversation, job)
+                        elif job.phase == "conversation_assets":
+                            self._assets(session, conversation, job)
+                        elif job.phase == "conversation_asset_files":
+                            collect_source_files(session, job.cursor.get("originals", []))
+                            collect_knowledge_version_files(session, job.cursor.get("knowledge_files", []))
+                            self.jobs.advance_in(
+                                job,
+                                phase="conversation_assets" if job.cursor.get("more") else "conversation_finalize",
+                            )
+                        elif job.phase == "conversation_finalize":
+                            self._finalize(session, conversation, job)
+                    unlink_pending(self.sessions, pending, best_effort=True)
         except Exception as error:
             self.jobs.fail(claim["id"], claim["claim_token"], error)
         return self.jobs.get(claim["id"])
@@ -283,6 +288,12 @@ class ConversationCleaner:
         self.jobs.advance_in(job, phase="conversation_detach" if len(rows) > self.batch_size else "conversation_sources")
 
     def _messages(self, session, conversation, job):
+        from knowledgeops_agent.app.attachments import detach_batch
+
+        more, pending = detach_batch(session, conversation.id, self.batch_size)
+        if more:
+            self.jobs.advance_in(job, phase="conversation_messages")
+            return pending
         rows = list(session.scalars(select(db.ChatMessage).where(db.ChatMessage.conversation_id == conversation.id)
                                    .order_by(db.ChatMessage.id).limit(self.batch_size + 1)))
         ids = [row.id for row in rows[:self.batch_size]]
@@ -291,6 +302,7 @@ class ConversationCleaner:
         for row in rows[:self.batch_size]:
             session.delete(row)
         self.jobs.advance_in(job, phase="conversation_messages" if len(rows) > self.batch_size else "conversation_snapshots")
+        return pending
 
     def _snapshots(self, session, conversation, job):
         rows = list(session.scalars(select(db.ContinuationSnapshot).where(db.ContinuationSnapshot.conversation_id == conversation.id)

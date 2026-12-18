@@ -1,5 +1,6 @@
 {
   "model": "deepseek-flash",
+  "supports_vision": true,
   "endpoint_host": "api.deepseek.com",
   "context_window": 1048576,
   "max_output_tokens": 393216,

@@ -2,9 +2,18 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from knowledgeops_agent.app.runs.service import Budgets
 from knowledgeops_agent.memory.service import MemoryCategory, MemorySlot, ProtectionLevel
@@ -62,8 +71,52 @@ class SteerInput(InputModel):
     resume: bool = False
 
 
-class QueuedMessageInput(InputModel):
-    content: str = Field(min_length=1, max_length=100000)
+class ChatAttachmentView(BaseModel):
+    id: str
+    kind: Literal["image"]
+    filename: str
+    mime_type: str
+    bytes_size: int
+    width: int
+    height: int
+    url: str
+
+
+class ChatAttachmentResponse(ChatAttachmentView):
+    conversation_id: str
+    status: Literal["staged", "attached"]
+    created_at: datetime
+
+
+class AttachmentDeleteResponse(BaseModel):
+    deleted: bool
+    attachment_id: str
+
+
+class MessageView(BaseModel):
+    id: str
+    run_id: str
+    role: str
+    content: str
+    user_sequence: int
+    created_at: str
+    attachments: list[ChatAttachmentView] = Field(default_factory=list)
+
+
+class ChatTextInput(InputModel):
+    @field_validator("content", check_fields=False)
+    @classmethod
+    def no_inline_images(cls, value):
+        from knowledgeops_agent.harness.models.vision import INLINE_IMAGE
+
+        if value and INLINE_IMAGE.search(value):
+            raise ValueError("请通过附件上传图片")
+        return value
+
+
+class QueuedMessageInput(ChatTextInput):
+    content: str | None = Field(default=None, max_length=100000)
+    attachment_ids: list[str] | None = Field(default=None, max_length=5)
 
 
 class PromoteArtifactInput(InputModel):
@@ -151,9 +204,24 @@ class MemoryClassificationInput(MemoryExpectedRevision):
     request_key: str = Field(min_length=1, max_length=200)
 
 
-class MessageInput(InputModel):
-    content: str = Field(min_length=1, max_length=100000)
-    request_key: str = Field(min_length=1, max_length=200)
+class MessageInput(ChatTextInput):
+    content: str = Field(default="", max_length=100000)
+    request_key: str = Field(
+        min_length=1,
+        max_length=200,
+        validation_alias=AliasChoices("request_key", "client_request_id"),
+    )
+    attachment_ids: list[Annotated[str, StringConstraints(min_length=1, max_length=36)]] = Field(
+        default_factory=list, max_length=5
+    )
+
+    @field_validator("attachment_ids", mode="before")
+    @classmethod
+    def unique_images(cls, value):
+        if isinstance(value, list) and all(isinstance(v, str) for v in value):
+            return list(dict.fromkeys(value))
+        return value
+
     publication_mode: Literal["ask", "preview", "direct"] = "ask"
     knowledge_only: bool = False
     knowledge_mode: bool = False
@@ -174,6 +242,8 @@ class MessageInput(InputModel):
 
     @model_validator(mode="after")
     def normalize_rag_scope(self):
+        if not self.content.strip() and not self.attachment_ids:
+            raise ValueError("请填写消息或添加图片")
         if (self.replace_paused_run_id is None) != (self.replace_paused_generation is None):
             raise ValueError("替换暂停运行需要同时指定运行和代次")
         if self.deep_search and self.knowledge_only:
@@ -414,3 +484,7 @@ class SourceDetailView(VersionDetail):
     captured_at: str
     segments: list[dict]
     versions: list[VersionIdentity]
+
+
+class QueuedMessageResponse(RunViewResponse):
+    attachments: list[ChatAttachmentView]

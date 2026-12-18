@@ -19,6 +19,7 @@ FORMAT = "knowledgeops-content-installation-v1"
 _ID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 _SHA = r"[0-9a-f]{64}"
 PATTERNS = {
+    "chat_attachment": rf"attachments/[0-9a-f]{{2}}/{_SHA}\.(?:png|jpg|webp|gif)",
     "source": rf"[0-9a-f]{{2}}/{_SHA}",
     "delivery": rf"deliveries/blobs/[0-9a-f]{{2}}/{_SHA}",
     "artifact": rf"artifacts/{_ID}/{_SHA}\.txt",
@@ -40,6 +41,8 @@ def validate(kind, key, digest):
         raise ValueError("invalid content installation metadata")
     if not re.fullmatch(_SHA, digest) or not re.fullmatch(PATTERNS.get(kind, r"(?!)"), key):
         raise ValueError("content installation is outside its managed identity")
+    if kind == "chat_attachment" and key.split(".")[0] != f"attachments/{digest[:2]}/{digest}":
+        raise ValueError("attachment address mismatch")
     if kind in {"source", "delivery"} and key.split("/")[-2:] != [digest[:2], digest]:
         raise ValueError("content installation hash differs from its address")
     if kind == "research_experiment_asset":

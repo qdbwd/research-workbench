@@ -163,6 +163,14 @@ def create_app(*, services: Services | None = None, publish_jobs: bool = True) -
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, error: RequestValidationError):
+        if request.url.path.endswith(("/messages", "/queued-message")) and any(
+            e["loc"] == ("body", "content") for e in error.errors()
+        ):
+            return failure(request, 422, "消息内容无效", "invalid_request", "请检查内容长度，图片请通过附件上传")
+        if request.url.path.endswith("/messages") and any(
+            e["loc"] == ("body", "attachment_ids") and e["type"] == "too_long" for e in error.errors()
+        ):
+            return failure(request, 400, "单条消息最多 5 张图片", "too_many_images", "请移除多余图片")
         if request.scope["path"] == "/api/auth/login":
             return failure(request, 422, "登录参数无效", "invalid_request", "请检查用户名和密码")
         # 新MCP导入/密钥表单会短暂携带原值，验证响应不能回显input/context。
@@ -251,6 +259,16 @@ def create_app(*, services: Services | None = None, publish_jobs: bool = True) -
         response = await call_next(request)
         response.headers["X-Request-Id"] = request.state.request_id
         return response
+
+    from knowledgeops_agent.app.attachments import AttachmentConflict
+
+    @app.exception_handler(AttachmentConflict)
+    async def attachment_conflict(request, error):
+        return JSONResponse(status_code=409, content={
+            "error_code": str(error), "code": str(error),
+            "detail": "模型不支持查看图片" if str(error) == "vision_not_supported" else "图片已绑定消息",
+            "request_id": getattr(request.state, "request_id", ""),
+        })
 
     @app.exception_handler(KeyError)
     async def missing(request: Request, exc: KeyError):

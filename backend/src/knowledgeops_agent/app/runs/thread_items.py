@@ -107,7 +107,8 @@ def primary_queue_id(session, cid):
 
 
 def queue_item(run, message):
-    return {"id": run.id, "run_id": run.id, "message_id": message.id if message else None,
+    return {"attachments": message_view(message)["attachments"] if message else [],
+            "id": run.id, "run_id": run.id, "message_id": message.id if message else None,
             "conversation_sequence": run.conversation_sequence,
             "content": message.content if message else run.task, "task": run.task,
             "created_at": run.created_at.isoformat()}
@@ -255,6 +256,7 @@ def project(session, run, row, base_turn):
         if message is None:
             return []
         item = _item("steer", f"steer:{data['id']}", message_id=message.id,
+                     attachments=message_view(message)["attachments"],
                      created_at=message.created_at.isoformat(), content=message.content, status=data["status"])
         if kind == "guidance_pending":
             item.update(active_prompts(session, [run.id]))
