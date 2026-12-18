@@ -25,6 +25,7 @@ import { ConversationsPage } from '../features/chat/ConversationsPage';
 import { ArticlePage, KnowledgePage } from '../features/knowledge/KnowledgePage';
 import { ChangesPage, ChangePage } from '../features/changes/ChangesPage';
 import { SourcesPage, SourcePage } from '../features/sources/SourcesPage';
+import { ScriptReaderPage } from '../features/chat/preview/ScriptReaderPage';
 import { WorkspaceFilePage } from '../features/sources/WorkspaceFilePage';
 import { RunPage, RunArtifactPage } from '../features/runs/RunsPage';
 import { ActivityRunsPage } from '../features/activity/ActivityRunsPage';
@@ -198,6 +199,8 @@ export default function App() {
           <Route path="/research/:taskId" element={<ResearchPage />} />
           <Route path="/research/:taskId/map" element={<ResearchPage defaultTab="map" />} />
           <Route path="/research/:taskId/experiments" element={<ResearchPage defaultTab="experiments" />} />
+          <Route path="/research/:taskId/experiments/:attemptId/script" element={<ScriptReaderPage />} />
+          <Route path="/research/:taskId/experiment-series/:seriesId/verifier" element={<ScriptReaderPage />} />
           <Route path="/research/:taskId/evidence/:evidenceId" element={<ResearchExcerptPage />} />
           <Route path="/research/:taskId/branches/:branchId/revisions/:revisionId" element={<ResearchPage />} />
           <Route path="/knowledge" element={<KnowledgePage />} />

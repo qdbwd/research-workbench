@@ -73,7 +73,7 @@ export function usePreviewTabs(entity: string) {
       return {
         entity, open: true,
         activeId: spec.id,
-        tabs: base.some(t => t.id === spec.id) ? base : [...base, spec],
+        tabs: base.some(t => t.id === spec.id) ? base.map(t=>t.id===spec.id?spec:t) : [...base, spec],
       };
     });
   }

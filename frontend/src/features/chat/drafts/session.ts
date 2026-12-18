@@ -41,6 +41,7 @@ export class ComposerSession {
   private store: DraftStore | null = null;
   private writer = crypto.randomUUID();
   private generation = 0;
+  private uploads = new AbortController();
   private editEpoch = 0;
   private detach = () => {};
   constructor(private conversationId?: string, private newId?: string, private projectId?: string) {
@@ -68,6 +69,7 @@ export class ComposerSession {
   }
   start = async () => {
     const generation = ++this.generation;
+    this.uploads.abort(); this.uploads=new AbortController();
     this.detach();
     this.publish({ ready: false, error: '', initializationFailed: false });
     try {
@@ -123,7 +125,7 @@ export class ComposerSession {
         this.publish({ ready: true, error: messageOf(failure), initializationFailed: !this.state.record });
     }
   };
-  stop = () => { this.generation += 1; this.detach(); };
+  stop = () => { this.uploads.abort(); this.generation += 1; this.detach(); };
 
   setProject = (id: string | null) => this.serial(async () => {
     if (!this.store || !this.state.record) throw new Error('浏览器草稿尚未就绪。');
@@ -234,7 +236,7 @@ export class ComposerSession {
         return value;
       });
       // 身份和参数已提交 IndexedDB；接下来即使页面卸载，仍可以只读核对。
-      const result = await dispatchSubmission(this.store!, prepared.scope, true);
+      const result = await dispatchSubmission(this.store!, prepared.scope, true, undefined, this.uploads.signal);
       await this.finish(result, prepared, epoch);
     } catch (failure) { this.publish({ error: messageOf(failure) }); }
     finally { this.publish({ busy: false }); }
@@ -246,7 +248,7 @@ export class ComposerSession {
     const epoch = this.editEpoch;
     const before = this.state.record;
     try {
-      const result = retry ? await dispatchSubmission(this.store, before.scope)
+      const result = retry ? await dispatchSubmission(this.store, before.scope, false, undefined, this.uploads.signal)
         : await reconcileSubmission(this.store, before.scope);
       await this.finish(result, before, epoch);
     } catch (failure) { this.publish({ error: messageOf(failure) }); }

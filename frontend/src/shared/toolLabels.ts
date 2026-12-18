@@ -12,6 +12,7 @@ const TOOL_LABELS: Record<string, string> = {
   knowledge_history: '查看知识版本历史',
   read_knowledge: '阅读知识文档',
   list_materials: '查看材料列表',
+  inspect_image: '查看图片',
   inspect_material: '查看材料详情',
   read_source: '阅读材料正文',
   read_tool_result: '补读工具产物',

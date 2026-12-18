@@ -1,5 +1,5 @@
 import { Button } from './Button';
-import { createContext, useContext, useState } from 'react';
+import { Children, createContext, isValidElement, useContext, useState } from 'react';
 import type { ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import type { Components } from 'react-markdown';
@@ -8,6 +8,8 @@ import { Link } from 'react-router-dom';
 import { AlertCircle, ArrowRight, ArrowUpRight, BookOpen, FileText, Globe, LoaderCircle } from 'lucide-react';
 import { messageOf, statusText } from '../api/api';
 import type { Change, ChangeSet, Knowledge } from '../types/types';
+import { classifyObject } from './lineAnchor';
+import { Code2, Image as ImageIcon } from 'lucide-react';
 import { Dialog } from './Dialog';
 
 export type OpenMarkdownFile = (href: string, label: string, trigger: HTMLAnchorElement) => void;
@@ -54,37 +56,29 @@ const SafeMarkdownImage: NonNullable<Components['img']> = ({ src, alt }) => {
   return linked ? content : <a href={src} target="_blank" rel="noreferrer noopener">{content}</a>;
 };
 
+function linkText(node: ReactNode): string {
+  return Children.toArray(node).map(child => typeof child === 'string' || typeof child === 'number' ? String(child)
+    : isValidElement<{children?:ReactNode}>(child) ? linkText(child.props.children) : '').join('');
+}
 export function ObjectLink({ href, children, onOpenFile }: {
   href: string; children: ReactNode; onOpenFile?: OpenMarkdownFile;
 }) {
-  const Icon = href.startsWith('/knowledge/') ? BookOpen
-    : href.startsWith('/api/web-snapshots/') ? Globe : FileText;
-  return <Link to={href} reloadDocument={href.startsWith('/api/')} className="inline-obj-link" onClick={event => {
+  const label=linkText(children);
+  const obj=classifyObject(href,label);
+  const kind=obj?.icon??'file';
+  const Icon=kind==='code'?Code2:kind==='book'?BookOpen:kind==='image'?ImageIcon:kind==='globe'?Globe:FileText;
+  const target=obj?.fullUrl??href;
+  return <Link to={target} reloadDocument={target.startsWith('/api/')} className="inline-obj-link" onClick={event => {
     if (!onOpenFile || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
     event.preventDefault();
     onOpenFile(href, event.currentTarget.textContent?.trim() || '资料', event.currentTarget);
-  }}><Icon className="inline-obj-icon" size={13} aria-hidden="true" />{children}</Link>;
+  }}><Icon data-object-icon={kind} className="inline-obj-icon" size={13} aria-hidden="true" />{children}</Link>;
 }
 
 const MarkdownAnchor: NonNullable<Components['a']> = ({ href, children: content }) => {
   const children = <InsideLink.Provider value>{content}</InsideLink.Provider>;
   const { onOpenFile } = useContext(MarkdownLinks);
-  const delivery = href?.match(/^\/api\/deliveries\/([a-f0-9-]+)\/(?:download|preview)(#L\d+)?$/);
-  // 交付文件先进入全文阅读器；下载按钮在阅读器中仍走原 HTTP 接口。
-  const file = delivery ? `/deliveries/${delivery[1]}${delivery[2] ?? ''}`
-    : href?.match(/^\/api\/workspace\/(?:download|preview)\?/) ? href.replace(/^\/api\/workspace\/[^?]+/, '/files') : null;
-  if (file && href) {
-    return <Link to={file} onClick={(event) => {
-      if (!onOpenFile || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
-      const label = event.currentTarget.textContent?.trim() || '文件预览';
-      event.preventDefault();
-      onOpenFile(href, label, event.currentTarget);
-    }}>{children}</Link>;
-  }
-  if (href && /^\/(?:sources|knowledge|api\/web-snapshots)\/[\w-]+(?:[?#].*)?$/.test(href)
-      && !/^\/knowledge\/reviews(?:[?#]|$)/.test(href)) {
-    return <ObjectLink href={href} onOpenFile={onOpenFile}>{children}</ObjectLink>;
-  }
+  if(href && classifyObject(href))return <ObjectLink href={href} onOpenFile={onOpenFile}>{children}</ObjectLink>;
   return href?.startsWith('/') ? <Link to={href}>{children}</Link>
     : <a href={href} target="_blank" rel="noreferrer noopener">
         {children}

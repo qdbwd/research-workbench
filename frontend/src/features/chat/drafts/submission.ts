@@ -1,8 +1,10 @@
+import { readImageBytes, forgetImageBytes } from '../images/imageBytes';
+import { uploadImage } from '../images/attachments';
 import {limitWrites} from './writeCooldown';
 import { api, ApiError, messageOf, send } from '../../../shared/api/api';
 import type { DraftRecord, DraftStore } from './store';
 
-export type SubmissionStore = Pick<DraftStore, 'read' | 'bind' | 'updatePending' | 'complete' | 'removeConversation'>;
+export type SubmissionStore = Pick<DraftStore, 'read' | 'bind' | 'updatePending' | 'complete' | 'removeConversation'> & Partial<Pick<DraftStore,'replaceDraftImage'>>;
 type Transport = {
   get<T>(path: string): Promise<T>;
   post<T>(path: string, body: unknown, method?: string): Promise<T>;
@@ -87,7 +89,7 @@ export async function reconcileSubmission(store: SubmissionStore, scope: string,
 }
 
 /** 只由明确的发送/继续按钮调用。参数从已提交的本地事务读取，不从当前输入框重建。 */
-export async function dispatchSubmission(store: SubmissionStore, scope: string, fresh = false, http = transport): Promise<DraftRecord> {
+export async function dispatchSubmission(store: SubmissionStore, scope: string, fresh = false, http = transport, signal?: AbortSignal): Promise<DraftRecord> {
   let row = fresh ? await store.read(scope) : await reconcileSubmission(store, scope, http);
   let pending = row.pending;
   if (!pending || row.deleted || (!fresh && pending.state !== 'not_accepted')) return row;
@@ -116,6 +118,17 @@ export async function dispatchSubmission(store: SubmissionStore, scope: string, 
     }
     if (row.pending?.id !== id) return row;
     if (pending.intent === 'materials') return store.complete(scope, id);
+    if(pending.intent==='send') {
+      for(const image of pending.data.attachments??[]){
+        if(!image.file)continue;
+        if(!store.replaceDraftImage||!row.conversationId)throw new Error('无法保存图片上传回执。');
+        const remote=await uploadImage(row.conversationId,new Blob([await readImageBytes(image.file)],{type:image.mime_type}),image.filename,signal);
+        row=await store.replaceDraftImage(scope,id,image.id,remote);
+        if(row.pending?.id!==id)return row;
+        await forgetImageBytes(image.file);
+      }
+      pending=row.pending!;
+    }
     row = await store.updatePending(scope, id, { stage: 'message', state: 'unknown', error: '' });
     if (row.pending?.id !== id) return row;
     if (pending.intent === 'research') {
@@ -150,6 +163,7 @@ export async function dispatchSubmission(store: SubmissionStore, scope: string, 
     // 首次请求的明确参数/权限拒绝可回到编辑；曾有丢失响应时继续保护原身份。
     const rejected = !pending?.uncertain && failure instanceof ApiError
       && ([400, 403, 404, 422].includes(failure.status)
+        || failure.code==='vision_not_supported' || failure.code==='attachment_already_attached' || failure.status===413
         || (pending?.intent === 'research' && ['conversation_bound', 'conversation_archived', 'conversation_unavailable',
           'runtime_revision_conflict', 'conflict'].includes(failure.code ?? ''))
         || (pending?.intent === 'guidance' && [409, 410].includes(failure.status)));

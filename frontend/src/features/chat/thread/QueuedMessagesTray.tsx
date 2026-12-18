@@ -19,10 +19,12 @@ export function QueuedMessagesTray({ queue, editing, busy, edit, promote, withdr
       <span className="text-[11.5px] text-muted max-md:hidden">点编辑回填输入框（保持原顺序）</span>
     </div>
     {expanded && <div className="mt-1.5 flex max-h-[150px] flex-col gap-[5px] overflow-y-auto">
-      {queue.items.map((item, index) => <div key={item.id} data-queue-id={item.id}
+      {queue.items.map((item, index) => {
+        const label = [item.content, item.attachments?.length ? item.attachments.length + ' 张图片' : ''].filter(Boolean).join(' · ');
+        return <div key={item.id} data-queue-id={item.id}
         className={`flex shrink-0 items-center gap-2 rounded-[10px] border px-2.5 py-1.5 text-[12.5px] ${editing === item.id ? 'border-brand bg-[#eef5f2]' : 'border-line bg-white'}`}>
         <span className="shrink-0 text-[11px] font-semibold text-muted">#{index + 1}</span>
-        <span className="min-w-0 flex-1 truncate" title={item.content}>{item.content}</span>
+        <span className="min-w-0 flex-1 truncate" title={label}>{label}</span>
         <div className="flex shrink-0 gap-1">
           <button type="button" className={action} title="编辑排队消息" aria-label="编辑排队消息" disabled={busy}
             onClick={() => edit(item, index + 1)}><Pencil size={13} aria-hidden="true" /></button>
@@ -31,7 +33,7 @@ export function QueuedMessagesTray({ queue, editing, busy, edit, promote, withdr
           <button type="button" className={action + ' border-[#f3c8c4] text-danger'} title="取消排队" aria-label="取消排队" disabled={busy}
             onClick={() => withdraw(item.id)}><Trash2 size={13} aria-hidden="true" /></button>
         </div>
-      </div>)}
+      </div>;})}
       {queue.next_after !== null && <div className="text-center">
         <Button type="button" variant="secondary" compact onClick={loadMore} disabled={busy}>加载更多排队消息</Button>
       </div>}

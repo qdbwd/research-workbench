@@ -1,3 +1,5 @@
+import { useImageEditor } from './images/useImageEditor';
+import type { DraftImage, VisionLimits } from './images/attachments';
 import { MaterialCatalog } from './preview/MaterialCatalog';
 import { Button } from '../../shared/ui/Button';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -125,7 +127,7 @@ export function ChatShell({
     lastPreviewTrigger.current = trigger;
     setEvidenceView((previous) => {
       const tabs = previous.conversation === conversationId ? previous.tabs : [];
-      return { conversation: conversationId, tabs: tabs.some((tab) => tab.id === spec.id) ? tabs : [...tabs, spec],
+      return { conversation: conversationId, tabs: tabs.some((tab) => tab.id === spec.id) ? tabs.map(t=>t.id===spec.id?spec:t) : [...tabs, spec],
         active: spec.id, visible: true };
     });
   };
@@ -255,7 +257,7 @@ export function ChatShell({
     default_level: string | null;
     can_disable: boolean;
     note: string;
-  }>('/api/model-capabilities', version);
+  } & VisionLimits>('/api/model-capabilities', version);
   const historyArea = useRef<HTMLDivElement>(null);
   const [awayFromBottom, setAwayFromBottom] = useState(false);
   const toBottom = useCallback(() => {
@@ -355,10 +357,10 @@ export function ChatShell({
     }
   }
 
-  async function forkFromMessage(id: string, text?: string) {
+  async function forkFromMessage(id: string, text?: string, images:DraftImage[]=[]) {
     if (!conversationId || forkInFlight.current) return;
     // 未知结果沿用同一条消息的请求键，服务端可返回原分支。成功后下一次点击是新分支。
-    const operation = JSON.stringify([id, text]);
+    const operation = JSON.stringify([id,text,images.map(i=>i.id)]);
     const key = pendingFork.current.get(operation) ?? crypto.randomUUID();
     pendingFork.current.set(operation, key);
     forkInFlight.current = true;
@@ -375,7 +377,7 @@ export function ChatShell({
           if (!branchDraft.snapshot().ready) throw new Error('无法保存分支草稿，请重试。');
           if (!branchDraft.snapshot().record?.revision) {
             branchDraft.edit({ ...branchPreferences(composerState.data),
-              ...(text === undefined ? {} : { content: text, reasoning: chosenReasoning, permission: chosenPermission }) });
+              ...(text === undefined ? {} : { content: text, attachments:images, reasoning: chosenReasoning, permission: chosenPermission }) });
             await branchDraft.flush();
           }
           if (text !== undefined) await branchDraft.submit();
@@ -409,12 +411,23 @@ export function ChatShell({
       setBusy(false);
     }
   }
-  const [queueEdit, setQueueEdit] = useState<{ thread: string | undefined; itemId: string; draft: string }>();
+  const [queueEdit, setQueueEdit] = useState<{ thread: string | undefined; itemId: string; draft: string; images:DraftImage[]; originalIds:string[] }>();
   const editing = queueEdit?.thread === conversationId ? queueEdit : undefined;
   const queueEditPosition = editing ? snapshot?.queue.items.findIndex(({ id }) => id === editing.itemId) ?? -1 : -1;
   const waitingPrompt = snapshot?.active_question || snapshot?.active_approval;
   const [notice, setNotice] = useState('');
   const currentDraft = editing?.draft ?? content;
+  const draftImages=editing?.images??composerState.data.attachments??[];
+  const researchStart = !editing && submission?.intent === 'research';
+  const queueImageNotice = '编辑排队消息仅支持保留或移除已有图片';
+  const researchImageNotice = '发起研发专题仅支持文字，请移除待发图片或关闭研发模式';
+  const imageEditor=useImageEditor({value:draftImages,scope:(composerState.record?.scope??conversationId??'new')+':'+(editing?.itemId??''),
+    canAdd: !editing && !researchStart, addDisabledReason: editing ? queueImageNotice : researchStart ? researchImageNotice : undefined,
+    limits:capabilities.data,owner:conversationId??composerState.record?.conversationId,keepIds:editing?.originalIds,
+    locked:busy||archived||checkingArchive||!composerState.ready||!!composerState.record?.pending||!!submission?.readOnly,
+    history:displayedTurns.some(t=>t.user_message?.attachments?.length||t.items.some(i=>i.attachments?.length)),
+    change:items=>{if(editing)setQueueEdit(q=>q?.itemId===editing.itemId?{...q,images:items}:q);else composerSession.edit({attachments:items});}});
+  const noInput=!currentDraft.trim()&&!draftImages.length;
   const [stopRequested, setStopRequested] = useState<string>();
   const stoppedOptimistically = Boolean(runningTurn && runningTurn.id === stopRequested);
   const running = stoppedOptimistically ? undefined : runningTurn;
@@ -441,7 +454,7 @@ export function ChatShell({
     if (!started) return;
     // 队首若恰好被领取，用户正在写的内容转回普通草稿。
     composerSession.edit({ content: editing.draft });
-    setNotice('该消息已开始执行');
+    setNotice(editing.originalIds.length ? '该消息已开始执行，已保留编辑文字。图片仍属原消息，未带入草稿。' : '该消息已开始执行');
   }, [editing, snapshot, queueEditPosition, composerSession]);
   useEffect(() => {
     if (!notice) return;
@@ -459,7 +472,7 @@ export function ChatShell({
   }, [conversationId]);
 
   function startQueueEdit(item: QueueItem) {
-    setQueueEdit({ thread: conversationId, itemId: item.id, draft: item.content });
+    setQueueEdit({ thread: conversationId, itemId: item.id, draft: item.content,images:(item.attachments??[]).map(item=>({...item,borrowed:true})),originalIds:(item.attachments??[]).map(a=>a.id) });
     setNotice('');
     messageInput.current?.focus();
   }
@@ -475,7 +488,7 @@ export function ChatShell({
       const base = `/api/runs/${id}`;
       if (mode === 'edit' && editing) {
         const next = editing.draft.trim();
-        await send(base + '/queued-message', { content: next }, 'PATCH');
+        await send(base + '/queued-message', { content: next, ...(editing.originalIds.length||editing.images.length?{attachment_ids:editing.images.map(x=>x.id)}:{}) }, 'PATCH');
         if (activeConversation.current === conversationId) endQueueEdit();
       } else if (mode === 'promote' && active) {
         await send(base + '/guide', { target_root_id: active.id, target_generation: active.generation });
@@ -486,12 +499,13 @@ export function ChatShell({
       }
     } catch (failure) {
       if (activeConversation.current !== conversationId) return;
-      if (failure instanceof ApiError && failure.status === 409) {
+      if (failure instanceof ApiError && failure.status === 409 &&
+          failure.message === '该消息已开始执行或已离开队列') {
         if (editing?.itemId === id) {
           composerSession.edit({ content: editing.draft });
           endQueueEdit();
         }
-        setNotice('该消息已开始执行');
+        setNotice(editing?.itemId === id && editing.originalIds.length ? '该消息已开始执行，已保留编辑文字。图片仍属原消息，未带入草稿。' : '该消息已开始执行');
       } else setError(messageOf(failure));
     } finally {
       setBusy(false);
@@ -520,13 +534,13 @@ export function ChatShell({
 
   const cooldown = useWriteCooldown();
   const submitDisabled = (!editing && cooldown > 0) || busy || archived || checkingArchive || settingBusy ||
-    !currentDraft.trim() || !composerState.ready || !composerState.record ||
+    noInput || imageEditor.busy || (draftImages.length>0 && (!imageEditor.supported || !!(editing?.images.some(i=>i.file)) || (!editing && submission?.intent==='research'))) || !composerState.ready || !composerState.record ||
     (!composerState.persisted && !composerState.saving) ||
     Boolean(composerState.record?.pending || composerState.record?.deleted) ||
     Boolean(submission?.readOnly || (!editing && submission?.blocked));
 
   async function submit(steer = false) {
-    if (submitDisabled || (steer && (!running || Array.from(content.trim()).length > 20000))) return;
+    if (submitDisabled || (steer && (draftImages.length>0 || !running || Array.from(content.trim()).length > 20000))) return;
     if (editing) { await changeQueue(editing.itemId, 'edit'); return; }
     setBusy(true);
     setError('');
@@ -583,7 +597,7 @@ export function ChatShell({
     ? {
       id: pendingSubmission.body.request_key, status: 'optimistic', items: [], created_at: '', stop_reason: null,
       cancel_requested: false, outcome: {},
-      user_message: { id: pendingSubmission.body.request_key, run_id: '', role: 'user', created_at: '', content: pendingSubmission.data.content },
+      user_message: { id: pendingSubmission.body.request_key, run_id: '', role: 'user', created_at: '', content: pendingSubmission.data.content,attachments:pendingSubmission.data.attachments },
     } : null;
   function collapseEvidence() {
     setEvidenceView({ ...currentEvidence, visible: false });
@@ -634,6 +648,7 @@ export function ChatShell({
             )}
             {(optimistic ? [...displayedTurns, optimistic] : displayedTurns).map((turn) => <TurnView
               key={turn.request_key || turn.id} turn={turn} anchor={anchor} onOpenFile={openFile}
+              onOpenPreview={openPreview} vision={capabilities.data??undefined}
               onEdit={archived || submission?.readOnly ? undefined : forkFromMessage} onFork={forkFromMessage}
               forkBusy={forking} forkError={forkError} detailsState={returnToChat} footer={turnFooterSlot?.(turn, openPreview)} />)}
             {snapshot?.newer_cursor && <div className="text-center"><Button className="button-quiet text-xs" disabled={thread.loading}
@@ -723,7 +738,7 @@ export function ChatShell({
                 withBanner={hasComposerTray}
                 cooldown={editing ? 0 : cooldown}
                 input={messageInput}
-                value={currentDraft}
+                images={imageEditor} researchStart={researchStart} value={currentDraft}
                 readOnly={Boolean(submission?.readOnly || checkingArchive || !composerState.ready || composerState.record?.deleted)}
                 submitDisabled={submitDisabled}
                 queueEditPosition={queueEditPosition}
@@ -762,6 +777,7 @@ export function ChatShell({
                 controls={checkingArchive || submission?.readOnly ? undefined : {
                   conversationId,
                   snapshotEligible: Boolean(displayedTurns.length),
+                  imageMenu:{supported:imageEditor.supported,count:draftImages.length,max:imageEditor.max,disabled:!imageEditor.canAdd||!!imageEditor.locked||imageEditor.busy,reason:imageEditor.addDisabledReason,pick:imageEditor.pick},
                   addons: composerAddonSlot?.menu?.map(({ activate, ...addon }) => ({
                     ...addon, activate: () => { activate(); messageInput.current?.focus(); },
                   })),
@@ -795,12 +811,12 @@ export function ChatShell({
                   disabled: submitDisabled,
                   queueing: !stoppedOptimistically && Boolean(active || queuedTurn || queue?.total),
                   editingQueued: Boolean(editing),
-                  primary: !editing && !currentDraft.trim() ? running ? {
+                  primary: !editing && noInput ? running ? {
                     kind: 'stop', activate: () => void stop(running),
                   } : resumable ? {
                     kind: 'resume', activate: () => void resume(resumable), disabled: busy,
                   } : undefined : undefined,
-                  steer: !editing && running && currentDraft.trim() ? {
+                  steer: !editing && !draftImages.length && running && currentDraft.trim() ? {
                     activate: () => void submit(true),
                     disabled: submitDisabled || Array.from(currentDraft.trim()).length > 20000,
                   } : undefined,

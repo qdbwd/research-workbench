@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ComponentType, ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  Image as ImageIcon,
   ArrowUp,
   CornerDownLeft,
   Check,
@@ -40,6 +41,7 @@ export type ComposerAddon = {
 };
 
 type Props = {
+  imageMenu?: { supported:boolean; count:number; max:number; disabled:boolean; reason?: string; pick:()=>void };
   conversationId?: string;
   snapshotEligible?: boolean;
   addons?: ComposerAddon[];
@@ -257,6 +259,14 @@ export function ComposerControls(props: Props) {
                 role="menu"
                 aria-label="更多设置与材料"
               >
+                {props.imageMenu&&<button type="button" role="menuitem" aria-label="添加图片" className={menuItemClass}
+                  title={props.imageMenu.reason}
+                  disabled={!props.imageMenu.supported||props.imageMenu.disabled||props.imageMenu.count>=props.imageMenu.max}
+                  onClick={()=>{setOpen(false);props.imageMenu?.pick();}}>
+                  <ImageIcon size={15} className="shrink-0 text-control"/><span className="min-w-0 flex-1"><span className="block">添加图片</span>
+                  <span className="block text-[11px] font-normal text-muted">{props.imageMenu.reason ? '此模式下不可添加图片' : '仅归属本会话，不入材料库（≤ ' + props.imageMenu.max + ' 张）'}</span></span>
+                  <span className="shrink-0 rounded-full bg-canvas px-1.5 text-xs text-muted tabular-nums">{props.imageMenu.supported?props.imageMenu.count+'/'+props.imageMenu.max:'不支持'}</span>
+                </button>}
                 <button
                   type="button"
                   role="menuitem"
@@ -265,9 +275,8 @@ export function ComposerControls(props: Props) {
                   onClick={openMaterials}
                 >
                   <Paperclip size={15} className="shrink-0 text-control" aria-hidden="true" />
-                  <span className="shrink-0">文件和文件夹</span>
-                  <span className="truncate text-xs font-normal text-muted" aria-hidden="true">
-                    选择或就地导入材料
+                  <span className="min-w-0 flex-1"><span className="block">文件和文件夹</span>
+                    <span className="block text-[11px] font-normal text-muted">选择或就地导入材料（存入材料库）</span>
                   </span>
                 </button>
                 {props.addons?.map(({ label, description, icon: Icon, activate, disabled }) => (

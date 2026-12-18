@@ -2,7 +2,7 @@ import { probeSessionOnStreamError } from '../../../shared/auth/auth';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, messageOf } from '../../../shared/api/api';
 import type { SearchFocus } from '../../../shared/types/search';
-import type { Conversation, Message, Run } from '../../../shared/types/types';
+import type { ChatAttachmentView, Conversation, Message, Run } from '../../../shared/types/types';
 import type { MCPInputRequest } from '../../runs/MCPInputForm';
 
 export type ThreadSettings = { permission_mode: string; reasoning_effort: string; revision: number };
@@ -18,6 +18,7 @@ export type RunPreferences = {
   browser_mode: 'launch' | 'attach' | null;
 };
 export type ThreadItem = {
+  attachments?: ChatAttachmentView[];
   id: string;
   reason?: string;
   attempt?: number;
@@ -48,7 +49,7 @@ export type ThreadTurn = Run & {
   queued_behind?: boolean;
   request_key?: string;
 };
-export type QueueItem = { id: string; content: string; conversation_sequence: number; request_key?: string };
+export type QueueItem = { attachments?: ChatAttachmentView[]; id: string; content: string; conversation_sequence: number; request_key?: string };
 export type ThreadQuestion = {
   id: string; run_id: string; root_id?: string; revision: number; kind?: string;
   request: { question: string; focus?: SearchFocus; ttl_hours?: number; max_read_pages?: number;

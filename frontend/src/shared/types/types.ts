@@ -4,7 +4,12 @@ export type Conversation = { id: string; title: string; selected_learning_task_i
   manual_unread?: boolean;
   forked_from_conversation_id?: string | null; forked_from_message_id?: string | null };
 export type ConversationProject = { id: string; name: string; pinned: boolean };
+export type ChatAttachmentView = {
+  id: string; kind: 'image'; filename: string; mime_type: string;
+  bytes_size: number; width: number; height: number; url: string;
+};
 export type Message = {
+  attachments?: ChatAttachmentView[];
   id: string;
   run_id: string;
   role: 'user' | 'assistant';

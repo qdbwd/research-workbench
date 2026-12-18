@@ -1,5 +1,10 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { ArrowLeftRight, Clock, Check, ChevronDown, ChevronRight, Copy, FileText, GitFork, Globe2, Pencil, Search, Terminal, Users } from 'lucide-react';
+import { Image as ImageIcon } from 'lucide-react';
+import { EditorImages, Gallery } from '../images/ImageViews';
+import { useImageEditor } from '../images/useImageEditor';
+import { safeImageEndpoint, type DraftImage, type VisionLimits } from '../images/attachments';
+import { filePreview, screenshotPreview, type OpenPreview, type PreviewTabSpec } from '../preview/spec';
 import { Link } from 'react-router-dom';
 import { Button } from '../../../shared/ui/Button';
 import { Markdown, type OpenMarkdownFile } from '../../../shared/ui/components';
@@ -19,7 +24,7 @@ const timeLabel = (value: string) => {
     ? `${datePart} ${hh}:${mm}`
     : `${date.getFullYear()}年${datePart} ${hh}:${mm}`;
 };
-type EditMessage = (id: string, text: string) => Promise<void>;
+type EditMessage = (id: string, text: string, images?:DraftImage[]) => Promise<void>;
 export type TurnContent = Pick<ThreadTurn, 'id' | 'request_key' | 'status' | 'cancel_requested' | 'outcome' |
   'created_at' | 'finished_at' | 'stop_reason' | 'output_counts' | 'user_message' | 'items'> & { kind?: ThreadTurn['kind'] };
 
@@ -39,25 +44,29 @@ function CopyButton({ text, label, className = miniButton }: { text: string; lab
     }}>{copied ? <Check size={14} className="text-brand" aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}</button>;
 }
 
-function UserBubble({ message, anchor, pending = false, onOpenFile, onEdit }: {
-  message: Pick<Message, 'content' | 'id' | 'created_at'>;
+function UserBubble({ message, anchor, pending = false, onOpenFile, onEdit, vision }: {
+  message: Pick<Message, 'content' | 'id' | 'created_at' | 'attachments'>; vision?:VisionLimits;
   anchor: string | null; pending?: boolean; onOpenFile?: OpenMarkdownFile; onEdit?: EditMessage;
 }) {
   const [edit, setEdit] = useState<string>();
   const [sending, setSending] = useState(false);
+  const [images,setImages]=useState<DraftImage[]>([]);
+  const editor=useImageEditor({value:images,change:setImages,scope:message.id+':'+(edit===undefined?'read':'edit'),limits:vision,locked:sending,transient:true});
+  const blocked=(!edit?.trim()&&!images.length)||editor.busy||(!editor.supported&&!!images.length);
   const mini = 'grid size-6 cursor-pointer place-items-center rounded-md border border-transparent text-muted hover:border-line hover:bg-canvas hover:text-ink';
   return <article className="message user group flex flex-col items-end gap-1" data-message-id={message.id}
     aria-label={anchor === message.id ? '搜索命中的消息' : undefined}>
-    {edit !== undefined ? <form className="w-[min(640px,94%)] space-y-2.5 rounded-2xl border border-line bg-white px-3.5 py-3 shadow-sm"
+    {edit !== undefined ? <form {...editor.dragProps} className="relative w-[min(640px,94%)] space-y-2.5 rounded-2xl border border-line bg-white px-3.5 py-3 shadow-sm"
       onSubmit={async (event) => {
         event.preventDefault();
-        if (!edit.trim() || !onEdit || sending) return;
+        if (blocked || !onEdit || sending) return;
         setSending(true);
-        try { await onEdit(message.id, edit.trim()); setEdit(undefined); }
+        try { await onEdit(message.id, edit.trim(), images); setEdit(undefined); }
         catch { /* 保留文本，操作错误由会话输入区展示。 */ }
         finally { setSending(false); }
       }}>
-      <textarea autoFocus aria-label="编辑消息" value={edit} disabled={sending}
+      <EditorImages editor={editor} inline/>
+      <textarea onPaste={editor.paste} autoFocus aria-label="编辑消息" value={edit} disabled={sending}
         className="min-h-[68px] w-full resize-y border-0 p-0 text-sm focus:outline-none"
         onChange={(event) => setEdit(event.target.value)}
         onKeyDown={(event) => { if (event.key === 'Escape' && !sending) setEdit(undefined); }} />
@@ -65,12 +74,13 @@ function UserBubble({ message, anchor, pending = false, onOpenFile, onEdit }: {
         <span className="text-[11px] text-muted">基于此处之前的对话创建分支</span>
         <div className="ml-auto flex gap-1.5">
           <Button type="button" compact variant="secondary" disabled={sending} onClick={() => setEdit(undefined)}>取消</Button>
-          <Button type="submit" compact disabled={sending || !edit.trim()}>发送</Button>
+          <Button type="submit" compact disabled={sending || blocked}>发送</Button>
         </div>
       </div>
     </form> : <>
       <div className={`max-w-[82%] rounded-[20px] border px-4 py-2.5 text-sm leading-relaxed text-ink [overflow-wrap:anywhere] max-md:max-w-[92%] max-md:px-3.5 max-md:py-2 [&_.markdown]:text-sm [&_.markdown_p:last-child]:mb-0 ${pending ? 'border-dashed border-[#cde0d8] bg-[#eef5f2]' : 'border-line bg-[#fafafa] shadow-[0_1px_2px_rgba(15,23,42,0.03)]'}`}>
-        <Markdown text={message.content} onOpenFile={onOpenFile} />
+        <Gallery items={message.attachments??[]} noText={!message.content}/>
+        {message.content&&<Markdown text={message.content} onOpenFile={onOpenFile} />}
       </div>
       <div className="flex items-center gap-1.5 pr-1 text-[11px] text-muted">
         {pending && <span>等待当前步骤完成…</span>}
@@ -78,7 +88,7 @@ function UserBubble({ message, anchor, pending = false, onOpenFile, onEdit }: {
           {message.created_at && <time dateTime={message.created_at}>{timeLabel(message.created_at)}</time>}
           <CopyButton text={message.content} label="复制消息" className={mini} />
           {onEdit && !pending && <button type="button" className={mini} title="编辑并从此重发" aria-label="编辑并从此重发"
-            onClick={() => setEdit(message.content)}><Pencil size={14} aria-hidden="true" /></button>}
+            onClick={() => {setImages((message.attachments??[]).map(item=>({...item,borrowed:true})));setEdit(message.content);}}><Pencil size={14} aria-hidden="true" /></button>}
         </span>
       </div>
     </>}
@@ -109,12 +119,37 @@ function groupTimeline(items: ThreadItem[]) {
   return parts;
 }
 
-function TraceItem({ item }: { item: ThreadItem }) {
+function imageReceipt(raw:unknown) {
+  try{const data=typeof raw==='string'?JSON.parse(raw):raw;
+    if(!data||typeof data!=='object'||data.status!=='ok'||!safeImageEndpoint(data.preview_url))return;
+    return {endpoint:data.preview_url as string,filename:typeof data.filename==='string'?data.filename:'图片',
+      width:Number(data.width)||0,height:Number(data.height)||0,bytes_size:Number(data.bytes_size)||0};
+  }catch{return;}
+}
+function receiptPreview(image: NonNullable<ReturnType<typeof imageReceipt>>): PreviewTabSpec {
+  const { endpoint, filename, width, height, bytes_size } = image;
+  const file = filePreview(endpoint, filename);
+  const capture = capturePreview(endpoint);
+  return { ...(file?.kind === 'image' ? file : capture ?? {
+    id: 'image:' + endpoint, label: filename, kind: 'image', endpoint, fullUrl: '',
+  }), fromInspect: true, filename, width, height, bytes_size };
+}
+function capturePreview(endpoint: string) {
+  const match = endpoint.match(/^\/api\/runs\/([\w-]+)\/artifacts\/([\w-]+)\/image$/);
+  return match ? screenshotPreview(match[1], match[2]) : undefined;
+}
+function TraceItem({ item,onOpenPreview }: { item: ThreadItem;onOpenPreview?:OpenPreview }) {
   const [open, setOpen] = useState(false);
   const Arrow = open ? ChevronDown : ChevronRight;
   const rawName = item.name ?? '';
   const name = toolLabel(rawName, item.kind === 'subagent' ? '子任务' : '工具调用');
-  const Icon = item.kind === 'subagent' ? Users : rawName.includes('search') ? Search :
+  const image=rawName==='inspect_image'&&item.status==='completed'?imageReceipt(item.result):undefined;
+  const inspected = image ? receiptPreview(image) : undefined;
+  const captureEndpoint = item.capture?.image_url;
+  const capture = safeImageEndpoint(captureEndpoint)
+    ? capturePreview(captureEndpoint) ?? {id:'image:'+captureEndpoint,label:'网页截图',kind:'image' as const,endpoint:captureEndpoint,fullUrl:'',filename:'网页截图.png'}
+    : undefined;
+  const Icon = rawName==='inspect_image'?ImageIcon:item.kind === 'subagent' ? Users : rawName.includes('search') ? Search :
     rawName.includes('browser') ? Globe2 : /shell|exec|command/.test(rawName) ? Terminal : FileText;
   const failed = failedStatuses.has(item.status ?? '');
   const running = liveStatuses.has(item.status ?? '');
@@ -131,6 +166,7 @@ function TraceItem({ item }: { item: ThreadItem }) {
         {itemStatus[item.status ?? ''] ?? '完成'}{time}<Arrow size={14} aria-hidden="true" />
       </span>
     </button>
+    {image&&inspected&&<div className="ml-[18px] flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-muted"><span className="[overflow-wrap:anywhere]">{image.filename}</span><a href={inspected.fullUrl || image.endpoint} className="inline-obj-link" onClick={e=>{if(!onOpenPreview||e.button||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;e.preventDefault();onOpenPreview(inspected,e.currentTarget);}}>查看原图 ↗</a></div>}
     {open && <div className={`ml-[18px] overflow-hidden rounded-[10px] border ${failed ? 'border-[#f3c8c4] bg-[#fdf2f2]' : 'border-line bg-canvas'}`}>
       <div className={`flex items-center justify-between gap-2 border-b px-2.5 py-1.5 text-[11.5px] ${failed ? 'border-[#f3c8c4] bg-[#fbe5e4] text-danger' : 'border-line bg-[#f3f4f6] text-muted'}`}>
         <span className="min-w-0">调用入参 / 返回摘要 {rawName && <code className="ml-1 rounded bg-white/70 px-1 font-mono text-muted [overflow-wrap:anywhere]">{rawName}</code>}</span>
@@ -138,15 +174,15 @@ function TraceItem({ item }: { item: ThreadItem }) {
       </div>
       {details ? <pre className="m-0 max-h-[150px] overflow-auto whitespace-pre-wrap px-[11px] py-[9px] font-mono text-[11.5px] leading-relaxed text-control [overflow-wrap:anywhere]">{details}</pre>
         : running && <p className="m-0 px-[11px] py-[9px] text-[11.5px] text-muted">等待工具返回…</p>}
-      {item.capture?.image_url && <div className="flex flex-wrap justify-between gap-2 border-t border-line bg-white px-[11px] py-1.5 text-[11.5px]">
+      {capture && <div className="flex flex-wrap justify-between gap-2 border-t border-line bg-white px-[11px] py-1.5 text-[11.5px]">
         <span className="text-muted">已归档浏览器截图</span>
-        <a className="text-brand" href={item.capture.image_url} target="_blank" rel="noreferrer">查看浏览器截图 ↗</a>
+        <a className="text-brand" href={capture.fullUrl || capture.endpoint} target="_blank" rel="noreferrer" onClick={e=>{if(!onOpenPreview||e.button||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;e.preventDefault();onOpenPreview(capture,e.currentTarget);}}>查看浏览器截图 ↗</a>
       </div>}
     </div>}
   </div>;
 }
 
-function ProcessGroup({ items, running }: { items: ThreadItem[]; running: boolean }) {
+function ProcessGroup({ items, running,onOpenPreview }: { items: ThreadItem[]; running: boolean;onOpenPreview?:OpenPreview }) {
   const [open, setOpen] = useState(false);
   const tools = items.filter(({ kind }) => kind !== 'reasoning');
   const failures = tools.filter(({ status }) => failedStatuses.has(status ?? '')).length;
@@ -174,13 +210,14 @@ function ProcessGroup({ items, running }: { items: ThreadItem[]; running: boolea
     {open && <div className="flex flex-col gap-[7px] pl-1.5">
       {items.map((item) => item.kind === 'reasoning'
         ? item.content && <p key={item.id} data-item-id={item.id} className="m-0 whitespace-pre-wrap text-[13px] leading-[1.72] text-muted [overflow-wrap:anywhere]">{item.content}</p>
-        : <TraceItem key={item.id} item={item} />)}
+        : <TraceItem key={item.id} item={item} onOpenPreview={onOpenPreview} />)}
     </div>}
   </div>;
 }
 
 /** 时间线条目和展开状态的身份来自持久 ID，结束事件只补齐对应条目。 */
-export function TurnView({ turn, anchor, onOpenFile, onEdit, onFork, detailsState, forkBusy, forkError, footer }: {
+export function TurnView({ turn, anchor, onOpenFile, onEdit, onFork, vision,onOpenPreview,detailsState, forkBusy, forkError, footer }: {
+  vision?:VisionLimits;onOpenPreview?:OpenPreview;
   turn: TurnContent; anchor: string | null; onEdit?: EditMessage;
   onOpenFile?: OpenMarkdownFile;
   onFork: (id: string) => Promise<void>; detailsState?: unknown; forkBusy: boolean;
@@ -202,7 +239,7 @@ export function TurnView({ turn, anchor, onOpenFile, onEdit, onFork, detailsStat
   const silentStart = turn.kind === 'research_start' && turn.status === 'completed'
     && !turn.items.length && !turn.stop_reason && !turn.outcome?.message;
   return <section className="flex flex-col gap-2.5" data-turn-id={turn.id}>
-    {turn.user_message && <UserBubble message={turn.user_message} anchor={anchor} onOpenFile={onOpenFile}
+    {turn.user_message && <UserBubble vision={vision} message={turn.user_message} anchor={anchor} onOpenFile={onOpenFile}
       onEdit={turn.status === 'optimistic' ? undefined : onEdit} />}
     {!silentStart && <div className="group/reply flex flex-col gap-[9px] pl-0.5">
       <div className="flex items-center gap-2">
@@ -216,7 +253,7 @@ export function TurnView({ turn, anchor, onOpenFile, onEdit, onFork, detailsStat
       </p>}
       {parts.map((item) => {
         if (Array.isArray(item)) return <ProcessGroup key={item[0].id} items={item}
-          running={inProgress && item === activePart} />;
+          onOpenPreview={onOpenPreview} running={inProgress && item === activePart} />;
         if(item.kind==='model_resilience'){
           const retry=item.status==='running'
           const Icon=retry?Clock:ArrowLeftRight
@@ -228,7 +265,7 @@ export function TurnView({ turn, anchor, onOpenFile, onEdit, onFork, detailsStat
         }
         if (item.kind === 'steer' || item.kind === 'user_message') {
           if (item.status === 'stale') return null;
-          return <UserBubble key={item.id} message={{ id: item.message_id ?? item.id, content: item.content ?? '', created_at: item.created_at ?? '' }}
+          return <UserBubble key={item.id} vision={vision} message={{ attachments:item.attachments, id: item.message_id ?? item.id, content: item.content ?? '', created_at: item.created_at ?? '' }}
             anchor={anchor} pending={item.status === 'pending'} onEdit={item.message_id ? onEdit : undefined}
             onOpenFile={onOpenFile} />;
         }

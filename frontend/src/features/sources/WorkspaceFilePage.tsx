@@ -1,5 +1,8 @@
 import { useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { useResource } from '../../shared/api/api';
+import { GenericPreview } from '../chat/preview/GenericPreview';
+import { filePreview } from '../chat/preview/spec';
+import { parseLineAnchor } from '../../shared/ui/lineAnchor';
 import { DocumentReader } from '../../shared/ui/DocumentReader';
 import { Empty, Loading, PageTitle, ResourceUnavailable } from '../../shared/ui/components';
 import { BackLink } from '../../shared/ui/Workbench';
@@ -10,7 +13,8 @@ export function WorkspaceFilePage() {
   const { hash } = useLocation();
   const path = params.get('path') ?? '';
   const trimmedPath = path.trim();
-  const line = Number(hash.match(/^#L(\d+)/)?.[1] ?? params.get('line')) || undefined;
+  const {line,endLine}=parseLineAnchor('?'+params+hash);
+  const spec = !deliveryId ? filePreview('/files?'+params+hash, trimmedPath) : undefined;
   const endpoint = deliveryId
     ? `/api/deliveries/${deliveryId}/preview`
     : trimmedPath
@@ -21,7 +25,8 @@ export function WorkspaceFilePage() {
     text: string | null;
     markdown?: boolean;
     reason?: string;
-  }>(endpoint);
+  }>(spec?.kind==='image' ? null : endpoint);
+  if (spec?.kind === 'image') return <GenericPreview spec={spec}/>;
   if (!endpoint) {
     return (
       <>
@@ -67,7 +72,7 @@ export function WorkspaceFilePage() {
             key={deliveryId ?? path}
             text={result.data.text}
             markdown={result.data.markdown}
-            line={line}
+            line={line} endLine={endLine}
           />
         )}
       </article>

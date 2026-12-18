@@ -1,9 +1,12 @@
+import { storeImageBytes, forgetImageBytes } from '../images/imageBytes';
+import type { DraftImage } from '../images/attachments';
 import { focusKeys, type SearchFocus } from '../../../shared/types/search';
 import type { BrowserMode } from '../../tools/browserSettings';
 import type { RagScope } from '../../tools/retrieval/types';
 
 /** 浏览器草稿的事务边界。正文版本与请求回执分别维护，任何网络请求都在事务之外。 */
 export type DraftData = {
+  attachments?: DraftImage[];
   content: string;
   selected: string[];
   mode: 'ask' | 'preview' | 'direct';
@@ -27,6 +30,7 @@ export const emptyDraft = (): DraftData => ({ content: '', selected: [], mode: '
   delegation: true, reasoning: 'default', permission: 'ask' });
 
 export type MessageBody = {
+  attachment_ids?: string[];
   content: string; source_ids: string[]; publication_mode: DraftData['mode']; knowledge_only: boolean;
   delegation: boolean; reasoning_effort: string; request_key: string; browser_mode?: BrowserMode;
   rag_scope?: RagScope; collection_ids?: string[];
@@ -100,6 +104,29 @@ export function normalizeDraft(raw: unknown): DraftData {
   return result;
 }
 
+const migrated = new WeakMap<ArrayBuffer, Promise<void>>();
+function hasEmbedded(data?: DraftData) {
+  return data?.attachments?.some(image => image.file && typeof image.file !== 'string');
+}
+async function lightweight(data: DraftData): Promise<DraftData> {
+  if (!hasEmbedded(data)) return data;
+  const attachments = await Promise.all(data.attachments!.map(async image => {
+    if (!image.file || typeof image.file === 'string') return image;
+    let writing = migrated.get(image.file);
+    if (!writing) {
+      const bytes = image.file;
+      writing = storeImageBytes(image.id, bytes).catch(error => { migrated.delete(bytes); throw error; });
+      migrated.set(bytes, writing);
+    }
+    await writing;
+    return {...image, file: image.id};
+  }));
+  return {...data, attachments};
+}
+function mediaKeys(row: DraftRecord) {
+  return new Set([...(row.data.attachments ?? []), ...(row.pending?.data.attachments ?? [])]
+    .flatMap(image => typeof image.file === 'string' ? [image.file] : []));
+}
 function request<T>(value: IDBRequest<T>) {
   return new Promise<T>((resolve, reject) => { value.onsuccess = () => resolve(value.result); value.onerror = () => reject(value.error); });
 }
@@ -211,7 +238,7 @@ export class DraftStore {
   }
 
   async open(address: DraftAddress): Promise<DraftRecord> {
-    return transaction('readwrite', async (rows) => {
+    const initial = await transaction('readwrite', async (rows) => {
       const name = address.conversationId ? `conversation:${address.conversationId}` : 'current-new';
       const pointer: Row | undefined = await rows.get(this.pointer(name));
       let scope = address.conversationId ? `conversation:${address.conversationId}`
@@ -233,6 +260,21 @@ export class DraftStore {
       rows.put(row);
       return row;
     });
+    // Upgrade legacy embedded bytes once, preserving revision, identity and concurrent edits.
+    let record = initial;
+    while (hasEmbedded(record.data) || hasEmbedded(record.pending?.data)) {
+      const data = await lightweight(record.data);
+      const pendingData = record.pending ? await lightweight(record.pending.data) : undefined;
+      const previous = record;
+      record = await transaction('readwrite', async rows => {
+        const latest = await this.load(rows, previous.scope);
+        if (latest.change !== previous.change) return latest;
+        latest.data = data;
+        if (latest.pending && pendingData) latest.pending.data = pendingData;
+        return this.put(rows, latest);
+      });
+    }
+    return record;
   }
 
   read(scope: string) { return transaction('readonly', (rows) => this.load(rows, scope)); }
@@ -249,9 +291,11 @@ export class DraftStore {
     });
   }
 
-  save(scope: string, data: DraftData, pristineOnly = false) {
-    const snapshot = structuredClone(data);
-    return transaction('readwrite', async (rows) => {
+  async save(scope: string, data: DraftData, pristineOnly = false) {
+    // No binary data is cloned into the versioned row or the memory mirror.
+    const snapshot = structuredClone(hasEmbedded(data) ? await lightweight(data) : data);
+    let retired: string[] = [];
+    const saved = await transaction('readwrite', async (rows) => {
       const row = await this.load(rows, scope);
       this.writable(row);
       if (pristineOnly && (row.revision || row.pending)) return row;
@@ -260,10 +304,15 @@ export class DraftStore {
         snapshot.deepSearchKey = undefined;
       }
       if (sameDraft(row.data, snapshot)) return row;
+      const old = mediaKeys(row);
       row.data = snapshot;
+      const live = mediaKeys(row);
+      retired = [...old].filter(key => !live.has(key));
       row.revision += 1;
       return this.put(rows, row);
     });
+    await Promise.all(retired.map(forgetImageBytes));
+    return saved;
   }
 
   prepare(scope: string, expected: number, intent: PendingSubmission['intent'], context = '', followup?: FollowupAnchor,
@@ -274,15 +323,17 @@ export class DraftStore {
       if (row.pending) throw new Error('请先核对上一次提交，不能另建请求。');
       if (row.revision !== expected) throw new Error('草稿已更新，请确认当前内容后重试。');
       const data = structuredClone(row.data);
-      if (intent !== 'materials' && !data.content.trim()) throw new Error('请先填写消息。');
+      if (intent !== 'materials' && !data.content.trim() && !(intent === 'send' && data.attachments?.length)) throw new Error('请先填写消息。');
       if (intent === 'guidance' && (!row.conversationId || !guidance))
         throw new Error('未找到可恢复的暂停任务。');
+      if(data.attachments?.length && (intent==='guidance'||intent==='research')) throw new Error('此操作仅支持文字，请先移除图片或使用普通消息。');
       row.pending = { id: crypto.randomUUID(), intent, revision: row.revision, data,
         creation: {
-          title: intent !== 'materials' ? data.content.trim().slice(0, 30) : '新对话', request_key: crypto.randomUUID(),
+          title: intent !== 'materials' ? (data.content.trim().slice(0, 30) || '图片对话') : '新对话', request_key: crypto.randomUUID(),
           ...(row.projectId ? { project_id: row.projectId } : {}),
         },
         body: { content: intent === 'send' && context ? data.content + '\n\n' + context : data.content,
+          ...(intent==='send' && data.attachments?.length ? {attachment_ids:data.attachments.filter(a=>!a.file).map(a=>a.id)}:{}),
           source_ids: data.selected, publication_mode: data.mode,
           knowledge_only: data.knowledgeOnly, delegation: data.delegation,
           ...(intent === 'send' && data.searchFocus ? { search_focus: data.searchFocus } : {}),
@@ -321,6 +372,21 @@ export class DraftStore {
     });
   }
 
+  /** 上传成功即独立记账；429/恢复时不重传已成功的图片，也不覆盖新输入。 */
+  replaceDraftImage(scope:string,id:string,localId:string,image:DraftImage) {
+    return transaction('readwrite',async rows=>{
+      const row=await this.load(rows,scope);
+      this.writable(row);
+      if(row.pending?.id!==id)return row;
+      const replace=(items:DraftImage[]=[])=>items.map(item=>item.id===localId?image:item);
+      const images=replace(row.pending.data.attachments);
+      row.pending.data={...row.pending.data,attachments:images};
+      row.pending.body.attachment_ids=images.filter(item=>!item.file).map(item=>item.id);
+      if(row.data.attachments?.some(item=>item.id===localId))row.data={...row.data,attachments:replace(row.data.attachments)};
+      return this.put(rows,row);
+    });
+  }
+
   updatePending(scope: string, id: string, patch: Partial<Pick<PendingSubmission, 'stage' | 'state' | 'error' | 'needsSettings' | 'uncertain'>> | 'rate_limited') {
     return transaction('readwrite', async (rows) => {
       const row = await this.load(rows, scope);
@@ -348,6 +414,7 @@ export class DraftStore {
           ...row.data,
           content: '',
           selected: [],
+          attachments: undefined,
           ...(sent.intent === 'send' ? { deepSearch: false, deepSearchKey: undefined } : {}),
           researchMode: undefined,
         };
@@ -377,8 +444,8 @@ export class DraftStore {
     });
   }
 
-  removeConversation(conversationId: string) {
-    return transaction('readwrite', async (rows) => {
+  async removeConversation(conversationId: string) {
+    const retired = await transaction('readwrite', async (rows) => {
       const all: Row[] = await rows.all(this.namespace);
       const targets = all.filter((row): row is DraftRecord => row.kind === 'draft' && row.conversationId === conversationId);
       if (!targets.length) {
@@ -386,6 +453,7 @@ export class DraftStore {
         targets.push({ key: this.key(scope), namespace: this.namespace, kind: 'draft', scope, conversationId,
           revision: 0, change: 0, data: emptyDraft(), pending: null, deleted: true, updatedAt: Date.now() });
       }
+      const retired = new Set(targets.flatMap(row => [...mediaKeys(row)]));
       for (const row of targets) {
         row.deleted = true; row.data = emptyDraft(); row.pending = null;
         delete row.lastAccepted;
@@ -393,6 +461,8 @@ export class DraftStore {
         this.put(rows, row);
       }
       // 保留最小墓碑，旧标签页迟到的保存不能复活已删除的正文/提交。
+      return retired;
     });
+    await Promise.all([...retired].map(forgetImageBytes));
   }
 }

@@ -5,7 +5,8 @@ import { Empty, Markdown } from '../../../shared/ui/components';
 import { useEffect, useState } from 'react';
 import { ResearchExperimentResult } from '../../research/ExperimentResult';
 import { verdicts, type Attempt } from '../../research/experimentApi';
-import { PreviewTitle } from './GenericPreview';
+import { DocumentReader } from '../../../shared/ui/DocumentReader';
+import { GenericPreview, PreviewTitle } from './GenericPreview';
 import type { PreviewActions } from './PreviewPane';
 import { PreviewResource } from './PreviewResource';
 import type { PreviewTabSpec } from './spec';
@@ -67,10 +68,13 @@ export function renderDomainPreview(spec: PreviewTabSpec, actions?: PreviewActio
           <Markdown text={value} onOpenFile={actions?.openFile} />
         </section>)}
       </>}</PreviewResource>;
-    case 'experiment_verifier':
-      return <pre className="overflow-auto whitespace-pre-wrap text-xs">{spec.script}</pre>;
+    case 'experiment_script':
+    case 'experiment_verifier': {
+      const show=(body?:string|null)=>body ? <DocumentReader text={body} line={spec.line} endLine={spec.endLine} onOpenFile={actions?.openFile}/> : <Empty title="脚本正文暂不可用"/>;
+      return spec.script!==undefined?show(spec.script):<PreviewResource<{verifier_script?:string;experiment_script?:string}> endpoint={spec.endpoint}>{data=>show(spec.kind==='experiment_script'?data.experiment_script:data.verifier_script)}</PreviewResource>;
+    }
     case 'experiment_artifact':
-      return spec.image?<img src={spec.endpoint} alt={spec.label} className="max-w-full"/>:<TextArtifact endpoint={spec.endpoint}/>;
+      return spec.image?<GenericPreview spec={{...spec,kind:'image'}}/>:<TextArtifact endpoint={spec.endpoint}/>;
     case 'research_experiment':
       return <PreviewResource<Attempt> endpoint={spec.endpoint}>{(experiment) => <>
           <PreviewTitle>{experiment.question || '第 '+experiment.iteration_no+' 轮实验'}</PreviewTitle>
