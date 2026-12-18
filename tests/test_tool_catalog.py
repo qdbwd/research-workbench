@@ -80,6 +80,7 @@ def test_effective_catalog_covers_actual_graph_including_middleware(
         "list_materials",
         "inspect_material",
         "read_source",
+        "inspect_image",
         "read_tool_result",
         "update_plan",
         "prepare_changes",

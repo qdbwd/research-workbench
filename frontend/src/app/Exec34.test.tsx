@@ -211,6 +211,7 @@ it('P2 drag defers localStorage persistence until release, prevents pointerDown 
     hasPointerCapture: vi.fn(() => false),
     releasePointerCapture: release,
   });
+  await waitFor(() => expect(setItem).toHaveBeenCalled());
   setItem.mockClear();
   const down = new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, clientX: 256 });
   Object.defineProperty(down, 'pointerId', { value: 7 });
