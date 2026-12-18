@@ -69,7 +69,7 @@ it('A3 handles pointer capture, dynamic ARIA limits, step keys and reset', async
   fireEvent.keyDown(left, { key: 'ArrowRight', shiftKey: true });
   expect(left).toHaveAttribute('aria-valuenow', '288');
   expect(left).toHaveAttribute('aria-valuemax', '1060');
-  fireEvent.click(button('切换右侧资料栏'));
+  fireEvent.click(button('切换右侧工作台'));
   expect(left).toHaveAttribute('aria-valuemax', '600');
   const right = screen.getByRole('separator', { name: /右侧/ });
   expect(right).toHaveAttribute('aria-valuemax', '772');
@@ -98,11 +98,11 @@ it('A5 single persistent toggle, grouped deduplicated catalogue, IME, tabs and c
   render(<MemoryRouter initialEntries={['/chat/a']}><Link to="/chat/b">切换</Link>
     <Routes><Route path="/chat/:conversationId" element={<ChatPage />} /></Routes></MemoryRouter>);
   await screen.findByText('测试会话');
-  fireEvent.click(button('切换右侧资料栏'));
+  fireEvent.click(button('切换右侧工作台'));
   expect(await screen.findByText('当前对话窗口提到的资料')).toBeVisible();
   expect(await screen.findByText('当前可用材料')).toBeVisible();
   expect(screen.queryByText('重复材料')).toBeNull();
-  expect(screen.queryByRole('tablist', { name: '打开的资料' })).toBeNull();
+  expect(screen.queryByRole('tablist', { name: '打开的工作台与资料' })).toBeNull();
   const input = screen.getByLabelText('筛选资料');
   input.focus();
   fireEvent.compositionStart(input);
@@ -114,12 +114,12 @@ it('A5 single persistent toggle, grouped deduplicated catalogue, IME, tabs and c
   expect(screen.queryByRole('button', { name: /原始材料/ })).toBeNull();
   fireEvent.click(button(/快照/));
   expect(screen.getByRole('tab', { name: '快照' })).toBeVisible();
-  fireEvent.click(button('选择本会话资料打开预览'));
+  fireEvent.click(button('目录'));
   fireEvent.click(button(/返回已打开标签/));
-  fireEvent.click(button(/资料栏/));
+  fireEvent.click(button('切换右侧工作台'));
   expect(screen.queryByText(/展开预览/)).toBeNull();
   fireEvent.click(screen.getByText('切换'));
-  fireEvent.click(button('切换右侧资料栏'));
+  fireEvent.click(button('切换右侧工作台'));
   expect(screen.getByLabelText('筛选资料')).toHaveValue('');
   expect(screen.queryByRole('tab')).toBeNull();
 });
@@ -191,7 +191,7 @@ it('P1-1 uses matchMedia breakpoints so scrollbar-narrowed clientWidth does not 
     vi.stubGlobal('innerWidth', 1030);
     stubMatchMedia(true, false);
     render(<App />);
-    fireEvent.click(await screen.findByRole('button', { name: '切换右侧资料栏' }));
+    fireEvent.click(await screen.findByRole('button', { name: '切换右侧工作台' }));
     expect(document.querySelector('.app-shell')).toHaveStyle({ '--sidebar-effective-width': '256px' });
     expect(document.querySelector('.sidebar')).not.toHaveAttribute('inert');
     expect(screen.getByRole('separator', { name: /右侧/ })).toBeVisible();

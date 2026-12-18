@@ -6,6 +6,8 @@ import { act, cleanup, render, screen, waitFor, within } from '@testing-library/
 import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { EmbeddedResearchMap } from '../research/ResearchMapPage';
+import { ResearchBrief, sampleBrief } from '../research/ResearchBrief';
 import { ChatPage } from './ChatPage';
 import { testSnapshot, testTurn } from './thread/testSnapshot';
 import { WorkspaceContext } from '../../shared/state/workspace';
@@ -353,14 +355,19 @@ it('reviews the research brief and map in a closable tab without leaving the con
   const input = screen.getByRole('textbox', { name: '发送给研发助手的消息' });
   await waitFor(() => expect(input).toBeEnabled());
   await user.type(input, '先验证旧版误引。');
-  await user.click(await screen.findByRole('button', { name: '查看研发简报' }));
-  expect(screen.getByRole('tab', { name: '研发任务' })).toHaveAttribute('aria-selected', 'true');
+  await user.click(await screen.findByRole('button', { name: /在右侧查看研发任务/ }));
+  expect(screen.getByRole('tab', { name: /研发工作台/ })).toHaveAttribute('aria-selected', 'true');
+  const brief = render(<MemoryRouter><ResearchBrief brief={{...sampleBrief,...task.head.state.brief}} /></MemoryRouter>);
   expect(screen.getByText('核对问答失败的原因')).toBeVisible();
-  expect(screen.getByRole('link', { name: '进入完整工作台' })).toHaveAttribute('href', '/research/pilot');
+  expect(screen.getByRole('link', { name: '全屏打开' })).toHaveAttribute('href', '/research/pilot?tab=brief&branch=main-branch');
   expect(screen.queryByRole('link', { name: /独立实验|分支与提交|研发成果/ })).not.toBeInTheDocument();
-  await user.click(screen.getByRole('tab', { name: '研发地图' }));
+  brief.unmount();
+  await user.click(screen.getByRole('button', { name: '目录' }));
+  await user.click(screen.getByRole('button', { name: '研究地图' }));
+  const map = render(<MemoryRouter><EmbeddedResearchMap taskId="pilot" branchId="main-branch" /></MemoryRouter>);
   expect(await screen.findByText('研究地图还没有主题。')).toBeVisible();
-  await user.click(screen.getByRole('button', { name: '关闭研发任务标签' }));
+  map.unmount();
+  await user.click(screen.getByRole('button', { name: /关闭 研发工作台/ }));
   expect(input).toBeVisible();
   expect(input).toHaveValue('先验证旧版误引。');
 });
@@ -949,8 +956,14 @@ it('P1-3 聊天接到实验事件时内嵌地图即时更新徽章和关联列�
   render(<MemoryRouter initialEntries={[`/chat/${chat}`]}><Routes>
     <Route path="/chat/:conversationId" element={<ChatPage />} />
   </Routes></MemoryRouter>);
-  await user.click(await screen.findByRole('button', { name: '查看研发简报' }));
-  await user.click(screen.getByRole('tab', { name: '研发地图' }));
+  await user.click(await screen.findByRole('button', { name: /在右侧查看研发任务/ }));
+  await user.click(screen.getByRole('button', { name: '目录' }));
+  await user.click(screen.getByRole('button', { name: '研究地图' }));
+  const frame = document.querySelector('iframe')!;
+  const post = vi.spyOn(frame.contentWindow!, 'postMessage');
+  act(() => { window.dispatchEvent(new MessageEvent('message', { origin: location.origin, source: frame.contentWindow,
+    data: { channel: 'rw-companion-v1', tabId: 'companion:research', token: frame.name.split(':').at(-1), type: 'ready', path: '/research/map-task' } })); });
+  render(<MemoryRouter><EmbeddedResearchMap taskId="map-task" branchId={branch} /></MemoryRouter>);
   expect(await screen.findByText('暂无关联实验。')).toBeVisible();
   const updates = ExperimentStream.latest;
   expect(updates.url).toBe(`/api/conversations/${chat}/events?after=1`);
@@ -959,6 +972,7 @@ it('P1-3 聊天接到实验事件时内嵌地图即时更新徽章和关联列�
   await act(async () => updates.push(2, 'other-branch', 'draft'));
   expect(mapReads).toBe(before);
   await act(async () => updates.push(3, branch, 'draft'));
+  expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: 'refresh', experimentEvent: { task_id:'map-task', branch_id:branch, series_id:'draft', status:'draft' } }), location.origin);
   expect(await screen.findByRole('link', { name: /另一个窗口保存的草稿/ })).toBeVisible();
   expect(screen.getByRole('link', { name: /1 个实验系列/ })).toHaveAttribute('href', expect.stringContaining('node=node'));
   present = false;

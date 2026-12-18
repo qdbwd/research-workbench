@@ -1,3 +1,5 @@
+import { isCompanionWindow } from '../../shared/companion/bridge';
+import { useWorkspace } from '../../shared/state/workspace';
 import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { ArrowUpRight, ChevronDown, Download, FileCheck, GitFork, Map as MapIcon, Sparkles } from 'lucide-react';
@@ -504,7 +506,8 @@ export function EmbeddedResearchDeliveries({ task, branchId, onSelectBranch, onC
   const restartAttempts = useRef(new Map<string, RestartAttempt>());
   const effectiveBranch = branchId ?? params.get('branch') ?? undefined;
   const deliveriesUrl = researchApi(task.id) + '/deliveries' + (effectiveBranch ? `?branch_id=${encodeURIComponent(effectiveBranch)}` : '');
-  const result = useResource<{ items: Delivery[] }>(deliveriesUrl, version);
+  const workspaceVersion = useWorkspace().version;
+  const result = useResource<{ items: Delivery[] }>(deliveriesUrl, version + (isCompanionWindow() ? workspaceVersion : 0));
   const items = result.data?.items ?? [];
   const selectedId = params.get('delivery');
   const selected = selectedId ? items.find(({ id }) => id === selectedId) : items[0];

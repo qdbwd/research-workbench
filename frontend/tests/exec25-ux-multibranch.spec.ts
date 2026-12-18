@@ -95,7 +95,7 @@ test('EXEC-25 聊天多分支并存、输入框自适应与工作台 5-Tab 分�
   });
   expect(bindRes.ok()).toBeTruthy();
 
-  // 1. 聊天页：验证输入框自适应撑高 + 内嵌研发面板 + 侧栏可见新干净会话
+  // 1. 聊天页：验证输入框自适应撑高 + 右侧研发工作台 + 侧栏可见新干净会话
   await page.goto(`/chat/${chat.id}`);
   const composer = page.getByRole('textbox', { name: '发送给研发助手的消息' });
   await expect(composer).toBeEnabled();
@@ -108,11 +108,12 @@ test('EXEC-25 聊天多分支并存、输入框自适应与工作台 5-Tab 分�
   expect(grownHeight).toBeLessThanOrEqual(285);
   await composer.fill('');
 
-  // 打开内嵌研发面板与地图
-  await page.getByRole('button', { name: '查看研发简报' }).click();
-  await expect(page.getByRole('tab', { name: '研发任务' })).toHaveAttribute('aria-selected', 'true');
-  await page.getByRole('tab', { name: '研发地图' }).click();
-  await expect(page.getByText('核对 3500 QPS 连接池缺口').first()).toBeVisible();
+  // 打开右侧研发工作台与地图
+  await page.getByRole('button', { name: /^在右侧查看研发任务/ }).click();
+  await expect(page.getByRole('tab', { name: /^研发工作台/ })).toHaveAttribute('aria-selected', 'true');
+  const side = page.frameLocator('iframe[title^="研发工作台"]');
+  await side.getByRole('tab', { name: /^研究地图/ }).click();
+  await expect(side.getByText('核对 3500 QPS 连接池缺口').first()).toBeVisible();
   await capture(page, 'chat-embedded');
 
   // 2. 工作台：验证 5-Tab 完整、全局分支下拉联动、分支重命名与 Commit 术语统一

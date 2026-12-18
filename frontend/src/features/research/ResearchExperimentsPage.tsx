@@ -1,3 +1,5 @@
+import { isCompanionWindow } from '../../shared/companion/bridge';
+import { useWorkspace } from '../../shared/state/workspace';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { FlaskConical } from 'lucide-react';
@@ -35,7 +37,9 @@ const item='grid w-full min-w-0 cursor-pointer gap-1.5 rounded-xl border border-
 function ExperimentsScreen({taskId,branchId,embedded=false,onChanged}:{taskId:string;branchId?:string;embedded?:boolean;onChanged?:()=>void}){
   const [params,setParams]=useSearchParams();
   const location=useLocation();
-  const [version,bump]=useState(0);
+  const [revision,bump]=useState(0);
+  const workspaceVersion = useWorkspace().version;
+  const version = revision + (isCompanionWindow() ? workspaceVersion : 0);
   const [guide,setGuide]=useState(false);
   const [archive,setArchive]=useState(false);
   const [history,setHistory]=useState(false);
@@ -53,7 +57,7 @@ function ExperimentsScreen({taskId,branchId,embedded=false,onChanged}:{taskId:st
   const tabs=usePreviewTabs(taskId+':'+branch);
   const folded=!!tabs.active&&!tabs.narrow;
   const refresh=useCallback(()=>{bump(v=>v+1);onChanged?.()},[onChanged]);
-  useExperimentStream(embedded?null:resolveBranchConversation(branch,branches,task.data?.control_version).id);
+  useExperimentStream(isCompanionWindow()||embedded?null:resolveBranchConversation(branch,branches,task.data?.control_version).id);
   const receiveExperiment=useCallback(({status,series_id}:ExperimentEvent)=>{
     if(status==='deleted' && series_id) setDeleted(ids=>ids.has(series_id)?ids:new Set([...ids,series_id]));
     bump(v=>v+1);
@@ -72,7 +76,7 @@ function ExperimentsScreen({taskId,branchId,embedded=false,onChanged}:{taskId:st
   const observing=all.some(s=>s.auto_loop_config.enabled||count(s,inFlight)>0);
   useEffect(()=>{
     if(!observing) return;
-    const timer=setInterval(refresh,3500);
+    const timer=setInterval(isCompanionWindow() ? () => bump(v => v + 1) : refresh,3500);
     return ()=>clearInterval(timer);
   },[observing,refresh]);
   useEffect(()=>{

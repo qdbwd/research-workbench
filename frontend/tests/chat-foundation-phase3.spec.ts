@@ -125,8 +125,14 @@ for (const width of [1440, 390]) {
     expect(change.ok()).toBeTruthy();
     const { id: researchRun } = await change.json();
     await page.reload();
-    await page.getByRole('button', { name: '查看研发简报' }).click();
-    const board = page.getByRole('region', { name: '实时研发态势看板' });
+    await page.getByRole('button', { name: /^在右侧查看研发任务/ }).click();
+    // 旧断言以内容视口区分横排和竖排，桌面拉宽伴生栏以保留宽屏几何验证。
+    if (width === 1440) {
+      const divider = page.locator('.resize-right');
+      for (let i = 0; i < 7; i++) await divider.press('Shift+ArrowLeft');
+    }
+    const researchFrame = page.frameLocator('iframe[title^="研发工作台"]');
+    const board = researchFrame.getByRole('region', { name: '实时研发态势看板' });
     await expect(board.getByText('初始方向：排查配置漂移')).toBeVisible();
     const focus = await page.request.post(`/api/__offline/exec18/research-focus/${researchRun}`, {
       data: { goal: '核对生效路径', key_decisions: '以实际配置为准', next_action: '对比灰度环境',
@@ -155,13 +161,13 @@ for (const width of [1440, 390]) {
       body: JSON.stringify({ width, label, decision }),
       contentType: 'application/json',
     });
-    await page.getByRole('tabpanel', { name: '研发任务' }).evaluate((panel) => { panel.scrollTop = 0; });
+    await researchFrame.locator('html').evaluate(() => window.scrollTo(0, 0));
     await capture(page, 'product-research', width);
-    await page.getByRole('tab', { name: '会话', exact: true }).click();
+    await page.getByRole('button', { name: width === 390 ? '返回会话' : '切换右侧工作台' }).click();
     await expect(page.getByRole('button', { name: /当前议题.*灰度配置/ })).toBeVisible();
     await page.getByRole('button', { name: '更多设置与材料' }).click();
     await page.getByRole('menuitem', { name: '知识与学习' }).click();
-    await expect(page.getByRole('button', { name: '查看研发简报' })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^在右侧查看研发任务/ })).toBeVisible();
     await page.getByRole('button', { name: '知识变更确认策略' }).click();
     if (width === 390) {
       const bounds = await expectPolicyMenuInViewport(page, width);

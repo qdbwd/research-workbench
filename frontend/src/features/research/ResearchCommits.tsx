@@ -1,3 +1,5 @@
+import { isCompanionWindow } from '../../shared/companion/bridge';
+import { useWorkspace } from '../../shared/state/workspace';
 import { useRef, useState } from 'react';
 import { ArrowLeftRight, ArrowUpRight, GitBranch, GitCommitHorizontal, LockKeyhole, RotateCcw } from 'lucide-react';
 import { ApiError, api, messageOf, send, useResource } from '../../shared/api/api';
@@ -336,7 +338,8 @@ export function ResearchCommits({ task, onChanged, onRefresh, onSelectBranch, on
   const [creatingConversation, setCreatingConversation] = useState(false);
   const [notice, setNotice] = useState('');
   const branch = branchPath(base, viewBranch);
-  const changeKey = `${refresh}:${task.head.id}:${task.control_version}:${task.write_version ?? 1}`;
+  const workspaceVersion = useWorkspace().version;
+  const changeKey = `${isCompanionWindow() ? workspaceVersion : 0}:${refresh}:${task.head.id}:${task.control_version}:${task.write_version ?? 1}`;
   const branches = useResource<{ items: ResearchBranch[] }>(`${base}/branches`, changeKey);
   const items = branches.data?.items ?? [];
   const viewed = items.find((item) => item.id === viewBranch);
@@ -543,6 +546,7 @@ export function ResearchCommits({ task, onChanged, onRefresh, onSelectBranch, on
       onForked={(created) => {
         setAction(null);
         if (created.conversation) {
+          onRefresh?.();
           notifyConversationDirectory({ conversationId: created.conversation.id });
           navigate('/chat/' + encodeURIComponent(created.conversation.id));
         } else { switchBranch(created.id); refreshView(); onRefresh?.(); }
@@ -554,9 +558,9 @@ export function ResearchCommits({ task, onChanged, onRefresh, onSelectBranch, on
         notifyConversationDirectory();
         if (lifecycle.action === 'delete') onDeleted?.(lifecycle.branch.name);
         // 详情页切换 URL 后自动重新读取任务与分支，不能刷新已删除的旧地址。
+        onRefresh?.();
         if (!onSelectBranch) {
           refreshView();
-          onRefresh?.();
           setNotice((lifecycle.action === 'delete' ? '已删除分支「' : '已归档分支「') + lifecycle.branch.name + '」。');
         }
       }}

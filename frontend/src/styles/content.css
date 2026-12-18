@@ -77,11 +77,6 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
-  .evidence-tab[data-active='true'],
-  .research-pane-section[aria-pressed='true'] {
-    background: var(--color-sidebar);
-    color: var(--color-brand);
-  }
   .source-text {
     white-space: pre-wrap;
     font:
@@ -205,7 +200,7 @@
 }
 .app-shell[data-collapsed=true] {
   & > .sidebar { display: none; }
-  & .chat-header, & .workspace-tabs, & .split-reopen { padding-left: 56px; }
+  & .chat-header, & .split-reopen { padding-left: 56px; }
   & .main:not(:has(.chat-page, .article-view .object-split[data-split=true])) { padding-left: 56px; }
   & .article-view .object-split[data-split=true] > .object-primary { padding-left: 56px; }
   & .main:not(:has(.chat-page)) .split-reopen { padding-left: 0; }

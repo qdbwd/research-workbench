@@ -279,7 +279,7 @@ it.each([false, true])(
     fireEvent.click(screen.getByRole('link', { name: /查看原图/ }));
     expect(open.mock.calls[0][0]).toMatchObject({ kind: 'image', endpoint: result.preview_url });
     const fetch = vi.fn(
-      async () => new Response(new Blob(['abc'], { type: 'application/octet-stream' })),
+      async () => new Response(new Uint8Array([97, 98, 99]), { status: 200, headers: { 'content-type': 'application/octet-stream' } }),
     );
     vi.stubGlobal('fetch', fetch);
     const create = vi.fn(() => 'blob:test');

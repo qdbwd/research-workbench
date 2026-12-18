@@ -39,7 +39,7 @@ test('390px toolbar keeps the real 100% context indicator, model effort and stee
   expect(usage.ok()).toBeTruthy();
   expect(await usage.json()).toMatchObject({ percentage: 100, method: 'provider_usage', estimated: false });
   await page.goto('/chat/' + id);
-  await expect(page.getByRole('button', { name: '查看研发简报' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^在右侧查看研发任务/ })).toBeVisible();
   const context = page.getByRole('button', { name: '上下文 100%' });
   await expect(context).toBeVisible();
   await page.getByRole('textbox', { name: inputName }).fill('中途补充一个新的限制');

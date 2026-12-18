@@ -235,7 +235,7 @@ for (const branch of [false, true])
       await viewport(page, 1440);
       await page.goto('/chat/' + chat.id);
       const card = page.getByRole('region', { name: '本次产出与变更' }).first();
-      if (branch) await expect(page.getByText('研发面板', { exact: true }).first()).toBeVisible();
+      if (branch) await expect(page.getByRole('button', { name: /^在右侧查看研发任务/ })).toBeVisible();
       const list = page.waitForResponse((r) =>
         r.url().endsWith('/runs/' + run.id + '/web-snapshots'),
       );

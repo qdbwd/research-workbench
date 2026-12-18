@@ -66,6 +66,12 @@ export function usePreviewTabs(entity: string) {
   }
   function open(spec: PreviewTabSpec | undefined, from: HTMLElement) {
     if (!spec) return;
+    if (chatFile) {
+      // 实验裁判和产物由按钮直接打开；跨帧只传可校验的地址，不传正文。
+      const href = spec.kind === 'experiment_verifier' ? spec.endpoint.replace(/^\/api\/research-tasks\//, '/research/') + '/verifier' : spec.fullUrl;
+      chatFile(href, spec.label, from);
+      return;
+    }
     cancelFocus();
     if (!from.closest('.split-preview-pane')) trigger.current = from;
     setState(prev => {

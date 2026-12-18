@@ -114,7 +114,7 @@ export function useWorkspaceLayout() {
     '--preview-width': (widths.right || prefs.preferredPreviewWidth) + 'px',
   } as CSSProperties;
   return {
-    widths, style, desktop, collapsed, overlay, toggle, setPane, setDragging,
+    widths, style, desktop, collapsed, overlay, toggle, setPane, dragging, setDragging,
     toggleSidebar() {
       transfer.current = true;
       setPrefs(prev => ({ ...prev, sidebarCollapsed: !prev.sidebarCollapsed }));

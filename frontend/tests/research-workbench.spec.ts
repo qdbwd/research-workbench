@@ -215,7 +215,7 @@ test('deleting research with a lost response retries in place and leaves the con
   await expect(page.getByRole('link', { name: /保留启动目标的聊天原话/ })).toHaveCount(0);
   await page.goto(`/chat/${id}`);
   await expect(page.getByText('保留启动目标的聊天原话', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: '查看研发简报' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^在右侧查看研发任务/ })).toHaveCount(0);
 });
 
 test('existing chat refreshes the live research brief without leaving the pane and retains history', async ({ page }, info) => {
@@ -241,20 +241,20 @@ test('existing chat refreshes the live research brief without leaving the pane a
   await expect(page.getByText('这条旧聊天应继续显示', { exact: true })).toBeVisible();
   const followUp = page.getByRole('textbox', { name: '发送给研发助手的消息' });
   await followUp.fill('下一步想核对失败案例。');
-  await page.getByRole('button', { name: '查看研发简报', exact: true }).click();
-  const preview = page.getByRole('tabpanel', { name: '研发任务' });
-  await expect(preview).toContainText('改善内部文档问答');
+  await page.getByRole('button', { name: /^在右侧查看研发任务/ }).click();
+  const preview = page.frameLocator('iframe[title^="研发工作台"]');
+  await expect(preview.locator('main')).toContainText('改善内部文档问答');
   await expect(page).toHaveURL(chatUrl);
-  await preview.getByRole('tab', { name: '研发地图', exact: true }).click();
+  await preview.getByRole('tab', { name: /^研究地图/ }).click();
   await expect(preview.getByRole('region', { name: '研发地图', exact: true })).toBeVisible();
   await expect(preview.getByRole('link', { name: '分支与提交', exact: false })).toHaveCount(0);
-  await page.getByRole('tab', { name: '会话', exact: true }).click();
+  await page.getByRole('button', { name: '切换右侧工作台' }).click();
   await expect(followUp).toHaveValue('下一步想核对失败案例。');
-  await page.getByRole('tab', { name: '研发任务', exact: true }).click();
-  await preview.getByRole('tab', { name: '进展概览', exact: true }).click();
+  await page.getByRole('button', { name: '切换右侧工作台' }).click();
+  await preview.getByRole('tab', { name: /^简报与方法/ }).click();
   await expect(preview.getByText('探索澄清', { exact: true }).last()).toBeVisible();
   await page.screenshot({ path: info.outputPath('chat-research-tab-desktop.png') });
-  await preview.getByRole('link', { name: '进入完整工作台' }).click();
+  await page.getByRole('link', { name: '全屏打开' }).click();
   await expect(page.getByRole('heading', { name: '改善内部文档问答' })).toBeVisible();
   await expect(page.locator('[aria-current=step]')).toBeVisible();
   const workbench = new URL(page.url()).pathname;
@@ -276,8 +276,8 @@ test('existing chat refreshes the live research brief without leaving the pane a
   expect(updated.status()).toBe(202);
   const run = await updated.json();
   await page.goto(chatUrl);
-  await page.getByRole('button', { name: '查看研发简报', exact: true }).click();
-  await expect(preview).toContainText('改善内部文档问答');
+  await page.getByRole('button', { name: /^在右侧查看研发任务/ }).click();
+  await expect(preview.locator('main')).toContainText('改善内部文档问答');
   expect((await page.request.post(`/api/__offline/exec18/research-focus/${run.id}`, {
     data: { goal: '改善工程文档问答', scope: '仅覆盖工程文档', key_decisions: '先核对召回丢失位置' },
   })).ok()).toBeTruthy();
@@ -328,8 +328,8 @@ test('concurrent activation keeps the typed goal and offers the saved brief', as
   await page.getByRole('button', { name: '开始研发', exact: true }).click();
   await expect(page.getByText('该会话已启用研发，请打开已有简报。', { exact: false })).toBeVisible();
   await expect(input).toHaveValue('当前输入暂时保留');
-  await page.getByRole('button', { name: '查看研发简报', exact: true }).click();
-  await expect(page.getByRole('tabpanel', { name: '研发任务' })).toContainText('另一个页面的研发目标');
+  await page.getByRole('button', { name: /^在右侧查看研发任务/ }).click();
+  await expect(page.frameLocator('iframe[title^="研发工作台"]').locator('main')).toContainText('另一个页面的研发目标');
 });
 
 test('new chat starts research once despite a lost response, then pauses, resumes, and cancels', async ({ page, request }, info) => {
@@ -376,9 +376,9 @@ test('new chat starts research once despite a lost response, then pauses, resume
   await expect(bar.getByRole('status')).toContainText('已取消');
   const task = await (await request.get(`/api/conversations/${conversation}/research-task`)).json();
   expect(task.status).toBe('closed');
-  await bar.getByRole('button', { name: '查看研发简报' }).click();
-  await expect(page.getByRole('tabpanel', { name: '研发任务' })).toContainText(goal);
-  await page.getByRole('button', { name: '关闭研发任务标签' }).click();
+  await bar.getByRole('button', { name: /^在右侧查看研发任务/ }).click();
+  await expect(page.frameLocator('iframe[title^="研发工作台"]').locator('main')).toContainText(goal);
+  await page.getByRole('button', { name: /^关闭 研发工作台/ }).click();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(bar).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

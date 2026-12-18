@@ -1,3 +1,4 @@
+import { isCompanionWindow, postToHost } from '../shared/companion/bridge';
 import { useEffect, useRef, useState } from 'react';
 import { Navigate, Outlet, useLocation, useOutletContext, useMatch } from 'react-router-dom';
 import { LogOut } from 'lucide-react';
@@ -69,6 +70,11 @@ export function AuthProvider() {
       setProtected(false);
     };
   }, [version]);
+  const expiredFrame = Boolean(isCompanionWindow() && (login || (session?.auth_enabled && !session.authenticated)));
+  useEffect(() => {
+    if (expiredFrame) postToHost({ type: 'unauthorized' });
+  }, [expiredFrame]);
+  if (expiredFrame) return <p role="status">登录已过期，正在返回登录页…</p>;
   if (!session)
     return (
       <main className="grid min-h-dvh place-content-center gap-3 text-sm text-muted">

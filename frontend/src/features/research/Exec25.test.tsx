@@ -12,7 +12,9 @@ import { LearningProfilesPage } from '../learning/LearningProfilesPage';
 import { PreferencesPage } from '../memory/PreferencesPage';
 import { CapabilitySelector } from '../tools/CapabilitySelector';
 import { isNewerResearchTask, type ResearchTask } from './api';
-import { ResearchChatPane } from './ResearchChatPane';
+import { RunProcessTrace } from '../chat/RunProcessTrace';
+import { RunPauseControl } from '../runs/RunPauseControl';
+import { testTurn } from '../chat/thread/testSnapshot';
 import { ResearchCommits } from './ResearchCommits';
 import { EmbeddedResearchDeliveries } from './ResearchDeliveries';
 import { ResearchDockLip } from './ResearchDockLip';
@@ -137,7 +139,7 @@ describe('EXEC-25 F1–F2: 聊天体验、侧栏联动与内嵌面板', () => {
       <MemoryRouter>
         <ResearchDockLip
           task={completed}
-          onOpenPanel={() => {}}
+          onOpenWorkbench={() => {}}
           onChanged={() => {}}
         />
       </MemoryRouter>,
@@ -150,9 +152,10 @@ describe('EXEC-25 F1–F2: 聊天体验、侧栏联动与内嵌面板', () => {
     );
   });
 
-  it('F2: ResearchChatPane renders compact top running capsule and widens map container', async () => {
+  it('F2: dock keeps research pause independent from run pause and tool progress', async () => {
     const task = sampleTask();
-    const onOpenChat = vi.fn();
+    const open = vi.fn();
+    const run = testTurn({ id: 'run-9', status: 'running', tool_calls: 4 });
     const posts: string[] = [];
     vi.stubGlobal(
       'fetch',
@@ -166,25 +169,20 @@ describe('EXEC-25 F1–F2: 聊天体验、侧栏联动与内嵌面板', () => {
       }),
     );
     const user = userEvent.setup();
-    const { container } = render(
-      <MemoryRouter>
-        <ResearchChatPane
-          task={task}
-          activeRun={{ id: 'run-9', conversation_id: 'conv-main', status: 'running', tool_calls: 4 } as never}
-          onOpenChat={onOpenChat}
-        />
-      </MemoryRouter>,
-    );
-    const strip = screen.getByRole('status', { name: '后台运行状态' });
-    expect(strip).toHaveTextContent('后台运行中');
-    expect(strip).toHaveTextContent('已调用 4 步工具');
-    await user.click(within(strip).getByRole('button', { name: '切回对话' }));
-    expect(onOpenChat).toHaveBeenCalledTimes(1);
-    await user.click(within(strip).getByRole('button', { name: /暂停/ }));
+    render(<MemoryRouter>
+      <ResearchDockLip task={task} isRunning onOpenWorkbench={open} onChanged={vi.fn()} />
+      <RunProcessTrace runId={run.id} run={run} />
+      <RunPauseControl run={run} onChanged={vi.fn()} />
+    </MemoryRouter>);
+    const strip = within(screen.getByRole('region', { name: '当前研发任务' }));
+    expect(strip.getByRole('button', { name: '暂停' })).toBeEnabled();
+    expect(screen.getByText(/4 步工具/)).toBeVisible();
+    await user.click(strip.getByRole('button', { name: /在右侧查看研发任务/ }));
+    expect(open).toHaveBeenCalledWith('brief');
+    await user.click(screen.getByRole('button', { name: '暂停任务' }));
     expect(posts).toContain('/api/runs/run-9/pause');
-
-    await user.click(screen.getByRole('tab', { name: '研发地图' }));
-    expect(container.firstElementChild?.className).toContain('max-w-[1200px]');
+    await user.click(strip.getByRole('button', { name: '暂停' }));
+    expect(posts).toContain('/api/research-tasks/task-exec25/control');
   });
 });
 
@@ -665,7 +663,7 @@ describe('EXEC-25 F5–F6: 记忆回收站、复盘清理、Toggle 弹窗、学�
     expect(mapReq).not.toContain('branch_id=');
     expect(screen.getByRole('link', { name: '在聊天中追问' })).toHaveAttribute('href', expect.stringContaining('/chat/conv-rfc'));
 
-    // 内嵌研发面板即使在 main 分支也附带 ?branch=branch-main
+    // 研发状态条即使在 main 分支也附带 ?branch=branch-main
     cleanup();
     const mainTaskWithRfcWrite = sampleTask({
       write_branch_id: 'branch-rfc',
@@ -674,10 +672,11 @@ describe('EXEC-25 F5–F6: 记忆回收站、复盘清理、Toggle 弹窗、学�
     });
     render(
       <MemoryRouter>
-        <ResearchChatPane task={mainTaskWithRfcWrite} conversationId="conv-main" />
+        <ResearchDockLip task={mainTaskWithRfcWrite} onOpenWorkbench={vi.fn()} onChanged={vi.fn()} />
       </MemoryRouter>,
     );
-    expect(screen.getByRole('link', { name: /进入完整工作台/ })).toHaveAttribute('href', '/research/task-exec25?branch=branch-main');
+    await userEvent.setup().click(screen.getByRole('button', { name: '更多研发操作' }));
+    expect(screen.getByRole('menuitem', { name: /打开完整工作台/ })).toHaveAttribute('href', '/research/task-exec25?branch=branch-main');
   });
 
   it('Review regressions (P1-3): locks Tab 4 commit on non-open task and hides Tab 3 mutations on archived branch', async () => {

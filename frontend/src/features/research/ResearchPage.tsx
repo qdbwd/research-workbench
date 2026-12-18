@@ -1,3 +1,5 @@
+import { isCompanionWindow } from '../../shared/companion/bridge';
+import { useWorkspace } from '../../shared/state/workspace';
 import { useExperimentStream, useExperimentUpdates } from './experimentApi';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -76,7 +78,8 @@ export function ResearchList() {
   const [notice, setNotice] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'acceptance' | 'done'>('all');
   const [query, setQuery] = useState('');
-  const collection = usePagedResource<ResearchSummary>('/api/research-tasks', version);
+  const workspace = useWorkspace();
+  const collection = usePagedResource<ResearchSummary>('/api/research-tasks', version + (isCompanionWindow() ? workspace.version : 0));
 
   function refresh() {
     setDeleting(null);
@@ -259,6 +262,7 @@ export function ResearchList() {
           onClose={() => setDeleting(null)}
           onRefresh={refresh}
           onDeleted={() => {
+            if (isCompanionWindow()) workspace.refresh();
             setNotice('研发任务已删除。');
             refresh();
           }}
@@ -436,6 +440,7 @@ function CurrentResearch({
 }) {
   const [params, setParams] = useSearchParams();
   const location = useLocation();
+  const workspaceVersion = useWorkspace().version;
   const [observed, setObserved] = useState<ResearchTask | null>(null);
   const [adjusting, setAdjusting] = useState<ResearchPhase | null>(null);
   const [branchMenuOpen, setBranchMenuOpen] = useState(false);
@@ -469,7 +474,7 @@ function CurrentResearch({
   const latest = workbench?.latest_delivery;
   const branches = useResource<{ control_version: number; items: ResearchBranch[] }>(
     `${researchApi(task.id)}/branches`,
-    `${task.control_version}:${task.write_version ?? 1}:${task.head.id}:${viewedBranchName}:${branchesRevision}`,
+    `${task.control_version}:${task.write_version ?? 1}:${task.head.id}:${viewedBranchName}:${branchesRevision}:${isCompanionWindow() ? workspaceVersion : 0}`,
   );
   const branchItems = branches.data?.items ?? [];
   const currentBranchMeta = branchItems.find((item) => item.id === viewedBranchId);
@@ -579,8 +584,8 @@ function CurrentResearch({
   const writingChat = viewedBranchId === (task.write_branch_id ?? task.main_branch_id) ? task.home_conversation_id : null;
   const activeBranchConvId = branchConversation.id ?? (branchConversation.blocked ? writingChat : null);
   const activeConversationBlocked = writingChat ? '' : branchConversation.blocked;
-  useExperimentStream(activeBranchConvId);
-  useExperimentUpdates(task.id, viewedBranchId, onRefresh);
+  useExperimentStream(isCompanionWindow() ? null : activeBranchConvId);
+  useExperimentUpdates(task.id, viewedBranchId, isCompanionWindow() ? () => {} : onRefresh);
   const tabRefs = useRef<Partial<Record<ResearchTab, HTMLButtonElement | null>>>({});
 
   useEffect(() => {
@@ -753,7 +758,7 @@ function CurrentResearch({
               branchId={viewedBranchId}
               readonly={isReadonly}
               onRefresh={onRefresh}
-              onChanged={remember}
+              onChanged={snapshot => { remember(snapshot); if (isCompanionWindow()) onRefresh(); }}
             />
             <Button
               className="button-secondary button-compact text-xs text-brand"
@@ -1010,7 +1015,11 @@ export function ResearchPage({ defaultTab = 'brief' }: { defaultTab?: ResearchTa
   const { taskId, branchId, revisionId } = useParams();
   const [params] = useSearchParams();
   const [reload, setReload] = useState(0);
-  const refresh = useCallback(() => setReload((value) => value + 1), []);
+  const { version, refresh: notify } = useWorkspace();
+  const refresh = useCallback(() => {
+    if (isCompanionWindow()) notify();
+    else setReload(value => value + 1);
+  }, [notify]);
   const [deleted, setDeleted] = useState<{ taskId: string; name: string }>();
   useEffect(() => {
     if (!deleted) return;
@@ -1021,7 +1030,7 @@ export function ResearchPage({ defaultTab = 'brief' }: { defaultTab?: ResearchTa
   const taskUrl = taskId && !revisionId
     ? researchApi(taskId) + (selectedBranch ? `?branch_id=${encodeURIComponent(selectedBranch)}` : '')
     : null;
-  const task = useResource<ResearchTask>(taskUrl, reload);
+  const task = useResource<ResearchTask>(taskUrl, reload + (isCompanionWindow() ? version : 0));
   if (taskId && branchId && revisionId) {
     return <FixedRevision taskId={taskId} branchId={branchId} revisionId={revisionId} />;
   }

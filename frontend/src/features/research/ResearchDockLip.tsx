@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Check, ChevronDown, ExternalLink, GitBranch, MoreHorizontal, Package, Pause, Play, Plus, Sparkles, X } from 'lucide-react';
 import { ApiError, api, messageOf, send, useResource } from '../../shared/api/api';
@@ -46,20 +46,16 @@ function moveMenuFocus(event: ReactKeyboardEvent<HTMLDivElement>) {
 }
 
 /** 输入框托盘顶行的研发状态和快捷操作，窄屏允许随可用空间换行。 */
-export const ResearchDockLip = forwardRef<
-  HTMLButtonElement,
-  {
-    task: ResearchTask;
-    isRunning?: boolean;
-    workingElsewhereBranch?: string | null;
-    onOpenPanel: () => void;
-    onOpenTopic?: (id: string) => void;
-    onChanged: (task: ResearchTask) => void;
-  }
->(function ResearchDockLip(
-  { task, isRunning = false, workingElsewhereBranch, onOpenPanel, onOpenTopic, onChanged },
-  panelTriggerRef,
-) {
+export function ResearchDockLip({
+  task, isRunning = false, workingElsewhereBranch, onOpenWorkbench, onOpenTopic, onChanged,
+}: {
+  task: ResearchTask;
+  isRunning?: boolean;
+  workingElsewhereBranch?: string | null;
+  onOpenWorkbench: (view: 'brief') => void;
+  onOpenTopic?: (id: string) => void;
+  onChanged: (task: ResearchTask) => void;
+}) {
   const location = useLocation();
   const navigate = useNavigate();
   const [openMenu, setOpenMenu] = useState<'branch' | 'more' | null>(null);
@@ -182,9 +178,11 @@ export const ResearchDockLip = forwardRef<
     >
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
         <span className={`size-2 shrink-0 rounded-full ${dotClass}`} aria-hidden="true" />
-        <p className="m-0 max-w-[190px] truncate font-medium text-ink max-md:max-w-[calc(100%_-_15px)]" title={task.title}>
+        <button type="button" title="点击在右侧工作台查看该研发任务" onClick={() => onOpenWorkbench('brief')}
+          aria-label={'在右侧查看研发任务 · ' + task.title}
+          className="-mx-1 -my-px max-w-[190px] cursor-pointer truncate rounded-md px-1 py-px text-xs font-semibold text-ink hover:bg-line hover:text-brand max-md:max-w-[calc(100%_-_15px)]">
           {shortTitle}
-        </p>
+        </button>
         <span className="text-[#cbd5e1] max-md:hidden" aria-hidden="true">
           ·
         </span>
@@ -239,16 +237,6 @@ export const ResearchDockLip = forwardRef<
       </div>
 
       <div className="flex shrink-0 items-center gap-1">
-        <button
-          ref={panelTriggerRef}
-          type="button"
-          onClick={onOpenPanel}
-          aria-label="查看研发简报"
-          className="inline-flex h-7 cursor-pointer items-center rounded-full border border-line bg-white px-2.5 text-xs font-medium text-control transition-colors hover:bg-[#e5e7eb] hover:text-ink"
-        >
-          研发面板
-        </button>
-
         {open && isRunning && (
           <button
             type="button"
@@ -453,4 +441,4 @@ export const ResearchDockLip = forwardRef<
       )}
     </section>
   );
-});
+}

@@ -9,7 +9,7 @@ src/
 ├── features/              页面、专用组件及就近的组件测试
 │   ├── activity/          全局活动通知与运行概览
 │   ├── auth/              单实例管理员登录页（开启访问保护时启用）
-│   ├── chat/              聊天外壳（ChatShell）、流式时间线、右侧分栏预览与输入框草稿
+│   ├── chat/              聊天外壳（ChatShell）、流式时间线、右侧伴生工作台与资料分栏预览及输入框草稿
 │   ├── knowledge/         知识目录、版本正文、向量知识库与在线/深度搜索设置
 │   ├── changes/           草稿审阅与发布变更
 │   ├── sources/           材料上传（含 Office/PDF）、网页抓取、版本阅读与资产清理
@@ -27,6 +27,7 @@ src/
 ├── shared/
 │   ├── api/               HTTP 请求、分页、ApiError、限流冷却与加载 Hook
 │   ├── auth/              单实例会话状态、安全 next 跳转校验与 SSE 401 探测
+│   ├── companion/         聊天右侧伴生工作台同源 iframe 桥接协议与路径/目录校验
 │   ├── types/             多页面共用的业务类型
 │   ├── state/             工作区/实验跨页刷新通知
 │   └── ui/                Button、Select、Switch、StatusPill、Dialog、DocumentReader、FeatureGuide、Workbench、SettingsRow、ResizeHandle 等基础组件

@@ -7,7 +7,6 @@ import { ComposerSession } from '../chat/drafts/session';
 import { useResearchChat } from './chatPlugin';
 import { ResearchControls } from './ResearchControls';
 import { ResearchFocus } from './ResearchFocus';
-import { ResearchChatPane } from './ResearchChatPane';
 import { ResearchConversationControl, ResearchConversationDialog } from './ResearchConversation';
 import { ResearchDockLip } from './ResearchDockLip';
 import { ResearchPage } from './ResearchPage';
@@ -86,7 +85,7 @@ it('switches the dock branch through a conversation choice and preserves full-ro
   ] } : { task: switched, conversation: { id: 'prior', title: '历史会话' } }));
   vi.stubGlobal('fetch', fetch);
   const user = userEvent.setup();
-  render(<MemoryRouter><ResearchDockLip task={task} onOpenPanel={vi.fn()} onChanged={changed} /></MemoryRouter>);
+  render(<MemoryRouter><ResearchDockLip task={task} onOpenWorkbench={vi.fn()} onChanged={changed} /></MemoryRouter>);
   await user.click(screen.getByRole('button', { name: /切换写入分支/ }));
   const selected = await screen.findByRole('menuitemradio', { checked: true });
   expect(selected).toHaveClass('bg-[#eef5f2]', 'text-brand', 'hover:bg-[#eef5f2]');
@@ -116,7 +115,7 @@ it('allows an ended task to restart only from a fresh unarchived fork in the doc
     { id: 'fresh', name: '新分叉', fork_commit_id: 'base', head: { ...task.head, number: 1 } },
   ] })));
   const user = userEvent.setup();
-  render(<MemoryRouter><ResearchDockLip task={{ ...task, status: 'completed' }} onOpenPanel={vi.fn()} onChanged={vi.fn()} /></MemoryRouter>);
+  render(<MemoryRouter><ResearchDockLip task={{ ...task, status: 'completed' }} onOpenWorkbench={vi.fn()} onChanged={vi.fn()} /></MemoryRouter>);
   await user.click(screen.getByRole('button', { name: /切换写入分支/ }));
   expect(await screen.findByRole('menuitemradio', { name: '已使用分叉' })).toBeDisabled();
   expect(screen.getByRole('menuitemradio', { name: '新分叉' })).toBeEnabled();
@@ -145,13 +144,18 @@ it('locks a chosen stage and previews the frozen phase text without offering man
   });
 });
 
-it('shows the shared topic and the two compact research pane tabs', async () => {
+it('opens the shared topic and brief directly in the companion', async () => {
   vi.stubGlobal('fetch', async () => Response.json(map));
   const pinned = { ...task, current_topic: { ...node, revision_id: task.head.id, branch_id: task.main_branch_id } };
-  render(<MemoryRouter><ResearchChatPane task={pinned} /></MemoryRouter>);
+  const topic = vi.fn(), brief = vi.fn(), user = userEvent.setup();
+  render(<MemoryRouter><ResearchDockLip task={pinned} onOpenWorkbench={brief} onOpenTopic={topic} onChanged={vi.fn()} /></MemoryRouter>);
   expect(screen.getByRole('button', { name: new RegExp(node.question) })).toBeVisible();
   expect(screen.queryByText(/专业方法/)).not.toBeInTheDocument();
-  expect(screen.getByRole('tab', { name: '研发地图' })).toHaveAttribute('aria-selected', 'false');
+  expect(topic).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button', { name: /在右侧查看研发任务/ }));
+  expect(brief).toHaveBeenCalledWith('brief');
+  await user.click(screen.getByRole('button', { name: new RegExp(node.question) }));
+  expect(topic).toHaveBeenCalledWith(node.id);
 });
 
 it('opens a deep-linked node in reading mode, switches to the graph, and saves without a change reason', async () => {
@@ -397,7 +401,7 @@ it.each([
   const fetch = vi.fn(async () => Response.json(task));
   vi.stubGlobal('fetch', fetch);
   render(<MemoryRouter>{entry === 'dock'
-    ? <ResearchDockLip task={terminal} onOpenPanel={vi.fn()} onChanged={changed} />
+    ? <ResearchDockLip task={terminal} onOpenWorkbench={vi.fn()} onChanged={changed} />
     : <ResearchControls task={terminal} onChanged={changed} />}</MemoryRouter>);
   if (entry === 'dock') await user.click(screen.getByRole('button', { name: '更多研发操作' }));
   await user.click(screen.getByText('重新打开任务'));

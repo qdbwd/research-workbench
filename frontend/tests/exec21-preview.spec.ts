@@ -34,7 +34,7 @@ test('split preview keeps file and citation tabs across resizing, retries and co
   await expect(pane.getByText('当班负责人必须事前批准。')).toBeVisible();
   await page.keyboard.press('End');
   await expect(pane.getByRole('tab', { name: '工作区原文' })).toBeFocused();
-  const toggle = page.getByRole('button', { name: '切换右侧资料栏' });
+  const toggle = page.getByRole('button', { name: '切换右侧工作台' });
   await expect(toggle).toContainText('3');
   await toggle.click();
   await expect(file).toBeFocused();
@@ -85,7 +85,7 @@ for (const width of [1440, 390]) {
       input: { rag_scope: 'all', knowledge_mode: true, publication_mode: 'ask' } });
     await expect(composer.getByRole('button', { name: '关闭研发模式' })).toHaveCount(0);
     await expect(composer.getByRole('button', { name: '移除挂载 全库' })).toBeVisible();
-    await expect(page.getByRole('button', { name: '查看研发简报' })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^在右侧查看研发任务/ })).toBeVisible();
     expect((await request.post(`/api/runs/${task.initial_run_id}/cancel`, { data: {} })).ok()).toBe(true);
   });
 }

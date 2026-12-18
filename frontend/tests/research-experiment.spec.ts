@@ -300,11 +300,12 @@ test('F10 F14 草稿修订、输入隔离、锁定与跨窗口删除',async({pag
   const chat=await context.newPage();
   const chatErrors=watch(chat);
   await chat.goto('/chat/'+second.id);
-  await chat.getByRole('button',{name:'查看研发简报',exact:true}).click();
-  await chat.getByRole('tab',{name:'研发地图',exact:true}).click();
-  const target=chat.locator(`[data-map-node="${second.draft.target_node_id}"]`);
+  await chat.getByRole('button',{name:/^在右侧查看研发任务/}).click();
+  const side=chat.frameLocator('iframe[title^="研发工作台"]');
+  await side.getByRole('tab',{name:/^研究地图/}).click();
+  const target=side.locator(`[data-map-node="${second.draft.target_node_id}"]`);
   const badge=target.getByRole('link',{name:'1 个实验系列',exact:true});
-  const linked=chat.getByRole('link').filter({hasText:second.draft.title});
+  const linked=side.getByRole('link').filter({hasText:second.draft.title});
   await expect(badge).toBeVisible();
   await target.locator('button[aria-pressed]').click();
   await expect(linked).toBeVisible();
@@ -325,7 +326,7 @@ test('F10 F14 草稿修订、输入隔离、锁定与跨窗口删除',async({pag
   }
   await expect(badge).toHaveCount(0,{timeout:15000});
   await expect(linked).toHaveCount(0);
-  await expect(chat.getByText('暂无关联实验。',{exact:true})).toBeVisible();
+  await expect(side.getByText('暂无关联实验。',{exact:true})).toBeVisible();
   await remote.getByRole('button',{name:'知道了',exact:true}).click();
   await expect(remote.getByText(/空草稿已删除，/)).toHaveCount(0);
   await expect(remote.getByRole('heading',{name:'实验系列（0）'})).toBeVisible();

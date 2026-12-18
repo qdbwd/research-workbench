@@ -1,3 +1,5 @@
+import { isCompanionWindow } from '../../shared/companion/bridge';
+import { useWorkspace } from '../../shared/state/workspace';
 import { experimentLink, labels, useExperimentUpdates, useExperimentStream, type Series, type Attempts } from './experimentApi';
 import { SeriesSummary } from './ResearchExperimentsPage';
 import { PreviewSplit, usePreviewTabs } from '../chat/preview/usePreviewTabs';
@@ -114,7 +116,9 @@ function ResearchMapScreen({ taskId, branchId, activeConversationId, activeConve
   const anchor = query.get('node') ?? initialNodeId;
   const fixed = query.get('revision');
   const effectiveBranch = branchId ?? query.get('branch') ?? undefined;
-  const [refresh, setRefresh] = useState(0);
+  const [revision, setRefresh] = useState(0);
+  const workspaceVersion = useWorkspace().version;
+  const refresh = revision + (isCompanionWindow() ? workspaceVersion : 0);
   const [selectedId, setSelected] = useState(anchor);
   const [edit, setEdit] = useState<{ node: ResearchNode | null; remove?: boolean; inline?: boolean; parentId?: string } | null>(null);
   const [drafts, setDrafts] = useState<Record<string, ResearchNodeDraft>>({});
@@ -175,7 +179,7 @@ function ResearchMapScreen({ taskId, branchId, activeConversationId, activeConve
   useEffect(() => {
     setSelected(anchor);
     setEdit(null);
-  }, [anchor]);
+  }, [anchor, effectiveBranch]);
   useEffect(() => {
     setEdit(null);
   }, [fixed]);
@@ -188,6 +192,7 @@ function ResearchMapScreen({ taskId, branchId, activeConversationId, activeConve
 
   function chooseNode(id: string) {
     setSwitching(false);
+    if (isCompanionWindow()) setQuery({ ...Object.fromEntries(query), node: id });
     setSelected(id);
     setEdit(null);
   }
@@ -262,7 +267,7 @@ function ResearchMapScreen({ taskId, branchId, activeConversationId, activeConve
   const conversationBlocked = embedded
     ? activeConversationBlocked ?? (currentChat ? '' : '正在核对分支会话')
     : branchConversation.blocked;
-  useExperimentStream(!embedded && !fixed ? currentChat : null);
+  useExperimentStream(!isCompanionWindow() && !embedded && !fixed ? currentChat : null);
   const reason = !editable ? lockLabel || '当前主题暂不可编辑'
     : attempts.data?.enabled === false ? '当前部署未启用独立实验沙箱' : conversationBlocked;
   async function startExperiment(){

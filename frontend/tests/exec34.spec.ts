@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 
 const output = process.env.KNOWLEDGEOPS_BROWSER_SCREENSHOTS ?? '../artifacts/verification/current/screenshots';
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
-const drawer = (page: Page) => button(page, '切换右侧资料栏');
+const drawer = (page: Page) => button(page, '切换右侧工作台');
 const widthOf = async (element: Locator) => (await element.boundingBox())!.width;
 async function drag(page: Page, handle: Locator, delta: number) {
   const box = (await handle.boundingBox())!;
@@ -110,13 +110,13 @@ test('E1 E3 desktop layout, persistence, catalogue, embedded research and articl
   expect((await request.post('/api/conversations/' + conversation.id + '/research-task',
     { data: { auto_run: false, operation_id: 'layout', goal: '核对部署清单' } })).ok()).toBe(true);
   await page.goto('/chat/' + conversation.id);
-  await button(page, '查看研发简报').click();
+  await page.getByRole('button', { name: /^在右侧查看研发任务/ }).click();
   await hide.click();
-  const tabs = page.getByRole('tab', { name: '会话', exact: true });
+  const tabs = page.locator('.chat-header h1');
   await expect(tabs).toBeVisible();
   const box = (await show.boundingBox())!;
   expect((await tabs.boundingBox())!.x).toBeGreaterThan(box.x + box.width);
-  await drawer(page).click();
+  await expect(drawer(page)).toHaveAttribute('aria-expanded', 'true');
   await drag(page, right, -32);
   expect(await widthOf(viewer)).toBe(492);
   await shot(page, 'research-1440');
@@ -168,7 +168,7 @@ test('E1 real workspace file and citation tabs survive collapse and Escape', asy
   await expect(drawer(page)).toContainText('3');
   await drawer(page).click();
   await expect(pane.getByRole('tab', { name: '工作区原文' })).toBeFocused();
-  await button(page, '选择本会话资料打开预览').click();
+  await button(page, '目录').click();
   await expect(pane.getByRole('button', { name: /工作区原文/ })).toBeVisible();
   await button(page, '返回已打开标签 (3)').click();
   await page.setViewportSize({ width: 390, height: 844 });

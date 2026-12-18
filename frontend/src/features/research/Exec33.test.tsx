@@ -326,7 +326,7 @@ describe('EXEC-33 Round 1 审查修补回归', () => {
     const onChanged = vi.fn();
     render(
       <MemoryRouter>
-        <ResearchDockLip task={task} onOpenPanel={vi.fn()} onChanged={onChanged} />
+        <ResearchDockLip task={task} onOpenWorkbench={vi.fn()} onChanged={onChanged} />
       </MemoryRouter>,
     );
 

@@ -1,22 +1,21 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { FlaskConical, MessageSquare, X } from 'lucide-react';
+import { FlaskConical, X } from 'lucide-react';
 import { useResource } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
-import type { ChatSlots } from '../chat/ChatShell';
+import { companionTab, type PreviewTabSpec, type WorkbenchFeatured } from '../chat/preview/spec';
 import type { ComposerAddon } from '../chat/ComposerControls';
 import type { ComposerSession, ComposerState } from '../chat/drafts/session';
 import type { FollowupAnchor } from '../chat/drafts/store';
 import type { ThreadTurn } from '../chat/thread/threadStore';
 import { ResearchDockLip } from './ResearchDockLip';
-import { ResearchChatPane } from './ResearchChatPane';
 import { ResearchReadOnlyBanner, researchContextHint } from './ResearchConversation';
-import { isNewerResearchTask, researchApi, type ResearchTask } from './api';
+import { isNewerResearchTask, researchApi, researchPath, researchStatuses, type ResearchTask } from './api';
 import { nodeStatuses, type ResearchMap } from './mapApi';
 
 export function useResearchChat({
   conversationId, archived, checkingArchive, domainRevision, eventRevision,
-  composerState, composerSession, active,
+  composerState, composerSession, active, openCompanion,
 }: {
   conversationId?: string;
   archived: boolean;
@@ -26,9 +25,9 @@ export function useResearchChat({
   composerState: ComposerState;
   composerSession: ComposerSession;
   active?: ThreadTurn;
+  openCompanion?: (spec: PreviewTabSpec) => void;
 }) {
   const [searchParams, setSearchParams] = useSearchParams();
-  const [requestedTopic, requestTopic] = useState<{ id: string }>();
   const [researchRevision, setResearchRevision] = useState(0);
   const pending = composerState.record?.pending;
   const rejectedActivation = pending?.intent === 'research' && pending.state === 'rejected' ? pending.id : '';
@@ -37,11 +36,6 @@ export function useResearchChat({
     domainRevision + ':' + eventRevision + ':' + researchRevision + ':' + rejectedActivation
       + ':' + (composerState.completed?.intent === 'research' ? composerState.completed.id : ''),
   );
-  const [researchTab, setResearchTab] = useState<{ taskId: string; selected: boolean } | null>(null);
-  const tabId = useId();
-  const strip = useRef<HTMLButtonElement>(null);
-  const conversationTab = useRef<HTMLButtonElement>(null);
-  const openedResearchTab = useRef<HTMLButtonElement>(null);
   const [controlledResearch, setControlledResearch] = useState<ResearchTask | null>(null);
   const loadedResearch = conversationId && research.data &&
     (research.data.conversation_role || research.data.home_conversation_id === conversationId) ? research.data : null;
@@ -60,17 +54,25 @@ export function useResearchChat({
     ?? researchTask?.head.branch_id
     ?? researchTask?.write_branch_id
     ?? researchTask?.main_branch_id;
-  const hasResearchTab = Boolean(!archived && !checkingArchive && researchTask && researchTab?.taskId === researchTask.id);
-  const showResearch = hasResearchTab && researchTab?.selected;
-  function selectResearchTab(selected: boolean) {
-    if (!researchTask) return;
-    setResearchTab({ taskId: researchTask.id, selected });
-    requestAnimationFrame(() => (selected ? openedResearchTab.current : conversationTab.current)?.focus({ preventScroll: true }));
+  const branchName = researchTask?.conversation_branch_name ?? researchTask?.viewed_branch_name ?? researchTask?.write_branch_name ?? 'main';
+  const routes = { map: '研究地图', brief: '简报与方法', experiments: '独立实验', deliveries: '研发成果' };
+  function shortcut(task: ResearchTask, tab: keyof typeof routes, node?: string) {
+    const query = new URLSearchParams({ tab });
+    if (conversationBranchId) query.set('branch', conversationBranchId);
+    if (node) query.set('node', node);
+    return companionTab('research', researchPath(task.id) + '?' + query,
+      '研发工作台 · ' + task.title, routes[tab] + ' · 分支 ' + branchName);
   }
-  function closeResearchTab() {
-    setResearchTab(null);
-    requestAnimationFrame(() => strip.current?.focus({ preventScroll: true }));
-  }
+  const count = researchTask?.workbench?.counts?.map_nodes;
+  const workbenchShortcut: WorkbenchFeatured | undefined = researchTask && !archived && !checkingArchive ? {
+    title: researchTask.title, branch: branchName,
+    description: researchStatuses[researchTask.status] + ' · 研究地图 V' + researchTask.head.number
+      + (count == null ? '' : '（' + count + ' 节点）'),
+    main: shortcut(researchTask, 'map'),
+    actions: (Object.keys(routes) as (keyof typeof routes)[]).map(tab => ({
+      label: routes[tab], spec: shortcut(researchTask, tab),
+    })),
+  } : undefined;
   const intent=searchParams.get('followup_intent');
   const experiment=intent==='experiment';
   const followupId = searchParams.get('followup_node');
@@ -123,13 +125,11 @@ export function useResearchChat({
 
   const topBannerSlot = researchTask && readOnly && conversationId && !archived
     ? <ResearchReadOnlyBanner key={conversationId} task={researchTask} conversationId={conversationId} onChanged={researchChanged} onRefresh={refreshResearch} />
-    : researchTask && !readOnly && <ResearchDockLip ref={strip} key={researchTask.id} task={researchTask}
+    : researchTask && !readOnly && <ResearchDockLip key={researchTask.id} task={researchTask}
     isRunning={active?.status === 'running'}
     workingElsewhereBranch={workingElsewhere ? (activeResearch?.branch_name ?? '原分支') : null}
-    onOpenPanel={() => selectResearchTab(true)} onOpenTopic={(id) => {
-      requestTopic({ id });
-      selectResearchTab(true);
-    }} onChanged={researchChanged} />;
+    onOpenWorkbench={tab => openCompanion?.(shortcut(researchTask, tab))}
+    onOpenTopic={id => openCompanion?.(shortcut(researchTask, 'map', id))} onChanged={researchChanged} />;
 
   const composerContextSlot = followupId && <div className="mb-2 flex min-w-0 items-center gap-2 rounded-[11px] border border-[#cde0d8] bg-[#eef5f2] px-3 py-1.5 text-xs text-brand">
     <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
@@ -140,8 +140,8 @@ export function useResearchChat({
   </div>;
 
   const menu: ComposerAddon[] = [];
-  if (researchTask) menu.push({ label: '查看研发简报', description: '展开本会话研发面板', icon: FlaskConical,
-    activate: () => selectResearchTab(true) });
+  if (researchTask) menu.push({ label: '在右侧查看研发工作台', description: '打开当前任务简报、研究地图与独立实验', icon: FlaskConical,
+    activate: () => openCompanion?.(shortcut(researchTask, 'brief')) });
   else if (!researchMode) menu.push({ label: '研发模式', description: '以研究目标启动深度调研与地图验证', icon: FlaskConical,
     disabled: research.loading || !composerState.ready || Boolean(composerState.record?.pending),
     activate: () => composerSession.edit({ researchMode: true }) });
@@ -151,55 +151,6 @@ export function useResearchChat({
     <span>研发模式</span> <X size={13} aria-hidden="true" />
   </Button> : null;
 
-  const workspaceViewSlot: ChatSlots['workspaceViewSlot'] = ({ transcript, drawerToggle, evidence, narrowEvidence }) => (
-    <div className="flex min-h-0 w-full flex-1 flex-col overflow-hidden">
-    {hasResearchTab && <div className="workspace-tabs flex shrink-0 items-center gap-1 border-b border-line bg-white px-3 py-1.5" inert={narrowEvidence}>
-    <div className="flex gap-1" role="tablist" aria-label="工作区标签页"
-      onKeyDown={(event) => {
-        if ((event.target as HTMLElement).getAttribute('role') !== 'tab' || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-        event.preventDefault();
-        selectResearchTab(event.key === 'Home' ? false : event.key === 'End' ? true : !showResearch);
-      }}>
-      <button type="button" ref={conversationTab} role="tab" id={`${tabId}-chat`} aria-controls={`${tabId}-chat-panel`}
-        aria-selected={!showResearch} tabIndex={showResearch ? -1 : 0} data-active={!showResearch || undefined}
-        className="evidence-tab flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs" onClick={() => selectResearchTab(false)}>
-        <MessageSquare size={14} aria-hidden="true" /> 会话
-      </button>
-      <div data-active={showResearch || undefined} className="evidence-tab flex items-center rounded-lg">
-        <button type="button" ref={openedResearchTab} role="tab" id={`${tabId}-research`} aria-controls={`${tabId}-research-panel`}
-          aria-selected={Boolean(showResearch)} tabIndex={showResearch ? 0 : -1}
-          className="flex items-center gap-1.5 rounded-lg py-1.5 pl-2.5 pr-1 text-xs" onClick={() => selectResearchTab(true)}>
-          <FlaskConical size={14} aria-hidden="true" /> 研发任务
-        </button>
-        <button type="button" className="mr-1 rounded-md p-1 text-control hover:bg-sidebar" aria-label="关闭研发任务标签"
-          onClick={closeResearchTab}><X size={13} aria-hidden="true" /></button>
-      </div>
-    </div>
-    {showResearch && drawerToggle}
-    </div>}
-      <div className="workspace-split relative flex min-h-0 w-full flex-1 overflow-hidden">
-        <div className={`min-h-0 min-w-0 flex-1 flex-col ${showResearch ? 'hidden' : 'flex'}`}
-          role={hasResearchTab ? 'tabpanel' : undefined} id={`${tabId}-chat-panel`}
-          aria-labelledby={hasResearchTab ? `${tabId}-chat` : undefined} inert={Boolean(showResearch)}>
-          {transcript(Boolean(showResearch))}
-        </div>
-    {hasResearchTab && researchTask && <div role="tabpanel" id={`${tabId}-research-panel`} aria-labelledby={`${tabId}-research`}
-      className={`scrollbar-subtle min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain ${showResearch ? '' : 'hidden'}`}
-      inert={!showResearch || (narrowEvidence)}>
-      <ResearchChatPane
-        key={researchTask.id}
-        task={researchTask}
-        conversationId={conversationId}
-        activeRun={active}
-        onRunChanged={refreshResearch}
-        onOpenChat={() => selectResearchTab(false)}
-        requestedTopic={requestedTopic}
-      />
-    </div>}
-        {evidence}
-      </div>
-    </div>
-  );
   const context = followupNode ? [
     experiment?'【针对节点《'+followupNode.question+'》起草或推进独立实验】请补齐五项实验设计，区分公开输入与仅裁判可见的留出真值，提交评测裁判草稿供我审阅。':'【追问地图议题】', '节点 ID：' + followupNode.id, '主题：' + followupNode.question,
     '状态：' + (nodeStatuses[followupNode.status] ?? followupNode.status),
@@ -211,7 +162,7 @@ export function useResearchChat({
       taskId: researchTask.id, branchId: researchTask.conversation_branch_id,
       branchName: researchTask.conversation_branch_name ?? researchTask.viewed_branch_name ?? '当前分支',
     } : undefined,
-    topBannerSlot, composerContextSlot, workspaceViewSlot, menu, researchChip,
+    topBannerSlot, composerContextSlot, workbenchShortcut, refreshResearch, researchRevision, menu, researchChip,
     submission: {
       intent: startingResearch ? 'research' as const : undefined,
       label: startingResearch ? '开始研发' : undefined,

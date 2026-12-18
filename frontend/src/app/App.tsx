@@ -1,3 +1,5 @@
+import { isCompanionWindow } from '../shared/companion/bridge';
+import { CompanionBridgeMount } from './CompanionBridgeMount';
 import { LayoutContext, useWorkspaceLayout } from '../shared/ui/layoutPreferences';
 import { ResizeHandle } from '../shared/ui/ResizeHandle';
 import {AuthProvider, AccountBar} from './AuthProvider'
@@ -54,6 +56,16 @@ const navigationStyle =
   'flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm text-ink hover:bg-[#eceef0] hover:no-underline [&.active]:bg-[#e6f0ec] [&.active]:font-medium [&.active]:text-brand max-md:gap-1.5 max-md:px-2 max-md:text-xs [&>svg]:shrink-0';
 
 function WorkspaceLayout() {
+  return isCompanionWindow() ? <CompanionShell /> : <FullWorkspaceLayout />;
+}
+
+function CompanionShell() {
+  const [version, setVersion] = useState(0);
+  const refresh = useCallback(() => setVersion(value => value + 1), []);
+  return <CompanionBridgeMount workspace={{ version, refresh }} />;
+}
+
+function FullWorkspaceLayout() {
   const layout = useWorkspaceLayout();
   const { pathname } = useLocation();
   const [showRecent, setShowRecent] = useState(false);
