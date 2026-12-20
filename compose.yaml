@@ -35,6 +35,12 @@ x-backend: &backend
     MODEL_FALLBACK_CAPACITY_PATH: "${MODEL_FALLBACK_CAPACITY_PATH:-}"
     # 生产数据仅挂命名卷，开发宿主路径由 compose.dev.yaml 覆盖。
     WORKSPACE_ROOT: /data/agent-workspace
+    COMPUTE_ASSETS_ROOT: /data/compute-assets
+    EXTERNAL_DOWNLOADS_ENABLED: "${EXTERNAL_DOWNLOADS_ENABLED:-true}"
+    ASSET_MAX_UPLOAD_BYTES: "${ASSET_MAX_UPLOAD_BYTES:-4294967296}"
+    ASSET_MAX_CONCURRENT_DOWNLOADS: "${ASSET_MAX_CONCURRENT_DOWNLOADS:-2}"
+    HF_TOKEN: "${HF_TOKEN:-}"
+    MODELSCOPE_TOKEN: "${MODELSCOPE_TOKEN:-}"
     SOURCE_STORAGE_ROOT: /data/agent-workspace/uploads/originals
     SKILLS_DIRECTORY: /workspace/skills
     CELERY_BROKER_URL: redis://redis:6379/0
@@ -47,6 +53,7 @@ x-backend: &backend
     SANDBOX_DEFAULT_TIMEOUT_SECONDS: ${SANDBOX_DEFAULT_TIMEOUT_SECONDS:-30}
   volumes:
     - agent-workspace:/data/agent-workspace
+    - compute-assets:/data/compute-assets
     - agent-skills:/workspace/skills
     - agent-mcp:/workspace/mcp
   init: true
@@ -60,6 +67,7 @@ services:
       <<: *backend-environment
       MODEL_CALLS_ENABLED: "false"
       WEB_SEARCH_EXTERNAL_ENABLED: "false"
+      EXTERNAL_DOWNLOADS_ENABLED: "false"
     volumes:
       - source-data:/data/sources:ro
       - agent-workspace:/data/agent-workspace
@@ -174,6 +182,7 @@ networks:
     internal: true
 
 volumes:
+  compute-assets:
   agent-workspace:
   agent-skills:
   agent-mcp:

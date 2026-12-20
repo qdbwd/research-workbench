@@ -13,6 +13,12 @@ knowledgeops_agent/
 │   ├── routes/           会话、知识、材料、研发、学习、记忆、进化、权限、系统等 HTTP 接口
 │   ├── runs/             领取、队列、执行、取消、恢复、事件、任务摘要和用户引导
 │   └── lifecycle/        保存意图、依赖图、详情/资产/配置历史及受管文件的分阶段回收
+├── assets/               独立计算资产仓与受控下载（0077，ADR 0049）
+│   ├── contracts.py       分片、资产、审批、下载与策略的请求和响应模型
+│   ├── vault.py、uploads.py、sampler.py  同卷发布、分片会话与有界预览
+│   ├── service.py         配额、设置、清理、历史摘要与孤儿回收
+│   ├── downloaders.py、jobs.py  三源传输、审批队列与材料分流
+│   └── tools.py           仅研发主运行可用的资产查询及下载申请
 ├── harness/              模型—工具循环及运行控制
 │   ├── runtime/          Agent 装配（Feature Pack）、状态、控制中间件、冻结资源
 │   ├── models/           模型网关、LangChain 适配、供应商协议、响应检查

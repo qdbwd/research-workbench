@@ -6,5 +6,10 @@
 from sqlalchemy import text
 
 
-def lock_control(session):
+def lock_control(session, scope=None):
+    if scope == "compute_assets_quota":
+        session.execute(text("SELECT pg_advisory_xact_lock(748616002, 77)"))
+        return
+    if scope is not None:
+        raise ValueError("unknown control lock")
     session.execute(text("SELECT pg_advisory_xact_lock(748616002)"))

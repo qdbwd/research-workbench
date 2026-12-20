@@ -11,7 +11,7 @@ import os
 import signal
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
-from threading import Event, Semaphore, Thread
+from threading import Event, Lock, Semaphore, Thread
 from time import monotonic
 from uuid import uuid4
 
@@ -477,6 +477,72 @@ def _retry_experiment_dispatches(services: Services) -> None:
         services.dispatch_research_experiment(attempt_id)
 
 
+@contextmanager
+def download_pool(services, stop, check_live):
+    """独占 worker 租约内轮询 PG。守护线程受独立槽约束，退出不会触发 executor 全局 join。"""
+    from celery.signals import worker_shutting_down
+
+    jobs = services.downloads
+    jobs.recover()
+    limit = services.settings.asset_max_concurrent_downloads
+    _download_slot = Semaphore(limit)
+    _download_pool: dict[str, Thread] = {}
+    pool_lock = Lock()
+
+    def shutdown(**_):
+        stop.set()
+
+    def run(key):
+        try:
+            jobs.execute(key, stop)
+        except Exception as exc:
+            logger.warning("download interrupted (%s)", type(exc).__name__)
+        finally:
+            _download_slot.release()
+
+    def dispatch():
+        while not stop.is_set():
+            try:
+                check_live()
+                with pool_lock:
+                    for key in list(_download_pool):
+                        if not _download_pool[key].is_alive():
+                            del _download_pool[key]
+                    full = len(_download_pool) >= limit
+                if full:
+                    stop.wait(1)
+                    continue
+                for key in jobs.queued(limit):
+                    with pool_lock:
+                        if stop.is_set() or key in _download_pool or not _download_slot.acquire(False):
+                            continue
+                        thread = Thread(target=run, args=(key,), name="asset-download", daemon=True)
+                        try:
+                            thread.start()
+                        except Exception:
+                            _download_slot.release()
+                            raise
+                        _download_pool[key] = thread
+            except Exception as exc:
+                logger.warning("download dispatch unavailable (%s)", type(exc).__name__)
+            stop.wait(1)
+
+    scheduler = Thread(target=dispatch, name="asset-dispatch", daemon=True)
+    worker_shutting_down.connect(shutdown, weak=False)
+    scheduler.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        worker_shutting_down.disconnect(shutdown)
+        deadline = monotonic() + 2.8
+        scheduler.join(timeout=1)
+        with pool_lock:
+            pending = tuple(_download_pool.values())
+        for thread in pending:
+            thread.join(timeout=max(0, deadline - monotonic()))
+
+
 def main() -> None:
     """先取得独占租约并中断遗留运行，再启动一个根任务消费者。"""
     from knowledgeops_agent.retrieval.indexing import recover_interrupted_rag_jobs
@@ -535,16 +601,17 @@ def main() -> None:
             watcher = Thread(target=watch_lease, name="worker-lease", daemon=True)
             watcher.start()
             try:
-                app.worker_main(
-                    [
-                        "worker",
-                        "--pool=threads",
-                        f"--concurrency={_services.settings.worker_concurrency}",
-                        f"--loglevel={_services.settings.app_log_level.upper()}",
-                        "--without-gossip",
-                        "--without-mingle",
-                    ]
-                )
+                with download_pool(_services, stop_watchdog, check_live):
+                    app.worker_main(
+                        [
+                            "worker",
+                            "--pool=threads",
+                            f"--concurrency={_services.settings.worker_concurrency}",
+                            f"--loglevel={_services.settings.app_log_level.upper()}",
+                            "--without-gossip",
+                            "--without-mingle",
+                        ]
+                    )
             finally:
                 stop_watchdog.set()
                 watcher.join(timeout=5)

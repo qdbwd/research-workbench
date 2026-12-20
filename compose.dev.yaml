@@ -5,6 +5,7 @@ x-development: &development
   build: {context: ., target: toolchain}
   volumes: !override
     - .:/workspace
+    - compute-assets:/data/compute-assets
     - ${AGENT_WORKSPACE_HOST:-./data/agent-workspace}:/data/agent-workspace
     - ${SKILLS_HOST_DIRECTORY:-./skills}:/workspace/skills
     - ./mcp:/workspace/mcp
@@ -24,6 +25,7 @@ services:
     environment:
       <<: *test-environment
       MODEL_CALLS_ENABLED: "false"
+      EXTERNAL_DOWNLOADS_ENABLED: "false"
       WEB_SEARCH_EXTERNAL_ENABLED: "false"
   dev:
     <<: *development
@@ -40,6 +42,9 @@ services:
     environment: !override
       KNOWLEDGEOPS_DEV_CONTAINER: "1"
       KNOWLEDGEOPS_DEV_CONFIG_SOURCE: dotenv-v2
+      COMPUTE_ASSETS_ROOT: /data/compute-assets
+      # dev.py 每次从 .env 装载 EXTERNAL_DOWNLOADS_ENABLED、ASSET_MAX_UPLOAD_BYTES、
+      # ASSET_MAX_CONCURRENT_DOWNLOADS、HF_TOKEN、MODELSCOPE_TOKEN，避免固化密钥快照。
     ports:
       - "127.0.0.1:${KNOWLEDGEOPS_PORT:-8787}:5173"
   # 覆盖文件不启用这些部署服务；生产模式直接使用 compose.yaml。

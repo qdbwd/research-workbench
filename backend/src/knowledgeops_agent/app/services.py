@@ -57,6 +57,7 @@ class Services:
         self.jobs.sandbox_enabled = self.settings.sandbox_available
         self.jobs.sandbox_default_timeout_seconds = self.settings.sandbox_default_timeout_seconds
         self.jobs.experiment_ledger = self.gateway.ledger
+        self.jobs.asset_services = lambda: (self.assets, self.downloads)
         self.jobs.dispatch_experiment = self.dispatch_research_experiment
         self.sessions.configure(info={
             **self.sessions.kw.get("info", {}),
@@ -70,6 +71,30 @@ class Services:
         from knowledgeops_agent.app.runs.queue import create_queue
 
         return create_queue(self.settings.celery_broker_url)
+
+    @cached_property
+    def assets(self):
+        from knowledgeops_agent.assets.service import ComputeAssetService
+
+        return ComputeAssetService(self)
+
+    @cached_property
+    def uploads(self):
+        from knowledgeops_agent.assets.uploads import ChunkedUploadService
+
+        return ChunkedUploadService(self.assets)
+
+    @cached_property
+    def downloads(self):
+        from knowledgeops_agent.assets.jobs import DownloadJobService
+
+        return DownloadJobService(self)
+
+    @cached_property
+    def download_settings(self):
+        from knowledgeops_agent.assets.service import DownloadSettingsService
+
+        return DownloadSettingsService(self)
 
     def dispatch_research_experiment(self, attempt_id: str) -> bool:
         if not self.settings.sandbox_available:

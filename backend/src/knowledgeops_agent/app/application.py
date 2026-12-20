@@ -261,6 +261,14 @@ def create_app(*, services: Services | None = None, publish_jobs: bool = True) -
         return response
 
     from knowledgeops_agent.app.attachments import AttachmentConflict
+    from knowledgeops_agent.assets import AssetError
+
+    @app.exception_handler(AssetError)
+    async def asset_failure(request, error):
+        return JSONResponse(status_code=error.status, content={
+            "code": error.code, "error_code": error.code, **error.details,
+            "request_id": getattr(request.state, "request_id", ""),
+        })
 
     @app.exception_handler(AttachmentConflict)
     async def attachment_conflict(request, error):

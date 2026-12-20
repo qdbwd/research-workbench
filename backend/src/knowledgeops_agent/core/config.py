@@ -38,6 +38,16 @@ class Settings(BaseSettings):
     database_url: str = Field(default="", repr=False)
     accounting_database_url: str = Field(default="", repr=False)
     source_storage_root: Path = Path("/data/sources")
+    compute_assets_root: Path = Path("/data/compute-assets")
+    external_downloads_enabled: bool = True
+    asset_max_upload_bytes: int = Field(default=4 * 1024**3, ge=1)
+    asset_max_concurrent_downloads: int = Field(default=2, ge=1, le=32)
+    hf_token: SecretStr = SecretStr("")
+    modelscope_token: SecretStr = SecretStr("")
+
+    def asset_secrets(self):
+        return [v.get_secret_value() for v in (self.hf_token, self.modelscope_token) if v]
+
     # Compose 显式启用；库级测试/旧部署未设置时保留原存储合同。
     workspace_root: Path | None = None
     # 无有效共享凭据时实验不可执行，历史读取不受影响。
@@ -335,6 +345,7 @@ def create_gateway(settings: Settings):
         settings.auth_session_secret.get_secret_value(),
         settings.model_fallback_api_key.get_secret_value(),
         settings.github_token.get_secret_value(),
+        *settings.asset_secrets(),
         settings.tavily_api_key.get_secret_value(),
         settings.brave_search_api_key.get_secret_value(),
         settings.sandbox_token.get_secret_value(),

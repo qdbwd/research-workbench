@@ -94,6 +94,7 @@ class SourceService:
         root_id: str | None = None,
         record_run_capture: bool = False,
         session=None,
+        prepared_original=None,
     ) -> dict:
         """导入文本并按 2400 字符建立可定位片段；相同来源/内容不重复版本。
 
@@ -133,7 +134,10 @@ class SourceService:
             )
             claim_source(session, source.id, conversation_id=conversation_id, root_id=root_id,
                          record_run_capture=record_run_capture)
-            if kind != "web":
+            if prepared_original is not None:
+                # 受控下载在事务外持安装租约写盘，此处只核对同一原件仍在位。
+                key = prepared_original(digest)
+            elif kind != "web":
                 # 保存意图通过后才安装原件；安装到版本提交期间与回收共用控制锁。
                 _, key = self._store_original(raw_bytes if raw_bytes is not None else content.encode("utf-8"), session=session)
             version = session.scalar(

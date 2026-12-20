@@ -42,6 +42,8 @@ class LifecycleMaintenance:
         self.memory_trash_scan_after = None
         self.web_snapshots_scan_after = None
         self.chat_attachments_scan_after = None
+        self.vault_scan_after = None
+        self.compute_assets = None
         self.skill_manager = skill_manager
         self.mcp_manager = mcp_manager
         store = self.sessions.kw.get("info", {}).get("file_store")
@@ -70,13 +72,15 @@ class LifecycleMaintenance:
             retry_seconds=settings.lifecycle_retry_seconds, retention_days=settings.lifecycle_retention_days,
             event_bridge=services.event_bridge, checkpoint_cache=services.checkpoint_cache, usage_reader=usage,
         )
-        return cls(details, enabled=settings.lifecycle_cleanup_enabled,
+        instance = cls(details, enabled=settings.lifecycle_cleanup_enabled,
                    scan_interval_seconds=settings.lifecycle_scan_interval_seconds,
                    job_retention_days=settings.lifecycle_job_retention_days, run_service=services.jobs,
                    temporary_roots=[path for path in (settings.workspace_root, services.sources.storage_root) if path],
                    temporary_grace_seconds=settings.lifecycle_temporary_grace_seconds,
                    skill_manager=SkillManagement(services.sessions, resource_path("SKILLS_DIRECTORY", managed_resource_root("skills"))),
                    mcp_manager=MCPManagement(services.sessions))
+        instance.compute_assets = services.assets
+        return instance
 
     def tick(self) -> dict:
         """每次最多推进一个删除步骤和一个 6 阶段 L3 定时扫描批次；关闭自动扫描不遗弃已接受的作业。"""
@@ -87,6 +91,13 @@ class LifecycleMaintenance:
             result["evolution_jobs"] = self._expire_evolution_jobs()
             result["memory_trash"] = self._expire_memory_trash()
             result["chat_attachments"] = self._expire_chat_attachments()
+            if self.compute_assets and (not self.vault_scan_after or self.vault_scan_after <= self.now()):
+                try:
+                    result["compute_assets"] = self.compute_assets.maintain(self.now())
+                    self.vault_scan_after = self.now() + timedelta(seconds=900)
+                except Exception as exc:
+                    result["compute_assets"] = {"error": type(exc).__name__}
+                    self.vault_scan_after = self.now() + timedelta(seconds=self.jobs.retry_seconds)
             result["web_snapshots"] = self._expire_web_snapshots()
         if self.skill_manager is not None:
             try:

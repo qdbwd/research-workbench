@@ -240,6 +240,7 @@ class Readiness:
         result = {
             "status": status,
             "checked_at": time.time(),
+            "compute_assets": _probe(lambda: self.services.assets.readiness()),
             "layers": {
                 "process": {"ok": True, "detail": "API 进程可响应"},
                 "foundation": {

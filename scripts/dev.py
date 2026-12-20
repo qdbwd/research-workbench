@@ -96,9 +96,15 @@ def build_environment(env_file: Path, inherited: Mapping[str, str]) -> dict[str,
             )
     environment.setdefault("CELERY_BROKER_URL", "redis://redis:6379/0")
     environment.setdefault("TEST_REDIS_URL", "redis://redis:6379/15")
+    environment.setdefault("EXTERNAL_DOWNLOADS_ENABLED", "true")
+    environment.setdefault("ASSET_MAX_UPLOAD_BYTES", "4294967296")
+    environment.setdefault("ASSET_MAX_CONCURRENT_DOWNLOADS", "2")
+    environment.setdefault("HF_TOKEN", "")
+    environment.setdefault("MODELSCOPE_TOKEN", "")
     # 与 Compose 工作区挂载及备份合同一致；不把用户填错的内部目录变成另一个工作区。
     for variable, default in {
         "WORKSPACE_ROOT": "/data/agent-workspace",
+        "COMPUTE_ASSETS_ROOT": "/data/compute-assets",
         "SOURCE_STORAGE_ROOT": "/data/agent-workspace/uploads/originals",
     }.items():
         environment[variable] = inherited.get(variable, default)

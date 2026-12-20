@@ -2179,3 +2179,118 @@ class WebSearchSnapshot(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, server_default=text("now()"))
     expired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ComputeAsset(Base):
+    __tablename__ = "compute_assets"
+    __table_args__ = (
+        CheckConstraint("category IN ('dataset','model','package')"),
+        CheckConstraint("storage_kind IN ('file','bundle')"),
+        CheckConstraint("status IN ('ready','evicted','deleted')"),
+        CheckConstraint("byte_size >= 0 AND file_count >= 1"),
+        CheckConstraint("origin_type IN ('upload','direct_url','huggingface','modelscope')"),
+        Index("ix_compute_assets_status_cat_created", "status", "category", text("created_at DESC")),
+        Index("ix_compute_assets_sha256", "content_sha256"),
+        Index("ix_compute_assets_origin_lookup", "origin_type", "origin_uri", "origin_ref"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    name: Mapped[str] = mapped_column(Text)
+    category: Mapped[str] = mapped_column(Text)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    tags: Mapped[list] = mapped_column(JSONB, default=list)
+    storage_kind: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text, default="ready")
+    byte_size: Mapped[int] = mapped_column(BigInteger)
+    file_count: Mapped[int] = mapped_column(Integer)
+    content_sha256: Mapped[str] = mapped_column(String(64))
+    storage_relpath: Mapped[str | None] = mapped_column(Text)
+    manifest_relpath: Mapped[str | None] = mapped_column(Text)
+    origin_type: Mapped[str] = mapped_column(Text)
+    origin_uri: Mapped[str | None] = mapped_column(Text)
+    origin_ref: Mapped[str | None] = mapped_column(Text)
+    allow_patterns: Mapped[list] = mapped_column(JSONB, default=list)
+    preview_json: Mapped[dict] = mapped_column(JSONB, default=dict)
+    evicted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AssetUploadSession(Base):
+    __tablename__ = "asset_upload_sessions"
+    __table_args__ = (
+        CheckConstraint("category IN ('dataset','model','package')"),
+        CheckConstraint("expected_bytes > 0 AND chunk_size > 0 AND received_bytes BETWEEN 0 AND expected_bytes"),
+        CheckConstraint("status IN ('uploading','completing','completed','cancelled','expired')"),
+        Index("ix_asset_upload_sessions_status_exp", "status", "expires_at"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    name: Mapped[str] = mapped_column(Text)
+    category: Mapped[str] = mapped_column(Text)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    tags: Mapped[list] = mapped_column(JSONB, default=list)
+    filename: Mapped[str] = mapped_column(Text)
+    expected_bytes: Mapped[int] = mapped_column(BigInteger)
+    chunk_size: Mapped[int] = mapped_column(Integer)
+    received_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
+    received_chunks: Mapped[list] = mapped_column(JSONB, default=list)
+    temp_relpath: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text, default="uploading")
+    asset_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("compute_assets.id", ondelete="SET NULL"))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ExternalDownloadJob(Base):
+    __tablename__ = "external_download_jobs"
+    __table_args__ = (
+        CheckConstraint("target_domain IN ('reading_source','compute_asset')"),
+        CheckConstraint("provider IN ('direct_url','huggingface','modelscope')"),
+        CheckConstraint("status IN ('awaiting_approval','queued','downloading','verifying','completed','failed','cancelled','rejected')"),
+        CheckConstraint("requested_by IN ('user','agent')"),
+        CheckConstraint("reserved_bytes >= 0 AND downloaded_bytes >= 0 AND estimated_bytes >= 0"),
+        CheckConstraint("asset_category IN ('dataset','model','package')"),
+        Index("ix_ext_dl_jobs_status_created", "status", text("created_at DESC")),
+        Index("ix_ext_dl_jobs_conv", "conversation_id"),
+        Index("uq_ext_dl_jobs_op_id", "operation_id", unique=True, postgresql_where=text("operation_id IS NOT NULL")),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    target_domain: Mapped[str] = mapped_column(Text)
+    provider: Mapped[str] = mapped_column(Text)
+    asset_category: Mapped[str | None] = mapped_column(Text)
+    uri: Mapped[str] = mapped_column(Text)
+    display_name: Mapped[str] = mapped_column(Text)
+    revision: Mapped[str | None] = mapped_column(Text)
+    allow_patterns: Mapped[list] = mapped_column(JSONB, default=list)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    operation_id: Mapped[str | None] = mapped_column(String(128))
+    requested_by: Mapped[str] = mapped_column(Text)
+    conversation_id: Mapped[str | None] = mapped_column(String(36))
+    research_task_id: Mapped[str | None] = mapped_column(String(36))
+    status: Mapped[str] = mapped_column(Text)
+    preflight_json: Mapped[dict] = mapped_column(JSONB, default=dict)
+    estimated_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    reserved_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
+    downloaded_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
+    generation: Mapped[int] = mapped_column(Integer, default=1)
+    result_source_id: Mapped[str | None] = mapped_column(String(36))
+    result_asset_id: Mapped[str | None] = mapped_column(String(36))
+    redownload_asset_id: Mapped[str | None] = mapped_column(String(36))
+    error_code: Mapped[str | None] = mapped_column(Text)
+    error_message: Mapped[str | None] = mapped_column(Text)
+    rejection_reason: Mapped[str | None] = mapped_column(Text)
+    digest_changed: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class ExternalDownloadSettings(Base):
+    __tablename__ = "external_download_settings"
+    __table_args__ = (
+        CheckConstraint("id = 1"),
+        CheckConstraint("auto_approve_max_bytes >= 0 AND vault_quota_bytes >= 104857600 AND revision >= 1"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    allowed_domains: Mapped[list] = mapped_column(JSONB)
+    hf_mirror_url: Mapped[str | None] = mapped_column(Text)
+    auto_approve_max_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
+    vault_quota_bytes: Mapped[int] = mapped_column(BigInteger, default=53687091200)
+    revision: Mapped[int] = mapped_column(Integer, default=1)

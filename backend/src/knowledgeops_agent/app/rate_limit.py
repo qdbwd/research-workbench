@@ -46,9 +46,15 @@ def _normalize_ip(value: str) -> IPv4Address | IPv6Address:
 
 
 async def bucket(request: Request) -> str | None:
+    path = request.scope["path"]
+    if request.method == "PUT" and re.fullmatch(r"/api/compute-assets/uploads/[^/]+/chunks/[0-9]+", path):
+        return "asset_chunk"
+    if request.method in {"POST", "DELETE", "PATCH", "PUT"} and re.fullmatch(
+        r"/api/(?:downloads|compute-assets)(?:/.*)?", path
+    ):
+        return "write"
     if request.method != "POST":
         return None
-    path = request.scope["path"]
     if path == LOGIN:
         return "login"
     if WRITE.fullmatch(path):
@@ -117,7 +123,7 @@ class RateLimiter:
 
     def check(self, name: str, ip: str) -> int:
         limit = (
-            self.settings.rate_limit_login_per_minute
+            600 if name == "asset_chunk" else self.settings.rate_limit_login_per_minute
             if name == "login"
             else self.settings.rate_limit_write_per_minute
         )
@@ -126,7 +132,7 @@ class RateLimiter:
                 raise RedisError()
             count, ttl = self.redis.eval(WINDOW, 1, f"{self.prefix}:ratelimit:v1:{name}:{ip}")
         except (RedisError, OSError):
-            if name == "write":
+            if name in {"write", "asset_chunk"}:
                 # 未配置或连续不可用时，每个实例每分钟最多一条，避免逐请求刷屏。
                 with self.lock:
                     now = monotonic()

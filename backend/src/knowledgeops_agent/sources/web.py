@@ -188,6 +188,7 @@ def extract_pdf_text_in_memory(
     data: bytes,
     *,
     max_pages: int = 40,
+    min_chars: int = 80,
     fallback_title: str = "",
 ) -> tuple[str, dict[str, Any]]:
     """纯内存 pypdf 文本层提取；严禁调用 _ocr_page / pypdfium2 / _PDFIUM_LOCK。"""
@@ -228,7 +229,7 @@ def extract_pdf_text_in_memory(
             extracted_chars += len(text)
             sections.append(f"## Page {idx + 1}\n\n{text}")
 
-    if extracted_chars < 80:
+    if extracted_chars < min_chars:
         return "", {
             "status": "scanned_pdf_unsupported",
             "message": SCANNED_PDF_UNSUPPORTED_MESSAGE,

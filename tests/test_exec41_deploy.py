@@ -24,10 +24,20 @@ def test_s17_mounts():
         assert prod["services"][name]["restart"] == "unless-stopped"
     assert "volumes: !override" in dev
     mounts = yaml.load(dev, Loader=ComposeLoader)["services"]["dev"]["volumes"]
-    assert (
-        len(mounts) == 8
-        and "${AGENT_WORKSPACE_HOST:-./data/agent-workspace}:/data/agent-workspace" in mounts
-    )
+    assert len(mounts) == 9
+    assert set(mounts) == {
+        ".:/workspace",
+        "${AGENT_WORKSPACE_HOST:-./data/agent-workspace}:/data/agent-workspace",
+        "${SKILLS_HOST_DIRECTORY:-./skills}:/workspace/skills",
+        "./mcp:/workspace/mcp",
+        "uv-cache:/root/.cache/uv",
+        "python-venv:/workspace/.venv",
+        "node-modules:/workspace/frontend/node_modules",
+        "browser-cache:/root/.cache/ms-playwright",
+        "compute-assets:/data/compute-assets",
+    }
+    for name in ("api", "worker"):
+        assert "compute-assets:/data/compute-assets" in prod["services"][name]["volumes"]
 
 
 def test_s18_existing_test_catalog(monkeypatch):

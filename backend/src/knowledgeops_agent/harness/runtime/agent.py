@@ -14,6 +14,11 @@ from langchain.agents import create_agent
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from knowledgeops_agent.app.runs.guidance import GuidanceMiddleware
+from knowledgeops_agent.assets.tools import (
+    inspect_compute_asset,
+    list_compute_assets,
+    request_external_download,
+)
 from knowledgeops_agent.harness.browser.tools import BROWSER_TOOLS
 from knowledgeops_agent.harness.context.assembly import assemble_system_prompt
 from knowledgeops_agent.harness.context.continuity import (
@@ -160,6 +165,9 @@ LOCAL_TOOLS = {
         wait_learning_input,
         propose_learning_framework,
         update_plan,
+        list_compute_assets,
+        inspect_compute_asset,
+        request_external_download,
         set_research_focus,
         submit_research_delivery,
         create_experiment_series,
