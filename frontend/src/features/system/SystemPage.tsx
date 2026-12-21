@@ -1,5 +1,6 @@
 import { CircleCheck, CircleAlert, Clock, RefreshCw } from 'lucide-react';
 import { ModelHealth } from './ModelHealth';
+import { bytes, type Quota } from '../sources/assets';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useResource } from '../../shared/api/api';
@@ -10,6 +11,8 @@ import { ErrorBox, Loading, PageTitle } from '../../shared/ui/components';
 
 /** 与 /api/readiness 对齐：只展示服务端算出的事实，不在前端推导状态。 */
 export type Readiness = {
+  compute_assets?: Partial<Quota> & { ok: boolean; exists?: boolean; writable?: boolean;
+    pending_approval_count?: number; active_count?: number; detail?: string };
   status: 'ready' | 'degraded' | 'blocked';
   checked_at: number;
   cached: boolean;
@@ -120,6 +123,8 @@ export function SystemPage() {
     ],
   });
   const { data, loading, error } = useResource<Readiness>('/api/readiness', tick);
+  const volume = data?.compute_assets;
+  const writable = volume?.ok && volume.exists !== false && volume.writable !== false;
   const backups = useResource<BackupRecords>('/api/maintenance/backups', tick);
   useEffect(() => {
     // 页面隐藏时不探测；回到前台由下一次可见检查刷新。
@@ -285,6 +290,10 @@ export function SystemPage() {
                   .map(([key, value]) => `${key.replace('_path', '')}: ${value || '未配置'}`)
                   .join('；')}
               />
+              {volume && <Row label="数据与模型卷" ok={writable} detail={writable
+                ? `可读写 · 已用 ${bytes(volume.used_bytes)} / 预占 ${bytes(volume.reserved_bytes)} / 配额 ${bytes(volume.vault_quota_bytes)} · 待审批 ${volume.pending_approval_count ?? '—'} · 活跃下载（含排队/校验）${volume.active_count ?? '—'}`
+                : (volume.exists === false || volume.writable === false
+                  ? '资产卷不可读写，请检查挂载权限' : '状态探测失败') + (volume.detail ? ' · ' + volume.detail : '')} />}
             </section>
 
             <section

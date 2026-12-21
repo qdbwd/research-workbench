@@ -1,5 +1,8 @@
 /** 对齐后端内建工具目录，保留历史稳定名称。 */
 const TOOL_LABELS: Record<string, string> = {
+  list_compute_assets: '查看数据与模型',
+  inspect_compute_asset: '抽样检查数据与模型',
+  request_external_download: '申请外部下载',
   start_async_task: '启动异步子任务',
   check_async_task: '查看子任务状态',
   list_async_tasks: '列出子任务',

@@ -15,8 +15,14 @@ import { useWorkspace } from '../../shared/state/workspace';
 import { DocumentReader } from '../../shared/ui/DocumentReader';
 import { DeliveredFiles } from './DeliveredFiles';
 import { AssetDeletionDialog, AssetDeletionHistory } from './AssetDeletion';
+import { SourceLibrary } from './SourceLibrary';
 
 export function SourcesPage() {
+  const [search] = useSearchParams();
+  return <SourcesScope key={search.get('conversation_id') || 'library'} scoped={Boolean(search.get('conversation_id'))} />;
+}
+
+function SourcesScope({ scoped }: { scoped: boolean }) {
   const { version, refresh } = useWorkspace();
   const guide = useFeatureGuide('使用说明', {
     purpose: '统一存放上传的文件、粘贴文本和网页快照，供知识问答与研发工作台按固定版本引用。',
@@ -61,14 +67,8 @@ export function SourcesPage() {
       setBusy(false);
     }
   }
-  return (
-    <>
-      {conversationId && <BackLink to={`/chat/${conversationId}`}>返回聊天</BackLink>}
-      <PageTitle title={conversationId ? '会话材料' : '材料与来源'} titleActions={guide.trigger}>
-        {conversationId && <Link className="button button-secondary" to="/sources">查看材料库</Link>}
-        <Button type="button" onClick={() => { setError(''); setImportKind('file'); }}><FileUp size={16} /> 导入材料</Button>
-      </PageTitle>
-      {guide.panel}
+  const importButton = <Button type="button" onClick={() => { setError(''); setImportKind('file'); }}><FileUp size={16} /> 导入材料</Button>;
+  const reading = <>
       <ErrorBox message={(!importKind ? error : '') || result.error} />
       {importKind && <Dialog title="导入材料" busy={busy} onClose={() => setImportKind(null)}>
       <label className="mb-4">来源
@@ -223,8 +223,18 @@ export function SourcesPage() {
       <AssetDeletionHistory />
       {removing && <AssetDeletionDialog kind="source" identity={removing.id} title={removing.title}
         conversationId={conversationId} onClose={() => setRemoving(null)} />}
-    </>
-  );
+    </>;
+  if (!scoped) return <SourceLibrary count={result.data?.length} importButton={importButton} guide={guide}
+    sources={result.data}>{reading}</SourceLibrary>;
+  return <>
+    {conversationId && <BackLink to={`/chat/${conversationId}`}>返回聊天</BackLink>}
+    <PageTitle title="会话材料" titleActions={guide.trigger}>
+      <Link className="button button-secondary" to="/sources">查看材料库</Link>
+      {importButton}
+    </PageTitle>
+    {guide.panel}
+    {reading}
+  </>;
 }
 
 function SourceContent({ source, page }: { source: SourceDetail; page: string | null }) {

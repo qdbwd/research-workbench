@@ -77,6 +77,11 @@ export function Dialog({
         // search 输入会先消费 Escape 清空查询，浏览器因此不触发 cancel。
         // 模态层统一处理关闭；阻止冒泡，使嵌套详情只关闭最上层。
         if (event.key === 'Escape') {
+          if (event.nativeEvent.isComposing || event.keyCode === 229) {
+            event.preventDefault();
+            event.stopPropagation();
+            return;
+          }
           event.stopPropagation();
           event.preventDefault();
           if (!busy) onClose();

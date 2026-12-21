@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { notifyConversationDirectory, useWorkspace } from '../../shared/state/workspace';
 import { useKnowledgeChat } from '../knowledge/chatPlugin';
+import { DownloadApproval } from '../sources/DownloadApproval';
 import { useLearningChat } from '../learning/chatPlugin';
 import { useResearchChat } from '../research/chatPlugin';
 import { isExperimentEvent, publishExperiment } from '../research/experimentApi';
@@ -28,6 +29,9 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
     if (event.kind === 'research_experiment_updated' && isExperimentEvent(event.data)) publishExperiment(event.data);
   });
   const { domainRevision, active } = chatActivity(thread.snapshot);
+  const downloadRevision = thread.snapshot?.turns.flatMap(turn =>
+    turn.items.filter(item => item.name === 'request_external_download').map(item => item.id + ':' + item.status),
+  ).join(',');
   const { version, refresh } = useWorkspace();
   const event = researchEvent?.conversationId === conversationId ? researchEvent : undefined;
   const projectId = params.get('project');
@@ -74,13 +78,17 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
       { space: 'research', path: '/research', label: '研发工作台',
         description: research.workbenchShortcut ? '浏览或切换全部研发专题' : '查阅全部研发专题与研究地图' },
       { space: 'knowledge', path: '/knowledge', label: '知识库', description: '查阅知识文章、审阅草稿与检索' },
-      { space: 'sources', path: '/sources', label: '材料与来源', description: '阅读原文、上传材料与搜索片段' },
+      { space: 'sources', path: '/sources', label: '材料与来源', description: '阅读原文、上传材料、管理数据与模型' },
     ] }}
     previewSlot={renderDomainPreview}
     turnFooterSlot={(turn, openPreview) => <>
       {turn.output_counts && <RunOutputSummaryCard runId={turn.id} branch={research.snapshotBranch} counts={turn.output_counts} showDetails={false} onOpenPreview={openPreview} />}
       {knowledge.footer(turn.id)}
     </>}
-    composerContextSlot={research.composerContextSlot}
+    composerContextSlot={<>
+      {conversationId && <DownloadApproval key={conversationId} conversationId={conversationId}
+        revision={domainRevision + ':' + downloadRevision} />}
+      {research.composerContextSlot}
+    </>}
     submission={research.submission} />;
 }
