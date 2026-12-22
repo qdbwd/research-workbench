@@ -19,6 +19,7 @@ it('F06 前提锁只关联本节点及后代的在途运行或构思中的自动
 it('P2-2 前提锁反查不跳往有滞留计数的归档系列', () => {
   const series: Series = {
     id:'archived',branch_id:'b',target_node_id:'node',title:'历史',goal:'对照',design_plan:null,status:'archived',
+    runtime_profile:'cpu-lite',verifier_mode:'cpu-lite',asset_mounts:[],
     runner_kind:'python-sandbox-v1',timeout_seconds:30,metric_spec:{primary_metric:'score',direction:'maximize',constraints:[],seed:0},
     verifier_sha256:'',baseline_experiment_id:null,input_manifest:[],auto_loop_config:{enabled:true},auto_loop_usage:null,
     run_counts:{running:1},best_summary:null,locked_at:null,created_at:'2026-12-15',

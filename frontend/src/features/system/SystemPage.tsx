@@ -1,3 +1,4 @@
+import type { ReadinessRuntimes } from '../research/runtimeContract';
 import { CircleCheck, CircleAlert, Clock, RefreshCw } from 'lucide-react';
 import { ModelHealth } from './ModelHealth';
 import { bytes, type Quota } from '../sources/assets';
@@ -11,6 +12,7 @@ import { ErrorBox, Loading, PageTitle } from '../../shared/ui/components';
 
 /** 与 /api/readiness 对齐：只展示服务端算出的事实，不在前端推导状态。 */
 export type Readiness = {
+  runtimes?:ReadinessRuntimes|null;
   compute_assets?: Partial<Quota> & { ok: boolean; exists?: boolean; writable?: boolean;
     pending_approval_count?: number; active_count?: number; detail?: string };
   status: 'ready' | 'degraded' | 'blocked';
@@ -77,19 +79,21 @@ const backupStatus: Record<BackupRecord['status'], string> = {
   incomplete: '未完成',
 };
 
-type RowTone = 'ok' | 'idle' | 'error';
+type RowTone = 'ok' | 'idle' | 'error' | 'warning';
 
-const toneText: Record<RowTone, string> = { ok: '正常', idle: '空闲', error: '未就绪' };
+const toneText: Record<RowTone, string> = { ok: '正常', idle: '空闲', error: '未就绪', warning: '提醒' };
 
 function Row({
   label,
   ok,
   tone,
+  stateLabel,
   detail,
 }: {
   label: string;
   ok?: boolean;
   tone?: RowTone;
+  stateLabel?: string;
   detail?: React.ReactNode;
 }) {
   const resolved: RowTone = tone ?? (ok ? 'ok' : 'error');
@@ -99,9 +103,9 @@ function Row({
       <span className="w-[126px] shrink-0 max-md:w-28 text-xs font-medium text-control">
         {label}
       </span>
-      <StatusPill tone={resolved === 'ok' ? 'success' : resolved === 'idle' ? 'neutral' : 'danger'}>
+      <StatusPill tone={resolved === 'ok' ? 'success' : resolved === 'idle' ? 'neutral' : resolved==='warning'?'warning':'danger'}>
         <Icon className="mr-1" size={13} aria-hidden="true" />
-        {toneText[resolved]}
+        {stateLabel??toneText[resolved]}
       </StatusPill>
       {detail && (
         <span className="min-w-0 flex-1 [overflow-wrap:anywhere] text-xs text-muted max-md:basis-full">
@@ -110,6 +114,17 @@ function Row({
       )}
     </div>
   );
+}
+
+export function RuntimeRows({value:r}:{value?:ReadinessRuntimes|null}){
+  if(!r)return <Row label="多环境实验引擎" tone="idle" stateLabel="未上报" detail="暂无多环境运行信息，基础依赖不受影响。"/>;
+  const active=r.provisioner_enabled&&!r.stale&&r.provisioner_ok;
+  const state=!r.provisioner_enabled?'多环境执行器未启用':r.stale?'硬件探测信息已过期，请检查执行器并点击「重新检查」。':!r.provisioner_ok?'多环境执行器未就绪':
+    '已启用 · '+r.ready_profile_ids.length+' 个环境档位就绪 · 显卡任务运行 '+r.active_gpu_jobs+' / 排队 '+r.queued_gpu_jobs;
+  return <><Row label="多环境实验引擎" tone={active?'ok':!r.provisioner_enabled?'idle':r.stale?'warning':'error'} stateLabel={!r.provisioner_enabled?'未启用':r.stale?'状态待刷新':undefined} detail={state}/>
+   {active&&<Row label="本机显卡显存" tone={r.gpu_available?r.low_vram_warning?'warning':'ok':'idle'} stateLabel={!r.gpu_available?'仅 CPU 档':r.low_vram_warning?'偏低提醒':undefined} detail={!r.gpu_available?'未检测到可用显卡，仅 CPU 档可用。':
+      <>{r.gpu_name||'显卡'} · 可用 {bytes(r.free_vram_mib==null?null:r.free_vram_mib*1024**2)} / 总计 {bytes(r.total_vram_mib==null?null:r.total_vram_mib*1024**2)}
+      {r.tei_active&&' · 向量服务正在使用显卡'}{r.low_vram_warning&&<span className="text-[#80551d]"> · 显存偏低，请减小实验批量。</span>}</>}/>}</>;
 }
 
 export function SystemPage() {
@@ -367,6 +382,7 @@ export function SystemPage() {
                   )
                 }
               />
+              <RuntimeRows value={data.runtimes}/>
             </section>
           </div>
 

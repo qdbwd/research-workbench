@@ -290,7 +290,7 @@ export function RemovalDialog({ asset, evict, close, saved, reload }: Props & { 
   const history = !evict && (!!d?.history_reference_count || referenced);
   const blocked = !!d?.active_usages.length || occupied;
   // can_redownload 表示当前能否发起重拉，ready 资产需按来源判断清理后的恢复能力。
-  const restorable = d && d.origin_type !== 'upload' && Boolean(d.origin_uri);
+  const restorable = d && d.origin_type !== 'upload' && d.origin_type !== 'experiment' && Boolean(d.origin_uri);
   function remove() {
     if (!d || blocked) return;
     const operation_id = crypto.randomUUID();

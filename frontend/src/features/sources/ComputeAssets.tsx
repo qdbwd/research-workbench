@@ -193,7 +193,7 @@ export function ComputeAssets({
         a.notes,
         ...a.tags,
         a.origin_uri,
-        a.origin_type === 'upload' ? '本地上传' : providers[a.origin_type],
+        a.origin_type === 'upload' ? '本地上传' : a.origin_type === 'experiment' ? '实验产出' : providers[a.origin_type],
       ]
         .join(' ')
         .toLowerCase()
@@ -336,8 +336,8 @@ export function ComputeAssets({
         <div className="grid min-w-0 grid-cols-1 gap-2.5">
           {visible.map((a) => {
             const ready = a.status === 'ready',
-              local = a.origin_type === 'upload' || !a.origin_uri;
-            const why = local ? '本地上传资产无在线来源，需重新导入' : reason;
+              local = a.origin_type === 'upload' || a.origin_type==='experiment' || !a.origin_uri;
+            const why = a.origin_type==='experiment'?'实验产出无在线下载来源':local ? '本地上传资产无在线来源，需重新导入' : reason;
             const hint = 'redownload-' + a.id;
             return (
               <article
@@ -356,7 +356,7 @@ export function ComputeAssets({
                   <div className={meta}>
                     <span>分类：{categories[a.category]}</span>
                     <span>
-                      来源：{a.origin_type === 'upload' ? '本地上传' : providers[a.origin_type]}
+                      来源：{a.origin_type === 'upload' ? '本地上传' : a.origin_type === 'experiment' ? '实验产出' : providers[a.origin_type]}
                     </span>
                     <span>
                       大小：{bytes(a.byte_size)}

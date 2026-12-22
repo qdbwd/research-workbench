@@ -13,11 +13,12 @@ import { PreviewSplit, usePreviewTabs } from '../chat/preview/usePreviewTabs';
 import { researchApi, researchPath, resolveBranchConversation, type BranchConversationList, type ResearchTask } from './api';
 import type { ResearchMap } from './mapApi';
 import { count, inFlight, seriesPath, useExperimentStream, useExperimentUpdates, type Attempts, type Detail, type ExperimentEvent, type Series } from './experimentApi';
+import { CatalogContext, profileName, useCatalog, type Catalog } from './runtimeContract';
 import { SeriesDetail } from './ExperimentSeries';
 import { archiveReason, panel, row, RunCard, taskReadonlyReason } from './ExperimentRuns';
 
 export function SeriesSummary({series:s}:{series:Series}){
-  const running=count(s,inFlight);
+  const running=count(s,inFlight), catalog=useCatalog();
   return <>
     <span className={row+' justify-between text-[11.5px] text-muted'}>
       <StatusPill tone={s.status==='draft'?'warning':s.status==='archived'?'neutral':'success'}>
@@ -27,9 +28,9 @@ export function SeriesSummary({series:s}:{series:Series}){
     </span>
     <strong className="text-[13.5px] font-semibold text-ink">{s.title}</strong>
     <span className={row+' text-[11.5px] text-muted'}>
-      <span>{s.best_summary?.metrics?'最佳 '+s.metric_spec.primary_metric+'='+s.best_summary.metrics.primary_value:'暂无基线'}</span>
+      <span>{profileName(catalog,s.runtime_profile)}</span><span>{s.best_summary?.metrics?'最佳 '+s.metric_spec.primary_metric+'='+s.best_summary.metrics.primary_value:'暂无基线'}</span>
       {!!s.run_counts.awaiting_approval&&<StatusPill tone="warning">{s.run_counts.awaiting_approval} 待审批</StatusPill>}
-      {s.input_manifest.some(f=>f.visibility==='verifier_only')&&<span>含仅裁判输入</span>}
+      {[...s.input_manifest,...(s.asset_mounts??[])].some(f=>f.visibility==='verifier_only')&&<span>含仅裁判输入</span>}
     </span>
   </>
 }
@@ -48,6 +49,7 @@ function ExperimentsScreen({taskId,branchId,embedded=false,onChanged}:{taskId:st
   const base=researchApi(taskId);
   const node=params.get('node'),sid=params.get('series'),attempt=params.get('attempt');
   const suffix=branchId?'?branch_id='+encodeURIComponent(branchId):'';
+  const catalog=useResource<Catalog>('/api/research/runtime-profiles',version);
   const task=useResource<ResearchTask>(base+suffix,version);
   const branch=branchId??task.data?.viewed_branch_id??task.data?.head.branch_id??task.data?.write_branch_id??task.data?.main_branch_id;
   const branches=useResource<BranchConversationList>(embedded?null:base+'/branches',version);
@@ -120,9 +122,10 @@ function ExperimentsScreen({taskId,branchId,embedded=false,onChanged}:{taskId:st
   const controls={version,refresh,branchArchived,taskReadonly,unavailable,open:preview.openSpec,choose:(id:string)=>select(current?.id,id)};
   const cards=(items:Series[])=>items.map(x=><button key={x.id} className={item} aria-pressed={x.id===current?.id} onClick={()=>select(x.id)}>
     <SeriesSummary series={x}/><span className="truncate text-[11.5px] text-muted">目标 · {label(x.target_node_id)}</span></button>);
-  return <PreviewSplit preview={preview} backLabel="返回独立实验">
+  return <CatalogContext.Provider value={catalog.data}><PreviewSplit preview={preview} backLabel="返回独立实验">
     <section aria-label="独立实验工作区" className="grid min-w-0 gap-3 text-[13px] leading-relaxed [overflow-wrap:anywhere]">
       {!embedded&&<><BackLink to={researchPath(taskId)}>返回研发任务</BackLink><WorkbenchHeading eyebrow="研发工作台" title="独立实验"/></>}
+      {catalog.error&&<div role="alert">无法读取运行环境目录。<Button compact variant="secondary" onClick={refresh}>重新读取环境</Button></div>}
       <ErrorBox message={task.error||map.error||runs.error||(list.data?list.error:'')||detail.error}/>
       {runs.data?.enabled===false&&<div className="rounded-xl border border-line bg-canvas p-3 text-xs text-control">{unavailable}。仍可审阅、修订草稿和查看历史。批准运行、原样复现与自动迭代已禁用。</div>}
       {task.data&&readonly&&<span role="status">{readonly}</span>}
@@ -135,7 +138,7 @@ function ExperimentsScreen({taskId,branchId,embedded=false,onChanged}:{taskId:st
           <Button className="ml-auto" compact variant="secondary" aria-expanded={guide} onClick={()=>setGuide(!guide)}>{guide?'收起':'查看'}运行机制</Button></div>
         {guide&&<div className="mt-2 grid gap-1 border-t border-line pt-2">
           <strong>1. 两阶段防作弊与留出真值隔离</strong>候选脚本只读公开输入。清场后，评测裁判独立读取留出真值，核验结果并算分出图。
-          <strong>2. 并行与前提保护</strong>最多两轮并发。运行或自动迭代期间，目标及祖先节点的前提暂时锁定。简报变更时保留实测结果，交由人工复核。
+          <strong>2. 并行与前提保护</strong>轻量环境、科学计算环境与显卡环境各自排队，空闲的资源池可同时执行。运行或自动迭代期间，目标及祖先节点的前提暂时锁定。简报变更时保留实测结果，交由人工复核。
           <strong>3. 有界自动迭代</strong>每次开启均有独立预算和早停条件，可随时中止，服务重启后不会自动续跑。
         </div>}
       </div>
@@ -171,7 +174,7 @@ function ExperimentsScreen({taskId,branchId,embedded=false,onChanged}:{taskId:st
           !current&&list.data&&!list.loading&&<div className={panel}>暂无实验系列。可在研究地图节点点击「在对话中发起实验」，或在研发对话中让助手起草实验系列。</div>}
       </div>}
     </section>
-  </PreviewSplit>
+  </PreviewSplit></CatalogContext.Provider>
 }
 export function ResearchExperimentsPage(){
   const {taskId}=useParams();

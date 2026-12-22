@@ -5,18 +5,33 @@ import { StatusPill } from '../../shared/ui/StatusPill';
 import { designKeys, designLabels, deriveGrantBudgets, formatDurationSec, parseInteger,
   type Design, type Detail, type Patch, type Visibility } from './experimentApi';
 
+import { RuntimeFields, AssetFields } from './RuntimeFields';
+import { type Catalog, type Mode, type CheckedMount, mountsInput, mountProblem } from './runtimeContract';
+
 const value = (form:FormData,name:string)=>String(form.get(name)??'').trim();
-export function draftPatch(series:Detail, form:FormData):Patch {
+export function draftPatch(series:Detail, form:FormData, catalog:Catalog|null=null):Patch {
   const title=value(form,'title'), goal=value(form,'goal'), primary_metric=value(form,'primary');
   if(!title || !goal || !primary_metric) throw new Error('请填写系列标题、验证目标和主指标名称。');
-  const timeout_seconds=parseInteger(value(form,'timeout'),1,120,'单轮硬超时');
+  const profile=value(form,'runtime_profile')||series.runtime_profile||'cpu-lite';
+  const p=catalog?.profiles?.find(x=>x.id===profile);
+  if(profile!==(series.runtime_profile??'cpu-lite') && p?.availability!=='ready')throw new Error('请选择当前就绪的运行环境。');
+  const timeout_seconds=parseInteger(value(form,'timeout'),p?.min_timeout_seconds??1,p?.max_timeout_seconds??Math.max(120,series.timeout_seconds),'单轮硬超时');
   const seed=parseInteger(value(form,'seed'),0,4294967295,'随机种子');
   const verifier_script=String(form.get('verifier')??'');
   if(!verifier_script.trim()) throw new Error('评测裁判源码不能为空。');
   const patch:Patch={};
+  if(profile!==(series.runtime_profile??'cpu-lite'))patch.runtime_profile=profile;
+  const mode=value(form,'verifier_mode')||series.verifier_mode||'cpu-lite';
+  if(profile==='cpu-lite'&&mode!=='cpu-lite')throw new Error('轻量环境只支持轻量裁判模式。');
+  if(mode!==(series.verifier_mode??'cpu-lite'))patch.verifier_mode=mode as Mode;
+  if(form.has('asset_mounts')){
+    const rows:CheckedMount[]=JSON.parse(value(form,'asset_mounts'));const problem=mountProblem(rows);
+    if(problem)throw new Error(problem);
+    if(JSON.stringify(mountsInput(rows))!==JSON.stringify(mountsInput(series.asset_mounts)))patch.asset_mounts=mountsInput(rows);
+  }
   if(title!==series.title) patch.title=title;
   if(goal!==series.goal) patch.goal=goal;
-  if(timeout_seconds!==series.timeout_seconds) patch.timeout_seconds=timeout_seconds;
+  if(timeout_seconds!==series.timeout_seconds || patch.runtime_profile) patch.timeout_seconds=timeout_seconds;
   if(verifier_script!==series.verifier_script) patch.verifier_script=verifier_script;
   if(series.design_plan || designKeys.some(k=>value(form,k))){
     const plan={} as Design;
@@ -74,7 +89,7 @@ export function DraftFields({series:s,focusSection='basic'}:{series:Detail;focus
     {heading('basic','1. 基本信息与单轮超时')}
     <label>系列标题<input name="title" defaultValue={s.title} maxLength={200}/></label>
     <label>验证目标<textarea name="goal" defaultValue={s.goal} maxLength={6000} rows={2}/></label>
-    <label>单轮硬超时（1–120 秒）<input type="number" name="timeout" defaultValue={s.timeout_seconds}/></label>
+    <RuntimeFields series={s}/>
     {heading('design','2. 实验设计框架（5 要素，每项 10–1500 字）')}
     {!s.design_plan && <span>早期系列可全部留空。补充框架时请填齐五项。</span>}
     <div className="grid gap-3 md:grid-cols-2">{designKeys.map(k=><label key={k} className={k==='verifier_checks'?'col-span-full':''}>
@@ -86,6 +101,7 @@ export function DraftFields({series:s,focusSection='basic'}:{series:Detail;focus
         <Select.Option value="shared">公开输入</Select.Option><Select.Option value="verifier_only">仅裁判可见</Select.Option>
       </Select>
     </div>)}{!s.input_manifest.length && '本系列暂无冻结输入文件。'}</div>
+    <AssetFields series={s}/>
     <strong>4. 主优化指标与硬约束护栏</strong>
     <div className="grid gap-3 md:grid-cols-3">
       <label>主指标名称<input name="primary" defaultValue={s.metric_spec.primary_metric} maxLength={100}/></label>

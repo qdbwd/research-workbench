@@ -1,6 +1,7 @@
 import { probeSessionOnStreamError } from '../../shared/auth/auth';
 import { useEffect } from 'react';
 import { api, send } from '../../shared/api/api';
+import type { Helper, Mode, Mount, MountInput, SavedExport, Stage } from './runtimeContract';
 import { researchApi, researchPath } from './api';
 
 export const designLabels = {
@@ -22,7 +23,7 @@ type Loop = Partial<Limits> & {enabled?:boolean; status?:string; stop_reason?:st
   budget_root_id?:string; crash_retries?:number; last_result?:unknown};
 export type Series = {
   id:string; branch_id:string; target_node_id:string; title:string; goal:string; design_plan:Design|null;
-  runner_kind:'python-sandbox-v1'; status:'draft'|'locked'|'archived'; timeout_seconds:number;
+  runner_kind:'python-sandbox-v1'|'provisioner-v1'; runtime_profile:string; verifier_mode:Mode; asset_mounts:Mount[]; status:'draft'|'locked'|'archived'; timeout_seconds:number;
   metric_spec:MetricSpec; verifier_sha256:string; baseline_experiment_id:string|null;
   input_manifest:(Asset & { visibility:Visibility; kind:'source_body'|'source_original'|'knowledge_body'|'inline_text'|'inline_json'; version_id:string|null; ref_id:string|null })[];
   auto_loop_config:Loop; auto_loop_usage:{model_requests:number|null; tool_calls:number; active_seconds:number}|null;
@@ -31,6 +32,8 @@ export type Series = {
 };
 export type Detail = Series & {ruled_out:string; verifier_script:string; leaderboard:Attempt[]};
 export type Attempt = {
+  runtime_profile:string; runtime_image_digest:string|null; verifier_mode:string; helper_files:Helper[];
+  queue_pool:string|null; queue_position:number|null; execution_stage:Stage|null; failure_category:string|null; failure_hint:string|null; export_summary:SavedExport|null;
   series_id:string|null; legacy:boolean; target_node_id:string|null; iteration_no:number|null;
   parent_experiment_id:string|null; hypothesis_delta:string|null; verdict:'keep'|'discard'|'crash'|'needs_review'|null;
   metrics:Metrics|null; artifacts:(Asset & {mime_type:string})[]; duration_ms:number|null; exit_code:number|null;
@@ -63,11 +66,11 @@ export type Attempt = {
   } | null;
 };
 
-export type RunDetail = Attempt & {dataset:unknown; experiment_script:string|null; unified_diff:string|null;
+export type RunDetail = Omit<Attempt,'helper_files'> & {helper_files:(Helper & {content:string})[];dataset:unknown; experiment_script:string|null; unified_diff:string|null;
   diff_against_id:string|null; stdout_preview:string|null; stderr_preview:string|null};
 export type Attempts = {enabled:boolean; items:Attempt[]};
 export type Patch = Partial<Pick<Detail,'title'|'goal'|'metric_spec'|'timeout_seconds'|'verifier_script'> & {
-  design_plan:Design; input_visibilities:Record<string,Visibility>}>;
+  runtime_profile:string; verifier_mode:Mode; asset_mounts:MountInput[]; design_plan:Design; input_visibilities:Record<string,Visibility>}>;
 export type RunAction = 'approve'|'reject'|'cancel'|'reproduce'|'acknowledge_stop'|'record_ruled_out'|'review_verdict';
 export type Command = {url:string; method?:'DELETE'|'PATCH'|'POST'; body:Patch | {action:'start'|'stop'} & Partial<Limits>
   | {action:RunAction; reason?:string; verdict_choice?:'keep'|'discard'; expected_revision_id:string}};

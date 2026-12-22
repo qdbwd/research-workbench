@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { notifyConversationDirectory, useWorkspace } from '../../shared/state/workspace';
 import { useKnowledgeChat } from '../knowledge/chatPlugin';
+import { ExperimentLiveStrip } from '../research/ExperimentLiveStrip';
 import { DownloadApproval } from '../sources/DownloadApproval';
 import { useLearningChat } from '../learning/chatPlugin';
 import { useResearchChat } from '../research/chatPlugin';
@@ -85,10 +86,12 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
       {turn.output_counts && <RunOutputSummaryCard runId={turn.id} branch={research.snapshotBranch} counts={turn.output_counts} showDetails={false} onOpenPreview={openPreview} />}
       {knowledge.footer(turn.id)}
     </>}
-    composerContextSlot={<>
+    composerContextSlot={<div className="grid max-h-[36dvh] min-w-0 gap-1.5 overflow-auto mb-1.5 empty:mb-0">
       {conversationId && <DownloadApproval key={conversationId} conversationId={conversationId}
         revision={domainRevision + ':' + downloadRevision} />}
+      {research.liveTask&&research.liveBranch&&<ExperimentLiveStrip key={conversationId+':'+research.liveBranch} task={research.liveTask} branch={research.liveBranch} readonly={research.liveReadonly}
+        revision={[domainRevision,event?.revision,version,research.researchRevision].join(':')} openCompanion={spec=>setRequest({conversationId,spec})}/>}
       {research.composerContextSlot}
-    </>}
+    </div>}
     submission={research.submission} />;
 }

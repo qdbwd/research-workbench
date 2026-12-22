@@ -1,5 +1,7 @@
 /** 对齐后端内建工具目录，保留历史稳定名称。 */
 const TOOL_LABELS: Record<string, string> = {
+  list_runtime_profiles: '查看可用实验环境',
+  promote_experiment_export: '保存实验产出为资产',
   list_compute_assets: '查看数据与模型',
   inspect_compute_asset: '抽样检查数据与模型',
   request_external_download: '申请外部下载',

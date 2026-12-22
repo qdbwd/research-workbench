@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useResource } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
@@ -11,6 +11,9 @@ import type { OpenPreview } from '../chat/preview/spec';
 import { labels, runPath, verdicts, type Attempt, type Detail, type RunAction, type RunDetail } from './experimentApi';
 import { ExperimentDialog, codeClass, Diff } from './ExperimentDialog';
 import { ResearchExperimentResult } from './ExperimentResult';
+
+import { CodeFiles, FailureCard, isLive, isLog, RunLogs, RunMeta } from './RuntimeRun';
+import { ExportCard } from './ExperimentExport';
 
 export const panel='grid min-w-0 gap-3.5 rounded-2xl border border-line bg-white px-5 py-[18px] max-md:p-3.5';
 export const row='flex flex-wrap items-center gap-2';
@@ -38,7 +41,7 @@ export function Board({series:s,selected,choose}:{series:Detail;selected?:string
     return <tr key={r.id} onClick={()=>choose(r.id)} className={'cursor-pointer hover:bg-canvas '+(selected===r.id?'bg-[#f3f9f6]':'')}>
       <td className={best?'shadow-[inset_3px_0_0_#225d4d]':''}><button type="button" className="cursor-pointer font-semibold text-brand" aria-pressed={selected===r.id}>#{r.iteration_no}</button>
         {best && <StatusPill tone="success">最佳</StatusPill>}</td>
-      <td className="min-w-28"><Status run={r}/></td><td>{r.metrics?.primary_value??'—'}</td>
+      <td className="min-w-28"><Status run={r}/><RunMeta run={r} brief/></td><td>{r.metrics?.primary_value??'—'}</td>
       <td className={'whitespace-nowrap '+(!delta?'text-muted':good?'text-brand':'text-danger')}>{delta==null?'—':(delta>0?'+':'')+Number(delta.toPrecision(5))}</td>
       <td className="min-w-40">{!r.metrics?'—':!s.metric_spec.constraints.length?'无约束':r.metrics.constraints_passed?'全部通过':
         <span className="text-danger">超标 {r.metrics.failed_constraints.map(c=>c.metric+'='+(r.metrics?.values[c.metric]??'缺失')+'（限 '+c.op+c.value+'）').join('、')}</span>}</td>
@@ -54,7 +57,12 @@ export type Controls={task:ResearchTask;version:number;branchArchived:boolean;ta
 export function RunCard({series:s,id,task,version,branchArchived,taskReadonly,unavailable,open,refresh,choose}:Controls & {series?:Detail;id:string}){
   const location=useLocation();
   const [compare,setCompare]=useState<string|null>(null);
-  const [tab,setTab]=useState(0);
+  const params=new URLSearchParams(location.search);
+  const requestedAttempt=params.get('attempt'), initialView=params.get('view');
+  const cardRef=useRef<HTMLElement>(null);
+  const lastTarget=useRef<{id:string;logs:boolean}|null>(null);
+  const [tab,setTab]=useState(initialView==='logs'?2:0);
+  useEffect(()=>{if(initialView==='logs')setTab(2)},[initialView,id]);
   const [action,setAction]=useState<RunAction>();
   const url=runPath(task.id,id);
   const detail=useResource<RunDetail>(url+(compare?'?diff_against='+encodeURIComponent(compare):''),version);
@@ -64,10 +72,21 @@ export function RunCard({series:s,id,task,version,branchArchived,taskReadonly,un
     if(detail.data) setPrevious({url,data:detail.data});
   },[url,detail.data]);
   const r=detail.data??(detail.loading&&previous?.url===url?previous.data:null);
+  const renderedId=r?.id;
+  useEffect(()=>{
+    if(!renderedId || requestedAttempt!==renderedId){
+      lastTarget.current=null;
+      return;
+    }
+    const logs=initialView==='logs';
+    if(logs && tab!==2) return;
+    if(lastTarget.current?.id!==renderedId || (logs && !lastTarget.current.logs))
+      cardRef.current?.scrollIntoView?.({block:'start'});
+    lastTarget.current={id:renderedId,logs};
+  },[requestedAttempt,renderedId,initialView,tab]);
   if(!r) return <ErrorBox message={detail.error}/>;
   const other=s?.leaderboard.filter(item=>item.id!==id)??[];
-  const logs=r.artifacts.filter(a=>['stdout.log','stderr.log'].includes(a.name));
-  const files=r.artifacts.filter(a=>!logs.includes(a));
+  const files=r.artifacts.filter(a=>!isLog(a.name));
   const href=(name:string)=>url+'/artifacts/'+encodeURIComponent(name);
   const back=returnLinkState(location,'返回独立实验');
   const root=researchPath(task.id);
@@ -75,7 +94,7 @@ export function RunCard({series:s,id,task,version,branchArchived,taskReadonly,un
   const reason=(op:RunAction)=>archived||(['acknowledge_stop','cancel','reject'].includes(op)?''
     : (taskReadonly?taskReadonlyReason:'')||(['approve','reproduce'].includes(op)?unavailable:''));
   const button=(op:RunAction,label:string)=><Button compact variant={op==='approve'||op==='acknowledge_stop'?'primary':'secondary'} title={reason(op)} disabled={!!reason(op)} onClick={()=>setAction(op)}>{label}</Button>;
-  return <section className={panel} aria-busy={detail.loading}>
+  return <section ref={cardRef} className={panel} aria-busy={detail.loading}>
     <ErrorBox message={detail.error}/>
     <header className={row+' justify-between'}>
       <div className={row}><h3 className="m-0 text-[15px] font-semibold">{r.legacy?r.question:'第 '+r.iteration_no+' 轮运行详情'}</h3><Status run={r}/></div>
@@ -88,6 +107,7 @@ export function RunCard({series:s,id,task,version,branchArchived,taskReadonly,un
       {r.evidence_id && <Link to={root+'/evidence/'+encodeURIComponent(r.evidence_id)} state={back}>查看实验回执和全部指标 ↗</Link>}
     </div>
     <div className="rounded-xl bg-canvas p-3"><strong className="block text-xs text-muted">{r.legacy?'实验假设':'本轮单变量假设改动'}</strong>{r.hypothesis_delta||r.hypothesis}</div>
+    {!r.legacy&&<RunMeta run={r}/>}<FailureCard run={r}/>
     {r.reason && <span>{r.reason}</span>}
     {r.legacy?<><span>早期版本只读记录 · {r.image} · {r.case_count} 题 · {r.timeout_seconds} 秒</span>
       <div>脚本 SHA256 · <code>{r.script_sha256.slice(0,16)}…</code></div>
@@ -106,7 +126,8 @@ export function RunCard({series:s,id,task,version,branchArchived,taskReadonly,un
         {(r.verdict==='discard'||r.verdict==='crash')&&button('record_ruled_out','写入节点已排除方向')}
         {['completed','failed','timed_out','cancelled','stale'].includes(r.status)&&button('reproduce','原样复现')}
       </div>
-      <Subtabs names={['代码差异','完整脚本','运行日志'+(r.stderr_preview?'（含报错）':''),'图表与数据（'+files.length+'）']} current={tab} select={setTab}/>
+      <ExportCard taskId={task.id} run={r} refresh={refresh} disabled={archived}/>
+      <Subtabs names={['代码差异','代码文件（'+(1+(r.helper_files?.length??0))+'）',(isLive(r)?'实时日志':'运行日志')+(r.stderr_preview?'（含报错）':''),'图表与数据（'+files.length+'）']} current={tab} select={setTab}/>
       {tab===0&&<>
         {!!other.length&&<Select aria-label="对比基线" value={r.diff_against_id??''} onValueChange={setCompare}>
           {!r.diff_against_id&&<Select.Option value="" disabled>选择对比轮次</Select.Option>}
@@ -114,11 +135,9 @@ export function RunCard({series:s,id,task,version,branchArchived,taskReadonly,un
         </Select>}
         {r.diff_against_id?<Diff text={r.unified_diff||'脚本一致'}/>:<>尚无对比基线，以下展示完整脚本。<pre className={codeClass}>{r.experiment_script}</pre></>}
       </>}
-      {tab===1&&<pre className={codeClass}>{r.experiment_script||'未保存脚本'}</pre>}
-      {tab===2&&<>日志预览（末尾 8 KiB）
-        {logs.map(a=><a key={a.name} href={href(a.name)} download={a.name}>下载完整 {a.name}</a>)}
-        标准输出<pre className={codeClass}>{r.stdout_preview||'暂无输出'}</pre>错误输出<pre className={codeClass}>{r.stderr_preview||'暂无错误'}</pre>
-      </>}
+      {tab===1&&<CodeFiles run={r}/>}
+      {tab===2&&<RunLogs url={url} run={r}/>}
+
       {tab===3&&<div className="grid max-h-72 gap-2 overflow-auto">{files.length?files.map(a=><div key={a.name} className={row+' rounded-xl border border-line p-3'}>
         <span className="mr-auto">{a.name} · {a.bytes} 字节</span>
         <Button compact variant="secondary" onClick={e=>open({id:href(a.name),kind:'experiment_artifact',seriesId:s?.id,label:a.name,

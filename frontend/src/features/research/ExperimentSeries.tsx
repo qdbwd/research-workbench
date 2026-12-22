@@ -9,6 +9,10 @@ import { ExperimentDialog, codeClass, type SeriesAction } from './ExperimentDial
 import type { DraftSection } from './ExperimentForms';
 import { archiveReason, Board, panel, row, RunCard, Subtabs, table, tableWrap, taskReadonlyReason, type Controls } from './ExperimentRuns';
 
+import { categories52, modeName, profileName, useCatalog } from './runtimeContract';
+import { GpuNote } from './RuntimeFields';
+import { bytes } from '../sources/assets';
+
 const neutral='rounded-xl border border-line bg-canvas p-3 text-xs text-control';
 const green='rounded-xl border border-[#cde0d8] bg-[#eef5f2] p-3 text-xs text-brand';
 const warning='rounded-xl border border-[#eed7ab] bg-[#fef8ec] p-3 text-xs text-[#80551d]';
@@ -72,7 +76,9 @@ export function SeriesDetail({series:s,attempt,...controls}:Controls & {series:D
   }
   const archive=locked||(busy(s)?'请先停止自动迭代并处理在途或待审批运行后再归档':'');
   const selected=s.leaderboard.find(r=>r.id===attempt)??s.leaderboard[0];
-  const judge=s.input_manifest.filter(f=>f.visibility==='verifier_only').length;
+  const catalog=useCatalog(),mounts=s.asset_mounts??[];
+  const smallJudge=s.input_manifest.filter(f=>f.visibility==='verifier_only').length;
+  const total=s.input_manifest.length+mounts.length,judge=smallJudge+mounts.filter(m=>m.visibility==='verifier_only').length;
   const {primary_metric,direction,seed,constraints}=s.metric_spec;
   const base=s.best_summary;
   const nodeLink=researchPath(task.id)+'?'+new URLSearchParams({tab:'map',node:s.target_node_id,branch:s.branch_id});
@@ -82,7 +88,6 @@ export function SeriesDetail({series:s,attempt,...controls}:Controls & {series:D
     <section className={panel}>
       <div className={row}>
         <StatusPill tone={draft?'warning':archived?'neutral':'success'}>{draft?'草稿 · 未锁定':archived?'已归档 · 只读':'评测裁判已锁定'}</StatusPill>
-        <StatusPill>{s.runner_kind}</StatusPill><StatusPill tone="success"><ShieldCheck size={13}/> 两阶段物理隔离</StatusPill>
         {!!judge&&<StatusPill tone="warning"><LockKeyhole size={12}/> {judge} 份仅裁判可见真值</StatusPill>}
       </div>
       <div className={row+' justify-between'}><h2 className="m-0 text-[15.5px] font-semibold">{s.title}</h2>
@@ -94,7 +99,8 @@ export function SeriesDetail({series:s,attempt,...controls}:Controls & {series:D
         <span role="status" className="min-w-0 flex-1">{hasUnknown&&stop?'存在未知状态的实验。当前为只读，不能确认已停。':runBlock}</span>
         {unknown&&<Button compact variant="secondary" onClick={showUnknown}>查看{unknownLabel}{!stop&&'并确认已停'}</Button>}
       </div>}
-      <p className="m-0 text-control">{s.goal}</p>
+      <div className={row+' text-xs text-muted'}>{profileName(catalog,s.runtime_profile)} · 裁判：{modeName(s.verifier_mode)} · <ShieldCheck size={13}/> 两阶段物理隔离</div>
+      <GpuNote profile={s.runtime_profile}/><p className="m-0 text-control">{s.goal}</p>
       <dl className="m-0 grid gap-2.5 md:grid-cols-3 [&>div]:min-w-0 [&>div]:rounded-xl [&>div]:border [&>div]:border-[#eef0f2] [&>div]:bg-canvas [&>div]:px-3 [&>div]:py-2.5 [&_dt]:text-[11.5px] [&_dt]:text-muted [&_dd]:m-0 [&_dd]:mt-1 [&_dd]:font-semibold">
         <div><dt>主优化指标与方向</dt><dd>{primary_metric} · {direction==='maximize'?'最大化 ↑':'最小化 ↓'}（随机种子 {seed}）</dd></div>
         <div><dt>硬约束护栏</dt><dd className="max-h-24 overflow-auto">{constraints.map(c=>c.metric+' '+c.op+' '+c.value).join(' 且 ')||'无额外硬约束'}</dd></div>
@@ -115,7 +121,7 @@ export function SeriesDetail({series:s,attempt,...controls}:Controls & {series:D
           {!locked&&<Button compact variant="secondary" disabled={!!start} title={start} onClick={()=>setAction('start')}><RotateCcw size={13}/>重新开启</Button>}</div>}
         <Budget series={s}/>
       </div>}
-      <Subtabs names={['指标榜单与运行详情（'+s.leaderboard.length+'）','实验设计框架'+(s.design_plan?'（5 要素）':'（早期兼容）'),'评测裁判源码 (verifier.py)','只读输入清单（'+s.input_manifest.length+(judge?' · 含真值':'')+'）']} current={tab} select={setTab}/>
+      <Subtabs names={['指标榜单与运行详情（'+s.leaderboard.length+'）','实验设计框架'+(s.design_plan?'（5 要素）':'（早期兼容）'),'评测裁判源码 (verifier.py)',(s.asset_mounts===undefined?'只读输入清单（':'只读输入与挂载资产（')+total+(judge?' · 含真值':'')+'）']} current={tab} select={setTab}/>
       {tab===0&&<Board series={s} selected={selected?.id} choose={choose}/>}
       {tab===1&&<>
         <div className={row+' justify-between text-xs text-muted'}>每轮构思与导出均沿用此框架。{draft?edit('修订设计框架','design'):'已锁定只读（如需调整口径请新建系列）'}</div>
@@ -127,7 +133,7 @@ export function SeriesDetail({series:s,attempt,...controls}:Controls & {series:D
         <div className={warning}><strong>关联地图节点 · 已排除方向 / 踩坑记录</strong>
           <p className="m-0 whitespace-pre-wrap">{s.ruled_out||'暂无已排除方向。可从舍弃或报错的轮次写入失败教训。'}</p></div>
         {draft&&<div className={row}>下一步审阅
-          <Button variant="secondary" compact onClick={()=>setTab(3)}>核对输入可见性（{s.input_manifest.length-judge} 公开 · {judge} 仅裁判可见）</Button>
+          <Button variant="secondary" compact onClick={()=>setTab(3)}>核对输入可见性（{total-judge} 公开 · {judge} 仅裁判可见）</Button>
           <Button variant="secondary" compact onClick={()=>setTab(2)}>审阅评测裁判源码</Button></div>}
       </>}
       {tab===2&&<>
@@ -137,13 +143,18 @@ export function SeriesDetail({series:s,attempt,...controls}:Controls & {series:D
         <code className="text-xs text-muted">SHA256 · {s.verifier_sha256}</code><pre className={codeClass}>{s.verifier_script}</pre>
       </>}
       {tab===3&&<>
-        <div className={row}>共 {s.input_manifest.length} 份冻结只读输入（{s.input_manifest.length-judge} 份公开输入 · {judge} 份仅裁判可见）{draft?edit('切换输入可见性','inputs'):'已冻结不可改'}</div>
+        <div className={row}>共 {s.input_manifest.length} 份冻结只读输入（{s.input_manifest.length-smallJudge} 份公开输入 · {smallJudge} 份仅裁判可见）{draft?edit('切换输入可见性','inputs'):'已冻结不可改'}</div>
         <div className={tableWrap}><table className={table}><thead><tr>{['文件名','可见性隔离','来源类型','版本','大小','SHA256'].map(k=><th key={k}>{k}</th>)}</tr></thead>
           <tbody>{s.input_manifest.map(f=><tr key={f.name}>
             <td>{f.name}</td><td>{f.visibility==='verifier_only'?<StatusPill tone="warning">仅裁判可见</StatusPill>:<StatusPill tone="success">公开输入</StatusPill>}</td>
             <td>{{source_body:'材料正文',source_original:'材料原件',knowledge_body:'知识正文',inline_json:'内联 JSON',inline_text:'内联文本'}[f.kind]}</td>
             <td>{f.version_id??'—'}</td><td>{f.bytes} 字节</td><td title={f.sha256}>{f.sha256.slice(0,12)}…</td>
           </tr>)}</tbody></table></div>
+        <strong>挂载的数据与模型资产（{mounts.length}）</strong>
+        {mounts.length?<div className={tableWrap}><table className={table}><thead><tr>{['容器内路径','可见性','原资产快照 / 指纹','当前状态'].map(k=><th key={k}>{k}</th>)}</tr></thead><tbody>
+          {mounts.map(m=><tr key={m.alias}><td>./assets/{m.alias}</td><td>{m.visibility==='shared'?'公开输入':'仅裁判可见'}</td>
+            <td>{m.asset_name_snapshot} · {categories52[m.asset_category]??'其他数据包'} · {m.storage_kind==='bundle'?'文件包':'单文件'}<br/><code title={m.asset_sha256}>{m.asset_sha256.slice(0,12)}</code>{m.current_size_bytes!=null&&' · '+bytes(m.current_size_bytes)}</td>
+            <td>{m.current_status==='ready'?'就绪':m.current_status==='evicted'?<span className="text-[#80551d]">本地文件已清理，<Link to="/sources?tab=assets">去资产仓重新下载</Link></span>:<span className="text-muted">原资产已删除，保留历史快照</span>}</td></tr>)}</tbody></table></div>:'暂无挂载资产。'}
       </>}
     </section>
     {tab===0&&selected&&<div ref={runTarget} className="min-w-0 scroll-mt-3">

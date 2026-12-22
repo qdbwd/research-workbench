@@ -33,7 +33,7 @@ export type Asset = {
   file_count: number;
   tags: string[];
   notes: string;
-  origin_type: 'upload' | keyof typeof providers;
+  origin_type: 'upload' | 'experiment' | keyof typeof providers;
   origin_uri: string | null;
   origin_ref: string | null;
   created_at: string;

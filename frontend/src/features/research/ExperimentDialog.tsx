@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { ApiError, messageOf } from '../../shared/api/api';
+import { ApiError } from '../../shared/api/api';
 import { Dialog } from '../../shared/ui/Dialog';
 import { ErrorBox } from '../../shared/ui/components';
 import { Button } from '../../shared/ui/Button';
 import type { ResearchTask } from './api';
 import { DraftFields, draftPatch, LoopFields, readLimits, type DraftSection } from './ExperimentForms';
 import { designKeys, designLabels, execute, runPath, seriesPath, type Command, type Detail, type RunAction, type RunDetail } from './experimentApi';
+
+import { modeName, profileName, runtimeErrorMessage, useCatalog } from './runtimeContract';
+import { GpuNote } from './RuntimeFields';
+import { CodeFiles } from './RuntimeRun';
 
 const titles={
   edit:['修订实验系列草稿','保存草稿修订'],delete:['删除空草稿实验系列？','确认删除空草稿'],
@@ -26,6 +30,7 @@ export function ExperimentDialog({task,series:s,run:r,action,focusSection,disabl
   task:ResearchTask; series?:Detail; run?:RunDetail; action:keyof typeof titles; focusSection?:DraftSection; disabled?:string; rejectDisabled?:string;
   onClose:()=>void; onSuccess:(id?:string)=>void; onConflict:()=>void;
 }){
+  const catalog=useCatalog();
   const [snapshot]=useState(s);
   const form=useRef<HTMLFormElement>(null);
   const [busy,setBusy]=useState(false);
@@ -41,7 +46,7 @@ export function ExperimentDialog({task,series:s,run:r,action,focusSection,disabl
   const [title,confirm]=titles[action];
   // 草稿没有独立修订号。收到远端修改时禁止在旧表单上锁定或覆盖新内容。
   const stale=s && snapshot && snapshot.status==='draft' && (s.status!=='draft' ||
-    ['title','goal','metric_spec','design_plan','input_manifest','verifier_sha256','timeout_seconds'].some(key=>
+    ['title','goal','metric_spec','design_plan','input_manifest','verifier_sha256','timeout_seconds','runtime_profile','verifier_mode','asset_mounts'].some(key=>
       JSON.stringify(snapshot[key as keyof Detail])!==JSON.stringify(s[key as keyof Detail])));
   const staleReason=stale?'草稿已更新，请关闭后重新审阅。':'';
   const blocked=staleReason||disabled;
@@ -61,7 +66,7 @@ export function ExperimentDialog({task,series:s,run:r,action,focusSection,disabl
           ...(op!=='approve' && reason && {reason}),...(op==='review_verdict' && {verdict_choice:choice==='discard'?'discard':'keep'})}};
       }else if(s){
         const url=seriesPath(task.id,s.id);
-        if(action==='edit') command={url,method:'PATCH',body:draftPatch(s,values)};
+        if(action==='edit') command={url,method:'PATCH',body:draftPatch(s,values,catalog)};
         else if(action==='delete') command={url,method:'DELETE',body:{}};
         else if(action==='start'||action==='stop') command={url:url+'/auto-loop',body:{action,...(action==='start'&&readLimits(values))}};
         else command={url:url+'/'+action,body:{}};
@@ -78,7 +83,7 @@ export function ExperimentDialog({task,series:s,run:r,action,focusSection,disabl
     }catch(e){
       if(request.current?.signal.aborted) return;
       if(e instanceof ApiError && e.status===409) onConflict();
-      setError(e instanceof ApiError && e.status===422 && e.message.startsWith('[')?'提交内容未通过检查，请核对各项长度、数值和裁判源码。':messageOf(e));
+      setError(runtimeErrorMessage(e));
     }finally{request.current=null;setBusy(false)}
   }
   const reasonLabel=action==='approve'?'拒绝理由（仅驳回提案时记录，可选）':action==='reject'?'驳回理由（可选）':
@@ -101,6 +106,9 @@ export function ExperimentDialog({task,series:s,run:r,action,focusSection,disabl
         设计框架、输入可见性、指标护栏与裁判源码将永久只读。如需更换评测标准请新建实验系列。
         {s.design_plan?designKeys.map(k=><div key={k}>{designLabels[k]} · {s.design_plan?.[k]}</div>):'早期存量系列未记录结构化设计框架'}
         <span>{s.input_manifest.length-judge} 份公开输入 · {judge} 份仅裁判可见</span>
+        <span>冻结运行环境：{profileName(catalog,s.runtime_profile)} · 裁判：{modeName(s.verifier_mode)}</span>
+        <strong>冻结挂载清单（{s.asset_mounts?.length??0} 项）</strong>
+        {(['shared','verifier_only'] as const).map(v=><span key={v}>{v==='shared'?'公开挂载':'仅裁判可见挂载'}：{s.asset_mounts?.filter(m=>m.visibility===v).map(m=>'./assets/'+m.alias).join('、')||'无'}</span>)}
         <span>裁判 SHA256 · {s.verifier_sha256}</span><pre className={codeClass}>{s.verifier_script}</pre>
       </>}
       {action==='start' && <LoopFields/>}
@@ -108,9 +116,10 @@ export function ExperimentDialog({task,series:s,run:r,action,focusSection,disabl
       {r && <strong>{r.legacy?r.question:'第 '+r.iteration_no+' 轮 · '+r.hypothesis_delta}</strong>}
       {action==='approve' && r && <>
         批准后在断网沙箱运行，上限 {r.timeout_seconds} 秒。实验无法读取裁判及留出真值。
+        <span>目标环境：{profileName(catalog,r.runtime_profile)} · 裁判：{modeName(r.verifier_mode)}</span><GpuNote profile={r.runtime_profile}/>
         <div className="flex gap-2"><Button type="button" compact variant={full?'secondary':'primary'} onClick={()=>setFull(false)}>代码差异</Button>
-          <Button type="button" compact variant={full?'primary':'secondary'} onClick={()=>setFull(true)}>完整脚本</Button></div>
-        {full||!r.diff_against_id?<pre className={codeClass}>{r.experiment_script}</pre>:<Diff text={r.unified_diff||'脚本一致'}/>}
+          <Button type="button" compact variant={full?'primary':'secondary'} onClick={()=>setFull(true)}>{r.helper_files?.length?'代码文件（'+(1+r.helper_files.length)+'）':'完整脚本'}</Button></div>
+        {full?<CodeFiles run={r}/>:!r.diff_against_id?<pre className={codeClass}>{r.experiment_script}</pre>:<Diff text={r.unified_diff||'脚本一致'}/>}
       </>}
       {action==='reject' && '驳回后本轮不会执行，提案记录将保留。'}
       {action==='cancel' && '本轮将被撤回，关联的自动迭代也会停止。'}

@@ -158,6 +158,7 @@ export function useResearchChat({
   ].join('\n') : undefined;
 
   return {
+    liveTask:researchTask, liveBranch:conversationBranchId, liveReadonly:readOnly||archived||checkingArchive,
     snapshotBranch: researchTask?.conversation_branch_id ? {
       taskId: researchTask.id, branchId: researchTask.conversation_branch_id,
       branchName: researchTask.conversation_branch_name ?? researchTask.viewed_branch_name ?? '当前分支',
