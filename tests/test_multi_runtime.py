@@ -150,7 +150,7 @@ def test_m02_catalog(tmp_path):
             load_profiles(p)
 
 
-def test_m03_resolver_permissions(client, services, tmp_path):
+def test_m03_resolver_permissions(client, services, tmp_path, monkeypatch):
     item = ok(upload(client))
     assert "runtimes" in ok(client.get("/api/readiness"))
     from knowledgeops_agent.assets.storage import LocalVolumeMountResolver
@@ -165,10 +165,19 @@ def test_m03_resolver_permissions(client, services, tmp_path):
             a.status = status
             with pytest.raises(AssetError, match=code):
                 resolve(a)
+    can_chown = os.geteuid() == 0 or (os.geteuid() == 65534 and os.getegid() == 65534)
+    chown_calls = []
+    if not can_chown:
+        monkeypatch.setattr(os, "chown", lambda p, uid, gid: chown_calls.append((Path(p), uid, gid)))
     root, stage = prepare_dirs(tmp_path / "exchange", tmp_path / "vault", "attempt", True)
-    for d in [root / "work", root / "out", stage]:
+    targets = [root / "work", root / "out", stage]
+    for d in targets:
         st = d.stat()
-        assert (st.st_uid, st.st_gid, st.st_mode & 0o777) == (65534, 65534, 0o700)
+        assert st.st_mode & 0o777 == 0o700
+        if can_chown:
+            assert (st.st_uid, st.st_gid) == (65534, 65534)
+    if not can_chown:
+        assert chown_calls == [(d, 65534, 65534) for d in targets]
 
 
 def series(s, chat, node, profile="cpu-lite", asset=None, mode="cpu-lite"):

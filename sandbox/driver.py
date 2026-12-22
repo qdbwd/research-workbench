@@ -51,6 +51,34 @@ def landlock_abi() -> int:
     ))
 
 
+def _readonly_library_dirs() -> list[str]:
+    """只读运行库与当前解释器标准库目录；标准容器内与 /usr/local/lib 重合，不扩大授权面。"""
+    base = (
+        "/usr/local/lib",
+        "/usr/lib",
+        "/usr/share/fonts",
+        "/usr/share/fontconfig",
+        "/usr/share/zoneinfo",
+        "/etc/fonts",
+    )
+    paths = [path for path in base if os.path.isdir(path)]
+    resolved = [Path(path).resolve() for path in paths]
+    extras = []
+    if sys.base_prefix and os.path.isabs(sys.base_prefix):
+        extras.append((Path(sys.base_prefix) / "lib").resolve())
+    os_file = getattr(os, "__file__", None)
+    if os_file and os.path.isabs(os_file):
+        extras.append(Path(os_file).resolve().parent)
+    for candidate in extras:
+        if candidate == Path("/") or not candidate.is_dir():
+            continue
+        if any(candidate == existing or candidate.is_relative_to(existing) for existing in resolved):
+            continue
+        resolved.append(candidate)
+        paths.append(str(candidate))
+    return paths
+
+
 def restrict_files(stage: str) -> None:
     if landlock_abi() < 6:
         raise RuntimeError("需要 Linux Landlock ABI 6 或以上")
@@ -72,10 +100,8 @@ def restrict_files(stage: str) -> None:
 
     try:
         # 只读运行库/字体，不授权工作根目录、/proc、共享 /tmp 或其他任务的文件。
-        for path in ("/usr/local/lib", "/usr/lib", "/usr/share/fonts", "/usr/share/fontconfig",
-                     "/usr/share/zoneinfo", "/etc/fonts"):
-            if os.path.isdir(path):
-                grant(path, READ | LIST)
+        for path in _readonly_library_dirs():
+            grant(path, READ | LIST)
         for path in ("/etc/ld.so.cache", "/etc/localtime", "/dev/urandom", "/dev/random"):
             if os.path.exists(path):
                 grant(path, READ)

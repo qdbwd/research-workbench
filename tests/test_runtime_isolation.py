@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import json
+import os
 import socketserver
 import struct
 import threading
@@ -318,6 +319,10 @@ def test_m07_two_stages(tmp_path, mode, monkeypatch):
         return RunnerResult(artifacts={"metrics.json": b"{}"})
 
     settings = SimpleNamespace(compute_assets_root=tmp_path / "vault")
+    can_chown = os.geteuid() == 0 or (os.geteuid() == 65534 and os.getegid() == 65534)
+    chown_calls = []
+    if not can_chown:
+        monkeypatch.setattr(os, "chown", lambda p, uid, gid: chown_calls.append((Path(p), uid, gid)))
     result = heavy.execute(
         settings,
         req,
@@ -331,6 +336,8 @@ def test_m07_two_stages(tmp_path, mode, monkeypatch):
         "stage1",
         "stage2" if mode == "same-profile" else "verify",
     ]
+    if not can_chown:
+        assert len(chown_calls) == 3 and all((uid, gid) == (65534, 65534) for _, uid, gid in chown_calls)
 
 
 def test_m08_timeout(tmp_path):
@@ -442,22 +449,27 @@ def test_m09_unprivileged_landlock():
     import subprocess
     import sys
 
-    program = """
+    as_root = os.geteuid() == 0
+    uid_assert = (
+        "assert os.geteuid()==65534 and os.getegid()==65534"
+        if as_root
+        else "assert os.geteuid()!=0 and os.getegid()!=0"
+    )
+    program = f"""
 import sys, tempfile, os
 sys.path.insert(0,"tests")
 from test_runtime_isolation import test_m09_landlock, Path, pytest
-assert os.geteuid()==65534 and os.getegid()==65534
+{uid_assert}
 with tempfile.TemporaryDirectory(dir='/tmp') as d, pytest.MonkeyPatch.context() as m:
     test_m09_landlock(Path(d),m)
 """
+    extra = {"user": 65534, "group": 65534, "extra_groups": []} if as_root else {}
     subprocess.run(
         [sys.executable, "-B", "-c", program],
-        user=65534,
-        group=65534,
-        extra_groups=[],
         check=True,
         timeout=20,
         env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/tmp"},
+        **extra,
     )
 
 
@@ -496,3 +508,37 @@ def test_m16_cancel_during_verify():
         {"attempt_id": "trial"},
         lambda stage, key: active.is_set(),
     ).cancelled
+
+
+def test_driver_readonly_library_dirs_supports_custom_python_prefix(tmp_path, monkeypatch):
+    """非 /usr 安装的 Python（如 CI hostedtoolcache）须自动纳入只读标准库目录，且不扩大标准容器授权面。"""
+    from sandbox import driver
+
+    custom_prefix = tmp_path / "hostedtoolcache/Python/3.12.16/x64"
+    custom_stdlib = custom_prefix / "lib/python3.12"
+    custom_stdlib.mkdir(parents=True)
+    fake_os = custom_stdlib / "os.py"
+    fake_os.write_text("", encoding="utf-8")
+
+    monkeypatch.setattr(driver.sys, "base_prefix", "/usr/local")
+    monkeypatch.setattr(driver.os, "__file__", "/usr/local/lib/python3.12/os.py")
+    standard_dirs = driver._readonly_library_dirs()
+    assert str(custom_prefix / "lib") not in standard_dirs
+    assert standard_dirs == [
+        p
+        for p in (
+            "/usr/local/lib",
+            "/usr/lib",
+            "/usr/share/fonts",
+            "/usr/share/fontconfig",
+            "/usr/share/zoneinfo",
+            "/etc/fonts",
+        )
+        if driver.os.path.isdir(p)
+    ]
+
+    monkeypatch.setattr(driver.sys, "base_prefix", str(custom_prefix))
+    monkeypatch.setattr(driver.os, "__file__", str(fake_os))
+    custom_dirs = driver._readonly_library_dirs()
+    assert str((custom_prefix / "lib").resolve()) in custom_dirs
+    assert str(custom_stdlib.resolve()) not in custom_dirs

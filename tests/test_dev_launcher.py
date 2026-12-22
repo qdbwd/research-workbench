@@ -295,3 +295,20 @@ def test_dependants_start_only_after_api_health_succeeds(tmp_path):
     dependant = Service("worker", [sys.executable, "-c",
                                    f"from pathlib import Path; import sys; sys.exit(7 if Path({str(marker)!r}).exists() else 9)"], tmp_path)
     assert run_services([api, dependant], dict(os.environ), startup_timeout=5, shutdown_timeout=1) == 7
+
+
+def test_runtime_profiles_default_follows_checkout_root(tmp_path, monkeypatch):
+    """非 /workspace 检出路径（如 GitHub Actions）下默认 RUNTIME_PROFILES_PATH 须指向当前仓库目录。"""
+    from scripts import dev
+
+    checkout = tmp_path / "runner-checkout"
+    fake_script = checkout / "scripts/dev.py"
+    fake_script.parent.mkdir(parents=True)
+    fake_script.write_text("", encoding="utf-8")
+    env_file = tmp_path / ".env"
+    env_file.write_text("POSTGRES_PASSWORD=fictional-password\n", encoding="utf-8")
+    monkeypatch.setattr(dev, "__file__", str(fake_script))
+    result = dev.build_environment(env_file, {})
+    assert result["RUNTIME_PROFILES_PATH"] == str(
+        (checkout / "config/runtime-profiles.json").resolve()
+    )

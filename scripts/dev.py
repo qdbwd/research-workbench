@@ -102,7 +102,10 @@ def build_environment(env_file: Path, inherited: Mapping[str, str]) -> dict[str,
     environment.setdefault("SANDBOX_PROVISIONER_ENABLED", "false")
     environment.setdefault("SANDBOX_PROVISIONER_URL", "http://sandbox-provisioner:8095")
     environment.setdefault("SANDBOX_PROVISIONER_TOKEN", "")
-    environment.setdefault("RUNTIME_PROFILES_PATH", "/workspace/config/runtime-profiles.json")
+    environment.setdefault(
+        "RUNTIME_PROFILES_PATH",
+        str(Path(__file__).resolve().parents[1] / "config/runtime-profiles.json"),
+    )
     environment.setdefault("EXPERIMENT_MAX_HELPER_FILES", "64")
     environment.setdefault("EXPERIMENT_MAX_HELPER_TOTAL_BYTES", "4194304")
     environment.setdefault("EXPERIMENT_EXPORT_STAGING_TTL_HOURS", "72")
