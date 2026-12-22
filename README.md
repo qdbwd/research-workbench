@@ -30,53 +30,7 @@
 
 ## 系统架构分层
 
-```mermaid
-flowchart TB
-    subgraph Client["前端 SPA · React 19 + TypeScript + Tailwind v4"]
-        UI["ChatShell (5 插槽薄壳) · 研发工作台 5-Tab · 知识库/RAG · 记忆进化 · 系统观测"]
-        Store["ThreadStore (SSE 实时流) · IndexedDB 草稿 · PreviewPane 多标签分栏"]
-    end
-
-    subgraph App["Web 接入与任务编排 · FastAPI + Celery 6 线程 Worker"]
-        API["FastAPI HTTP / SSE 边界 · 单实例 Cookie 门锁 · Redis Lua 三档限流"]
-        Runs["RunService · Outbox 事务外盒 · 分级并发配额 (3 根 / 1 研发) · ProgressWatchdog"]
-        Domains["领域模块：knowledge · research · sources · retrieval · memory · evolution · learning"]
-    end
-
-    subgraph Harness["Agent Harness · LangChain create_agent / LangGraph / Deep Agents"]
-        Runtime["Feature Pack 固定拼装 (core → knowledge → research → learning) · Prompt Cache 稳定化"]
-        Gateway["ModelGateway：统一预算预占 · 可取消退避重试 · 可选主备切换 · 容灾观测"]
-        Tools["执行门控与审批 · Skills · MCP 会话池 · Playwright 取证 · 本地工作区"]
-    end
-
-    subgraph Sandbox["独立断网伴生计算沙箱 · internal: true (零外网 / 零 docker.sock)"]
-        S1["阶段 1 子进程：experiment.py (Landlock 只读 input/ + 可写 work/)"]
-        S2["阶段 2 独立裁判：verifier.py (只读 input/ + judge_input/ + work/ → out/metrics.json)"]
-        S1 -->|"validate_work 护栏"| S2
-    end
-
-    subgraph Infra["持久化与推理基础设施"]
-        PG["PostgreSQL 17 (ParadeDB pg_search BM25 + pgvector) · 正式库 (0075) + 独立账本库"]
-        Redis["Redis 7.4 · Celery Broker (DB 0) · SSE Streams & 检查点加速层 (DB 1)"]
-        FS["受管工作区卷 (FileStore：O_NOFOLLOW + 原子写 + fsync)"]
-        TEI["可选 GPU TEI · Embedding + Reranker"]
-    end
-
-    UI <-->|"同源 /api + SSE"| API
-    Store <--> UI
-    API --> Runs
-    Runs --> Domains
-    Runs --> Runtime
-    Runtime --> Gateway
-    Runtime --> Tools
-    Domains -->|"HTTP + X-Sandbox-Token"| S1
-    API --> PG
-    Runs --> PG
-    Runs <--> Redis
-    Domains --> FS
-    Domains -.->|"混合检索与重排"| TEI
-    Gateway --> PG
-```
+![Research Workbench 系统架构全景](assets/architecture.svg)
 
 - 后端目录导航见 [backend/README.md](backend/README.md)，前端目录导航与正向设计准则见 [frontend/README.md](frontend/README.md) 与 [frontend/DESIGN_GUIDELINES.md](frontend/DESIGN_GUIDELINES.md)。
 

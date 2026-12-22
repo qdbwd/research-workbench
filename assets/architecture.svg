@@ -1,0 +1,279 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1380 956" width="1380" height="956" role="img" aria-label="Research Workbench 系统架构全景图">
+  <defs>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Segoe UI", sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, "Cascadia Code", Consolas, "Liberation Mono", monospace; }
+      .title { font-size: 21px; font-weight: 700; fill: #0F172A; }
+      .subtitle { font-size: 12.5px; fill: #64748B; }
+      .layer-title { font-size: 13.5px; font-weight: 700; fill: #0F172A; }
+      .layer-meta { font-size: 11.5px; font-weight: 500; fill: #475569; }
+      .card-title { font-size: 13.5px; font-weight: 700; fill: #0F172A; }
+      .card-body { font-size: 11.5px; fill: #475569; }
+      .card-em { font-size: 11.5px; font-weight: 600; fill: #225D4D; }
+      .pill-text { font-size: 11px; font-weight: 600; }
+      .edge-label { font-size: 11px; font-weight: 600; fill: #334155; }
+      .footer { font-size: 11px; fill: #64748B; }
+    </style>
+
+    <filter id="cardShadow" x="-4%" y="-6%" width="108%" height="118%">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0F172A" flood-opacity="0.045"/>
+    </filter>
+
+    <linearGradient id="brandBar" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#225D4D"/>
+      <stop offset="55%" stop-color="#2F7A66"/>
+      <stop offset="100%" stop-color="#334155"/>
+    </linearGradient>
+
+    <marker id="arrowGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#225D4D"/>
+    </marker>
+    <marker id="arrowSlate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#475569"/>
+    </marker>
+    <marker id="arrowMuted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#64748B"/>
+    </marker>
+  </defs>
+
+  <!-- Outer White Canvas -->
+  <rect x="0.5" y="0.5" width="1379" height="955" rx="16" fill="#FFFFFF" stroke="#E2E8F0"/>
+  <rect x="28" y="0.5" width="1324" height="4" rx="2" fill="url(#brandBar)"/>
+
+  <!-- ==================== HEADER ==================== -->
+  <g transform="translate(28, 22)">
+    <rect x="0" y="3" width="38" height="38" rx="10" fill="#225D4D"/>
+    <circle cx="19" cy="22" r="10.5" fill="none" stroke="#FFFFFF" stroke-width="1.8"/>
+    <polygon points="19,14 22.5,22 19,30 15.5,22" fill="#FFFFFF"/>
+    <circle cx="19" cy="22" r="2.2" fill="#225D4D"/>
+
+    <text x="50" y="21" class="sans title">Research Workbench · 系统架构全景</text>
+    <text x="50" y="40" class="sans subtitle">面向个人深度调研与知识沉淀的 AI 研发工作台 — 单一正文真相源 · 物理断网多环境计算 · 独立预算账本</text>
+
+    <g transform="translate(888, 9)">
+      <rect x="0" y="0" width="124" height="26" rx="13" fill="#EEF5F2" stroke="#CDE0D8"/>
+      <text x="62" y="17" text-anchor="middle" class="sans pill-text" fill="#225D4D">PG 17 · 迁移 0078</text>
+
+      <rect x="134" y="0" width="144" height="26" rx="13" fill="#F1F5F9" stroke="#CBD5E1"/>
+      <text x="206" y="17" text-anchor="middle" class="sans pill-text" fill="#334155">React 19 + FastAPI</text>
+
+      <rect x="288" y="0" width="148" height="26" rx="13" fill="#1E293B"/>
+      <text x="362" y="17" text-anchor="middle" class="sans pill-text" fill="#F8FAFC">Landlock + 断网容器</text>
+    </g>
+  </g>
+
+  <!-- ==================== LAYER 1: FRONTEND ==================== -->
+  <g>
+    <rect x="28" y="84" width="1324" height="128" rx="14" fill="#F7FAF8" stroke="#CDE0D8"/>
+    <rect x="44" y="96" width="28" height="20" rx="6" fill="#225D4D"/>
+    <text x="58" y="110" text-anchor="middle" class="mono pill-text" fill="#FFFFFF">01</text>
+    <text x="82" y="111" class="sans layer-title">前端交互工作台（SPA）</text>
+    <text x="1336" y="110" text-anchor="end" class="sans layer-meta">React 19 · TypeScript · Tailwind v4 · Vite 8</text>
+
+    <rect x="44" y="124" width="312" height="74" rx="10" fill="#FFFFFF" stroke="#E2E8F0" filter="url(#cardShadow)"/>
+    <text x="58" y="146" class="sans card-title">对话外壳与实时流</text>
+    <text x="58" y="166" class="sans card-body">ChatShell 5 插槽薄壳 · ThreadStore SSE</text>
+    <text x="58" y="184" class="sans card-body">多模态发图 · 代码行直达 · 512K 上下文面板</text>
+
+    <rect x="370" y="124" width="312" height="74" rx="10" fill="#FFFFFF" stroke="#E2E8F0" filter="url(#cardShadow)"/>
+    <text x="384" y="146" class="sans card-title">同源右侧伴生工作台</text>
+    <text x="384" y="166" class="sans card-body">CompanionShell 轻量 iframe 同源桥接</text>
+    <text x="384" y="184" class="sans card-body">保活业务槽 · 零重复 SSE · 390px 全屏抽屉</text>
+
+    <rect x="696" y="124" width="312" height="74" rx="10" fill="#FFFFFF" stroke="#E2E8F0" filter="url(#cardShadow)"/>
+    <text x="710" y="146" class="sans card-title">深度研发与多环境实验</text>
+    <text x="710" y="166" class="sans card-body">5-Tab 地图 / 分支 Diff · 多档位与资产挂载</text>
+    <text x="710" y="184" class="sans card-body">增量流式日志 · OOM 归因 · 对话实验实况条</text>
+
+    <rect x="1022" y="124" width="314" height="74" rx="10" fill="#FFFFFF" stroke="#E2E8F0" filter="url(#cardShadow)"/>
+    <text x="1036" y="146" class="sans card-title">知识库 · 资产仓 · 系统观测</text>
+    <text x="1036" y="166" class="sans card-body">混合 RAG 命中测试 · 数据与模型仓 / 下载管理</text>
+    <text x="1036" y="184" class="sans card-body">双槽记忆与自进化 · 24h/7d 模型容灾看板</text>
+  </g>
+
+  <!-- ==================== CONNECTOR 1 <-> 2 ==================== -->
+  <g>
+    <line x1="420" y1="216" x2="420" y2="246" stroke="#225D4D" stroke-width="1.8" marker-start="url(#arrowGreen)" marker-end="url(#arrowGreen)"/>
+    <rect x="434" y="219" width="236" height="22" rx="11" fill="#EEF5F2" stroke="#CDE0D8"/>
+    <text x="552" y="234" text-anchor="middle" class="sans edge-label" fill="#225D4D">同源 HTTP /api + Conversation SSE 流</text>
+
+    <line x1="940" y1="216" x2="940" y2="246" stroke="#475569" stroke-width="1.6" marker-start="url(#arrowSlate)" marker-end="url(#arrowSlate)"/>
+    <rect x="954" y="219" width="256" height="22" rx="11" fill="#F8FAFC" stroke="#CBD5E1"/>
+    <text x="1082" y="234" text-anchor="middle" class="sans edge-label">8 MiB 分片上传 · 只读预览 · 跨页刷新同步</text>
+  </g>
+
+  <!-- ==================== LAYER 2: APP & ORCHESTRATION ==================== -->
+  <g>
+    <rect x="28" y="250" width="1324" height="162" rx="14" fill="#F8FAFC" stroke="#E2E8F0"/>
+    <rect x="44" y="262" width="28" height="20" rx="6" fill="#225D4D"/>
+    <text x="58" y="276" text-anchor="middle" class="mono pill-text" fill="#FFFFFF">02</text>
+    <text x="82" y="277" class="sans layer-title">Web 接入、单进程多池调度与核心业务领域层</text>
+    <text x="1336" y="276" text-anchor="end" class="sans layer-meta">FastAPI · Celery Worker（单进程多池舱壁 · API 脱离 sandbox_net）</text>
+
+    <rect x="44" y="290" width="384" height="108" rx="10" fill="#FFFFFF" stroke="#E2E8F0" filter="url(#cardShadow)"/>
+    <rect x="44" y="290" width="4" height="108" rx="2" fill="#225D4D"/>
+    <text x="60" y="313" class="sans card-title">FastAPI HTTP / SSE 接入边界</text>
+    <text x="60" y="335" class="sans card-body">• 单实例 scrypt + HttpOnly HMAC Cookie 访问门锁</text>
+    <text x="60" y="355" class="sans card-body">• 受信任代理 CIDR + Redis Lua 三档原子限流</text>
+    <text x="60" y="375" class="sans card-body">• 显式 Pydantic response_model · /api/readiness 观测</text>
+
+    <line x1="428" y1="344" x2="450" y2="344" stroke="#225D4D" stroke-width="1.6" marker-end="url(#arrowGreen)"/>
+
+    <rect x="454" y="290" width="424" height="108" rx="10" fill="#FFFFFF" stroke="#E2E8F0" filter="url(#cardShadow)"/>
+    <rect x="454" y="290" width="4" height="108" rx="2" fill="#225D4D"/>
+    <text x="470" y="313" class="sans card-title">RunService &amp; 单进程多线程多池舱壁</text>
+    <text x="470" y="335" class="sans card-body">• run_dispatches 事务外盒 · ProgressWatchdog · 250ms 秒停</text>
+    <text x="470" y="355" class="sans card-body">• 分级运行配额（3 根 / 1 研发）· 启动手动恢复不静默重跑</text>
+    <text x="470" y="375" class="sans card-body">• 下载池 (2) + 实验三池（cpu_lite 2 / cpu_heavy 1 / gpu 1）</text>
+
+    <line x1="878" y1="344" x2="900" y2="344" stroke="#225D4D" stroke-width="1.6" marker-end="url(#arrowGreen)"/>
+
+    <rect x="904" y="290" width="432" height="108" rx="10" fill="#FFFFFF" stroke="#E2E8F0" filter="url(#cardShadow)"/>
+    <rect x="904" y="290" width="4" height="108" rx="2" fill="#225D4D"/>
+    <text x="920" y="313" class="sans card-title">核心业务领域层（8 大高内聚领域）</text>
+    <text x="920" y="335" class="sans card-body">• knowledge（版本/草稿） · research（地图/分支/多环境实验）</text>
+    <text x="920" y="355" class="sans card-body">• sources（4 通道抓取/OCR/Office） · assets（资产仓/受控下载）</text>
+    <text x="920" y="375" class="sans card-body">• retrieval（混合检索） · memory（双槽记忆） · evolution · learning</text>
+  </g>
+
+  <!-- ==================== CONNECTOR 2 -> 3 ==================== -->
+  <g>
+    <line x1="395" y1="412" x2="395" y2="446" stroke="#225D4D" stroke-width="1.8" marker-end="url(#arrowGreen)"/>
+    <rect x="409" y="418" width="218" height="22" rx="11" fill="#EEF5F2" stroke="#CDE0D8"/>
+    <text x="518" y="433" text-anchor="middle" class="sans edge-label" fill="#225D4D">按运行冻结 Feature Pack 与上下文</text>
+
+    <line x1="1070" y1="412" x2="1070" y2="446" stroke="#334155" stroke-width="1.8" marker-end="url(#arrowSlate)"/>
+    <rect x="1084" y="418" width="246" height="22" rx="11" fill="#F1F5F9" stroke="#CBD5E1"/>
+    <text x="1207" y="433" text-anchor="middle" class="sans edge-label">Worker 经内网调用（独立鉴权令牌）</text>
+  </g>
+
+  <!-- ==================== LAYER 3A: AGENT HARNESS ==================== -->
+  <g>
+    <rect x="28" y="450" width="746" height="248" rx="14" fill="#FAFAFA" stroke="#E2E8F0"/>
+    <rect x="44" y="462" width="38" height="20" rx="6" fill="#225D4D"/>
+    <text x="63" y="476" text-anchor="middle" class="mono pill-text" fill="#FFFFFF">03A</text>
+    <text x="92" y="477" class="sans layer-title">Agent Harness 执行内核</text>
+    <text x="758" y="476" text-anchor="end" class="sans layer-meta">LangChain · LangGraph · Deep Agents</text>
+
+    <rect x="44" y="490" width="714" height="78" rx="10" fill="#FFFFFF" stroke="#D1E3DB" filter="url(#cardShadow)"/>
+    <text x="58" y="512" class="sans card-title">Feature Pack 固定拼装 &amp; 长程上下文压缩引擎</text>
+    <text x="58" y="532" class="sans card-body">core → knowledge → research → learning 稳定前缀装配 · DeepSeek Prefix Cache 实测单轮命中 <tspan class="card-em">94.5%–99.5%</tspan></text>
+    <text x="58" y="551" class="sans card-body">512K 工作窗口 + 0.15 彻底压缩 + 前置剪枝防抖 + 5 段式工作记忆 · 100% 兼容历史检查点快照</text>
+
+    <rect x="44" y="580" width="350" height="104" rx="10" fill="#FFFFFF" stroke="#E2E8F0" filter="url(#cardShadow)"/>
+    <text x="58" y="603" class="sans card-title">ModelGateway 统一模型网关</text>
+    <text x="58" y="624" class="sans card-body">• 请求前独立账本预占根预算（跨重启不清空）</text>
+    <text x="58" y="644" class="sans card-body">• 零 Base64 发送前视觉水合（2048px 缩图）</text>
+    <text x="58" y="664" class="sans card-body">• 250ms 可取消退避重试 + 可选主备自动切换</text>
+
+    <rect x="408" y="580" width="350" height="104" rx="10" fill="#FFFFFF" stroke="#E2E8F0" filter="url(#cardShadow)"/>
+    <text x="422" y="603" class="sans card-title">受控工具与多模态取证生态</text>
+    <text x="422" y="624" class="sans card-body">• 分级执行审批 &amp; 命令规则 · 按协议隔离 MCP</text>
+    <text x="422" y="644" class="sans card-body">• Skills 完整包 · 只读子智能体 · inspect_image</text>
+    <text x="422" y="664" class="sans card-body">• Playwright 双模式取证 · LocalShell 工作区</text>
+  </g>
+
+  <!-- ==================== LAYER 3B: AIR-GAPPED COMPUTE PLANE ==================== -->
+  <g>
+    <rect x="794" y="450" width="558" height="248" rx="14" fill="#F1F5F9" stroke="#64748B" stroke-width="1.3" stroke-dasharray="6 4"/>
+    <rect x="810" y="462" width="38" height="20" rx="6" fill="#1E293B"/>
+    <text x="829" y="476" text-anchor="middle" class="mono pill-text" fill="#FFFFFF">03B</text>
+    <text x="858" y="477" class="sans layer-title">物理断网多环境实验平面</text>
+    <rect x="1164" y="461" width="172" height="22" rx="11" fill="#1E293B"/>
+    <text x="1250" y="476" text-anchor="middle" class="mono pill-text" fill="#F8FAFC">sandbox_net · internal</text>
+
+    <rect x="810" y="490" width="526" height="82" rx="10" fill="#FFFFFF" stroke="#CBD5E1" filter="url(#cardShadow)"/>
+    <text x="824" y="512" class="sans card-title">sandbox 常驻轻量沙箱（cpu-lite · 零 docker.sock）</text>
+    <text x="824" y="532" class="sans card-body">非特权 65534 · 只读根 · Linux 内核 Landlock ABI≥6 + libseccomp · 挂只读资产卷</text>
+    <text x="824" y="551" class="sans card-body">阶段 1 experiment.py 物理禁读真值 (errno=13) → validate_work → 阶段 2 独立裁判 /verify</text>
+
+    <rect x="810" y="584" width="232" height="100" rx="10" fill="#FFFFFF" stroke="#CBD5E1" filter="url(#cardShadow)"/>
+    <text x="824" y="606" class="sans card-title">sandbox-provisioner</text>
+    <text x="824" y="627" class="sans card-body">• 唯一持 docker.sock 白名单侧车</text>
+    <text x="824" y="646" class="sans card-body">• runtime-profiles.json 热扩展</text>
+    <text x="824" y="665" class="sans card-body">• 2s 磁盘看门狗 · 64 KiB OOM 尾窗</text>
+
+    <line x1="1042" y1="634" x2="1064" y2="634" stroke="#334155" stroke-width="1.6" marker-end="url(#arrowSlate)"/>
+
+    <rect x="1068" y="584" width="268" height="100" rx="10" fill="#FFFFFF" stroke="#CBD5E1" filter="url(#cardShadow)"/>
+    <text x="1082" y="606" class="sans card-title">一次性断网重型 / GPU 容器</text>
+    <text x="1082" y="627" class="sans card-body">• cpu-science / gpu-pytorch / gpu-vllm</text>
+    <text x="1082" y="646" class="sans card-body">• NetworkMode=none · Init · /exp/cache</text>
+    <text x="1082" y="665" class="sans card-body">• 阶段 1 销毁后启裁判 · 72h 暂存导出</text>
+  </g>
+
+  <!-- ==================== CONNECTOR 3 -> 4 (Strictly Air-Gap Accurate!) ==================== -->
+  <g>
+    <!-- 03A -> PG 17 -->
+    <line x1="126" y1="698" x2="126" y2="740" stroke="#225D4D" stroke-width="1.7" marker-end="url(#arrowGreen)"/>
+    <rect x="138" y="708" width="166" height="22" rx="11" fill="#EEF5F2" stroke="#CDE0D8"/>
+    <text x="221" y="723" text-anchor="middle" class="sans edge-label" fill="#225D4D">状态机 · 索引 · 预算账本</text>
+
+    <!-- 03A -> Redis 7.4 -->
+    <line x1="420" y1="702" x2="420" y2="740" stroke="#225D4D" stroke-width="1.7" marker-start="url(#arrowGreen)" marker-end="url(#arrowGreen)"/>
+    <rect x="432" y="708" width="182" height="22" rx="11" fill="#EEF5F2" stroke="#CDE0D8"/>
+    <text x="523" y="723" text-anchor="middle" class="sans edge-label" fill="#225D4D">Broker · SSE · 硬件探活缓存</text>
+
+    <!-- 03A -> Optional External Services (strictly from 03A, NEVER from air-gapped 03B!) -->
+    <line x1="726" y1="698" x2="726" y2="740" stroke="#64748B" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arrowMuted)"/>
+    <rect x="738" y="708" width="196" height="22" rx="11" fill="#FFFFFF" stroke="#CBD5E1" stroke-dasharray="4 3"/>
+    <text x="836" y="723" text-anchor="middle" class="sans edge-label" fill="#475569">模型 API · GPU TEI · 三源下载</text>
+
+    <!-- 03B -> Docker Named Volumes ONLY (Zero network egress!) -->
+    <line x1="1070" y1="702" x2="1070" y2="740" stroke="#334155" stroke-width="1.7" marker-start="url(#arrowSlate)" marker-end="url(#arrowSlate)"/>
+    <rect x="1082" y="708" width="218" height="22" rx="11" fill="#F1F5F9" stroke="#CBD5E1"/>
+    <text x="1191" y="723" text-anchor="middle" class="sans edge-label">仅挂卷交互（:ro 资产 · 交换日志 · 暂存）</text>
+  </g>
+
+  <!-- ==================== LAYER 4: STORAGE & INFRA ==================== -->
+  <g>
+    <rect x="28" y="746" width="1324" height="168" rx="14" fill="#F8FAFC" stroke="#CBD5E1"/>
+    <rect x="44" y="758" width="28" height="20" rx="6" fill="#334155"/>
+    <text x="58" y="772" text-anchor="middle" class="mono pill-text" fill="#FFFFFF">04</text>
+    <text x="82" y="773" class="sans layer-title">持久化事实源、可选外部推理与独立命名持久卷</text>
+    <text x="1336" y="772" text-anchor="end" class="sans layer-meta">PG 为事实源 · Redis 可丢弃加速 · Docker 命名卷零宿主机依赖</text>
+
+    <!-- Card 4.1: PG -->
+    <rect x="44" y="786" width="312" height="114" rx="10" fill="#FFFFFF" stroke="#CBD5E1" filter="url(#cardShadow)"/>
+    <text x="58" y="809" class="sans card-title">PostgreSQL 17（ParadeDB）</text>
+    <text x="58" y="831" class="sans card-body">• 主库 knowledgeops（Alembic 0078）</text>
+    <text x="58" y="851" class="sans card-body">• pg_search BM25 + pgvector 语义检索</text>
+    <text x="58" y="871" class="sans card-body">• 独立账本库 accounting（物理隔离）</text>
+    <text x="58" y="889" class="sans card-em">L1 资产 / L2 会话 / L3 缓存三层隔离</text>
+
+    <!-- Card 4.2: Redis -->
+    <rect x="370" y="786" width="312" height="114" rx="10" fill="#FFFFFF" stroke="#CBD5E1" filter="url(#cardShadow)"/>
+    <text x="384" y="809" class="sans card-title">Redis 7.4</text>
+    <text x="384" y="831" class="sans card-body">• DB 0：Celery 任务队列 Broker</text>
+    <text x="384" y="851" class="sans card-body">• DB 1：SSE Streams + 检查点缓存 + 限流</text>
+    <text x="384" y="871" class="sans card-body">• ko:runtime_status:v1 硬件探活桥</text>
+    <text x="384" y="889" class="sans card-body">丢弃不损事实，PG 自动补齐断线缺口</text>
+
+    <!-- Card 4.3: Optional External (Aligned under 03A!) -->
+    <rect x="696" y="786" width="312" height="114" rx="10" fill="#FFFFFF" stroke="#94A3B8" stroke-dasharray="5 4" filter="url(#cardShadow)"/>
+    <text x="710" y="809" class="sans card-title">可选外部与本地推理服务</text>
+    <text x="710" y="831" class="sans card-body">• 本地 GPU TEI：Embedding + Reranker</text>
+    <text x="710" y="851" class="sans card-body">• 受控三源下载：直链 / HF / ModelScope</text>
+    <text x="710" y="871" class="sans card-body">• 在线深搜与上游模型供应商 API</text>
+    <text x="710" y="889" class="sans card-body">全部支持离线总闸显式关闭 · 零隐式外联</text>
+
+    <!-- Card 4.4: Named Volumes (Aligned under 03B!) -->
+    <rect x="1022" y="786" width="314" height="114" rx="10" fill="#FFFFFF" stroke="#CBD5E1" filter="url(#cardShadow)"/>
+    <text x="1036" y="809" class="sans card-title">Docker 独立命名持久卷</text>
+    <text x="1036" y="831" class="sans card-body">• agent-workspace：单一正文真相源</text>
+    <text x="1036" y="851" class="sans card-body">• compute-assets：资产仓 + 72h 暂存区</text>
+    <text x="1036" y="871" class="sans card-body">• sandbox-exchange：两阶段交换与日志</text>
+    <text x="1036" y="889" class="sans card-em">O_NOFOLLOW + 原子写 + fsync + O(1) 转正</text>
+  </g>
+
+  <!-- ==================== FOOTER LEGEND ==================== -->
+  <g transform="translate(28, 932)">
+    <line x1="0" y1="0" x2="22" y2="0" stroke="#225D4D" stroke-width="2"/>
+    <text x="28" y="4" class="sans footer">核心控制与数据流</text>
+
+    <line x1="146" y1="0" x2="168" y2="0" stroke="#64748B" stroke-width="1.6" stroke-dasharray="5 3"/>
+    <text x="174" y="4" class="sans footer">物理断网隔离边界 / 可选外部能力</text>
+
+    <text x="1324" y="4" text-anchor="end" class="sans footer">安全底线：API 永不接入 sandbox_net，主应用永不挂载 docker.sock，实验容器零外网、仅通过受控命名卷交换数据</text>
+  </g>
+</svg>
