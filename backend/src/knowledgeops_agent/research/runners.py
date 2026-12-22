@@ -29,6 +29,8 @@ class RunnerRequest:
     timeout_seconds: int = 30
     seed: int = 0
     experiment_sha256: str = ""
+    helper_files: list = field(default_factory=list)
+    asset_mounts: list = field(default_factory=list)
     visibility: dict[str, str] = field(default_factory=dict)
 
 
@@ -41,6 +43,8 @@ class RunnerResult:
     timed_out: bool = False
     cancelled: bool = False
     duration_ms: int = 0
+    failure_category: str | None = None
+    image_digest: str | None = None
 
 
 class ExperimentRunner(Protocol):
@@ -67,6 +71,8 @@ def _payload(request: RunnerRequest) -> bytes:
         raise ValueError("实验输入文件超限")
     packet = {
         "attempt_id": request.attempt_id,
+        **({"helper_files": request.helper_files} if request.helper_files else {}),
+        **({"asset_mounts": request.asset_mounts} if request.asset_mounts else {}),
         "timeout_seconds": request.timeout_seconds,
         "verifier": request.verifier_script,
         "verifier_sha256": request.verifier_sha256,
@@ -74,7 +80,12 @@ def _payload(request: RunnerRequest) -> bytes:
         "experiment_sha256": script_sha256,
         "seed": request.seed,
         "inputs": [
-            {"name": name, "visibility": request.visibility.get(name, "shared"), "sha256": _sha(data), "data": base64.b64encode(data).decode()}
+            {
+                "name": name,
+                "visibility": request.visibility.get(name, "shared"),
+                "sha256": _sha(data),
+                "data": base64.b64encode(data).decode(),
+            }
             for name, data in request.inputs.items()
         ],
     }
@@ -156,6 +167,14 @@ class HttpSandboxRunner:
             return result
         except (httpx.HTTPError, ValueError, RecursionError):
             raise RunnerUnavailable("沙箱未回复有效回执，请人工核对执行状态") from None
+
+    def verify(self, packet):
+        body = json.dumps(packet).encode()
+        data = self._call("/verify", body, packet["timeout_seconds"] + 15)
+        try:
+            return _receipt(packet["attempt_id"], _sha(body), data)
+        except (ValueError, TypeError, KeyError):
+            raise RunnerUnavailable("裁判回执无效") from None
 
     def execute(self, request: RunnerRequest) -> RunnerResult:
         body = _payload(request)

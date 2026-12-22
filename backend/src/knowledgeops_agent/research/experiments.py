@@ -1,13 +1,13 @@
 """实验系列、用户授权与执行收口。先安装文件，短事务中复查身份；执行器永不持有业务事务。"""
 
 import logging
-from concurrent.futures import ThreadPoolExecutor, wait
 
 from sqlalchemy import func, select
 
 from knowledgeops_agent.app.conversations import fingerprint
 from knowledgeops_agent.app.runs.control import lock_control
 from knowledgeops_agent.app.runs.conversation_events import append_conversation_event
+from knowledgeops_agent.assets import AssetError, storage
 from knowledgeops_agent.persistence.models import (
     ResearchBranch,
     ResearchDelivery,
@@ -48,6 +48,10 @@ from knowledgeops_agent.research.service import (
     notify_revision,
     require_writable_branch,
 )
+
+from . import heavy, runtime
+from .code_bundle import freeze_helpers
+from .contracts import ExperimentAssetMountInput
 
 __all__ = [
     "act", "change_series", "auto_loop", "awaits_experiment", "blockers", "cancel_branch", "create_series",
@@ -110,8 +114,24 @@ def _payload(value):
     return value.model_dump(mode="json") if hasattr(value, "model_dump") else value
 
 
-def create_series(jobs, run_id, worker_id, call_id, target_node_id, title, goal, verifier_script,
-                  metric_spec, *, design_plan, inputs=None, timeout_seconds=None):
+def create_series(
+    jobs,
+    run_id,
+    worker_id,
+    call_id,
+    target_node_id,
+    title,
+    goal,
+    verifier_script,
+    metric_spec,
+    *,
+    design_plan,
+    inputs=None,
+    timeout_seconds=None,
+    runtime_profile="cpu-lite",
+    verifier_mode="cpu-lite",
+    asset_mounts=None,
+):
     _enabled(jobs)
     from knowledgeops_agent.research.contracts import ExperimentDesignPlan
 
@@ -119,13 +139,28 @@ def create_series(jobs, run_id, worker_id, call_id, target_node_id, title, goal,
     assets.preflight(verifier_script, verifier=True)
     spec = metrics.validate_spec(_payload(metric_spec))
     items = [_payload(item) for item in inputs] if inputs is not None else []
-    timeout = jobs.sandbox_default_timeout_seconds if timeout_seconds is None else timeout_seconds
-    if type(timeout) is not int or not 1 <= timeout <= 120:
-        raise ValueError("实验硬超时须为 1 至 120 秒。")
+    profiles, _ = runtime.catalog(jobs)
+    p = runtime.validate(profiles, runtime_profile, verifier_mode, timeout_seconds)
+    timeout = (
+        timeout_seconds
+        if timeout_seconds is not None
+        else (
+            jobs.sandbox_default_timeout_seconds
+            if runtime_profile == "cpu-lite"
+            else p.default_timeout_seconds
+        )
+    )
+    runtime.validate(profiles, runtime_profile, verifier_mode, timeout)
+    mounts = [ExperimentAssetMountInput.model_validate(m) for m in asset_mounts or []]
+    extra = (
+        []
+        if runtime_profile == "cpu-lite" and not mounts
+        else [runtime_profile, verifier_mode, [m.model_dump() for m in mounts]]
+    )
     if not call_id or not title.strip() or len(title) > 200 or not goal.strip() or len(goal) > 6000:
         raise ValueError("请填写合法的实验标题、目标和调用标识。")
     key = "research:series:create:" + fingerprint([run_id, call_id])
-    digest = fingerprint([target_node_id, title, goal, verifier_script, spec, items, timeout, plan])
+    digest = fingerprint([target_node_id, title, goal, verifier_script, spec, items, timeout, plan,*extra])
     with jobs.sessions.begin() as session:
         if (prior := _read_receipt(session, key, digest)) is not None:
             return prior
@@ -147,11 +182,27 @@ def create_series(jobs, run_id, worker_id, call_id, target_node_id, title, goal,
         _scope(session, branch, target_node_id)
         assets.recheck_inputs(session, manifest, root)
         series = ResearchExperimentSeries(
-            id=sid, branch_id=branch.id, target_node_id=target_node_id, title=title, goal=goal,
-            verifier_key=verifier_key, verifier_sha256=sha, input_manifest=manifest,
-            design_plan=plan, metric_spec=spec, timeout_seconds=timeout, created_by_run_id=root.id,
+            id=sid,
+            branch_id=branch.id,
+            target_node_id=target_node_id,
+            title=title,
+            goal=goal,
+            verifier_key=verifier_key,
+            verifier_sha256=sha,
+            input_manifest=manifest,
+            runtime_profile=p.id,
+            runner_kind=p.runner_kind,
+            verifier_mode=verifier_mode,
+            asset_mounts=[],
+            design_plan=plan,
+            metric_spec=spec,
+            timeout_seconds=timeout,
+            created_by_run_id=root.id,
         )
         session.add(series)
+        session.flush()
+        if mounts:
+            storage.bind(session, series, mounts)
         session.flush()
         result = _save_receipt(session, key, digest, series_view(session, series, ledger=getattr(jobs, "experiment_ledger", None)))
         _emit(session, task, branch, series)
@@ -160,6 +211,7 @@ def create_series(jobs, run_id, worker_id, call_id, target_node_id, title, goal,
 
 def change_series(sessions, task_id, series_id, body, *, action, jobs):
     """与锁定、审批和自动迭代串行。回执只存文件指针，重放读取当次裁判。"""
+    profiles, _ = runtime.catalog(jobs)
     key = f"research:series:{action}:" + fingerprint([task_id, series_id, body.operation_id])
     digest = fingerprint(body.model_dump(exclude={"operation_id"}, exclude_unset=True))
     with sessions.begin() as session:
@@ -168,14 +220,14 @@ def change_series(sessions, task_id, series_id, body, *, action, jobs):
         if prior is not None:
             if action == "update":
                 result = dict(prior)
-                storage = result.pop("verifier_key")
+                verifier_key = result.pop("verifier_key")
                 # 同请求重放可从已比对过摘要的请求恢复正文。仅改元数据时需读取原文件。
                 if body.verifier_script is not None:
                     result["verifier_script"] = body.verifier_script
                 else:
                     try:
                         result["verifier_script"] = assets.read_verified(
-                            session.info["file_store"], storage, result["verifier_sha256"], assets.SCRIPT_LIMIT,
+                            session.info["file_store"], verifier_key, result["verifier_sha256"], assets.SCRIPT_LIMIT,
                         ).decode()
                     except FileNotFoundError:
                         _conflict("该修订的裁判已回收，请刷新系列。")
@@ -207,6 +259,22 @@ def change_series(sessions, task_id, series_id, body, *, action, jobs):
             if not maps.researchable_node(maps.load(session, head), series.target_node_id):
                 _conflict("目标节点已删除或不再活跃。")
             _scope(session, branch, series.target_node_id)
+            mode = body.verifier_mode or series.verifier_mode
+            new_id = body.runtime_profile or series.runtime_profile
+            timeout = (
+                body.timeout_seconds
+                if new_id != series.runtime_profile
+                else (body.timeout_seconds or series.timeout_seconds)
+            )
+            p = runtime.validate(profiles, new_id, mode, timeout)
+            series.runtime_profile, series.runner_kind, series.verifier_mode = (
+                p.id,
+                p.runner_kind,
+                mode,
+            )
+            series.timeout_seconds = timeout or p.default_timeout_seconds
+            if body.asset_mounts is not None:
+                storage.bind(session, series, body.asset_mounts)
             if body.input_visibilities is not None:
                 changes = body.input_visibilities
                 if not changes or not changes.keys() <= {item["name"] for item in series.input_manifest}:
@@ -305,15 +373,31 @@ def _attempt(session, task, branch, series, run_id, hypothesis, eid, script_key,
         ResearchExperiment.series_id == series.id,
     )) or 0
     row = ResearchExperiment(
-        id=eid, branch_id=branch.id, series_id=series.id, target_node_id=series.target_node_id,
-        iteration_no=iteration + 1, parent_experiment_id=parent, reproduced_from=reproduced,
-        source_revision_id=branch.head_revision_id, source_control_version=task.control_version,
-        propose_run_id=run_id, hypothesis_delta=hypothesis, ancestor_digest=ancestor, brief_digest=brief,
-        script_key=script_key, script_sha256=script_sha,
+        id=eid,
+        branch_id=branch.id,
+        series_id=series.id,
+        target_node_id=series.target_node_id,
+        runtime_profile=series.runtime_profile,
+        iteration_no=iteration + 1,
+        parent_experiment_id=parent,
+        reproduced_from=reproduced,
+        source_revision_id=branch.head_revision_id,
+        source_control_version=task.control_version,
+        propose_run_id=run_id,
+        hypothesis_delta=hypothesis,
+        ancestor_digest=ancestor,
+        brief_digest=brief,
+        script_key=script_key,
+        script_sha256=script_sha,
         specification={
-            "question": series.title, "hypothesis": hypothesis, "image": series.runner_kind,
+            "baseline_id": series.baseline_experiment_id,
+            "verifier_mode": series.verifier_mode,
+            "question": series.title,
+            "hypothesis": hypothesis,
+            "image": series.runner_kind,
             "input_sha256": assets.sha(assets.canonical(series.input_manifest)),
-            "verifier_sha256": series.verifier_sha256, "script_sha256": script_sha,
+            "verifier_sha256": series.verifier_sha256,
+            "script_sha256": script_sha,
             "metric_sha256": assets.sha(assets.canonical(series.metric_spec)),
             "timeout_seconds": series.timeout_seconds,
         },
@@ -332,13 +416,29 @@ def _dispatch(jobs, result):
             logger.warning("实验派发暂不可用，将由 Worker 补投 (%s)", type(exc).__name__)
 
 
-def propose_run(jobs, run_id, worker_id, call_id, series_id, hypothesis_delta, experiment_script,
-                parent_experiment_id=None):
+def propose_run(
+    jobs,
+    run_id,
+    worker_id,
+    call_id,
+    series_id,
+    hypothesis_delta,
+    experiment_script,
+    parent_experiment_id=None,
+    helper_files=None,
+):
     _enabled(jobs)
     if not call_id or not hypothesis_delta.strip() or len(hypothesis_delta) > 6000:
         raise ValueError("请说明本轮假设改动。")
     key = "research:experiment:propose:" + fingerprint([run_id, call_id])
-    digest = fingerprint([series_id, hypothesis_delta, experiment_script, parent_experiment_id])
+    helpers = freeze_helpers(
+        helper_files or [], getattr(getattr(jobs, "runtime_services", None), "settings", None)
+    )
+    profiles, ready = runtime.catalog(jobs, True)
+    digest = fingerprint(
+        [series_id, hypothesis_delta, experiment_script, parent_experiment_id]
+        + ([helpers] if helpers else [])
+    )
     with jobs.sessions.begin() as session:
         if (prior := _read_receipt(session, key, digest)) is not None:
             return prior
@@ -361,7 +461,10 @@ def propose_run(jobs, run_id, worker_id, call_id, series_id, hypothesis_delta, e
         if not series or series.branch_id != branch.id:
             raise KeyError("实验系列已失效。")
         row = _attempt(session, task, branch, series, root.id, hypothesis_delta, eid, storage, sha, parent_experiment_id)
+        row.helper_files=helpers
         loop.authorize(session, root, series, row)
+        if row.status == "approved":
+            runtime.approve(session, series, row, profiles, ready)
         session.flush()
         result = _save_receipt(session, key, digest, view(row))
         jobs._event(session, root, "research_experiment_proposed", {"experiment_id": row.id})
@@ -372,6 +475,7 @@ def propose_run(jobs, run_id, worker_id, call_id, series_id, hypothesis_delta, e
 
 def _cancel(row, reason):
     if row.status in PENDING:
+        row.failure_category="cancelled"
         row.status, row.reason, row.finished_at = "cancelled", reason, utcnow()
     elif row.status in ("dispatched", "running"):
         row.status, row.reason = "cancel_requested", reason
@@ -461,6 +565,7 @@ def _review(session, jobs, branch, series, row, body):
 
 
 def act(sessions, task_id, attempt_id, body, *, jobs):
+    profiles, ready = runtime.catalog(jobs, body.action in ("approve", "reproduce"))
     key = "research:experiment:user:" + fingerprint([task_id, attempt_id, body.operation_id])
     digest = fingerprint(body.model_dump(exclude={"operation_id"}))
     with sessions.begin() as session:
@@ -485,7 +590,8 @@ def act(sessions, task_id, attempt_id, body, *, jobs):
             if (row.status != "awaiting_approval" or row.source_control_version != task.control_version
                     or (row.ancestor_digest, row.brief_digest) != _scope(session, branch, row.target_node_id)):
                 _conflict("实验前提或审批状态已改变，请重新核对。")
-            row.status, row.reason = "approved", None
+            runtime.approve(session, series, row, profiles, ready)
+            row.reason=None
         elif body.action in ("reject", "cancel"):
             if row.status not in (*PENDING, "running", "dispatched") or (
                 body.action == "reject" and row.status != "awaiting_approval"
@@ -497,6 +603,8 @@ def act(sessions, task_id, attempt_id, body, *, jobs):
         elif body.action == "acknowledge_stop":
             if row.status != "unknown" or not body.reason.strip():
                 _conflict("请先核对执行器确实已停止，并记录核对依据。")
+            row.export_bytes = 0
+            row.failure_category="cancelled"
             row.status, row.reason = "cancelled", "用户确认已停止，原结果未知。" + body.reason
             _drain(session, jobs, branch)
         elif body.action == "reproduce":
@@ -505,8 +613,10 @@ def act(sessions, task_id, attempt_id, body, *, jobs):
                 _cancel(row, "实验前提已改变，原审批失效。")
             if row.status not in ("completed", "failed", "timed_out", "cancelled", "stale"):
                 _conflict("请在实验结束后再复现。")
+            helpers = row.helper_files
             row = _attempt(session, task, branch, series, row.propose_run_id, row.hypothesis_delta,
                            new_id(), row.script_key, row.script_sha256, row.id, reproduced=row.id)
+            row.helper_files=helpers
         elif body.action == "review_verdict":
             revision = _review(session, jobs, branch, series, row, body)
         elif body.action == "record_ruled_out":
@@ -523,6 +633,7 @@ def act(sessions, task_id, attempt_id, body, *, jobs):
 
 
 def _claim(jobs, eid):
+    profiles, ready = runtime.catalog(jobs, True)
     with jobs.sessions.begin() as session:
         lock_control(session)
         row = session.get(ResearchExperiment, eid)
@@ -542,35 +653,58 @@ def _claim(jobs, eid):
                 loop.stop(series, row.reason)
             _emit(session, task, branch, series, row)
             return None
+        try:
+            p = runtime.validate(
+                profiles, row.runtime_profile, series.verifier_mode, series.timeout_seconds
+            )
+            if p.runner_kind != series.runner_kind:
+                raise AssetError(409, "invalid_runtime_profile")
+            storage.mounts(session, series)
+            if p.pool != "cpu_lite":
+                state = ready.get(p.id)
+                if state == "image_missing":
+                    raise AssetError(409, "runtime_profile_unavailable")
+                if state != "ready":
+                    # 重启、探活短暂失联或显卡暂不可用都不消费原审批。
+                    return None
+            if not runtime.acquire(session, row, p):
+                return None
+        except AssetError as exc:
+            if exc.code == "quota_exceeded":
+                return None
+            _cancel(row, exc.code)
+            row.failure_category = "infra_error"
+            if series.auto_loop_config.get("active_attempt_id") == eid:
+                loop.stop(series, exc.code)
+            _emit(session, task, branch, series, row)
+            return None
         row.started_at = row.dispatched_at = jobs.now()
-        row.status = "running"
+        row.status = "running" if p.pool == "cpu_lite" else "dispatched"
         _emit(session, task, branch, series, row)
         return row.series_id
 
 
 def _run(jobs, runner, request):
     """阻塞式 HTTP 调用与控制检测分离；等待中无会话占用，无 PG 锁。"""
-    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="experiment") as pool:
-        pending = pool.submit(runner.execute, request)
-        while not wait([pending], timeout=0.2).done:
-            with jobs.sessions() as session:
-                status = session.scalar(select(ResearchExperiment.status).where(
+
+    def cancelled():
+        with jobs.sessions() as session:
+            status = session.scalar(
+                select(ResearchExperiment.status).where(
                     ResearchExperiment.id == request.attempt_id,
-                ))
-            if status != "running":
-                try:
-                    if runner.cancel(request.attempt_id):
-                        break
-                except RunnerUnavailable:
-                    # 取消通道暂时不可用：继续核对主请求，不能把“请求取消”当成已回收。
-                    continue
-        return pending.result()
+                )
+            )
+        return status != "running"
+
+    return heavy.monitor_http(
+        runner, request.attempt_id, lambda: runner.execute(request), cancelled
+    )
 
 
-def _settle(session, jobs, eid, result, artifacts, values, error):
+def _settle(session, jobs, eid, result, artifacts, values, error, extra=None):
     lock_control(session)
     row = session.get(ResearchExperiment, eid)
-    if not row or row.status not in ("running", "cancel_requested"):
+    if not row or row.status not in ("dispatched","running", "cancel_requested"):
         return
     branch = session.get(ResearchBranch, row.branch_id)
     task = session.get(ResearchTask, branch.task_id)
@@ -607,7 +741,31 @@ def _settle(session, jobs, eid, result, artifacts, values, error):
                 if verdict == "keep":
                     series.baseline_experiment_id = row.id
                 revision = _collect(session, jobs, branch, row)
+    extra = extra or {}
+    if result:
+        row.runtime_image_digest = result.image_digest
+        row.failure_category = result.failure_category or {
+            "failed": "runtime_error",
+            "cancelled": "cancelled",
+            "timed_out": "timeout",
+        }.get(row.status)
+    else:
+        row.failure_category = "infra_error"
+    if row.export_bytes and result is not None:
+        from datetime import timedelta
+
+        lock_control(session, "compute_assets_quota")
+        export = extra.pop("export", None)
+        row.export_bytes = 0
+        if row.status == "completed" and export:
+            row.export_staging_relpath = ".exp-staging/" + eid
+            row.export_expires_at = utcnow() + timedelta(
+                hours=runtime.settings(jobs).experiment_export_staging_ttl_hours
+            )
+            row.export_bytes = export["bytes"]
+            extra["export"] = export
     row.receipt = {
+        **extra,
         "status": row.status, "attempt_id": eid, "script_sha256": row.script_sha256,
         "verifier_sha256": series.verifier_sha256, "input_sha256": row.specification["input_sha256"],
     }
@@ -625,18 +783,77 @@ def execute(jobs, attempt_id, runner: ExperimentRunner):
     if not sid:
         return
     error = None
+    extra = {}
+    large = False
     try:
         with jobs.sessions() as session:
             series = session.get(ResearchExperimentSeries, sid)
             row = session.get(ResearchExperiment, attempt_id)
             request = assets.request_for(session, series, row)
             spec = series.metric_spec
-        result = _run(jobs, runner, request)
+            large = series.runner_kind == "provisioner-v1"
+            limit = row.export_bytes
+            profile_id, mode = series.runtime_profile, series.verifier_mode
+            owner = row.propose_run_id
+        if large:
+            p = runtime.catalog(jobs)[0][profile_id]
+            extra["memory_mb"] = p.memory_mb
+            settings = runtime.settings(jobs)
+
+            def control(stage, key):
+                with jobs.sessions.begin() as s:
+                    current = s.get(ResearchExperiment, attempt_id)
+                    if not current or current.status not in ("running", "dispatched"):
+                        return True
+                    if (
+                        current.external_job_id != key
+                        or (current.receipt or {}).get("execution_stage") != stage
+                    ):
+                        lock_control(s)
+                        s.refresh(current)
+                        if current.status not in ("running", "dispatched"):
+                            return True
+                        current.status = "running"
+                        current.external_job_id = key
+                        current.receipt = {"execution_stage": stage}
+                return False
+
+            if control("stage1", attempt_id + "-stage1"):
+                result = RunnerResult(cancelled=True)
+            else:
+                if not p.supports_export:
+                    limit = p.max_output_mb << 20
+                result = heavy.execute(settings, request, p, mode, limit, runner, control)
+                control("settling", None)
+                if p.supports_export and not result.exit_code:
+                    path = settings.compute_assets_root / ".exp-staging" / attempt_id
+                    if path.exists():
+                        files = heavy.scan(path)
+                        size = sum(f["size"] for f in files)
+                        if size > limit:
+                            result = RunnerResult(
+                                exit_code=-1, failure_category="disk_quota_exceeded"
+                            )
+                        elif size:
+                            extra["export"] = dict(
+                                bytes=size,
+                                file_count=len(files),
+                                sample_paths=[f["path"] for f in files[:10]],
+                            )
+        else:
+            result = _run(jobs, runner, request)
     except RunnerUnavailable:
         result = None
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, AssetError):
         result = RunnerResult(exit_code=-1)
         error = "输入、脚本或裁判摘要核验失败，已拒绝执行。"
+    if large and result is not None:
+        from .runtime_logs import archive
+
+        try:
+            result, extra["logs"] = archive(jobs, owner, attempt_id, result)
+        except (OSError, ValueError, KeyError):
+            error = "日志归档失败。"
     values, artifacts = None, []
     with jobs.sessions.begin() as session:
         if result is not None:
@@ -646,7 +863,11 @@ def execute(jobs, attempt_id, runner: ExperimentRunner):
                     values = metrics.parse_metrics(result.artifacts.get("metrics.json"), spec)
             except (ValueError, OSError):
                 error = "实验产物校验或安装失败。"
-        _settle(session, jobs, attempt_id, result, artifacts, values, error)
+        _settle(session, jobs, attempt_id, result, artifacts, values, error, extra)
+    if large and result is not None:
+        from .exports import clean
+
+        clean(jobs.runtime_services, attempt_id)
 
 
 def recover_in_session(session, jobs):
@@ -689,4 +910,28 @@ def recover(jobs):
     """仅由持有独占执行租约的启动流程调用。已发出的执行身份不可重投。"""
     with jobs.sessions.begin() as session:
         lock_control(session)
-        return recover_in_session(session, jobs)
+        pending = list(
+            session.scalars(
+                select(ResearchExperiment.external_job_id).where(
+                    ResearchExperiment.status.in_(
+                        ("running", "dispatched", "cancel_requested", "unknown")
+                    ),
+                    ResearchExperiment.external_job_id.is_not(None),
+                )
+            )
+        )
+        count = recover_in_session(session, jobs)
+    if (
+        pending
+        and hasattr(jobs, "runtime_services")
+        and runtime.settings(jobs).sandbox_provisioner_enabled
+    ):
+        from knowledgeops_agent.core import runtime_profiles as rt
+
+        for key in pending:
+            try:
+                with rt.connection(runtime.settings(jobs)) as client:
+                    client.post("/jobs/" + key + "/cancel", timeout=12)
+            except Exception as exc:
+                logger.warning("编排器取消未确认 (%s)", type(exc).__name__)
+    return count

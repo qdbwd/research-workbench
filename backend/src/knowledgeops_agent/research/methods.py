@@ -23,11 +23,12 @@ _INITIAL_TEMPLATE_SHA256 = "f3d20bb62b1cff85f89a8a0b3f6f73d2df62c625687a84c6c7c8
 EXPERIMENT_GUIDANCE = (
     '六要素科学实验协议\n'
     '① 仅当文献无法拍板、实测会改变决策、可量化且能用纯计算复现、前提稳定时立项。\n'
+    '先用 list_runtime_profiles 确认可用环境。常规试错、消融和中间 checkpoint 禁止自动保存，仅用户明确要求或系列结束时明显最优且可复用的最终模型或数据集才调用 promote_experiment_export。每系列自动保存上限一次，其他产出默认暂存72小时。成功后告知用户资产名称、来源轮次、关键指标、体积及可在材料与来源 → 数据与模型随时删除。\n'
     '② 用 create_experiment_series 填写 design_plan 的可证伪假设、基线方案、控制变量、数据有效性和裁判检查。\n'
     '③ Baseline-First。用户锁定裁判后，第一轮先跑纯粹现状基线。\n'
     '④ 单变量对照。每轮只改一个因素，显式传 parent_experiment_id，依据榜单、ruled_out 和报错修订。\n'
     '⑤ 使用代表性样本，拒绝玩具数据。聚合成 JSONL/CSV，最多 20 文件、合计 8 MiB。留出集答案标 visibility="verifier_only"，仅裁判可读 judge_input/。\n'
-    '⑥ 固定主指标方向、反向护栏与随机种子。experiment.py 读 input/manifest.json 的 seed 与 files，只写 work/；只读裁判 verifier.py 独立读取 input/、judge_input/ 与 work/，不得导入 experiment，校验结构与完整性，拒绝硬编码刷分，独立算分写 out/metrics.json。\n'
+    '⑥ 固定主指标方向、反向护栏与随机种子。experiment.py 读 input/manifest.json 的 seed 与 files，可读 assets/<alias>/，评测数据写 work/，支持导出的环境可写 export/；只读裁判 verifier.py 独立读取 input/、judge_input/ 与 work/，不得导入 experiment，校验结构与完整性，拒绝硬编码刷分，独立算分写 out/metrics.json。\n'
     "可用 inspect_image 查看实验产物图表、工作区图片和浏览器截屏。引用脚本用 "
     "[experiment.py（第 284–325 行）](/research/<task_id>/experiments/<attempt_id>/script#L284-L325)，"
     "裁判用 [verifier.py](/research/<task_id>/experiment-series/<series_id>/verifier#L1-L2)，"

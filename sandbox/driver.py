@@ -82,6 +82,11 @@ def restrict_files(stage: str) -> None:
         grant("/dev/null", READ | WRITE)
         grant(str(Path(script).parent), READ | LIST)
         grant("input", READ | LIST)
+        # 父目录只放服务端生成的别名。内核只授权本阶段的目标目录。
+        if Path("assets").is_dir():
+            grant("assets", LIST)
+            for alias in Path("assets").iterdir():
+                grant(str(alias), READ | LIST)
         flat = READ | LIST | WRITE | MAKE_REG | REMOVE_FILE | TRUNCATE
         grant(scratch, flat)
         if stage == "experiment":
@@ -144,6 +149,8 @@ def main():
         raise ValueError("阶段脚本摘要不匹配")
     # 不将当前目录、实验代码或交换目录插入 sys.path；两阶段不共享解释器与缓存。
     os.environ["TMPDIR"] = os.environ["MPLCONFIGDIR"] = str(Path(scratch).resolve())
+    if stage == "experiment":
+        sys.path.append(str(Path("code").resolve()))
     sys.argv = [script]
     runpy.run_path(script, run_name="__main__")
 

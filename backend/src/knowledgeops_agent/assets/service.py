@@ -38,6 +38,7 @@ DEFAULT_DOMAINS = [
 @contextmanager
 def write(sessions):
     with sessions.begin() as s:
+        lock_control(s)
         lock_control(s, "compute_assets_quota")
         yield s
 
@@ -82,6 +83,9 @@ def quota(s, needed=0):
     reserved = total(Upload.expected_bytes, Upload.status.in_(UPLOADING)) + total(
         Job.reserved_bytes, Job.status.in_(ACTIVE)
     )
+    from knowledgeops_agent.persistence.models import ResearchExperiment as E
+
+    reserved += total(E.export_bytes, E.export_bytes > 0)
     limit = policy(s).vault_quota_bytes
     available = limit - used - reserved
     if needed > available:
@@ -151,13 +155,15 @@ class ComputeAssetService:
         self.svc = svc
         self.sessions = svc.sessions
         self.vault = AssetVault(svc.settings.compute_assets_root)
-        self.active_usage_checkers = []
-        self.history_reference_counters = []
+        from .storage import history, usages
+
+        self.active_usage_checkers = [usages]
+        self.history_reference_counters = [history]
 
     def view(self, s, row):
         data = ComputeAssetDetail.model_validate(row).model_dump(mode="json")
         data.update(
-            can_redownload=row.status == "evicted" and row.origin_type != "upload",
+            can_redownload=row.status == "evicted" and row.origin_type not in ("upload","experiment"),
             history_reference_count=sum(
                 counter(s, row.id) for counter in self.history_reference_counters
             ),

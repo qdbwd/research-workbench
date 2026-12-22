@@ -24,9 +24,10 @@ def test_s17_mounts():
         assert prod["services"][name]["restart"] == "unless-stopped"
     assert "volumes: !override" in dev
     mounts = yaml.load(dev, Loader=ComposeLoader)["services"]["dev"]["volumes"]
-    assert len(mounts) == 9
+    assert len(mounts) == 10
     assert set(mounts) == {
         ".:/workspace",
+        "sandbox-exchange:/data/sandbox-exchange",
         "${AGENT_WORKSPACE_HOST:-./data/agent-workspace}:/data/agent-workspace",
         "${SKILLS_HOST_DIRECTORY:-./skills}:/workspace/skills",
         "./mcp:/workspace/mcp",

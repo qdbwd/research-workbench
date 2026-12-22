@@ -270,7 +270,7 @@ class DownloadJobService:
     def redownload(self, key, operation):
         with self.sessions() as s:
             row = one(s, Asset, key)
-            if row.origin_type == "upload":
+            if row.origin_type in ("upload","experiment"):
                 raise AssetError(409, "asset_not_redownloadable")
             if row.status != "evicted":
                 raise AssetError(409, "asset_not_evicted")

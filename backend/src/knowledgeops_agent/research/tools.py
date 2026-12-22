@@ -11,13 +11,16 @@ from knowledgeops_agent.persistence.models import OperationReceipt, ResearchRevi
 from knowledgeops_agent.research.contracts import (
     BriefText,
     DeliveryContent,
+    ExperimentAssetMountInput,
     ExperimentDesignPlan,
+    ExperimentHelperFileInput,
     ExperimentInputFile,
     ExperimentMetricSpec,
     ExperimentNodeId,
     GoalText,
     Identity,
     NodeStatus,
+    PromoteExperimentExportRequest,
     RemoveResearchNode,
     ResearchCapability,
     ResearchMarkdown,
@@ -60,11 +63,38 @@ def _public_experiment_files(entries):
 
 def _run_summary(row):
     # 对模型只给出指标、可核对的摘要与有界诊断，不传播服务器路径和脚本全文。
-    result = {k: row[k] for k in (
-        "id", "series_id", "target_node_id", "legacy", "iteration_no", "parent_experiment_id",
-        "hypothesis_delta", "status", "verdict", "metrics", "reason", "script_sha256", "evidence_id",
-        "duration_ms", "exit_code", "created_at", "diff_against_id",
-    ) if k in row}
+    result = {
+        k: row[k]
+        for k in (
+            "id",
+            "series_id",
+            "target_node_id",
+            "legacy",
+            "iteration_no",
+            "parent_experiment_id",
+            "hypothesis_delta",
+            "status",
+            "verdict",
+            "metrics",
+            "reason",
+            "script_sha256",
+            "evidence_id",
+            "runtime_profile",
+            "verifier_mode",
+            "runtime_image_digest",
+            "queue_pool",
+            "queue_position",
+            "execution_stage",
+            "failure_category",
+            "failure_hint",
+            "export_summary",
+            "duration_ms",
+            "exit_code",
+            "created_at",
+            "diff_against_id",
+        )
+        if k in row
+    }
     result["artifacts"] = _public_experiment_files(row.get("artifacts", []))
     if "unified_diff" in row:
         diff = row["unified_diff"] or ""
@@ -78,6 +108,7 @@ def _run_summary(row):
 
 def _series_summary(series):
     result = {k: series[k] for k in (
+        "runtime_profile","verifier_mode","asset_mounts",
         "id", "title", "goal", "target_node_id", "runner_kind", "status", "verifier_sha256",
         "design_plan", "ruled_out", "metric_spec", "timeout_seconds", "baseline_experiment_id", "run_counts", "best_summary",
     ) if k in series}
@@ -97,7 +128,10 @@ def create_experiment_series(
     design_plan: ExperimentDesignPlan,
     runtime: ToolRuntime[Any],
     inputs: Annotated[list[ExperimentInputFile], Field(max_length=20)] | None = None,
-    timeout_seconds: Annotated[int, Field(strict=True, ge=1, le=120)] | None = None,
+    runtime_profile: str = "cpu-lite",
+    verifier_mode: Literal["cpu-lite", "same-profile"] = "cpu-lite",
+    asset_mounts: list[ExperimentAssetMountInput] | None = None,
+    timeout_seconds: Annotated[int, Field(strict=True, ge=1, le=3600)] | None = None,
 ) -> dict:
     """为当前地图节点起草实验系列，等用户锁定；不能代替用户审批。
 
@@ -114,10 +148,25 @@ def create_experiment_series(
         raise ValueError("创建实验系列需要工具调用编号。")
     spec = ExperimentMetricSpec.model_validate(metric_spec).model_dump()
     files = [ExperimentInputFile.model_validate(item).model_dump(exclude_unset=True) for item in inputs or []]
-    return _series_summary(create_series(
-        context.jobs, context.run_id, context.worker_id, runtime.tool_call_id,
-        target_node_id, title, goal, verifier_script, spec, design_plan=design_plan, inputs=files, timeout_seconds=timeout_seconds,
-    ))
+    return _series_summary(
+        create_series(
+            context.jobs,
+            context.run_id,
+            context.worker_id,
+            runtime.tool_call_id,
+            target_node_id,
+            title,
+            goal,
+            verifier_script,
+            spec,
+            design_plan=design_plan,
+            inputs=files,
+            timeout_seconds=timeout_seconds,
+            runtime_profile=runtime_profile,
+            verifier_mode=verifier_mode,
+            asset_mounts=asset_mounts,
+        )
+    )
 
 
 @tool
@@ -127,10 +176,11 @@ def propose_experiment_run(
     experiment_script: Annotated[str, Field(min_length=1, max_length=262144)],
     runtime: ToolRuntime[Any],
     parent_experiment_id: Identity | None = None,
+    helper_files: list[ExperimentHelperFileInput] | None = None,
 ) -> dict:
     """向已锁定系列提交本轮假设改动与 experiment.py，父运行必须属于同系列。
 
-    experiment.py 只能读取 input/、把候选数据写到 work/；不可访问裁判或写 out/。
+    experiment.py 读 input/ 和 assets/<alias>/，候选数据写 work/，支持导出的档位可写 export/；不可访问裁判或写 out/。
     沿用固定种子、输入和独立裁判。提案或排队不等于已有实测结果。
     调用 `create_experiment_series` 起草系列后，须先结束本轮并引导用户在「独立实验」页点击「锁定评测裁判」，严禁在同轮未锁定时直接调用 `propose_experiment_run`。
     未获有效自动迭代许可时等待用户逐轮批准；禁止绕到 Shell 代跑。
@@ -140,10 +190,19 @@ def propose_experiment_run(
     context = _main_experiment_context(runtime)
     if not runtime.tool_call_id:
         raise ValueError("提出实验运行需要工具调用编号。")
-    return _run_summary(propose_run(
-        context.jobs, context.run_id, context.worker_id, runtime.tool_call_id,
-        series_id, hypothesis_delta, experiment_script, parent_experiment_id,
-    ))
+    return _run_summary(
+        propose_run(
+            context.jobs,
+            context.run_id,
+            context.worker_id,
+            runtime.tool_call_id,
+            series_id,
+            hypothesis_delta,
+            experiment_script,
+            parent_experiment_id,
+            helper_files=helper_files,
+        )
+    )
 
 
 @tool
@@ -494,3 +553,54 @@ def update_research_docs(
             root.input_data = {**root.input_data, "research": {**binding, "research_revision_id": updated.id}}
             notify_revision(session, task, branch, updated, run_id=root.id, bridge=context.jobs.event_bridge)
         return _save_receipt(session, key, digest, {"revision_id": updated.id, "updated": updated is not head})
+
+
+@tool
+def list_runtime_profiles(runtime: ToolRuntime[Any]) -> dict:
+    """设计实验前查看可用环境、预装库、显存、TEI、使用建议与排队情况。"""
+    from knowledgeops_agent.core.runtime_profiles import catalog
+
+    ctx = _main_experiment_context(runtime)
+    _experiment_scope(ctx)
+    return catalog(ctx.jobs.runtime_services).model_dump(mode="json")
+
+
+@tool
+def promote_experiment_export(
+    task_id: Identity,
+    experiment_id: Identity,
+    name: str,
+    category: Literal["model", "dataset", "artifact"],
+    reason: Annotated[str, Field(min_length=1, max_length=1000)],
+    runtime: ToolRuntime[Any],
+    notes: str = "",
+    tags: list[str] | None = None,
+) -> dict:
+    """仅用户要求或系列结束后明显最优且可复用时保存产出。禁止常规消融和中间 checkpoint，每系列限一次，成功须汇报名称、轮次、指标、体积和删除入口。"""
+    from .exports import promote_export
+
+    ctx = _main_experiment_context(runtime)
+    task, branch = _experiment_scope(ctx)
+    if task != task_id or not runtime.tool_call_id:
+        raise PermissionError("无权保存该实验")
+    from .experiment_views import get_attempt
+
+    row = get_attempt(ctx.jobs.sessions, task, experiment_id, branch_id=branch)
+    body = PromoteExperimentExportRequest(
+        name=name,
+        category=category,
+        notes=notes,
+        tags=tags or [],
+        operation_id=fingerprint([ctx.run_id, runtime.tool_call_id]),
+    )
+    asset = promote_export(
+        ctx.jobs.runtime_services, task, experiment_id, body, agent=ctx, reason=reason
+    )
+    return dict(
+        asset_id=asset["id"],
+        name=name,
+        iteration=row["iteration_no"],
+        metrics=row["metrics"],
+        bytes=asset["byte_size"],
+        message="可在材料与来源 → 数据与模型随时删除",
+    )

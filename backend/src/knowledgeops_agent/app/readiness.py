@@ -237,7 +237,11 @@ class Readiness:
             status = "ready"
         else:
             status = "degraded"
+        from knowledgeops_agent.core.runtime_profiles import readiness
+        # DB 仍在 0077 或临时不可用时，运行环境探针不得吞掉基础层诊断。
+        runtime_probe = _probe(lambda: readiness(self.services))
         result = {
+            "runtimes": runtime_probe if runtime_probe.pop("ok") else None,
             "status": status,
             "checked_at": time.time(),
             "compute_assets": _probe(lambda: self.services.assets.readiness()),

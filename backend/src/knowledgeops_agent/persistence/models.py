@@ -597,9 +597,17 @@ class ResearchExperimentSeries(Base):
 
     __tablename__ = "research_experiment_series"
     __table_args__ = (
-        CheckConstraint("runner_kind IN ('python-sandbox-v1')", name="ck_exp_series_runner"),
+        CheckConstraint(
+            "runtime_profile ~ '^[a-z0-9][a-z0-9_-]{1,63}$'", name="ck_exp_series_runtime_profile"
+        ),
+        CheckConstraint(
+            "verifier_mode IN ('cpu-lite','same-profile')", name="ck_exp_series_verifier_mode"
+        ),
+        CheckConstraint(
+            "runner_kind IN ('python-sandbox-v1','provisioner-v1')", name="ck_exp_series_runner"
+        ),
         CheckConstraint("status IN ('draft','locked','archived')", name="ck_exp_series_status"),
-        CheckConstraint("timeout_seconds BETWEEN 1 AND 120", name="ck_exp_series_timeout"),
+        CheckConstraint("timeout_seconds BETWEEN 1 AND 3600", name="ck_exp_series_timeout"),
         Index("ix_exp_series_branch_node", "branch_id", "target_node_id"),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
@@ -623,14 +631,52 @@ class ResearchExperimentSeries(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
+    runtime_profile: Mapped[str] = mapped_column(String(64), default="cpu-lite", server_default="cpu-lite")
+    verifier_mode: Mapped[str] = mapped_column(String(24), default="cpu-lite", server_default="cpu-lite")
+    asset_mounts: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
+
 
 class ResearchExperiment(Base):
     """每次执行独立记录；series_id 为空的 0052 历史尝试仅作兼容读取。"""
 
     __tablename__ = "research_experiments"
     __table_args__ = (
+        CheckConstraint("queue_pool IN ('cpu_lite','cpu_heavy','gpu')", name="ck_exp_queue_pool"),
+        CheckConstraint(
+            "failure_category IN ('gpu_oom','ram_oom','disk_quota_exceeded','timeout','cancelled','runtime_error','infra_error')",
+            name="ck_exp_failure_category",
+        ),
+        CheckConstraint("export_bytes >= 0", name="ck_exp_export_bytes_nonneg"),
+        CheckConstraint(
+            "runtime_profile ~ '^[a-z0-9][a-z0-9_-]{1,63}$'", name="ck_exp_runtime_profile"
+        ),
+        Index(
+            "ix_exp_queue_fifo",
+            "queue_pool",
+            "approved_at",
+            "created_at",
+            "id",
+            postgresql_where=text("status = 'approved'"),
+        ),
+        Index(
+            "ix_exp_external_job_id",
+            "external_job_id",
+            postgresql_where=text("external_job_id IS NOT NULL"),
+        ),
+        Index(
+            "ix_exp_active_pool",
+            "queue_pool",
+            "status",
+            postgresql_where=text("status IN ('dispatched','running','cancel_requested')"),
+        ),
+        Index(
+            "ix_exp_export_expires",
+            "export_expires_at",
+            postgresql_where=text("export_staging_relpath IS NOT NULL"),
+        ),
         ForeignKeyConstraint(
-            ["source_revision_id", "branch_id"], ["research_revisions.id", "research_revisions.branch_id"],
+            ["source_revision_id", "branch_id"],
+            ["research_revisions.id", "research_revisions.branch_id"],
             name="fk_research_experiment_source",
         ),
         CheckConstraint(
@@ -643,8 +689,13 @@ class ResearchExperiment(Base):
             name="ck_exp_verdict",
         ),
         Index("ix_exp_branch_node_created", "branch_id", "target_node_id", "created_at"),
-        Index("uq_exp_series_iteration", "series_id", "iteration_no",
-              unique=True, postgresql_where=text("series_id IS NOT NULL")),
+        Index(
+            "uq_exp_series_iteration",
+            "series_id",
+            "iteration_no",
+            unique=True,
+            postgresql_where=text("series_id IS NOT NULL"),
+        ),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     branch_id: Mapped[str] = mapped_column(ForeignKey("research_branches.id"), index=True)
@@ -675,6 +726,19 @@ class ResearchExperiment(Base):
     receipt: Mapped[dict | None] = mapped_column(JSONB)
     dispatched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    runtime_profile: Mapped[str] = mapped_column(String(64), default="cpu-lite", server_default="cpu-lite")
+    runtime_image_digest: Mapped[str | None] = mapped_column(String(128))
+    helper_files: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
+    external_job_id: Mapped[str | None] = mapped_column(String(128))
+    queue_pool: Mapped[str | None] = mapped_column(String(32))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    failure_category: Mapped[str | None] = mapped_column(String(32))
+    log_relpath: Mapped[str | None] = mapped_column(String(255))
+    export_staging_relpath: Mapped[str | None] = mapped_column(String(255))
+    export_bytes: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    export_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    exported_asset_id: Mapped[str | None] = mapped_column(String(36))
 
 
 class ConversationIndexState(Base):
@@ -2188,7 +2252,7 @@ class ComputeAsset(Base):
         CheckConstraint("storage_kind IN ('file','bundle')"),
         CheckConstraint("status IN ('ready','evicted','deleted')"),
         CheckConstraint("byte_size >= 0 AND file_count >= 1"),
-        CheckConstraint("origin_type IN ('upload','direct_url','huggingface','modelscope')"),
+        CheckConstraint("origin_type IN ('upload','direct_url','huggingface','modelscope','experiment')", name="ck_compute_assets_origin_type"),
         Index("ix_compute_assets_status_cat_created", "status", "category", text("created_at DESC")),
         Index("ix_compute_assets_sha256", "content_sha256"),
         Index("ix_compute_assets_origin_lookup", "origin_type", "origin_uri", "origin_ref"),
@@ -2294,3 +2358,26 @@ class ExternalDownloadSettings(Base):
     auto_approve_max_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
     vault_quota_bytes: Mapped[int] = mapped_column(BigInteger, default=53687091200)
     revision: Mapped[int] = mapped_column(Integer, default=1)
+
+
+class ResearchExperimentAssetRef(Base):
+    __tablename__ = "research_experiment_asset_refs"
+    __table_args__ = (
+        CheckConstraint("alias ~ '^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$'"),
+        CheckConstraint("visibility IN ('shared','verifier_only')"),
+        UniqueConstraint("series_id", "alias", name="uq_exp_asset_refs_series_alias"),
+        Index("ix_exp_asset_refs_series_id", "series_id"),
+        Index("ix_exp_asset_refs_asset_id", "asset_id"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    series_id: Mapped[str] = mapped_column(
+        ForeignKey("research_experiment_series.id", ondelete="CASCADE")
+    )
+    asset_id: Mapped[str] = mapped_column(String(36))
+    alias: Mapped[str] = mapped_column(String(64))
+    visibility: Mapped[str] = mapped_column(String(16))
+    asset_name_snapshot: Mapped[str] = mapped_column(String(200))
+    asset_category: Mapped[str] = mapped_column(String(16))
+    storage_kind: Mapped[str] = mapped_column(String(16))
+    asset_sha256: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

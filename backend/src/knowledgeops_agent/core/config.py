@@ -51,6 +51,30 @@ class Settings(BaseSettings):
     # Compose 显式启用；库级测试/旧部署未设置时保留原存储合同。
     workspace_root: Path | None = None
     # 无有效共享凭据时实验不可执行，历史读取不受影响。
+    sandbox_provisioner_enabled: bool = False
+    sandbox_provisioner_url: str = Field(
+        default="http://sandbox-provisioner:8095", repr=False, validate_default=True
+    )
+    sandbox_provisioner_token: SecretStr = SecretStr("")
+    runtime_profiles_path: Path = (
+        PROJECT_ROOT or Path("/workspace")
+    ) / "config/runtime-profiles.json"
+    experiment_max_helper_files: int = Field(default=64, ge=1)
+    experiment_max_helper_total_bytes: int = Field(default=4194304, ge=1)
+    experiment_export_staging_ttl_hours: int = Field(default=72, ge=1, le=8760)
+
+    @model_validator(mode="after")
+    def validate_runtimes(self):
+        from knowledgeops_agent.core.runtime_schema import load_profiles
+
+        load_profiles(self.runtime_profiles_path)
+        token = self.sandbox_provisioner_token.get_secret_value()
+        if self.sandbox_provisioner_enabled and (
+            not token or not token.isascii() or not token.isprintable() or token.strip() != token
+        ):
+            raise ValueError("启用编排器须配置有效独立令牌")
+        return self
+
     sandbox_enabled: bool = False
     sandbox_url: str = Field(default="http://sandbox:8090", repr=False, validate_default=True)
     sandbox_token: SecretStr = SecretStr("")
@@ -206,7 +230,7 @@ class Settings(BaseSettings):
             raise ValueError("API_ALLOWED_HOSTS must contain explicit hostnames")
         return ",".join(dict.fromkeys(hosts))
 
-    @field_validator("sandbox_url")
+    @field_validator("sandbox_url", "sandbox_provisioner_url")
     @classmethod
     def sandbox_endpoint(cls, value: str) -> str:
         try:
@@ -349,6 +373,7 @@ def create_gateway(settings: Settings):
         settings.tavily_api_key.get_secret_value(),
         settings.brave_search_api_key.get_secret_value(),
         settings.sandbox_token.get_secret_value(),
+        settings.sandbox_provisioner_token.get_secret_value(),
     ]
     if settings.searxng_base_url:
         parsed_searxng = urlsplit(settings.searxng_base_url)

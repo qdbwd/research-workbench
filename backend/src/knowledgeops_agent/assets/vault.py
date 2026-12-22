@@ -221,7 +221,7 @@ class AssetVault:
             preview_json=preview,
         )
 
-    def publish_bundle(self, root, key, files):
+    def publish_bundle(self, root, key, files, *, source=".tmp", deferred=None):
         files = sorted(files, key=lambda e: e["path"])
         raw = json.dumps(files, sort_keys=True, separators=(",", ":")).encode()
         sha = hashlib.sha256(raw).hexdigest()
@@ -229,7 +229,7 @@ class AssetVault:
         manifest = sha + ".json"
         with (
             directory(root, base.split("/"), True, published=True) as parent,
-            directory(root, [".tmp"]) as tmp,
+            directory(root, [source]) as tmp,
             directory(root, ["manifests"], True, published=True) as manifests,
         ):
             with ManagedTemporary(Path(f"/proc/self/fd/{root}"), kind="atomic") as t:
@@ -263,13 +263,29 @@ class AssetVault:
             except FileNotFoundError:
                 # 暂存根 .tmp 保持私有，仅发布前调整清单所列的树，再一次性改名。
                 with directory(tmp, [key]) as stage:
+                    # 文件清单不含空目录；目录树仍需逐级去链接并开放给非 root 读者。
+                    def publish_dirs(fd):
+                        published_mode(fd, 0o755)
+                        for child_name in os.listdir(fd):
+                            info = os.stat(child_name, dir_fd=fd, follow_symlinks=False)
+                            if stat.S_ISDIR(info.st_mode):
+                                safe_path(child_name)
+                                with directory(fd, [child_name]) as child:
+                                    publish_dirs(child)
+                            elif not stat.S_ISREG(info.st_mode):
+                                raise AssetError(422, "unsafe_path")
+
+                    publish_dirs(stage)
                     for entry in files:
                         *parents, name = safe_path(entry["path"])
                         with directory(stage, parents, published=True) as folder:
                             publish_permissions(folder, name)
-                os.rename(key, sha, src_dir_fd=tmp, dst_dir_fd=parent)
-                os.fsync(parent)
-                os.fsync(tmp)
+                if deferred is not None:
+                    deferred.append((base, sha))
+                else:
+                    os.rename(key, sha, src_dir_fd=tmp, dst_dir_fd=parent)
+                    os.fsync(parent)
+                    os.fsync(tmp)
         return dict(
             storage_kind="bundle",
             content_sha256=sha,

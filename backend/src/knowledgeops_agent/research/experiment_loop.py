@@ -256,9 +256,20 @@ def advance(session, jobs, task, branch, series, row, stderr):
         cfg["consecutive_no_improve"] = cfg["consecutive_no_improve"] + 1 if row.verdict == "discard" else 0
     elif row.verdict == "crash":
         cfg["crash_retries"] += 1
+    from .runtime import hint
     cfg["last_result"] = {
-        "attempt_id": row.id, "verdict": row.verdict, "primary_value": (row.metrics or {}).get("primary_value"),
-        "traceback": stderr[-1024:].decode(errors="replace").replace("\x00", "") if row.verdict == "crash" else "",
+        "primary_metric": series.metric_spec.get("primary_metric"),
+        "parent_baseline": row.parent_experiment_id or row.specification.get("baseline_id"),
+        "failure_category": row.failure_category,
+        "failure_hint": hint(row.failure_category, (row.receipt or {}).get("memory_mb")),
+        "stderr_tail": stderr[-1024:].decode(errors="replace").replace("\x00", ""),
+        "chart_artifact_ids": [a["name"] for a in row.artifacts if a["kind"] == "chart"],
+        "attempt_id": row.id,
+        "verdict": row.verdict,
+        "primary_value": (row.metrics or {}).get("primary_value"),
+        "traceback": stderr[-1024:].decode(errors="replace").replace("\x00", "")
+        if row.verdict == "crash"
+        else "",
     }
     series.auto_loop_config = cfg
     if row.verdict == "needs_review":

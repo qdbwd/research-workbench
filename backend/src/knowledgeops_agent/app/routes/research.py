@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import Field
 
 from knowledgeops_agent.app.dependencies import reasoning_service, svc
+from knowledgeops_agent.assets.contracts import ComputeAssetDetail
 from knowledgeops_agent.research import (
     commits,
     deliveries,
@@ -31,6 +32,7 @@ from knowledgeops_agent.research.contracts import (
     EditResearchMap,
     ExperimentAction,
     ExperimentArtifactView,
+    ExperimentLogChunkView,
     ExperimentNodeId,
     ExperimentRunDetailView,
     ExperimentRunListView,
@@ -45,6 +47,7 @@ from knowledgeops_agent.research.contracts import (
     MapAdoptionPreview,
     MethodSettingsView,
     OperationId,
+    PromoteExperimentExportRequest,
     RenameResearchBranch,
     ResearchCommand,
     ResearchCommandView,
@@ -487,3 +490,32 @@ def method_settings(request: Request):
 @router.patch("/api/research-methods/settings", response_model=MethodSettingsView)
 def update_method_settings(body: UpdateMethods, request: Request):
     return service(request).method_settings(body)
+
+
+@router.get(
+    "/api/research-tasks/{task_id}/experiments/{attempt_id}/logs",
+    response_model=ExperimentLogChunkView,
+)
+def experiment_logs(
+    task_id: str,
+    attempt_id: Identity,
+    request: Request,
+    offset: int = Query(0, ge=0),
+    limit: int = Query(65536, ge=1024, le=262144),
+    stage: Literal["stage1", "stage2", "all"] = "stage1",
+):
+    from knowledgeops_agent.research.runtime_logs import read
+
+    return read(svc(request), task_id, attempt_id, stage, offset, limit)
+
+
+@router.post(
+    "/api/research-tasks/{task_id}/experiments/{attempt_id}/promote-export",
+    response_model=ComputeAssetDetail,
+)
+def promote_export(
+    task_id: str, attempt_id: Identity, body: PromoteExperimentExportRequest, request: Request
+):
+    from knowledgeops_agent.research.exports import promote_export
+
+    return promote_export(svc(request), task_id, attempt_id, body)

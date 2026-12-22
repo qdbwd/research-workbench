@@ -365,15 +365,36 @@ def _pointers(items):
 
 def _series_snapshot(row):
     return {
-        "id": row.id, "branch_id": row.branch_id, "target_node_id": row.target_node_id,
+        "id": row.id,
+        "branch_id": row.branch_id,
+        "target_node_id": row.target_node_id,
+        **(
+            {"runtime_profile": row.runtime_profile}
+            if row.runtime_profile and row.runtime_profile != "cpu-lite"
+            else {}
+        ),
+        **(
+            {"verifier_mode": row.verifier_mode}
+            if row.verifier_mode and row.verifier_mode != "cpu-lite"
+            else {}
+        ),
+        **({"asset_mounts": row.asset_mounts} if row.asset_mounts else {}),
         # 0074 快照不含此键；仅在真正填写设计后才产生工作区差异。
         **({"design_plan": row.design_plan} if row.design_plan is not None else {}),
-        "title": row.title, "status": row.status, "runner_kind": row.runner_kind,
-        "verifier_key": row.verifier_key, "verifier_sha256": row.verifier_sha256,
-        "input_manifest": _pointers(row.input_manifest), "timeout_seconds": row.timeout_seconds,
-        "metric_spec": {key: row.metric_spec[key] for key in
-                        ("primary_metric", "direction", "constraints", "seed") if key in row.metric_spec},
-        "baseline_experiment_id": row.baseline_experiment_id, "created_at": row.created_at.isoformat(),
+        "title": row.title,
+        "status": row.status,
+        "runner_kind": row.runner_kind,
+        "verifier_key": row.verifier_key,
+        "verifier_sha256": row.verifier_sha256,
+        "input_manifest": _pointers(row.input_manifest),
+        "timeout_seconds": row.timeout_seconds,
+        "metric_spec": {
+            key: row.metric_spec[key]
+            for key in ("primary_metric", "direction", "constraints", "seed")
+            if key in row.metric_spec
+        },
+        "baseline_experiment_id": row.baseline_experiment_id,
+        "created_at": row.created_at.isoformat(),
         "locked_at": row.locked_at.isoformat() if row.locked_at else None,
     }
 

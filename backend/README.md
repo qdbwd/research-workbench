@@ -64,3 +64,7 @@ python -m knowledgeops_agent.worker
 ```
 
 数据库表、事务锁序与核心状态机见 [docs/database-and-state-machines.md](../docs/database-and-state-machines.md)，重大架构取舍见 [docs/decisions/README.md](../docs/decisions/README.md)。
+
+### 多环境实验
+
+`core/runtime_schema.py` 校验白名单，`core/runtime_profiles.py` 汇总探活，`research/runtime.py` 管理档位、挂载和调度，`heavy.py` 串接两阶段，`runtime_logs.py` 与 `exports.py` 处理日志和导出。资产解析见 `assets/storage.py`。仓库根目录 `provisioner/` 独立编排容器，`sandbox/` 负责轻量执行与裁判。部署步骤见本地 `docs/technical/自定义实验容器接入规范.md`，参考镜像位于 `infra/runtimes/`。

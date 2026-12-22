@@ -27,6 +27,8 @@ if __package__:
 else:  # 镜像以 python server.py 直接启动。
     import driver
 
+VAULT = Path("/data/compute-assets")
+EXCHANGE = Path("/data/sandbox-exchange")
 ROOT = Path("/run/exp")
 DRIVER = Path(__file__).with_name("driver.py").resolve()
 LOG_LIMIT = 256 << 10
@@ -100,6 +102,14 @@ def prepare(root: Path, packet: dict):
         directory = root / folder
         directory.mkdir()
         install(directory / f"{stem}.py", script, packet[f"{stem}_sha256"])
+        if stem == "experiment":
+            for item in packet.get("helper_files", []):
+                parts = item["path"].split("/")
+                if len(parts) > 6 or any(not x or x.startswith(".") or "\\" in x for x in parts):
+                    raise ValueError("invalid_helper_path")
+                dest = directory.joinpath(*parts)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                install(dest, item["content"].encode(), item["sha256"])
         directory.chmod(0o555)
     directories = {"shared": root / "input", "verifier_only": root / "judge_input"}
     manifests = {}
@@ -134,6 +144,59 @@ def prepare(root: Path, packet: dict):
         (root / name).chmod(0o755)
     for name in (".scratch_exp", ".scratch_ver"):
         (root / name).mkdir(mode=0o700)
+    link_assets(root, packet, False)
+    root.chmod(0o555)
+
+
+def trusted_dir(root, subpath):
+    folder = root
+    for part in subpath.split("/"):
+        folder = folder / part
+        if folder.is_symlink() or not folder.is_dir():
+            raise ValueError("invalid_mount")
+    return folder
+
+
+def link_assets(root, packet, judge):
+    items=packet.get("asset_mounts",[])
+    if not isinstance(items,list) or len(items)>16:
+        raise ValueError("asset_mounts")
+    aliases=set()
+    visibility={}
+    # 两阶段统一校验全部元数据，创建任何别名之前就拒绝可见性冲突。
+    for item in items:
+        alias, sub = item["alias"], item["subpath"]
+        scope=item.get("visibility","shared")
+        if (scope not in ("shared","verifier_only") or alias in aliases
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}",alias)
+            or not re.fullmatch(r"(?:blobs|bundles)/[0-9a-f]{2}/[0-9a-f]{64}",sub)
+            or sub.split("/")[1]!=sub.split("/")[-1][:2]
+            or visibility.setdefault(sub,scope)!=scope):
+            raise ValueError("asset")
+        aliases.add(alias)
+    folder = root / "assets"
+    folder.mkdir(exist_ok=True)
+    for item in items:
+        if (item.get("visibility","shared")=="verifier_only")==judge:
+            (folder/item["alias"]).symlink_to(trusted_dir(VAULT,item["subpath"]))
+
+
+def prepare_verify(root, packet):
+    key = packet["attempt_id"]
+    if type(packet["timeout_seconds"]) is not int or not 1 <= packet["timeout_seconds"] <= 120:
+        raise ValueError("timeout")
+    for name in ("work", "judge", "judge_input", "input"):
+        sub = key + "/" + name
+        if packet.get(name + "_subpath", sub) != sub:
+            raise ValueError("invalid_exchange")
+        (root / name).symlink_to(trusted_dir(EXCHANGE, sub))
+    if packet["out_subpath"] != key + "/out":
+        raise ValueError("invalid_out")
+    # 交换卷只读，评分产物从本地临时目录经原回执通道返回。
+    (root / "out").mkdir()
+    (root / ".scratch_ver").mkdir()
+    link_assets(root, packet, False)
+    link_assets(root, packet, True)
     root.chmod(0o555)
 
 
@@ -247,17 +310,23 @@ def run(root: Path, packet: dict, job: Job):
     started = time.monotonic()
     deadline = started + packet["timeout_seconds"]
     logs = [bytearray(), bytearray()]
-    code, timed_out = run_stage(root, "experiment", packet["experiment_sha256"], job, deadline, logs)
-    if code == 0 and not job.cancelled:
-        try:
-            validate_work(root / "work")
-        except (ValueError, OSError):
-            code = 1
-            logs[1][:] = (b"unsafe_work\n" + logs[1])[:LOG_LIMIT]
-        else:
-            code, timed_out = run_stage(
-                root, "verifier", packet["verifier_sha256"], job, deadline, logs,
-            )
+    if packet.get("_verify"):
+        code, timed_out = run_stage(
+            root, "verifier", packet["verifier_sha256"], job, deadline, logs
+        )
+    else:
+        code, timed_out = run_stage(root, "experiment", packet["experiment_sha256"], job, deadline, logs)
+        if code == 0 and not job.cancelled:
+            try:
+                validate_work(root / "work")
+            except (ValueError, OSError):
+                code = 1
+                logs[1][:] = (b"unsafe_work\n" + logs[1])[:LOG_LIMIT]
+            else:
+                link_assets(root, packet, True)
+                code, timed_out = run_stage(
+                    root, "verifier", packet["verifier_sha256"], job, deadline, logs,
+                )
     with LOCK:
         job.done = True
         if job.cancelled:
@@ -269,7 +338,8 @@ def b64(data):
     return base64.b64encode(data).decode()
 
 
-def execute(raw: bytes, packet: dict):
+def execute(raw: bytes, packet: dict, *, verify=False):
+    packet = {**packet, "_verify": verify}
     key = packet["attempt_id"]
     if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", key):
         raise ValueError("attempt_id")
@@ -281,7 +351,7 @@ def execute(raw: bytes, packet: dict):
     try:
         root.mkdir(mode=0o700)
         try:
-            prepare(root, packet)
+            (prepare_verify if verify else prepare)(root, packet)
             code, timed_out, duration_ms, logs = run(root, packet, job)
             artifacts = {}
             if not code and not (timed_out or job.cancelled):
@@ -299,7 +369,7 @@ def execute(raw: bytes, packet: dict):
         finally:
             root.chmod(0o700)
             for name in ("input", "judge_input", "code", "judge"):
-                if (root / name).exists():
+                if not (root/name).is_symlink() and (root / name).exists():
                     (root / name).chmod(0o700)
             shutil.rmtree(root)
     finally:
@@ -384,7 +454,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(401, {})
         if match := re.fullmatch(r"/cancel/([a-zA-Z0-9_-]{1,64})", self.path):
             return self.reply(200, {"cancelled": cancel(match[1])})
-        if self.path != "/execute":
+        if self.path not in ("/execute","/verify"):
             return self.reply(404, {})
         if not support()["ok"]:
             return self.reply(503, {"error": "sandbox_unavailable"})
@@ -397,7 +467,7 @@ class Handler(BaseHTTPRequestHandler):
                 data = self.rfile.read(int(lengths[0]))
                 if len(data) != int(lengths[0]):
                     raise ValueError("incomplete_request")
-                code, result = execute(data, json.loads(data))
+                code, result = execute(data, json.loads(data), verify=self.path == "/verify")
             except (TypeError, KeyError, AttributeError, ValueError, RecursionError):
                 return self.reply(400, {"error": "invalid_request"})
             except OSError:

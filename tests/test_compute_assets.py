@@ -50,7 +50,7 @@ def error(r, status, code):
 def test_a01_roundtrip(_test_database_admin):
     _, engine = _test_database_admin
     cfg = Config("alembic.ini")
-    assert ScriptDirectory.from_config(cfg).get_current_head() == "0077"
+    assert ScriptDirectory.from_config(cfg).get_current_head() == "0078"
     schema = "vault_" + uuid4().hex
     with engine.connect() as c, c.begin() as tx:
         c.execute(text(f'CREATE SCHEMA "{schema}"'))
@@ -726,7 +726,12 @@ def test_a13_gateway_and_readiness(services, client):
     services.settings.accounting_database_url = ""
     ok(upload(client))
     response = ok(client.get("/api/readiness"))
-    assert set(response) == {"status", "checked_at", "layers", "compute_assets", "cached"}
+    assert set(response) == {"status", "checked_at", "layers", "compute_assets", "cached", "runtimes"}
+    assert set(response["runtimes"]) == {
+        "provisioner_enabled", "provisioner_ok", "stale", "ready_profile_ids", "gpu_available",
+        "gpu_name", "free_vram_mib", "total_vram_mib", "tei_active", "low_vram_warning",
+        "active_gpu_jobs", "queued_gpu_jobs",
+    }
     ready = response["compute_assets"]
     assert set(ready) == {
         "ok",

@@ -93,6 +93,9 @@ class LifecycleMaintenance:
             result["chat_attachments"] = self._expire_chat_attachments()
             if self.compute_assets and (not self.vault_scan_after or self.vault_scan_after <= self.now()):
                 try:
+                    from knowledgeops_agent.research.exports import maintain
+
+                    maintain(self.compute_assets.svc, self.now())
                     result["compute_assets"] = self.compute_assets.maintain(self.now())
                     self.vault_scan_after = self.now() + timedelta(seconds=900)
                 except Exception as exc:

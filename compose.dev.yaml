@@ -5,6 +5,7 @@ x-development: &development
   build: {context: ., target: toolchain}
   volumes: !override
     - .:/workspace
+    - sandbox-exchange:/data/sandbox-exchange
     - compute-assets:/data/compute-assets
     - ${AGENT_WORKSPACE_HOST:-./data/agent-workspace}:/data/agent-workspace
     - ${SKILLS_HOST_DIRECTORY:-./skills}:/workspace/skills
@@ -18,6 +19,12 @@ x-development: &development
     TEST_REDIS_URL: redis://redis:6379/15
 
 services:
+  sandbox:
+    volumes:
+      - compute-assets:/data/compute-assets:ro
+      - sandbox-exchange:/data/sandbox-exchange:ro
+  # dev 由 scripts/dev.py 动态注入，避免令牌被固定在容器环境快照中。
+  # SANDBOX_PROVISIONER_ENABLED, SANDBOX_PROVISIONER_URL, SANDBOX_PROVISIONER_TOKEN, RUNTIME_PROFILES_PATH, EXPERIMENT_MAX_HELPER_FILES, EXPERIMENT_MAX_HELPER_TOTAL_BYTES, EXPERIMENT_EXPORT_STAGING_TTL_HOURS
   init:
     <<: *development
     profiles: [bootstrap]

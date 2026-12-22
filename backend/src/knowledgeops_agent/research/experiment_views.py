@@ -58,22 +58,57 @@ def approval_expired(session, task, branch, row):
 def view(row, *, include_dataset=False, expired=False):
     spec = row.specification
     legacy = row.series_id is None
+    from .runtime import fields
     receipt = row.receipt or {}
     return {
-        "id": row.id, "branch_id": row.branch_id, "legacy": legacy, "series_id": row.series_id,
-        "target_node_id": row.target_node_id, "iteration_no": row.iteration_no,
-        "parent_experiment_id": row.parent_experiment_id, "hypothesis_delta": row.hypothesis_delta,
+        **(
+            fields(row, include_dataset)
+            if not legacy
+            else dict(
+                runtime_profile="cpu-lite",
+                runtime_image_digest=None,
+                verifier_mode="cpu-lite",
+                helper_files=[],
+                queue_pool=None,
+                queue_position=None,
+                execution_stage=None,
+                failure_category=None,
+                failure_hint=None,
+                export_summary=None,
+            )
+        ),
+        "id": row.id,
+        "branch_id": row.branch_id,
+        "legacy": legacy,
+        "series_id": row.series_id,
+        "target_node_id": row.target_node_id,
+        "iteration_no": row.iteration_no,
+        "parent_experiment_id": row.parent_experiment_id,
+        "hypothesis_delta": row.hypothesis_delta,
         "status": "cancelled" if expired else row.status,
-        "reason": "实验前提已改变，请重新提交。" if expired else row.reason, "evidence_id": row.evidence_id,
-        "source_revision_id": row.source_revision_id, "reproduced_from": row.reproduced_from,
-        "question": spec.get("question", ""), "hypothesis": spec.get("hypothesis", ""),
-        "evidence_ids": spec.get("evidence_ids", []), "image": spec.get("image", ""),
+        "reason": "实验前提已改变，请重新提交。" if expired else row.reason,
+        "evidence_id": row.evidence_id,
+        "source_revision_id": row.source_revision_id,
+        "reproduced_from": row.reproduced_from,
+        "question": spec.get("question", ""),
+        "hypothesis": spec.get("hypothesis", ""),
+        "evidence_ids": spec.get("evidence_ids", []),
+        "image": spec.get("image", ""),
         "script_sha256": row.script_sha256 or spec.get("script_sha256") or "",
-        "input_sha256": spec.get("input_sha256") or "", "script_key": row.script_key,
-        "timeout_seconds": spec.get("timeout_seconds", 30), "case_count": len(spec.get("input", {}).get("cases", [])),
-        "result": receipt.get("output") if legacy and row.status in ("completed", "stale") else None,
-        "metrics": row.metrics, "verdict": row.verdict, "duration_ms": row.duration_ms, "exit_code": row.exit_code,
-        "artifacts": row.artifacts or [], "ancestor_digest": row.ancestor_digest, "brief_digest": row.brief_digest,
+        "input_sha256": spec.get("input_sha256") or "",
+        "script_key": row.script_key,
+        "timeout_seconds": spec.get("timeout_seconds", 30),
+        "case_count": len(spec.get("input", {}).get("cases", [])),
+        "result": receipt.get("output")
+        if legacy and row.status in ("completed", "stale")
+        else None,
+        "metrics": row.metrics,
+        "verdict": row.verdict,
+        "duration_ms": row.duration_ms,
+        "exit_code": row.exit_code,
+        "artifacts": row.artifacts or [],
+        "ancestor_digest": row.ancestor_digest,
+        "brief_digest": row.brief_digest,
         "started_at": row.started_at.isoformat() if row.started_at else None,
         "finished_at": row.finished_at.isoformat() if row.finished_at else None,
         "created_at": row.created_at.isoformat(),
@@ -111,17 +146,31 @@ def series_view(session, series, *, detail=False, ledger=None):
     rows = list(session.scalars(select(ResearchExperiment).where(
         ResearchExperiment.series_id == series.id,
     ).order_by(ResearchExperiment.iteration_no.desc())))
+    from knowledgeops_agent.assets.storage import mounts
     best = next((row for row in rows if row.id == series.baseline_experiment_id), None)
     result = {
-        "id": series.id, "branch_id": series.branch_id, "target_node_id": series.target_node_id,
-        "title": series.title, "goal": series.goal, "runner_kind": series.runner_kind,
-        "status": series.status, "verifier_sha256": series.verifier_sha256,
+        "id": series.id,
+        "branch_id": series.branch_id,
+        "target_node_id": series.target_node_id,
+        "title": series.title,
+        "goal": series.goal,
+        "runner_kind": series.runner_kind,
+        "runtime_profile": series.runtime_profile,
+        "verifier_mode": series.verifier_mode,
+        "asset_mounts": mounts(session, series, display=True),
+        "status": series.status,
+        "verifier_sha256": series.verifier_sha256,
         "design_plan": series.design_plan,
-        "input_manifest": [{"visibility": "shared", **item} for item in series.input_manifest], "metric_spec": series.metric_spec,
-        "timeout_seconds": series.timeout_seconds, "baseline_experiment_id": series.baseline_experiment_id,
+        "input_manifest": [{"visibility": "shared", **item} for item in series.input_manifest],
+        "metric_spec": series.metric_spec,
+        "timeout_seconds": series.timeout_seconds,
+        "baseline_experiment_id": series.baseline_experiment_id,
         "auto_loop_usage": _loop_usage(session, series.auto_loop_config, ledger),
-        "auto_loop_config": series.auto_loop_config, "run_counts": dict(Counter(row.status for row in rows)),
-        "best_summary": {"id": best.id, "iteration_no": best.iteration_no, "metrics": best.metrics} if best else None,
+        "auto_loop_config": series.auto_loop_config,
+        "run_counts": dict(Counter(row.status for row in rows)),
+        "best_summary": {"id": best.id, "iteration_no": best.iteration_no, "metrics": best.metrics}
+        if best
+        else None,
         "locked_at": series.locked_at.isoformat() if series.locked_at else None,
         "created_at": series.created_at.isoformat(),
     }

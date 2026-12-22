@@ -20,7 +20,7 @@ def test_m01_roundtrip(_test_database_admin, tmp_path):
     _, engine = _test_database_admin
     assert engine.url.database == "knowledgeops_test"
     cfg = Config("alembic.ini")
-    assert ScriptDirectory.from_config(cfg).get_current_head() == "0077"
+    assert ScriptDirectory.from_config(cfg).get_current_head() == "0078"
     schema = "exec45_" + uuid4().hex
     with engine.connect() as conn, conn.begin() as tx:
         conn.execute(text(f'CREATE SCHEMA "{schema}"'))

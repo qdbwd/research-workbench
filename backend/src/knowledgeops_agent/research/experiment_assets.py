@@ -83,6 +83,13 @@ def preflight(script, *, verifier):
         raise ValueError(f"脚本第 {exc.lineno} 行语法错误：{exc.msg}") from None
     except RecursionError:
         raise ValueError("脚本嵌套层次太深。") from None
+    check_stage_imports(tree, verifier=verifier)
+
+
+def check_stage_imports(tree, *, verifier):
+    """入口与辅助脚本共用预检，路径的每一段都要检查。"""
+    import ast
+
     forbidden = "experiment" if verifier else "verifier"
     scope = "code" if verifier else "judge"
     for node in ast.walk(tree):
@@ -231,7 +238,9 @@ def request_for(session, series, row):
         data = read_verified(_store(session), item["storage_key"], item["sha256"], remaining)
         remaining -= len(data)
         files[_safe_name(item["name"])] = data
+    from knowledgeops_agent.assets.storage import mounts
     return RunnerRequest(
+        asset_mounts=mounts(session,series),helper_files=row.helper_files,
         attempt_id=row.id, verifier_script=script(session, series), verifier_sha256=series.verifier_sha256,
         experiment_script=script(session, row), experiment_sha256=row.script_sha256, inputs=files,
         visibility={item["name"]: item.get("visibility", "shared") for item in series.input_manifest},

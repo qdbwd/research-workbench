@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 
 from knowledgeops_agent.app.dependencies import reasoning_service, svc
+from knowledgeops_agent.core.runtime_profiles import ReadinessView, RuntimeCatalogResponse, catalog
 from knowledgeops_agent.harness.models.reasoning import ReasoningProfile
 from knowledgeops_agent.harness.models.vision import MAX_BYTES, MIMES
 
@@ -35,7 +36,12 @@ def health(request: Request):
     return {"status": "ok"}
 
 
-@router.get("/api/readiness")
+@router.get("/api/research/runtime-profiles", response_model=RuntimeCatalogResponse)
+def runtime_profiles(request: Request):
+    return catalog(svc(request))
+
+
+@router.get("/api/readiness", response_model=ReadinessView)
 def readiness(request: Request):
     """分层就绪：进程、基础依赖、执行就绪与积压；只读、有界、短缓存。"""
     return svc(request).readiness.summary()

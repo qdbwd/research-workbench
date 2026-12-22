@@ -9,7 +9,6 @@ from __future__ import annotations
 import logging
 import os
 import signal
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from threading import Event, Lock, Semaphore, Thread
 from time import monotonic
@@ -27,6 +26,7 @@ from knowledgeops_agent.app.runs.queue import create_queue, worker_lease
 from knowledgeops_agent.app.runs.service import RunPaused, RunStopped
 from knowledgeops_agent.app.runs.watchdog import ProgressWatchdog
 from knowledgeops_agent.app.services import Services, create_services
+from knowledgeops_agent.core import runtime_profiles as rt
 from knowledgeops_agent.core.config import get_settings
 from knowledgeops_agent.harness.context.capacity import ContextCapacityExceeded
 from knowledgeops_agent.harness.context.continuation import from_state
@@ -54,7 +54,48 @@ _worker_id = "worker-" + uuid4().hex
 _lease_connection = None
 _rag_index_slot = Semaphore(1)
 _experiment_slot = Semaphore(2)
-_experiment_pool: ThreadPoolExecutor | None = None
+
+
+class ExperimentPools:
+    """守护线程按池限流，避免解释器退出时隐式 join 长 GPU 请求。"""
+
+    def __init__(self, lite=2, stop=None):
+        self.stop = stop or Event()
+        self.slots = {k: Semaphore(n if k != "cpu_lite" else lite) for k, n in rt.CAPACITY.items()}
+        self.lock = Lock()
+        self.pending = set()
+
+    def submit(self, pool, fn):
+        slot = self.slots[pool]
+
+        def run():
+            try:
+                if not self.stop.is_set():
+                    fn()
+            except Exception as exc:
+                logger.error("experiment failed (%s)", type(exc).__name__)
+            finally:
+                with self.lock:
+                    self.pending.discard(thread)
+                    slot.release()
+
+        with self.lock:
+            if self.stop.is_set() or not slot.acquire(False):
+                return
+            thread = Thread(target=run, daemon=True, name="experiment-" + pool)
+            self.pending.add(thread)
+            thread.start()
+
+    def shutdown(self, timeout=2.8):
+        self.stop.set()
+        end = monotonic() + timeout
+        with self.lock:
+            threads = tuple(self.pending)
+        for thread in threads:
+            thread.join(max(0, end - monotonic()))
+
+
+_experiment_pool: ExperimentPools | None = None
 
 
 @contextmanager
@@ -430,6 +471,22 @@ def execute_research_experiment(attempt_id: str, *, services: Services | None = 
     injected = runner is not None
     if not injected and not services.settings.sandbox_available:
         return None
+    if _experiment_pool is not None and not injected:
+        from knowledgeops_agent.persistence.models import ResearchExperiment
+
+        with services.sessions() as s:
+            row = s.get(ResearchExperiment, attempt_id)
+            if not row or row.status != "approved":
+                return
+            pool = row.queue_pool or "cpu_lite"
+
+        def execute():
+            services.check_maintenance()
+            if _lease_connection is not None:
+                _lease_connection.check()
+            services.execute_sandbox_experiment(attempt_id)
+
+        return _experiment_pool.submit(pool, execute)
     slot = slot or _experiment_slot
     if not slot.acquire(blocking=False):
         # 保留数据库中的 approved，Worker 的只读补投会再次通知。
@@ -444,37 +501,30 @@ def execute_research_experiment(attempt_id: str, *, services: Services | None = 
         finally:
             slot.release()
 
-    if _experiment_pool is None or injected:
-        return consume()
-    try:
-        future = _experiment_pool.submit(consume)
-    except BaseException:
-        slot.release()
-        raise
-
-    def log_failure(done):
-        if exc := done.exception():
-            logger.error("research experiment consumer failed (%s)", type(exc).__name__)
-
-    future.add_done_callback(log_failure)
-    return None
+    return consume()
 
 
 def _retry_experiment_dispatches(services: Services) -> None:
-    """只读补投未领取通知；不扫磁盘、不持控制锁、不重跑未知实验。"""
     from sqlalchemy import select
 
-    from knowledgeops_agent.persistence.models import ResearchExperiment
+    from knowledgeops_agent.persistence.models import ResearchExperiment as E
 
-    with services.sessions() as session:
-        ids = list(session.scalars(
-            select(ResearchExperiment.id)
-            .where(ResearchExperiment.status == "approved", ResearchExperiment.series_id.is_not(None))
-            .order_by(ResearchExperiment.created_at, ResearchExperiment.id)
-            .limit(services.settings.sandbox_max_concurrency * 2)
-        ))
-    for attempt_id in ids:
-        services.dispatch_research_experiment(attempt_id)
+    with services.sessions() as s:
+        ids = []
+        for pool, limit in rt.CAPACITY.items():
+            match = E.queue_pool == pool
+            if pool == "cpu_lite":
+                match = match | E.queue_pool.is_(None)
+            ids.extend(
+                s.scalars(
+                    select(E.id)
+                    .where(match, E.status == "approved", E.series_id.is_not(None))
+                    .order_by(E.approved_at.asc().nullsfirst(), E.created_at, E.id)
+                    .limit(limit)
+                )
+            )
+    for key in ids:
+        services.dispatch_research_experiment(key)
 
 
 @contextmanager
@@ -489,7 +539,12 @@ def download_pool(services, stop, check_live):
     _download_pool: dict[str, Thread] = {}
     pool_lock = Lock()
 
+    deadline = None
+
     def shutdown(**_):
+        nonlocal deadline
+        if deadline is None:
+            deadline = monotonic() + 2.8
         stop.set()
 
     def run(key):
@@ -533,14 +588,16 @@ def download_pool(services, stop, check_live):
     try:
         yield
     finally:
-        stop.set()
+        shutdown()
         worker_shutting_down.disconnect(shutdown)
-        deadline = monotonic() + 2.8
-        scheduler.join(timeout=1)
+        scheduler.join(timeout=min(1,max(0,deadline-monotonic())))
         with pool_lock:
             pending = tuple(_download_pool.values())
         for thread in pending:
             thread.join(timeout=max(0, deadline - monotonic()))
+        # 两个池从同一停机信号开始计时，只在独占租约内等待剩余的结算窗口。
+        if _experiment_pool is not None and _experiment_pool.stop is stop:
+            _experiment_pool.shutdown(max(0, deadline - monotonic()))
 
 
 def main() -> None:
@@ -559,11 +616,20 @@ def main() -> None:
             _services.jobs.live_check = check_live
             count = _services.jobs.recover_on_startup()
             interrupted = recover_interrupted_rag_jobs(_services.sessions)
+            stop_watchdog = Event()
             _services.recover_sandbox_experiments()
+            if _services.settings.sandbox_provisioner_enabled:
+                rt.probe_once(_services.settings)
+                Thread(
+                    target=rt.probe,
+                    args=(_services.settings, stop_watchdog),
+                    daemon=True,
+                    name="runtime-health-probe",
+                ).start()
             if _services.settings.sandbox_available:
                 slots = _services.settings.sandbox_max_concurrency
                 _experiment_slot = Semaphore(slots)
-                _experiment_pool = ThreadPoolExecutor(max_workers=slots, thread_name_prefix="research-experiment")
+                _experiment_pool = ExperimentPools(slots, stop_watchdog)
             logger.warning("worker startup: %s interrupted RAG jobs await manual retry", interrupted)
             logger.warning("worker startup: %s unfinished runs await explicit resume", count)
             # 顶层 -m 薄入口调用本模块 main；显式注册这里已初始化依赖的函数，
@@ -572,7 +638,7 @@ def main() -> None:
                 _services.settings.celery_broker_url, handler=execute_run, mcp_handler=prepare_mcp,
                 rag_index_handler=index_rag_asset, experiment_handler=execute_research_experiment,
             )
-            stop_watchdog = Event()
+
 
             def watch_lease():
                 while not stop_watchdog.wait(2):
@@ -614,16 +680,13 @@ def main() -> None:
                     )
             finally:
                 stop_watchdog.set()
-                watcher.join(timeout=5)
+                watcher.join(timeout=.1)
                 if republisher is not None:
-                    republisher.join(timeout=10)
-                # Let bounded jobs settle while the exclusive worker lease is still held.
-                if _experiment_pool is not None:
-                    _experiment_pool.shutdown(wait=True)
-                    _experiment_pool = None
+                    republisher.join(timeout=.1)
+                _experiment_pool = None
     finally:
         if _experiment_pool is not None:
-            _experiment_pool.shutdown(wait=True)
+            _experiment_pool.stop.set()
             _experiment_pool = None
         _lease_connection = None
         _services.close()

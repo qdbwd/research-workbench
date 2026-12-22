@@ -282,14 +282,80 @@ class ExperimentDesignPlan(Input):
     verifier_checks: DesignText
 
 
+class ExperimentAssetMountInput(Input):
+    asset_id: Identity
+    alias: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+    visibility: Literal["shared", "verifier_only"] = "shared"
+
+
+class ExperimentAssetMountView(ExperimentAssetMountInput):
+    asset_name_snapshot: str
+    asset_category: str
+    storage_kind: str
+    asset_sha256: str
+    current_status: Literal["ready", "evicted", "deleted", "missing"]
+    current_size_bytes: int | None
+
+
+class ExperimentHelperFileInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    path: str
+    content: str
+
+
+class HelperMetadata(BaseModel):
+    path: str
+    sha256: str
+    size_bytes: int
+
+
+class ExperimentHelperFileView(HelperMetadata):
+    content: str
+
+
+class ExperimentExportSummaryView(BaseModel):
+    bytes: int
+    file_count: int
+    sample_paths: list[str]
+    expires_at: str | None
+    exported_asset_id: str | None
+    can_promote: bool
+    promoted_by: Literal["user", "agent"] | None
+
+
+class PromoteExperimentExportRequest(Input):
+    name: str = Field(min_length=1, max_length=160)
+    category: Literal["dataset", "model", "artifact"]
+    notes: str = Field(default="", max_length=4000)
+    tags: list[Annotated[str, Field(min_length=1, max_length=80)]] = Field(
+        default_factory=list, max_length=32
+    )
+    operation_id: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class ExperimentLogChunkView(BaseModel):
+    experiment_id: str
+    stage: Literal["stage1", "stage2", "all"]
+    offset: int
+    next_offset: int
+    total_bytes: int
+    eof: bool
+    truncated: bool
+    execution_stage: str | None
+    text: str
+
+
 class UpdateExperimentSeriesInput(ResearchCommand):
+    runtime_profile: str | None = None
+    verifier_mode: Literal["cpu-lite", "same-profile"] | None = None
+    asset_mounts: list[ExperimentAssetMountInput] | None = Field(default=None, max_length=16)
     # 保留脚本首行缩进，避免在预检前改变用户代码。
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=False)
     title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)] | None = None
     goal: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=6000)] | None = None
     design_plan: ExperimentDesignPlan | None = None
     metric_spec: ExperimentMetricSpec | None = None
-    timeout_seconds: Annotated[int, Field(strict=True, ge=1, le=120)] | None = None
+    timeout_seconds: Annotated[int, Field(strict=True, ge=1, le=3600)] | None = None
     verifier_script: Annotated[str, Field(min_length=1, max_length=262144)] | None = None
     input_visibilities: dict[str, Literal["shared", "verifier_only"]] | None = None
 
@@ -362,7 +428,10 @@ class ExperimentSeriesView(BaseModel):
     target_node_id: str
     title: str
     goal: str
-    runner_kind: Literal["python-sandbox-v1"]
+    runner_kind: Literal["python-sandbox-v1", "provisioner-v1"]
+    runtime_profile: str
+    verifier_mode: Literal["cpu-lite", "same-profile"]
+    asset_mounts: list[ExperimentAssetMountView]
     status: Literal["draft", "locked", "archived"]
     verifier_sha256: str
     input_manifest: list[dict]
@@ -377,6 +446,16 @@ class ExperimentSeriesView(BaseModel):
 
 
 class ExperimentRunView(BaseModel):
+    runtime_profile: str
+    runtime_image_digest: str | None
+    verifier_mode: str
+    helper_files: list[HelperMetadata]
+    queue_pool: str | None
+    queue_position: int | None
+    execution_stage: Literal["queued", "stage1", "stage2", "settling", "done"] | None
+    failure_category: str | None
+    failure_hint: str | None
+    export_summary: ExperimentExportSummaryView | None
     id: str
     branch_id: str
     legacy: bool
@@ -427,6 +506,7 @@ class ExperimentSeriesDetailView(ExperimentSeriesView):
 
 
 class ExperimentRunDetailView(ExperimentRunView):
+    helper_files: list[ExperimentHelperFileView]
     dataset: dict
     experiment_script: str | None
     diff_against_id: str | None

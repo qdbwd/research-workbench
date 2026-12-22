@@ -1,6 +1,6 @@
 # Research Workbench 工程规则
 
-更新：2026-12-21。本文件是本项目唯一生效的总工程规则（控制在 150 行内，面向人与 AI 均须直白易懂、不使用晦涩缩略暗号）；专业细则按职责分流至专职活文档：纯业务产品设计规范见 `docs/product/README.md`，技术调研（RFC）/技术详细设计（TDD）/施工单（Brief）规范见 `docs/technical/README.md`，数据库事务/锁序/状态机见 `docs/database-and-state-machines.md`，前端正向设计准则见 `frontend/DESIGN_GUIDELINES.md`，前端源码导航与高频防坑见 `frontend/README.md`，后端源码导航见 `backend/README.md`（凡增删顶层模块、退役核心能力或调整 UI/UX 规范时须同批同步对应专职活文档，并在换班审计顺带抽检防脱节）。
+更新：2026-12-22。本文件是本项目唯一生效的总工程规则（控制在 150 行内，面向人与 AI 均须直白易懂、不使用晦涩缩略暗号）；专业细则按职责分流至专职活文档：全链路工程方法论见 `docs/engineering-methodology.md`，纯业务产品设计规范见 `docs/product/README.md`，技术调研（RFC）/技术详细设计（TDD）/施工单（Brief）规范见 `docs/technical/README.md`，数据库事务/锁序/状态机见 `docs/database-and-state-machines.md`，前端正向设计准则见 `frontend/DESIGN_GUIDELINES.md`，前端源码导航与高频防坑见 `frontend/README.md`，后端源码导航见 `backend/README.md`（凡增删顶层模块、退役核心能力或调整 UI/UX 规范时须同批同步对应专职活文档，并在换班审计顺带抽检防脱节）。
 **规则维护元规则**：用户在对话中提出新的明确工程或协作规则时，AI 必须主动显式提议写入本文件（或对应专职文档）并给出清晰拟稿，**待用户明确确认后再更新**，严禁静默改写，也不得只记在单次会话里随后遗忘。
 
 ---

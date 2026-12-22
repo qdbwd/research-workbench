@@ -9,9 +9,9 @@ from uuid import uuid4
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import inspect, select, text
+from sqlalchemy import MetaData, Table, inspect, select, text
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 from test_api_worker import client as api_client
 from test_api_worker import services as api_services
 from test_research_commits import _save_snapshot, _start_snapshot_task
@@ -41,6 +41,8 @@ def _restore_0073(conn, *, upgraded=False):
     for table, row in _OLD.items():
         if upgraded and table == "research_experiments":
             row = {**row, "artifacts": []}
+            if "runtime_profile" in {c["name"] for c in inspect(conn).get_columns(table)}:
+                row.update(runtime_profile="cpu-lite", helper_files=[], export_bytes=0)
         conn.execute(
             text(f"INSERT INTO {table} SELECT * FROM jsonb_populate_record(NULL::{table}, CAST(:obj AS jsonb))"),
             {"obj": json.dumps(row)},
@@ -81,10 +83,40 @@ def test_e01_nonempty_0073_0074_0073_0074_legacy_readback(_test_database_admin):
                            for fk in inspector.get_foreign_keys(_SERIES, schema=schema))
             for table in (_SERIES, "research_experiments"):
                 model = db.Base.metadata.tables[table]
-                assert {c["name"] for c in inspector.get_columns(table, schema=schema)} == set(model.columns.keys()) - ({"design_plan"} if table == _SERIES else set())
-                assert {i["name"] for i in inspector.get_indexes(table, schema=schema)} == {i.name for i in model.indexes}
+                assert {c["name"] for c in inspector.get_columns(table, schema=schema)} == set(
+                    model.columns.keys()
+                ) - (
+                    {"runtime_profile", "design_plan", "asset_mounts", "verifier_mode"}
+                    if table == _SERIES
+                    else {
+                        "export_bytes",
+                        "runtime_image_digest",
+                        "external_job_id",
+                        "queue_pool",
+                        "helper_files",
+                        "export_staging_relpath",
+                        "exported_asset_id",
+                        "failure_category",
+                        "export_expires_at",
+                        "runtime_profile",
+                        "approved_at",
+                        "log_relpath",
+                    }
+                )
+                assert {i["name"] for i in inspector.get_indexes(table, schema=schema)} == {i.name for i in model.indexes} - {'ix_exp_active_pool', 'ix_exp_export_expires', 'ix_exp_external_job_id', 'ix_exp_queue_fifo'}
             with Session(conn) as session:
-                old = session.get(db.ResearchExperiment, _EXECUTION["id"])
+                old = session.scalar(
+                    select(db.ResearchExperiment).options(
+                        load_only(
+                            *[
+                                getattr(db.ResearchExperiment, c["name"])
+                                for c in inspector.get_columns(
+                                    "research_experiments", schema=schema
+                                )
+                            ]
+                        )
+                    )
+                )
                 assert old.series_id is None and old.artifacts == []
                 view = experiments.view(old)
                 assert view["legacy"] is True and view["question"] == old.specification["question"]
@@ -102,12 +134,23 @@ def _assert_0074_checks(conn):
     """验证实际 Alembic 约束，而非仅以 create_all 代理验证。"""
     series = _series(_EXECUTION["branch_id"])
     with Session(conn) as session:
-        # 使用明确的 0074 列集，避免新 ORM 把 0075 字段写入历史结构。
-        session.execute(db.ResearchExperimentSeries.__table__.insert().values(
-            **{k:v for k,v in vars(series).items() if not k.startswith("_")}
-        ))
+        # 在当前 0074 schema 上反射两张表，只按历史 DDL 写入；不运行当前 ORM 的列默认值。
+        schema_0074 = MetaData()
+        series_0074 = Table(_SERIES, schema_0074, autoload_with=conn, resolve_fks=False)
+        attempts_0074 = Table("research_experiments", schema_0074, autoload_with=conn, resolve_fks=False)
+        now = db.utcnow()
+
+        def insert_fixture(table, row, **required):
+            values = {key: value for key, value in vars(row).items() if key in table.c}
+            session.execute(table.insert().values({**required, **values}))
+
+        insert_fixture(series_0074, series, runner_kind="python-sandbox-v1", created_at=now, updated_at=now)
         session.flush()
-        session.add(_attempt(series, _EXECUTION["source_revision_id"], 1))
+
+        def insert_attempt(row):
+            insert_fixture(attempts_0074, row, created_at=now)
+
+        insert_attempt(_attempt(series, _EXECUTION["source_revision_id"], 1))
         session.flush()
         for key, value in (("timeout_seconds", 0), ("timeout_seconds", 121),
                            ("runner_kind", "other"), ("status", "running")):
@@ -120,7 +163,7 @@ def _assert_0074_checks(conn):
             with pytest.raises(IntegrityError), session.begin_nested():
                 row = _attempt(series, _EXECUTION["source_revision_id"], number)
                 row.verdict = verdict
-                session.add(row)
+                insert_attempt(row)
                 session.flush()
 
 

@@ -99,6 +99,13 @@ def build_environment(env_file: Path, inherited: Mapping[str, str]) -> dict[str,
     environment.setdefault("EXTERNAL_DOWNLOADS_ENABLED", "true")
     environment.setdefault("ASSET_MAX_UPLOAD_BYTES", "4294967296")
     environment.setdefault("ASSET_MAX_CONCURRENT_DOWNLOADS", "2")
+    environment.setdefault("SANDBOX_PROVISIONER_ENABLED", "false")
+    environment.setdefault("SANDBOX_PROVISIONER_URL", "http://sandbox-provisioner:8095")
+    environment.setdefault("SANDBOX_PROVISIONER_TOKEN", "")
+    environment.setdefault("RUNTIME_PROFILES_PATH", "/workspace/config/runtime-profiles.json")
+    environment.setdefault("EXPERIMENT_MAX_HELPER_FILES", "64")
+    environment.setdefault("EXPERIMENT_MAX_HELPER_TOTAL_BYTES", "4194304")
+    environment.setdefault("EXPERIMENT_EXPORT_STAGING_TTL_HOURS", "72")
     environment.setdefault("HF_TOKEN", "")
     environment.setdefault("MODELSCOPE_TOKEN", "")
     # 与 Compose 工作区挂载及备份合同一致；不把用户填错的内部目录变成另一个工作区。
