@@ -98,7 +98,7 @@ def test_b01_nonempty_roundtrip_and_recovery(_test_database_admin, tmp_path):
                     for c in inspect(conn).get_columns("research_experiment_series", schema=schema)
                 }
         # 历史 DDL 断言完成后再使用当前 ORM 读取真实旧行。
-        command.upgrade(cfg, "0078")
+        command.upgrade(cfg, "0079")
         store = FileStore(tmp_path / "files")
         sessions = sessionmaker(
             conn,

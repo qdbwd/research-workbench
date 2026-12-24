@@ -31,6 +31,7 @@ knowledgeops_agent/
 │   ├── subagents/        角色定义、委派与子运行适配
 │   └── sandbox/          本地 Shell、工作目录与文件工具
 ├── knowledge/            知识服务、编辑/发布工具、文件同步与领域规则
+├── coding_bridge/        外部编码委派、澄清、WS 会话、短效 Git 授权与跨进程信令（宿主机客户端见根目录 bridge/）
 ├── research/             个人研发工作台（研究地图、类 Git 分支提交、交付与独立实验引擎调度）
 ├── learning/             学习任务、读者画像、协调与协作
 ├── memory/               长期记忆版本、双槽记忆、回收站、动态类别与召回工具

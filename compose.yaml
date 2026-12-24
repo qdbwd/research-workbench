@@ -52,6 +52,12 @@ x-backend: &backend
     SANDBOX_PROVISIONER_URL: "${SANDBOX_PROVISIONER_URL:-http://sandbox-provisioner:8095}"
     SANDBOX_PROVISIONER_TOKEN: "${SANDBOX_PROVISIONER_TOKEN:-}"
     RUNTIME_PROFILES_PATH: /etc/knowledgeops/runtime-profiles.json
+    CODING_BRIDGE_ENABLED: "${CODING_BRIDGE_ENABLED:-true}"
+    CODING_BRIDGE_HEARTBEAT_TTL_SECONDS: "${CODING_BRIDGE_HEARTBEAT_TTL_SECONDS:-45}"
+    CODING_BRIDGE_GIT_MAX_PACK_BYTES: "${CODING_BRIDGE_GIT_MAX_PACK_BYTES:-10485760}"
+    CODING_BRIDGE_DEFAULT_CLARIFY_ROUNDS: "${CODING_BRIDGE_DEFAULT_CLARIFY_ROUNDS:-10}"
+    EXPERIMENT_MAX_CONCURRENT: "${EXPERIMENT_MAX_CONCURRENT:-2}"
+    EXPERIMENT_HEAVY_GPU_SHARED: "${EXPERIMENT_HEAVY_GPU_SHARED:-true}"
     EXPERIMENT_MAX_HELPER_FILES: "${EXPERIMENT_MAX_HELPER_FILES:-64}"
     EXPERIMENT_MAX_HELPER_TOTAL_BYTES: "${EXPERIMENT_MAX_HELPER_TOTAL_BYTES:-4194304}"
     EXPERIMENT_EXPORT_STAGING_TTL_HOURS: "${EXPERIMENT_EXPORT_STAGING_TTL_HOURS:-72}"
@@ -90,7 +96,7 @@ services:
   api:
     restart: unless-stopped
     <<: *backend
-    command: ["sh", "-c", "exec uvicorn knowledgeops_agent.api:app --host 0.0.0.0 --port 8000 --no-proxy-headers --log-level ${APP_LOG_LEVEL:-info} --timeout-graceful-shutdown 10"]
+    command: ["sh", "-c", "exec uvicorn knowledgeops_agent.api:app --host 0.0.0.0 --port 8000 --no-proxy-headers --ws-max-size 524288 --ws-per-message-deflate false --log-level ${APP_LOG_LEVEL:-info} --timeout-graceful-shutdown 10"]
     depends_on:
       init: {condition: service_completed_successfully}
     healthcheck:

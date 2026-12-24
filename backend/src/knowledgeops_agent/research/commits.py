@@ -240,6 +240,13 @@ def delete_branch(sessions, task_id, branch_id, body):
             ).values({field: None}))
         session.flush()
         session.execute(delete(ResearchExperiment).where(ResearchExperiment.branch_id == branch_id))
+        from knowledgeops_agent.coding_bridge import relay, state
+
+        for sid in session.scalars(select(ResearchExperimentSeries.id).where(
+            ResearchExperimentSeries.branch_id == branch_id
+        )):
+            relay.cleanup(session, sid)
+        session.execute(delete(state.D).where(state.D.branch_id == branch_id))
         session.execute(delete(ResearchExperimentSeries).where(ResearchExperimentSeries.branch_id == branch_id))
         # 实验受管文件仅在该事务成功后由安装日志回收器复核引用并按哈希回收。
         branch.pending_delivery_id = branch.fork_commit_id = None
@@ -365,6 +372,9 @@ def _pointers(items):
 
 def _series_snapshot(row):
     return {
+        **({"verifier_commit_sha": row.verifier_commit_sha} if row.verifier_commit_sha else {}),
+        **({"code_repo_initialized_at": row.code_repo_initialized_at.isoformat()}
+           if row.code_repo_initialized_at else {}),
         "id": row.id,
         "branch_id": row.branch_id,
         "target_node_id": row.target_node_id,
@@ -429,6 +439,9 @@ def _experiment_snapshot(row, title):
     return {
         **common, "legacy": False, "specification": {"question": spec.get("question") or title},
         "series_id": row.series_id, "target_node_id": row.target_node_id,
+        **({"code_source": row.code_source, "code_commit_sha": row.code_commit_sha,
+            "coding_delegation_id": row.coding_delegation_id, "coding_agent_label": row.coding_agent_label}
+           if row.code_source == "git_commit" else {}),
         "iteration_no": row.iteration_no, "parent_experiment_id": row.parent_experiment_id,
         "script_key": row.script_key, "script_sha256": row.script_sha256,
         "verdict": row.verdict, "exit_code": row.exit_code, "duration_ms": row.duration_ms,

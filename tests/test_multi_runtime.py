@@ -53,7 +53,7 @@ def isolate(monkeypatch, tmp_path):
 def test_m01_legacy_roundtrip(_test_database_admin):
     _, engine = _test_database_admin
     cfg = Config("alembic.ini")
-    assert ScriptDirectory.from_config(cfg).get_current_head() == "0078"
+    assert ScriptDirectory.from_config(cfg).get_current_head() == "0079"
     with engine.connect() as c, c.begin() as tx:
         schema = "rt_" + uuid4().hex
         c.execute(text(f'CREATE SCHEMA "{schema}"'))
@@ -98,6 +98,7 @@ def test_m01_legacy_roundtrip(_test_database_admin):
         before = snapshot()
         for i in range(2):
             command.upgrade(cfg, "0078")
+            command.upgrade(cfg, "0079")
             with Session(c, join_transaction_mode="create_savepoint") as s:
                 assert s.scalar(select(E)).runtime_profile == "cpu-lite"
                 for row in s.scalars(select(S)):
@@ -112,6 +113,7 @@ def test_m01_legacy_roundtrip(_test_database_admin):
             if not i:
                 command.downgrade(cfg, "0077")
                 assert snapshot() == before
+        command.downgrade(cfg, "0078")
         for sql in [
             "update research_experiment_series set runner_kind='provisioner-v1'",
             "update research_experiment_series set timeout_seconds=500",

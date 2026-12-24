@@ -67,6 +67,16 @@ def create_app(*, services: Services | None = None, publish_jobs: bool = True) -
                 await asyncio.to_thread(sync_knowledge_projection, dependencies.sessions)
             except (OSError, ValueError) as error:
                 logger.warning("knowledge file view needs repair (%s)", type(error).__name__)
+        if publish_jobs:
+            from knowledgeops_agent.app.runs.control import lock_control
+            from knowledgeops_agent.coding_bridge.state import recover
+
+            def recover_connections():
+                with dependencies.sessions.begin() as session:
+                    lock_control(session)
+                    recover(session)
+
+            await asyncio.to_thread(recover_connections)
         stop = asyncio.Event()
 
         async def publish_loop():
@@ -213,7 +223,7 @@ def create_app(*, services: Services | None = None, publish_jobs: bool = True) -
             _ = target.port  # 无效端口必须变成400，而不是在后续URL处理中抛500。
         except ValueError:
             valid = False
-        if not valid:
+        if not valid or len(request.headers.getlist("host")) != 1:
             return failure(request, 400, "untrusted request host", "untrusted_host",
                            "用允许的宿主地址打开应用后再试")
         limiter = app.state.limiter
@@ -241,10 +251,15 @@ def create_app(*, services: Services | None = None, publish_jobs: bool = True) -
             return failure(request, 403, "cross-site request is not allowed",
                            "cross_origin", "从应用自身的页面发起请求")
         path = request.scope["path"]
+        git = path.startswith("/api/coding-bridge/git/")
+        if git and ("origin" in request.headers or any(
+            value.lower() == "cross-site" for value in request.headers.getlist("sec-fetch-site")
+        )):
+            return failure(request, 403, "禁止浏览器跨站 Git 请求", "cross_origin", "请使用连接器")
         auth = app.state.auth
         # 默认保护所有入口，包括框架自带文档和将来新增的非 API 路径。
         if (
-            auth.enabled
+            auth.enabled and not git
             and (request.method, path) not in PUBLIC
             and auth.expires(request.cookies.get(COOKIE)) is None
         ):
@@ -321,6 +336,9 @@ def create_app(*, services: Services | None = None, publish_jobs: bool = True) -
 
     app.include_router(browser_router)
     app.include_router(web_search_router)
+    from knowledgeops_agent.app.routes.coding_bridge import router as coding_router
+
+    app.include_router(coding_router)
     app.include_router(system_router)
     app.include_router(retrieval_router)
     app.include_router(activity_router)

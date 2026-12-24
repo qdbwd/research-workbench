@@ -41,7 +41,11 @@ def _restore_0073(conn, *, upgraded=False):
     for table, row in _OLD.items():
         if upgraded and table == "research_experiments":
             row = {**row, "artifacts": []}
-            if "runtime_profile" in {c["name"] for c in inspect(conn).get_columns(table)}:
+            columns = {c["name"] for c in inspect(conn).get_columns(table)}
+            if "code_source" in columns:
+                # jsonb_populate_record 会显式写 NULL，须补齐当前表的迁移默认值。
+                row["code_source"] = "pg_inline"
+            if "runtime_profile" in columns:
                 row.update(runtime_profile="cpu-lite", helper_files=[], export_bytes=0)
         conn.execute(
             text(f"INSERT INTO {table} SELECT * FROM jsonb_populate_record(NULL::{table}, CAST(:obj AS jsonb))"),
@@ -86,9 +90,11 @@ def test_e01_nonempty_0073_0074_0073_0074_legacy_readback(_test_database_admin):
                 assert {c["name"] for c in inspector.get_columns(table, schema=schema)} == set(
                     model.columns.keys()
                 ) - (
-                    {"runtime_profile", "design_plan", "asset_mounts", "verifier_mode"}
+                    {"runtime_profile", "design_plan", "asset_mounts", "verifier_mode",
+                     "verifier_commit_sha", "code_repo_initialized_at"}
                     if table == _SERIES
                     else {
+                        "code_source", "code_commit_sha", "coding_delegation_id", "coding_agent_label",
                         "export_bytes",
                         "runtime_image_digest",
                         "external_job_id",

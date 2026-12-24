@@ -62,6 +62,7 @@ class Services:
         self.jobs.dispatch_experiment = self.dispatch_research_experiment
         self.sessions.configure(info={
             **self.sessions.kw.get("info", {}),
+            "coding_services": self,
             "source_store": FileStore(self.sources.storage_root),
             "sandbox_enabled": self.settings.sandbox_available,
             "sandbox_default_timeout_seconds": self.settings.sandbox_default_timeout_seconds,

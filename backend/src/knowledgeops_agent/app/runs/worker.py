@@ -664,6 +664,11 @@ def main() -> None:
                 republisher = Thread(target=republish_experiments, name="experiment-dispatch", daemon=True)
                 republisher.start()
 
+            if getattr(_services.settings, "coding_bridge_enabled", False):
+                from knowledgeops_agent.coding_bridge.clarification import worker as clarify_worker
+
+                Thread(target=clarify_worker, args=(_services, stop_watchdog, check_live),
+                       name="coding-clarification", daemon=True).start()
             watcher = Thread(target=watch_lease, name="worker-lease", daemon=True)
             watcher.start()
             try:

@@ -47,6 +47,11 @@ def _normalize_ip(value: str) -> IPv4Address | IPv6Address:
 
 async def bucket(request: Request) -> str | None:
     path = request.scope["path"]
+    if request.method in {"POST", "PATCH"} and (
+        path.startswith("/api/coding-bridge/") or
+        path.startswith("/api/research-tasks/") and "/coding-delegations" in path
+    ):
+        return "write"
     if request.method == "PUT" and re.fullmatch(r"/api/compute-assets/uploads/[^/]+/chunks/[0-9]+", path):
         return "asset_chunk"
     if request.method in {"POST", "DELETE", "PATCH", "PUT"} and re.fullmatch(
@@ -121,12 +126,30 @@ class RateLimiter:
             self.local[ip] = (expiry, n + 1)
             return n + 1, math.ceil(expiry - now)
 
-    def check(self, name: str, ip: str) -> int:
-        limit = (
+    def _limit(self, name: str) -> int:
+        return (
             600 if name == "asset_chunk" else self.settings.rate_limit_login_per_minute
             if name == "login"
             else self.settings.rate_limit_write_per_minute
         )
+
+    def blocked(self, name: str, ip: str) -> bool:
+        """只读当前窗口，不让检查本身递增计数或延长冻结。"""
+        try:
+            if self.redis is None:
+                raise RedisError()
+            count = int(self.redis.get(f"{self.prefix}:ratelimit:v1:{name}:{ip}") or 0)
+        except (RedisError, OSError):
+            if name != "login":
+                return False
+            with self.lock:
+                end, count = self.local.get(ip, (0, 0))
+                if end <= monotonic():
+                    return False
+        return count >= self._limit(name)
+
+    def check(self, name: str, ip: str) -> int:
+        limit = self._limit(name)
         try:
             if self.redis is None:
                 raise RedisError()

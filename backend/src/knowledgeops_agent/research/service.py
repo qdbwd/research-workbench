@@ -224,11 +224,14 @@ def _conversation_busy(session, conversation_id):
 
 
 def _require_idle_research(session, task):
+    from knowledgeops_agent.coding_bridge import state as coding
     from knowledgeops_agent.research import experiments
     from knowledgeops_agent.research.commits import _unsettled
 
     pending = select(ResearchBranch.id).where(ResearchBranch.task_id == task.id, or_(
         ResearchBranch.pending_delivery_id.is_not(None),
+        select(coding.D.id).where(coding.D.branch_id == ResearchBranch.id,
+                                  coding.D.status.in_(coding.ACTIVE)).exists(),
         select(ResearchExperiment.id).where(
             ResearchExperiment.branch_id == ResearchBranch.id,
             ResearchExperiment.status.in_((*experiments.PENDING, *experiments.IN_FLIGHT)),

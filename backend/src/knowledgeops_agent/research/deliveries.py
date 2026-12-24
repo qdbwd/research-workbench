@@ -451,8 +451,10 @@ def submit(jobs, run_id, worker_id, call_id, content):
         ):
             raise ValueError("缺少固定依据时请具体说明依据不足的限制。")
         delivery_id = new_id()
+        from knowledgeops_agent.coding_bridge.state import require_idle
         from knowledgeops_agent.research.docs import sync_handoff_md
 
+        require_idle(session, branch=branch.id)
         synced_handoff = sync_handoff_md(session, task, branch, head.state)
         head = _append(session, branch, {
             **head.state,

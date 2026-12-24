@@ -97,8 +97,10 @@ from knowledgeops_agent.learning.collaboration import (
 from knowledgeops_agent.memory.tools import memory_read, memory_search
 from knowledgeops_agent.research.tools import (
     create_experiment_series,
+    get_coding_bridge_status,
     list_runtime_profiles,
     promote_experiment_export,
+    propose_coding_delegation,
     propose_experiment_run,
     read_experiment_series,
     read_research_experiment,
@@ -172,6 +174,7 @@ LOCAL_TOOLS = {
         request_external_download,
         set_research_focus,
         submit_research_delivery,
+        get_coding_bridge_status, propose_coding_delegation,
         list_runtime_profiles, promote_experiment_export, create_experiment_series,
         propose_experiment_run,
         read_experiment_series,

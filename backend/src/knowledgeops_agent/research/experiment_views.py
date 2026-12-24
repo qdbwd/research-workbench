@@ -80,6 +80,10 @@ def view(row, *, include_dataset=False, expired=False):
         "id": row.id,
         "branch_id": row.branch_id,
         "legacy": legacy,
+        "code_source": "pg_inline" if legacy else row.code_source,
+        "code_commit_sha": None if legacy else row.code_commit_sha,
+        "coding_delegation_id": None if legacy else row.coding_delegation_id,
+        "coding_agent_label": None if legacy else row.coding_agent_label,
         "series_id": row.series_id,
         "target_node_id": row.target_node_id,
         "iteration_no": row.iteration_no,
@@ -160,6 +164,7 @@ def series_view(session, series, *, detail=False, ledger=None):
         "asset_mounts": mounts(session, series, display=True),
         "status": series.status,
         "verifier_sha256": series.verifier_sha256,
+        "verifier_commit_sha": series.verifier_commit_sha,
         "design_plan": series.design_plan,
         "input_manifest": [{"visibility": "shared", **item} for item in series.input_manifest],
         "metric_spec": series.metric_spec,
@@ -249,7 +254,16 @@ def get_attempt(sessions, task_id, attempt_id, diff_against=None, *, branch_id=N
             if name in ("stdout.log", "stderr.log"):
                 content = assets.artifact(session, row, name)[0]
                 result[name[:-4] + "_preview"] = content[-8192:].decode(errors="replace").replace("\x00", "")
-        return result
+        root = session.info["file_store"].root if row.code_source == "git_commit" else None
+    if root is not None and result["experiment_script"] is not None:
+        from .git_code_source import GitRepoCodeSource
+
+        try:
+            result["helper_files"] = GitRepoCodeSource(root).list_files(row)[1:]
+        except (OSError, ValueError):
+            if row.verdict != "crash":
+                raise
+    return result
 
 
 def get_artifact(sessions, task_id, attempt_id, name):

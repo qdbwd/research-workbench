@@ -65,19 +65,26 @@ def queue(pool):
     )
 
 
-def acquire(s, row, p):
+def acquire(s, row, p, settings=None):
     pool = row.queue_pool or "cpu_lite"
     if pool != p.pool:
         raise AssetError(409, "invalid_runtime_profile")
     if s.scalar(queue(pool).limit(1)) != row.id:
         return False
     # 未确认销毁的任务仍可能占用资源，只有人工确认已停才归还槽位。
+    # 与 approved → 在途共用主锁，旧 NULL 池与 unknown 均占用全局槽。
+    active = E.status.in_((*rt.ACTIVE, "unknown"))
+    count = select(func.count()).select_from(E).where(active)
+    if s.scalar(count) >= getattr(settings, "experiment_max_concurrent", 2):
+        return False
+    heavy = ("gpu", "cpu_heavy")
+    if (pool in heavy and getattr(settings, "experiment_heavy_gpu_shared", True)
+            and s.scalar(count.where(E.queue_pool.in_(heavy)))):
+        return False
     occupied = E.queue_pool == pool
     if pool == "cpu_lite":
         occupied = occupied | E.queue_pool.is_(None)
-    used = s.scalar(
-        select(func.count()).select_from(E).where(E.status.in_((*rt.ACTIVE, "unknown")), occupied)
-    )
+    used = s.scalar(count.where(occupied))
     if used >= rt.CAPACITY[pool]:
         return False
     row.queue_pool = pool

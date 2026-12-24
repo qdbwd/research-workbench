@@ -106,6 +106,12 @@ def build_environment(env_file: Path, inherited: Mapping[str, str]) -> dict[str,
         "RUNTIME_PROFILES_PATH",
         str(Path(__file__).resolve().parents[1] / "config/runtime-profiles.json"),
     )
+    environment.setdefault("CODING_BRIDGE_ENABLED", "true")
+    environment.setdefault("CODING_BRIDGE_HEARTBEAT_TTL_SECONDS", "45")
+    environment.setdefault("CODING_BRIDGE_GIT_MAX_PACK_BYTES", "10485760")
+    environment.setdefault("CODING_BRIDGE_DEFAULT_CLARIFY_ROUNDS", "10")
+    environment.setdefault("EXPERIMENT_MAX_CONCURRENT", "2")
+    environment.setdefault("EXPERIMENT_HEAVY_GPU_SHARED", "true")
     environment.setdefault("EXPERIMENT_MAX_HELPER_FILES", "64")
     environment.setdefault("EXPERIMENT_MAX_HELPER_TOTAL_BYTES", "4194304")
     environment.setdefault("EXPERIMENT_EXPORT_STAGING_TTL_HOURS", "72")
@@ -310,6 +316,7 @@ def main(argv: list[str] | None = None) -> int:
             Service("API", [
                 str(python), "-m", "uvicorn", "knowledgeops_agent.api:app",
                 "--host", "0.0.0.0", "--port", "8000", "--reload",
+                "--ws-max-size", "524288", "--ws-per-message-deflate", "false",
                 "--reload-dir", "backend/src", "--log-level", environment.get("APP_LOG_LEVEL", "info"),
                 "--timeout-graceful-shutdown", "5",
             ], ROOT, readiness_url="http://127.0.0.1:8000/api/health"),

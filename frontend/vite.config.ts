@@ -11,6 +11,7 @@ export default defineConfig({
       '/api': {
         target: process.env.API_PROXY_TARGET ?? 'http://127.0.0.1:8000',
         // 简写字符串会默认改写 Host，破坏后端基于 Origin/Host 的同源检查。
+        ws: true,
         changeOrigin: false,
       },
     },

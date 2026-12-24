@@ -50,7 +50,7 @@ def error(r, status, code):
 def test_a01_roundtrip(_test_database_admin):
     _, engine = _test_database_admin
     cfg = Config("alembic.ini")
-    assert ScriptDirectory.from_config(cfg).get_current_head() == "0078"
+    assert ScriptDirectory.from_config(cfg).get_current_head() == "0079"
     schema = "vault_" + uuid4().hex
     with engine.connect() as c, c.begin() as tx:
         c.execute(text(f'CREATE SCHEMA "{schema}"'))

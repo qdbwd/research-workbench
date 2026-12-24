@@ -61,8 +61,10 @@ class ResearchAdapter:
         refresh_budget(session, jobs, run)
 
     def on_recover(self, session, jobs):
+        from knowledgeops_agent.coding_bridge.state import recover
         from knowledgeops_agent.research.experiments import recover_in_session
 
+        recover(session)
         recover_in_session(session, jobs)
         deliveries.recover(session, jobs)
 

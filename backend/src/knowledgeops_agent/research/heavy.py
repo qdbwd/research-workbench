@@ -121,7 +121,10 @@ def execute(settings, req, profile, mode, limit, runner, control):
     root, export = prepare_dirs(
         rt.EXCHANGE, settings.compute_assets_root, eid, profile.supports_export
     )
-    PgImmutableCodeSource(settings).materialize_to_dir(req, root / "code")
+    if getattr(req, "materialize_code", None):
+        req.materialize_code(root / "code")
+    else:
+        PgImmutableCodeSource(settings).materialize_to_dir(req, root / "code")
 
     def inputs(key, visibility):
         files = []

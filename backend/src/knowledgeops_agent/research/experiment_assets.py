@@ -239,13 +239,28 @@ def request_for(session, series, row):
         remaining -= len(data)
         files[_safe_name(item["name"])] = data
     from knowledgeops_agent.assets.storage import mounts
+    main = script(session, row)
     return RunnerRequest(
-        asset_mounts=mounts(session,series),helper_files=row.helper_files,
+        asset_mounts=mounts(session, series), helper_files=row.helper_files,
         attempt_id=row.id, verifier_script=script(session, series), verifier_sha256=series.verifier_sha256,
-        experiment_script=script(session, row), experiment_sha256=row.script_sha256, inputs=files,
+        experiment_script=main, experiment_sha256=row.script_sha256, inputs=files,
         visibility={item["name"]: item.get("visibility", "shared") for item in series.input_manifest},
         timeout_seconds=series.timeout_seconds, seed=series.metric_spec["seed"],
     )
+
+
+def resolve_git_request(request, root, row, large):
+    """仅在读事务结束后进入仓库；按已批准的不可变提交读取。"""
+    from dataclasses import replace
+    from functools import partial
+
+    from .git_code_source import GitRepoCodeSource
+
+    source = GitRepoCodeSource(root)
+    if large:
+        return replace(request, materialize_code=partial(source.materialize_to_dir, row))
+    bundle = source.list_files(row)
+    return replace(request, experiment_script=bundle[0]["content"], helper_files=bundle[1:])
 
 
 def _mime(name, data):

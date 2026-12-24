@@ -8,6 +8,8 @@ from knowledgeops_agent.app.conversations import fingerprint
 from knowledgeops_agent.app.runs.control import lock_control
 from knowledgeops_agent.app.runs.conversation_events import append_conversation_event
 from knowledgeops_agent.assets import AssetError, storage
+from knowledgeops_agent.coding_bridge import relay
+from knowledgeops_agent.coding_bridge import state as coding
 from knowledgeops_agent.persistence.models import (
     ResearchBranch,
     ResearchDelivery,
@@ -238,6 +240,8 @@ def change_series(sessions, task_id, series_id, body, *, action, jobs):
         if task.control_version != body.expected_control_version:
             _conflict("任务控制版本已变化，请刷新。")
         attempts = select(ResearchExperiment.id).where(ResearchExperiment.series_id == series_id).limit(1)
+        if action in ("archive", "delete", "update"):
+            coding.require_idle(session, series=series_id)
         if action == "archive":
             if series.status not in ("draft", "locked"):
                 _conflict("系列已归档。")
@@ -250,6 +254,7 @@ def change_series(sessions, task_id, series_id, body, *, action, jobs):
         elif action == "delete":
             if series.status != "draft" or session.scalar(attempts):
                 _conflict("只能删除从未运行过的空草稿。")
+            relay.cleanup(session, series.id)
             session.delete(series)
             result = {"deleted": True, "series_id": series_id}
         elif action == "update":
@@ -285,6 +290,7 @@ def change_series(sessions, task_id, series_id, body, *, action, jobs):
                     for item in series.input_manifest
                 ]
             if body.verifier_script is not None:
+                series.verifier_commit_sha = None
                 assets.preflight(body.verifier_script, verifier=True)
                 series.verifier_key, series.verifier_sha256 = assets.put_script(session, series.id, body.verifier_script)
             if body.metric_spec is not None:
@@ -308,9 +314,11 @@ def change_series(sessions, task_id, series_id, body, *, action, jobs):
 
 
 def lock_series(sessions, task_id, series_id, body, *, jobs):
+    from .git_code_source import CodingRepoStore
+
     key = "research:series:lock:" + fingerprint([task_id, series_id, body.operation_id])
     digest = fingerprint(body.model_dump(exclude={"operation_id"}))
-    with sessions.begin() as session:
+    with CodingRepoStore.before_lock(sessions, series_id), sessions.begin() as session:
         lock_control(session)
         if (prior := _read_receipt(session, key, digest)) is not None:
             return prior
@@ -319,6 +327,7 @@ def lock_series(sessions, task_id, series_id, body, *, jobs):
         if series.status != "draft" or task.control_version != body.expected_control_version:
             _conflict("裁判已锁定，或当前任务控制版本已变化。")
         _scope(session, branch, series.target_node_id)
+        coding.require_idle(session, series=series_id)
         series.status, series.locked_at = "locked", jobs.now()
         series.updated_at = series.locked_at
         result = _save_receipt(session, key, digest, series_view(session, series, ledger=getattr(jobs, "experiment_ledger", None)))
@@ -341,12 +350,19 @@ def auto_loop(sessions, task_id, series_id, body, *, jobs):
             _enabled(jobs)
             _writable(task, branch)
             _scope(session, branch, series.target_node_id)
+            coding.require_idle(session, series=series_id)
+            if body.allow_external_coding and not jobs.runtime_services.settings.coding_bridge_enabled:
+                raise PermissionError("外部编码已关闭")
             loop.start(session, jobs, task, branch, series, body)
         else:
             cfg = series.auto_loop_config
             if not cfg.get("enabled"):
                 _conflict("自动迭代未开启。")
             loop.stop(series, "用户已中止自动迭代。")
+            if delegated := cfg.get("coding_delegation_id"):
+                d = session.get(coding.D, delegated)
+                if d and d.series_id == series.id:
+                    coding.finish(session, d, "cancelled", "用户已中止自动迭代。")
             if pending := cfg.get("pending_run_id"):
                 jobs.cancel(pending, session=session)
             if active := cfg.get("active_attempt_id"):
@@ -482,6 +498,7 @@ def _cancel(row, reason):
 
 
 def cancel_branch(session, branch_id, message):
+    coding.cancel_branch(session, branch_id, message)
     branch = session.get(ResearchBranch, branch_id)
     task = session.get(ResearchTask, branch.task_id)
     for series in session.scalars(select(ResearchExperimentSeries).where(
@@ -500,7 +517,7 @@ def cancel_branch(session, branch_id, message):
 
 def blockers(session, branch_id, *, include_approved=False):
     statuses = (*IN_FLIGHT, "approved") if include_approved else IN_FLIGHT
-    return [{"kind": "experiment", "id": row.id, "status": row.status}
+    return coding.blockers(session, branch_id) + [{"kind": "experiment", "id": row.id, "status": row.status}
             for row in session.scalars(select(ResearchExperiment).where(
                 ResearchExperiment.branch_id == branch_id, ResearchExperiment.status.in_(statuses),
             ))]
@@ -613,10 +630,14 @@ def act(sessions, task_id, attempt_id, body, *, jobs):
                 _cancel(row, "实验前提已改变，原审批失效。")
             if row.status not in ("completed", "failed", "timed_out", "cancelled", "stale"):
                 _conflict("请在实验结束后再复现。")
+            source = row
             helpers = row.helper_files
             row = _attempt(session, task, branch, series, row.propose_run_id, row.hypothesis_delta,
                            new_id(), row.script_key, row.script_sha256, row.id, reproduced=row.id)
             row.helper_files=helpers
+            row.code_source, row.code_commit_sha = source.code_source, source.code_commit_sha
+            row.coding_delegation_id = source.coding_delegation_id
+            row.coding_agent_label = source.coding_agent_label
         elif body.action == "review_verdict":
             revision = _review(session, jobs, branch, series, row, body)
         elif body.action == "record_ruled_out":
@@ -667,7 +688,8 @@ def _claim(jobs, eid):
                 if state != "ready":
                     # 重启、探活短暂失联或显卡暂不可用都不消费原审批。
                     return None
-            if not runtime.acquire(session, row, p):
+            cfg = runtime.settings(jobs) if hasattr(jobs, "runtime_services") else None
+            if not runtime.acquire(session, row, p, cfg):
                 return None
         except AssetError as exc:
             if exc.code == "quota_exceeded":
@@ -795,6 +817,9 @@ def execute(jobs, attempt_id, runner: ExperimentRunner):
             limit = row.export_bytes
             profile_id, mode = series.runtime_profile, series.verifier_mode
             owner = row.propose_run_id
+            git_root = session.info["file_store"].root if row.code_source == "git_commit" else None
+        if git_root is not None:
+            request = assets.resolve_git_request(request, git_root, row, large)
         if large:
             p = runtime.catalog(jobs)[0][profile_id]
             extra["memory_mb"] = p.memory_mb

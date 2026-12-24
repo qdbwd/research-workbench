@@ -596,7 +596,13 @@ class ResearchExperimentSeries(Base):
     """同一分支、同一地图节点上按固定裁判和输入进行对比的实验系列。"""
 
     __tablename__ = "research_experiment_series"
+    verifier_commit_sha: Mapped[str | None] = mapped_column(String(40))
+    code_repo_initialized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     __table_args__ = (
+        CheckConstraint(
+            "verifier_commit_sha ~ '^[0-9a-f]{40}$'",
+            name="ck_research_experiment_series_verifier_commit_sha",
+        ),
         CheckConstraint(
             "runtime_profile ~ '^[a-z0-9][a-z0-9_-]{1,63}$'", name="ck_exp_series_runtime_profile"
         ),
@@ -640,7 +646,17 @@ class ResearchExperiment(Base):
     """每次执行独立记录；series_id 为空的 0052 历史尝试仅作兼容读取。"""
 
     __tablename__ = "research_experiments"
+    code_source: Mapped[str] = mapped_column(
+        String(16), server_default="pg_inline", default="pg_inline"
+    )
+    code_commit_sha: Mapped[str | None] = mapped_column(String(40))
+    coding_delegation_id: Mapped[str | None] = mapped_column(String(36))
+    coding_agent_label: Mapped[str | None] = mapped_column(String(32))
     __table_args__ = (
+        CheckConstraint(
+            "(code_source = 'pg_inline' AND code_commit_sha IS NULL) OR (code_source = 'git_commit' AND code_commit_sha IS NOT NULL AND code_commit_sha ~ '^[0-9a-f]{40}$')",
+            name="ck_exp_code_source_sha",
+        ),
         CheckConstraint("queue_pool IN ('cpu_lite','cpu_heavy','gpu')", name="ck_exp_queue_pool"),
         CheckConstraint(
             "failure_category IN ('gpu_oom','ram_oom','disk_quota_exceeded','timeout','cancelled','runtime_error','infra_error')",
@@ -2381,3 +2397,194 @@ class ResearchExperimentAssetRef(Base):
     storage_kind: Mapped[str] = mapped_column(String(16))
     asset_sha256: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CodingBridge(Base):
+    __tablename__ = "coding_bridges"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pairing','online','offline','revoked')", name="ck_coding_bridges_status"
+        ),
+        CheckConstraint(
+            "default_agent IN ('antigravity','codex')", name="ck_coding_bridges_default_agent"
+        ),
+        CheckConstraint(
+            "default_timeout_seconds BETWEEN 60 AND 3600",
+            name="ck_coding_bridges_default_timeout_seconds",
+        ),
+        CheckConstraint(
+            "max_auto_clarify_rounds BETWEEN 3 AND 20",
+            name="ck_coding_bridges_max_auto_clarify_rounds",
+        ),
+        CheckConstraint(
+            "max_concurrent_acp BETWEEN 1 AND 3", name="ck_coding_bridges_max_concurrent_acp"
+        ),
+        CheckConstraint("revision >= 1", name="ck_coding_bridges_revision"),
+        Index(
+            "uq_coding_bridges_single_active",
+            text("(1)"),
+            unique=True,
+            postgresql_where=text("status IN ('pairing','online','offline')"),
+        ),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    label: Mapped[str] = mapped_column(String(100))
+    status: Mapped[str] = mapped_column(String(24), server_default="pairing", default="pairing")
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    token_prefix: Mapped[str] = mapped_column(String(16))
+    default_agent: Mapped[str] = mapped_column(
+        String(32), server_default="antigravity", default="antigravity"
+    )
+    default_timeout_seconds: Mapped[int] = mapped_column(Integer, server_default="900", default=900)
+    max_auto_clarify_rounds: Mapped[int] = mapped_column(Integer, server_default="10", default=10)
+    max_concurrent_acp: Mapped[int] = mapped_column(Integer, server_default="1", default=1)
+    host_name: Mapped[str | None] = mapped_column(String(128))
+    workspace_root_hint: Mapped[str | None] = mapped_column(String(512))
+    capabilities: Mapped[dict] = mapped_column(
+        JSONB(none_as_null=True), server_default="{}", default=dict
+    )
+    active_connection_id: Mapped[str | None] = mapped_column(String(36))
+    revision: Mapped[int] = mapped_column(Integer, server_default="1", default=1)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CodingDelegation(Base):
+    __tablename__ = "coding_delegations"
+    __table_args__ = (
+        CheckConstraint(
+            "repo_role IN ('verifier','candidate')", name="ck_coding_delegations_repo_role"
+        ),
+        CheckConstraint(
+            "agent_kind IN ('antigravity','codex')", name="ck_coding_delegations_agent_kind"
+        ),
+        CheckConstraint(
+            "origin IN ('manual','agent_proposed','auto_loop')", name="ck_coding_delegations_origin"
+        ),
+        CheckConstraint(
+            "base_commit_sha ~ '^[0-9a-f]{40}$'", name="ck_coding_delegations_base_commit_sha"
+        ),
+        CheckConstraint(
+            "result_commit_sha ~ '^[0-9a-f]{40}$'", name="ck_coding_delegations_result_commit_sha"
+        ),
+        CheckConstraint(
+            "char_length(result_summary) <= 1000", name="ck_coding_delegations_result_summary"
+        ),
+        CheckConstraint(
+            "preflight_status IN ('passed','rejected')",
+            name="ck_coding_delegations_preflight_status",
+        ),
+        CheckConstraint("char_length(goal) BETWEEN 1 AND 6000", name="ck_coding_delegations_goal"),
+        CheckConstraint(
+            "timeout_seconds BETWEEN 60 AND 3600", name="ck_coding_delegations_timeout_seconds"
+        ),
+        CheckConstraint(
+            "max_auto_clarify_rounds BETWEEN 3 AND 20",
+            name="ck_coding_delegations_max_auto_clarify_rounds",
+        ),
+        CheckConstraint(
+            "used_auto_clarify_rounds >= 0", name="ck_coding_delegations_used_auto_clarify_rounds"
+        ),
+        CheckConstraint(
+            "status IN ('awaiting_approval','preparing','running','awaiting_user_clarification','awaiting_permission','collecting','completed','discarded','cancelled','failed','timed_out','interrupted')",
+            name="ck_coding_delegations_status",
+        ),
+        Index(
+            "uq_coding_delegations_active_per_series",
+            "series_id",
+            unique=True,
+            postgresql_where=text(
+                "status IN ('preparing','running','awaiting_user_clarification','awaiting_permission','collecting')"
+            ),
+        ),
+        Index("ix_coding_delegations_series_created", "series_id", text("created_at DESC")),
+        Index("ix_coding_delegations_branch_status", "branch_id", "status"),
+        Index("ix_coding_delegations_task_status", "task_id", "status"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    task_id: Mapped[str] = mapped_column(String(36))
+    branch_id: Mapped[str] = mapped_column(String(36), ForeignKey("research_branches.id"))
+    series_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("research_experiment_series.id", ondelete="CASCADE")
+    )
+    bridge_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("coding_bridges.id", ondelete="SET NULL")
+    )
+    repo_role: Mapped[str] = mapped_column(String(16))
+    agent_kind: Mapped[str] = mapped_column(String(32))
+    agent_model: Mapped[str | None] = mapped_column(String(128))
+    origin: Mapped[str] = mapped_column(String(16), server_default="manual", default="manual")
+    propose_run_id: Mapped[str | None] = mapped_column(String(36))
+    source_revision_id: Mapped[str] = mapped_column(String(36))
+    source_control_version: Mapped[int] = mapped_column(Integer)
+    parent_experiment_id: Mapped[str | None] = mapped_column(String(36))
+    base_commit_sha: Mapped[str | None] = mapped_column(String(40))
+    result_commit_sha: Mapped[str | None] = mapped_column(String(40))
+    result_summary: Mapped[str | None] = mapped_column(Text)
+    result_files_manifest: Mapped[list] = mapped_column(JSONB, server_default="[]", default=list)
+    preflight_status: Mapped[str | None] = mapped_column(String(16))
+    preflight_error: Mapped[str | None] = mapped_column(Text)
+    applied_experiment_id: Mapped[str | None] = mapped_column(String(36))
+    goal: Mapped[str] = mapped_column(Text)
+    timeout_seconds: Mapped[int] = mapped_column(Integer, server_default="900", default=900)
+    max_auto_clarify_rounds: Mapped[int] = mapped_column(Integer, server_default="10", default=10)
+    used_auto_clarify_rounds: Mapped[int] = mapped_column(Integer, server_default="0", default=0)
+    status: Mapped[str] = mapped_column(String(32))
+    acp_session_id: Mapped[str | None] = mapped_column(String(128))
+    workspace_path_hint: Mapped[str | None] = mapped_column(String(512))
+    pending_permission: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
+    stop_reason: Mapped[str | None] = mapped_column(Text)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CodingClarification(Base):
+    __tablename__ = "coding_clarifications"
+    __table_args__ = (
+        CheckConstraint("round_no >= 1", name="ck_coding_clarifications_round_no"),
+        CheckConstraint(
+            "char_length(question) BETWEEN 1 AND 4000", name="ck_coding_clarifications_question"
+        ),
+        CheckConstraint(
+            "char_length(context_hint) <= 2000", name="ck_coding_clarifications_context_hint"
+        ),
+        CheckConstraint("char_length(answer) <= 8000", name="ck_coding_clarifications_answer"),
+        CheckConstraint(
+            "routing IN ('auto_attempted','escalated_policy','escalated_uncertain','escalated_limit','user_override')",
+            name="ck_coding_clarifications_routing",
+        ),
+        CheckConstraint(
+            "status IN ('pending_auto','awaiting_user','answered','cancelled')",
+            name="ck_coding_clarifications_status",
+        ),
+        CheckConstraint(
+            "responder IN ('research_agent','user')", name="ck_coding_clarifications_responder"
+        ),
+        UniqueConstraint(
+            "delegation_id", "round_no", name="uq_coding_clarifications_delegation_round"
+        ),
+        Index(
+            "uq_coding_clarifications_active_one",
+            "delegation_id",
+            unique=True,
+            postgresql_where=text("status IN ('pending_auto','awaiting_user')"),
+        ),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    delegation_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("coding_delegations.id", ondelete="CASCADE")
+    )
+    round_no: Mapped[int] = mapped_column(Integer)
+    question: Mapped[str] = mapped_column(Text)
+    context_hint: Mapped[str | None] = mapped_column(Text)
+    routing: Mapped[str] = mapped_column(String(24))
+    status: Mapped[str] = mapped_column(String(24))
+    responder: Mapped[str | None] = mapped_column(String(16))
+    answer: Mapped[str | None] = mapped_column(Text)
+    answer_evidence: Mapped[list] = mapped_column(JSONB, server_default="[]", default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

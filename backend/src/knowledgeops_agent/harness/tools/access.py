@@ -29,7 +29,8 @@ def allowed_local_ids(context, *, is_root: bool | None = None) -> set[str]:
         allowed.intersection_update(resources["feature_tool_ids"])
     else:
         allowed -= {"builtin:inspect_image", "builtin:list_compute_assets",
-                    "builtin:inspect_compute_asset", "builtin:request_external_download","builtin:list_runtime_profiles","builtin:promote_experiment_export"}
+                    "builtin:inspect_compute_asset", "builtin:request_external_download","builtin:get_coding_bridge_status", "builtin:propose_coding_delegation",
+                    "builtin:list_runtime_profiles","builtin:promote_experiment_export"}
     is_main = context.run_id == context.root_id if is_root is None else is_root
     if not is_main and not binding.get("enabled", {}).get("middleware:tool_search"):
         allowed.discard("middleware:tool_search")
@@ -64,7 +65,8 @@ def unavailable_tools(context, *, visible_packs_only: bool = False) -> dict[str,
     legacy_only_hidden = (
         {
             "builtin:inspect_image", "builtin:update_research_docs", "builtin:batch_search_web", "builtin:submit_search_plan",
-            "builtin:list_compute_assets", "builtin:inspect_compute_asset", "builtin:request_external_download","builtin:list_runtime_profiles","builtin:promote_experiment_export",
+            "builtin:list_compute_assets", "builtin:inspect_compute_asset", "builtin:request_external_download","builtin:get_coding_bridge_status", "builtin:propose_coding_delegation",
+                    "builtin:list_runtime_profiles","builtin:promote_experiment_export",
             "builtin:create_experiment_series", "builtin:propose_experiment_run", "builtin:read_experiment_series",
         }
         if frozen_tools is None

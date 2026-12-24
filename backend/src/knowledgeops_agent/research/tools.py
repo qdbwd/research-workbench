@@ -556,6 +556,39 @@ def update_research_docs(
 
 
 @tool
+def get_coding_bridge_status(runtime: ToolRuntime[Any]) -> dict:
+    """查询本机连接器可用的外部编程工具、模型及并发。"""
+    from knowledgeops_agent.coding_bridge import service
+
+    ctx = _main_experiment_context(runtime)
+    _experiment_scope(ctx)
+    svc = ctx.jobs.runtime_services
+    service.enabled(svc)
+    status = service.status(svc)
+    bridge = status["bridge"] or {}
+    return {"online": bridge.get("online", False), "active_acp_count": status["active_acp_count"],
+            "agents": bridge.get("capabilities", {}).get("agents", {}),
+            "max_concurrent_acp": bridge.get("max_concurrent_acp", 0)}
+
+
+@tool
+def propose_coding_delegation(
+    runtime: ToolRuntime[Any], series_id: Identity, repo_role: Literal["candidate", "verifier"],
+    goal: str, agent_kind: Literal["antigravity", "codex"] = "antigravity",
+    agent_model: str | None = None, parent_experiment_id: Identity | None = None,
+    timeout_seconds: int | None = None,
+) -> dict:
+    """提出本系列裁判或候选编码目标，等待人工批准。仅获授权的自动迭代可直接启动候选。"""
+    from knowledgeops_agent.coding_bridge import service
+
+    ctx = _main_experiment_context(runtime)
+    return service.propose_coding_delegation(
+        ctx.jobs, ctx.run_id, ctx.worker_id, runtime.tool_call_id, series_id, repo_role,
+        goal, agent_kind, agent_model, parent_experiment_id, timeout_seconds,
+    )
+
+
+@tool
 def list_runtime_profiles(runtime: ToolRuntime[Any]) -> dict:
     """设计实验前查看可用环境、预装库、显存、TEI、使用建议与排队情况。"""
     from knowledgeops_agent.core.runtime_profiles import catalog

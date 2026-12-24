@@ -388,6 +388,9 @@ class LockExperimentSeriesInput(ResearchCommand):
 
 
 class AutoLoopControlInput(Input):
+    allow_external_coding: bool = Field(False, strict=True)
+    external_agent: Literal["antigravity", "codex"] | None = None
+    external_model: str | None = Field(None, min_length=1, max_length=128)
     operation_id: OperationId
     action: Literal["start", "stop"]
     max_valid_runs: int = Field(3, strict=True, ge=1, le=5)
@@ -421,6 +424,7 @@ class AutoLoopUsageView(BaseModel):
 
 
 class ExperimentSeriesView(BaseModel):
+    verifier_commit_sha: str | None = None
     auto_loop_usage: AutoLoopUsageView | None = None
     design_plan: ExperimentDesignPlan | None = None
     id: str
@@ -446,6 +450,10 @@ class ExperimentSeriesView(BaseModel):
 
 
 class ExperimentRunView(BaseModel):
+    code_source: Literal["pg_inline", "git_commit"] = "pg_inline"
+    code_commit_sha: str | None = None
+    coding_delegation_id: str | None = None
+    coding_agent_label: str | None = None
     runtime_profile: str
     runtime_image_digest: str | None
     verifier_mode: str

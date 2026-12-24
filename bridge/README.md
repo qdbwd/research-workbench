@@ -1,0 +1,15 @@
+# Research Workbench 宿主机连接器
+
+使用 Python 3.11 及以上版本和 Git。在独立虚拟环境中从项目根目录执行以下命令。Windows 实机检查由 CMD-25 执行。
+
+```powershell
+python -m pip install ./bridge
+rw-bridge doctor
+rw-bridge run --url http://localhost:8787 --workspace-root D:\rw-workspaces
+```
+
+`doctor` 报告本机发现的工具路径与版本。Antigravity 使用 agy，Codex 需要 codex.exe 和 codex-acp。工具发现不能证明 ACP 登录或对话已成功。先在宿主机完成工具自己的登录。
+
+`run` 在终端隐藏输入配对令牌。也可通过本进程的 RW_BRIDGE_TOKEN 提供，启动时取出后即移除。不要在命令行、项目文件或 Git 远端 URL 中填写令牌。非本机回环地址必须使用 HTTPS。请将地址改成工作台实际源地址，不含 /api。
+
+使用空的专用工作区根目录。每个系列按 verifier 和 candidate 分开，上一次副本会保留在同级带 .previous- 后缀的目录。任务说明在 .research-context/TASK.md。凭证仅供连接器执行拉推，ACP 进程使用白名单环境。工作区隔离不提供操作系统沙箱，请只运行信任的本机工具。断线后旧委派必须由用户重新发起，撤销或被新连接替换后客户端退出。

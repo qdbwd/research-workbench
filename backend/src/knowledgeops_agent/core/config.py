@@ -59,6 +59,12 @@ class Settings(BaseSettings):
     runtime_profiles_path: Path = (
         PROJECT_ROOT or Path("/workspace")
     ) / "config/runtime-profiles.json"
+    coding_bridge_enabled: bool = True
+    coding_bridge_heartbeat_ttl_seconds: int = Field(default=45, ge=1)
+    coding_bridge_git_max_pack_bytes: int = Field(default=10485760, ge=1, le=10485760)
+    coding_bridge_default_clarify_rounds: int = Field(default=10, ge=3, le=20)
+    experiment_max_concurrent: int = Field(default=2, ge=1, le=4)
+    experiment_heavy_gpu_shared: bool = True
     experiment_max_helper_files: int = Field(default=64, ge=1)
     experiment_max_helper_total_bytes: int = Field(default=4194304, ge=1)
     experiment_export_staging_ttl_hours: int = Field(default=72, ge=1, le=8760)

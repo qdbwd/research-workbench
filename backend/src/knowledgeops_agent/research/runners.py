@@ -32,6 +32,8 @@ class RunnerRequest:
     helper_files: list = field(default_factory=list)
     asset_mounts: list = field(default_factory=list)
     visibility: dict[str, str] = field(default_factory=dict)
+    # 仅供进程内重型物化使用，不进入沙箱协议。
+    materialize_code: Callable | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
