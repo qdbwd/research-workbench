@@ -2,6 +2,7 @@
 
 import hmac
 import json
+import logging
 import os
 import re
 import struct
@@ -201,6 +202,22 @@ def gpu_info():
         return dict(available=False)
 
 
+def warn_missing_gpu_probe(client):
+    """仅补充启动诊断，Docker 的可选信息接口不可用时仍允许 CPU 实验。"""
+    if gpu_info()["available"]:
+        return
+    try:
+        info = client.get("/info", timeout=2).raise_for_status().json()
+    except (httpx.HTTPError, ValueError):
+        return
+    runtimes = info.get("Runtimes") if isinstance(info, dict) else None
+    if isinstance(runtimes, dict) and "nvidia" in runtimes:
+        logging.warning(
+            "宿主机已注册 NVIDIA runtime，但实验侧车无法通过 nvidia-smi 探活。"
+            "请检查是否挂载了 nvidia-smi，有卡机器请叠加 -f compose.gpu.yaml 启动 sandbox-provisioner。"
+        )
+
+
 def frames(stream):
     buffer = bytearray()
     for chunk in stream:
@@ -291,8 +308,11 @@ def classify(state, err):
     if not state.get("ExitCode") and not state.get("OOMKilled"):
         return None
     if re.search(
-        r"CUDA out of memory|torch\.OutOfMemoryError|CUBLAS_STATUS_ALLOC_FAILED|Free memory on device .* is less than desired GPU memory utilization",
+        r"CUDA out of memory|CUDA (?:driver )?error:\s*out of memory"
+        r"|torch(?:\.cuda)?\.OutOfMemoryError|CUBLAS_STATUS_ALLOC_FAILED"
+        r"|Free memory on device .* is less than desired GPU memory utilization",
         err,
+        re.IGNORECASE,
     ):
         return "gpu_oom"
     if state.get("OOMKilled") or state.get("ExitCode") == 137:
@@ -423,6 +443,7 @@ def create_app(config, token, uds, exchange, vault):
         nonlocal stopping
         try:
             sweep()
+            warn_missing_gpu_probe(c)
             yield
         finally:
             # 注册和停机共用同一把短锁。等待时释放锁，让 monitor 能完成销毁及回执。

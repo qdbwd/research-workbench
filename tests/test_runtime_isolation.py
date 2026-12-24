@@ -57,7 +57,9 @@ for p in {list(map(str, [tmp_path / "blobs/bb" / ("b" * 64) / "data", tmp_path /
 
 
 @contextmanager
-def engine(tmp, *, hang=False, oom=False, stderr=b"warning", orphan=False, fail_create=False):
+def engine(
+    tmp, *, hang=False, oom=False, stderr=b"warning", orphan=False, fail_create=False, info=None
+):
     from provisioner.server import create_app
 
     calls = []
@@ -74,6 +76,8 @@ def engine(tmp, *, hang=False, oom=False, stderr=b"warning", orphan=False, fail_
             data = {}
             if path.endswith("/version"):
                 data = {"ApiVersion": "1.47"}
+            elif path == "/info":
+                data = info if info is not None else {}
             elif path.endswith("/containers/json"):
                 data = [dict(Id="old", Labels={"knowledgeops.managed": "true"})] if orphan else []
                 if fail_create and any("/create" in p for _, p, _ in calls):
@@ -133,6 +137,66 @@ def engine(tmp, *, hang=False, oom=False, stderr=b"warning", orphan=False, fail_
 
 
 H = {"X-Provisioner-Token": "local-test"}
+
+
+@pytest.mark.parametrize(
+    "available,info,warn",
+    [
+        (False, {"Runtimes": {"nvidia": {}, "runc": {}}}, True),
+        (True, {"Runtimes": {"nvidia": {}}}, False),
+        (False, {"Runtimes": {"runc": {}}}, False),
+        (False, {"Runtimes": None}, False),
+    ],
+)
+def test_gpu_startup_hint(tmp_path, monkeypatch, caplog, available, info, warn):
+    from provisioner import server as prov
+
+    monkeypatch.setattr(prov, "gpu_info", lambda: {"available": available})
+    with engine(tmp_path, info=info) as (client, calls):
+        assert client.get("/health", headers=H).json()["gpu"]["available"] is available
+        assert client.get("/profiles", headers=H).is_success
+        assert calls.count(("GET", "/info", {})) == (0 if available else 1)
+    hints = [r for r in caplog.records if "-f compose.gpu.yaml" in r.message]
+    assert len(hints) == int(warn)
+    if warn:
+        assert hints[0].levelname == "WARNING"
+        assert "nvidia-smi" in hints[0].message and "NVIDIA" in hints[0].message
+
+
+def test_gpu_startup_info_timeout_is_optional(tmp_path, monkeypatch, caplog):
+    import httpx
+
+    from provisioner import server as prov
+
+    original = httpx.Client.get
+
+    def get(client, url, **kwargs):
+        if url == "/info":
+            raise httpx.ReadTimeout("offline")
+        return original(client, url, **kwargs)
+
+    monkeypatch.setattr(prov, "gpu_info", lambda: {"available": False})
+    monkeypatch.setattr(httpx.Client, "get", get)
+    with engine(tmp_path) as (client, _):
+        assert client.get("/health", headers=H).json()["ok"]
+    assert "compose.gpu.yaml" not in caplog.text
+
+
+def test_gpu_overlay_only_requests_utility_for_provisioner():
+    import yaml
+    from test_exec37r1_compose import ComposeLoader
+
+    base = yaml.load(Path("compose.yaml").read_text(), Loader=ComposeLoader)
+    sidecar = base["services"]["sandbox-provisioner"]
+    assert sidecar["environment"]["NVIDIA_DRIVER_CAPABILITIES"] == "utility"
+    assert not sidecar.get("deploy", {}).get("resources", {}).get("reservations", {}).get("devices")
+    overlay = yaml.safe_load(Path("compose.gpu.yaml").read_text())
+    devices = [{"driver": "nvidia", "count": 1, "capabilities": ["utility"]}]
+    assert overlay == {
+        "services": {
+            "sandbox-provisioner": {"deploy": {"resources": {"reservations": {"devices": devices}}}}
+        }
+    }
 
 
 def packet(tmp, profile="gpu-pytorch", stage="stage1"):
@@ -225,6 +289,7 @@ def test_m08_uds_cancel(tmp_path, profile):
         (False, b"warning", "runtime_error"),
         (True, b"ram", "ram_oom"),
         (False, b"torch.OutOfMemoryError", "gpu_oom"),
+        (False, b"RuntimeError: CUDA driver error: out of memory", "gpu_oom"),
     ],
 )
 def test_m11_frames_m13_oom(tmp_path, oom, err, category):

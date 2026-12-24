@@ -1,0 +1,15 @@
+# 可选 NVIDIA GPU 探活，仅供多环境实验侧车读取显卡状态。
+# 纯 CPU 环境不叠加本文件。
+#
+# 有卡机器启动示例：
+#   docker compose -f compose.yaml -f compose.gpu.yaml --profile provisioner up -d --build sandbox-provisioner
+
+services:
+  sandbox-provisioner:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [utility]

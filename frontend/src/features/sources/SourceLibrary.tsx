@@ -70,7 +70,7 @@ export function SourceLibrary({
         <div id="library-limit" className="mb-3">
           {offline && (
             <div className={warning}>
-              当前服务处于离线模式（EXTERNAL_DOWNLOADS_ENABLED=false），暂不可新建下载、批准、重试或重新拉取。
+              当前服务未开启外部下载，暂不可新建下载、批准、重试或重新拉取。
               {!blocked && '本地上传、查看和清理仍可用。'}
             </div>
           )}

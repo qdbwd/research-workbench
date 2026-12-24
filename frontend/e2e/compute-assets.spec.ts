@@ -164,6 +164,6 @@ test('F11 F12 真实分片、抽样、配额、队列、策略、对话驳回与
   await page.goto('/system');
   const foundation = page.getByRole('region', { name: '基础依赖' });
   await expect(foundation).toContainText('数据与模型卷正常可读写');
-  await expect(foundation).toContainText('5 / 5 正常');
+  await expect(foundation).toContainText('6 / 6 正常');
   expect(errors).toEqual([]);
 });

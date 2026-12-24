@@ -14,6 +14,7 @@ const MB = 1048576;
 const root = '/api/compute-assets';
 const queue = '/api/downloads';
 const policy = queue + '/settings';
+const offlineNotice = '当前服务未开启外部下载，暂不可新建下载、批准、重试或重新拉取。';
 const base = {
   id: 'a',
   name: '中文语料',
@@ -79,6 +80,8 @@ let calls: Call[],
   enabled: boolean,
   healthy: boolean;
 let probeFailed: boolean;
+let omitVolume: boolean;
+let readOnlyVolume: boolean;
 let details: Record<string, unknown>,
   respond: (call: Call) => Response | Promise<Response> | undefined;
 const ok = (x: unknown) => Response.json(x);
@@ -115,6 +118,7 @@ beforeEach(() => {
   reserved = 5 * MB;
   healthy = enabled = true;
   probeFailed = false;
+  omitVolume = readOnlyVolume = false;
   details = {};
   respond = () => undefined;
   const namespace = crypto.randomUUID();
@@ -172,13 +176,15 @@ beforeEach(() => {
         checked_at: 1,
         cached: false,
         status: 'ready',
-        compute_assets: {
-          ...quota,
-          ok: healthy && !probeFailed,
-          writable: probeFailed ? undefined : healthy,
-          pending_approval_count: 2,
-          active_count: 1,
-        },
+        compute_assets: omitVolume
+          ? undefined
+          : {
+              ...quota,
+              ok: healthy && !probeFailed,
+              writable: probeFailed ? undefined : healthy && !readOnlyVolume,
+              pending_approval_count: 2,
+              active_count: 1,
+            },
         layers: {
           process: { ok: true },
           foundation: {
@@ -186,7 +192,16 @@ beforeEach(() => {
             database: { ok: true },
             migration: { ok: true },
             receipts: { ok: true },
-            directories: { ok: true, items: {} },
+            directories: {
+              ok: true,
+              items: {
+                workspace_path: '/work',
+                skills_path: '/tools',
+                mcp_path: '/servers',
+                custom_path: '/custom',
+                writable: true,
+              },
+            },
           },
           execution: { ok: true, state: 'ready', redis: {}, active_runs: 0 },
           backlog: { ok: true, queued_runs: 0, due_dispatches: 0, retrying_dispatches: 0 },
@@ -424,7 +439,7 @@ it('F07 分区和状态筛选，预检、指纹变更、跳转、删除与离线
   expect(screen.getByText(/上游指纹已变更.*恢复/)).toBeVisible();
   for (const name of ['受控下载', '批准下载', '重试']) {
     expect(button(name)).toBeDisabled();
-    expect(button(name)).toHaveAccessibleDescription(/离线/);
+    expect(button(name)).toHaveAccessibleDescription(offlineNotice + '本地上传、查看和清理仍可用。');
   }
   click('阅读材料');
   expect(screen.queryByText('申请一')).toBeNull();
@@ -599,14 +614,39 @@ it('F09 换会话取消旧请求，不携带服务端不支持的会话筛选', 
   expect(first.options.signal?.aborted).toBe(true);
   expect(screen.queryByRole('region', { name: '待批准操作' })).toBeNull();
 });
-it.each([true, false])('F10 顶层卷健康 %s 不影响五项核心计数', async (ok) => {
+it.each([true, false])('F10 顶层卷健康 %s 计入六项基础依赖', async (ok) => {
   healthy = ok;
   mount('/system');
   const foundation = await screen.findByRole('region', { name: '基础依赖' });
-  expect(foundation).toHaveTextContent('5 / 5 正常');
+  expect(foundation).toHaveTextContent(ok ? '6 / 6 正常' : '5 / 6 正常');
   expect(foundation).toHaveTextContent(
     ok ? /数据与模型卷正常.*已用 80.0 MB.*待审批 2/ : /数据与模型卷未就绪/,
   );
+});
+
+it('F10 未上报卷时保留五项基础依赖', async () => {
+  omitVolume = true;
+  mount('/system');
+  const foundation = await screen.findByRole('region', { name: '基础依赖' });
+  expect(foundation).toHaveTextContent('5 / 5 正常');
+  expect(foundation).not.toHaveTextContent('数据与模型卷');
+});
+
+it('F10 卷探测成功但不可写时仅五项正常', async () => {
+  readOnlyVolume = true;
+  mount('/system');
+  const foundation = await screen.findByRole('region', { name: '基础依赖' });
+  expect(foundation).toHaveTextContent('5 / 6 正常');
+  expect(foundation).toHaveTextContent('数据与模型卷未就绪资产卷不可读写');
+});
+
+it('F10 工作目录使用中文标签，未知路径去掉后缀', async () => {
+  mount('/system');
+  const foundation = await screen.findByRole('region', { name: '基础依赖' });
+  expect(foundation).toHaveTextContent(
+    '工作区: /work；技能目录: /tools；MCP 目录: /servers；custom: /custom',
+  );
+  expect(foundation).not.toHaveTextContent(/workspace:|skills:|mcp:|_path|writable/);
 });
 
 const inventoryReads = () => calls.filter((c) => c.path.startsWith(root + '?')).length;
@@ -851,7 +891,8 @@ it('F01 空会话参数仍为全局，离线且配额不可读时说明上传限
   enabled = false;
   respond = (c) => (c.path.startsWith(root + '?') ? failure('unavailable', 503) : undefined);
   mount('/sources?conversation_id=&tab=assets');
-  await screen.findByText(/离线模式/);
+  await screen.findByText(offlineNotice);
+  expect(screen.queryByText(/EXTERNAL_DOWNLOADS_ENABLED/)).toBeNull();
   const upload = button('上传数据/模型');
   expect(upload).toBeDisabled();
   expect(upload).toHaveAccessibleDescription(/配额/);
@@ -859,7 +900,7 @@ it('F01 空会话参数仍为全局，离线且配额不可读时说明上传限
   for (const name of [/^数据与模型/, /^阅读材料/, /^下载管理/]) {
     fireEvent.click(tab(name));
     expect(
-      tab(name).compareDocumentPosition(screen.getByText(/离线模式/)) &
+      tab(name).compareDocumentPosition(screen.getByText(offlineNotice)) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
   }

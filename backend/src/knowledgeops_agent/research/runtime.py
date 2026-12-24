@@ -7,6 +7,7 @@ from knowledgeops_agent.app.runs.control import lock_control
 from knowledgeops_agent.assets import AssetError, storage
 from knowledgeops_agent.assets.service import quota
 from knowledgeops_agent.core import runtime_profiles as rt
+from knowledgeops_agent.core.resources import bundled_resource
 from knowledgeops_agent.persistence.models import ResearchExperiment as E
 from knowledgeops_agent.persistence.models import utcnow
 
@@ -17,7 +18,7 @@ def settings(jobs):
 
 def catalog(jobs, live=False):
     if not hasattr(jobs, "runtime_services"):
-        return rt.load_profiles("/workspace/config/runtime-profiles.json"), {}
+        return rt.load_profiles(bundled_resource("config/runtime-profiles.json")), {}
     cfg = settings(jobs)
     profiles = rt.load_profiles(cfg.runtime_profiles_path)
     ready = {}

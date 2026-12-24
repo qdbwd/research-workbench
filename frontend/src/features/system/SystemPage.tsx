@@ -46,6 +46,12 @@ export type Readiness = {
   };
 };
 
+const directoryLabels: Record<string, string> = {
+  workspace_path: '工作区',
+  skills_path: '技能目录',
+  mcp_path: 'MCP 目录',
+};
+
 const statusText: Record<Readiness['status'], string> = {
   ready: '运行就绪',
   degraded: '基础就绪，执行未就绪',
@@ -150,6 +156,16 @@ export function SystemPage() {
   }, []);
 
   const layers = data?.layers;
+  const foundationChecks = layers
+    ? [
+        layers.process.ok,
+        layers.foundation.database.ok,
+        layers.foundation.migration.ok,
+        layers.foundation.receipts.ok,
+        layers.foundation.directories.ok,
+        ...(volume ? [writable] : []),
+      ]
+    : [];
   const statusTone =
     data?.status === 'ready' ? 'success' : data?.status === 'blocked' ? 'danger' : 'warning';
   const verifiedBackups = backups.data?.available
@@ -264,16 +280,7 @@ export function SystemPage() {
               <h2 className="m-0 mb-2 flex items-center justify-between text-base font-semibold">
                 基础依赖{' '}
                 <span className="text-xs text-control">
-                  {
-                    [
-                      layers.process,
-                      layers.foundation.database,
-                      layers.foundation.migration,
-                      layers.foundation.receipts,
-                      layers.foundation.directories,
-                    ].filter((item) => item.ok).length
-                  }{' '}
-                  / 5 正常
+                  {foundationChecks.filter(Boolean).length} / {foundationChecks.length} 正常
                 </span>
               </h2>
               <Row label="API 进程" ok={layers.process.ok} detail="能响应请求即表示进程存活" />
@@ -302,7 +309,7 @@ export function SystemPage() {
                 ok={layers.foundation.directories.ok}
                 detail={Object.entries(layers.foundation.directories.items ?? {})
                   .filter(([key]) => key.endsWith('_path'))
-                  .map(([key, value]) => `${key.replace('_path', '')}: ${value || '未配置'}`)
+                  .map(([key, value]) => `${directoryLabels[key] ?? key.replace(/_path$/, '')}: ${value || '未配置'}`)
                   .join('；')}
               />
               {volume && <Row label="数据与模型卷" ok={writable} detail={writable

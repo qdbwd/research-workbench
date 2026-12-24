@@ -175,6 +175,20 @@ SANDBOX_MAX_CONCURRENCY=2
 SANDBOX_DEFAULT_TIMEOUT_SECONDS=30
 ```
 
+**多环境实验侧车（可选）**
+
+在 `.env` 中设置 `SANDBOX_PROVISIONER_ENABLED=true`，并为 `SANDBOX_PROVISIONER_TOKEN` 单独生成随机令牌。宿主机已配置 NVIDIA Container Toolkit 时，叠加 GPU 配置启动侧车，让它通过 `nvidia-smi` 只读探测一张显卡。
+
+```bash
+docker compose -f compose.yaml -f compose.gpu.yaml --profile provisioner up -d --build sandbox-provisioner
+```
+
+纯 CPU 机器去掉 `-f compose.gpu.yaml`。开发环境在 `-f compose.yaml` 后加 `-f compose.dev.yaml`。
+
+更改开关或令牌后，按上面的命令更新侧车。开发环境需手动重启 `python scripts/dev.py` 管理的 API 和 worker。生产环境需按 §3.3 重建 `api` 和 `worker` 容器，仅重启不会刷新配置。
+
+在「系统与维护 → 多环境实验引擎」查看「本机显卡显存」。若探测失败，先查看侧车启动日志。实验档位还需要对应的运行镜像。
+
 ### 2.4 端口与反代绑定
 ```ini
 # 默认仅监听本机回环，由宿主机外置 HTTPS 反代（Nginx/Caddy）统一终结 TLS

@@ -33,6 +33,43 @@ from sandbox import server
 services, client, isolate = m.services, m.client, m.isolate
 
 
+@pytest.mark.parametrize(
+    "message,category",
+    [
+        ("RuntimeError: CUDA driver error: out of memory", "gpu_oom"),
+        ("CUDA error: out of memory", "gpu_oom"),
+        ("CUDA DRIVER ERROR:  OUT OF MEMORY", "gpu_oom"),
+        ("CUDA out of memory", "gpu_oom"),
+        ("torch.OutOfMemoryError", "gpu_oom"),
+        ("torch.cuda.OutOfMemoryError", "gpu_oom"),
+        ("CUBLAS_STATUS_ALLOC_FAILED", "gpu_oom"),
+        ("Free memory on device cuda:0 is less than desired GPU memory utilization", "gpu_oom"),
+        ("RuntimeError: division by zero", "runtime_error"),
+        ("RuntimeError: out of memory", "runtime_error"),
+    ],
+)
+def test_gpu_failure_category(message, category):
+    assert prov.classify({"ExitCode": 1}, message) == category
+    assert prov.classify({"ExitCode": 0}, message) is None
+
+
+def test_catalog_without_runtime_services_uses_relocated_config(tmp_path, monkeypatch):
+    from knowledgeops_agent.core import resources
+
+    root = tmp_path / "other checkout"
+    package = root / "backend/src/knowledgeops_agent"
+    package.mkdir(parents=True)
+    monkeypatch.setattr(resources, "PACKAGE_ROOT", package)
+    registry = json.loads(m.CONFIG.read_text())
+    registry["profiles"][0]["display_name"] = "本地轻量档"
+    (root / "config").mkdir()
+    (root / m.CONFIG).write_text(json.dumps(registry))
+    monkeypatch.chdir(tmp_path)
+    profiles, ready = runtime.catalog(NS(), live=True)
+    assert profiles["cpu-lite"].display_name == "本地轻量档"
+    assert ready == {}
+
+
 @pytest.fixture
 def scenario(client, services, monkeypatch, tmp_path):
     m.enable(services, monkeypatch, tmp_path)
