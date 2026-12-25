@@ -7,7 +7,8 @@ import type { ResearchTask } from './api';
 import { DraftFields, draftPatch, LoopFields, readLimits, type DraftSection } from './ExperimentForms';
 import { designKeys, designLabels, execute, runPath, seriesPath, type Command, type Detail, type RunAction, type RunDetail } from './experimentApi';
 
-import { modeName, profileName, runtimeErrorMessage, useCatalog } from './runtimeContract';
+import type { BridgeStatus } from './codingBridgeApi';
+import { operationKey, modeName, profileName, runtimeErrorMessage, useCatalog } from './runtimeContract';
 import { GpuNote } from './RuntimeFields';
 import { CodeFiles } from './RuntimeRun';
 
@@ -26,8 +27,8 @@ export function Diff({text}:{text:string}){
     line.startsWith('@@')?'bg-[#eff6ff] text-[#1d4ed8]':line.startsWith('+')?'bg-[#edf7f2] text-brand':line.startsWith('-')?'bg-[#fef2f2] text-danger':'text-control'
   )}>{line+'\n'}</span>)}</pre>
 }
-export function ExperimentDialog({task,series:s,run:r,action,focusSection,disabled='',rejectDisabled=disabled,onClose,onSuccess,onConflict}:{
-  task:ResearchTask; series?:Detail; run?:RunDetail; action:keyof typeof titles; focusSection?:DraftSection; disabled?:string; rejectDisabled?:string;
+export function ExperimentDialog({codingStatus,codingError,task,series:s,run:r,action,focusSection,disabled='',rejectDisabled=disabled,onClose,onSuccess,onConflict}:{
+  codingStatus?:BridgeStatus; codingError?:string; task:ResearchTask; series?:Detail; run?:RunDetail; action:keyof typeof titles; focusSection?:DraftSection; disabled?:string; rejectDisabled?:string;
   onClose:()=>void; onSuccess:(id?:string)=>void; onConflict:()=>void;
 }){
   const catalog=useCatalog();
@@ -36,7 +37,7 @@ export function ExperimentDialog({task,series:s,run:r,action,focusSection,disabl
   const [busy,setBusy]=useState(false);
   const [full,setFull]=useState(false);
   const [error,setError]=useState('');
-  const pending=useRef<{signature:string;id:string}|undefined>(undefined);
+  const pending=useRef<{signature:string;id:string}|null>(null);
   const request=useRef<AbortController|null>(null);
   useEffect(()=>()=>request.current?.abort(),[]);
   const score=r?.metrics?.primary_value, best=s?.best_summary?.metrics?.primary_value;
@@ -68,17 +69,17 @@ export function ExperimentDialog({task,series:s,run:r,action,focusSection,disabl
         const url=seriesPath(task.id,s.id);
         if(action==='edit') command={url,method:'PATCH',body:draftPatch(s,values,catalog)};
         else if(action==='delete') command={url,method:'DELETE',body:{}};
-        else if(action==='start'||action==='stop') command={url:url+'/auto-loop',body:{action,...(action==='start'&&readLimits(values))}};
+        else if(action==='start'||action==='stop') command={url:url+'/auto-loop',body:{action,...(action==='start'&&readLimits(values,codingStatus))}};
         else command={url:url+'/'+action,body:{}};
       }else return;
       const signature=JSON.stringify([command,task.control_version]);
-      if(pending.current?.signature!==signature) pending.current={signature,id:crypto.randomUUID()};
+      const operationId=operationKey(pending,signature);
       const controller=new AbortController();
       request.current=controller;
       setBusy(true);
-      const result=await execute(command,pending.current.id,task.control_version,controller.signal);
+      const result=await execute(command,operationId,task.control_version,controller.signal);
       if(controller.signal.aborted) return;
-      pending.current=undefined;
+      pending.current=null;
       onSuccess(action==='reproduce' && 'id' in result?result.id:undefined);
     }catch(e){
       if(request.current?.signal.aborted) return;
@@ -111,7 +112,7 @@ export function ExperimentDialog({task,series:s,run:r,action,focusSection,disabl
         {(['shared','verifier_only'] as const).map(v=><span key={v}>{v==='shared'?'公开挂载':'仅裁判可见挂载'}：{s.asset_mounts?.filter(m=>m.visibility===v).map(m=>'./assets/'+m.alias).join('、')||'无'}</span>)}
         <span>裁判 SHA256 · {s.verifier_sha256}</span><pre className={codeClass}>{s.verifier_script}</pre>
       </>}
-      {action==='start' && <LoopFields/>}
+      {action==='start' && <LoopFields status={codingStatus} codingError={codingError}/>}
       {action==='stop' && '停止后续构思并取消在途实验，已产出结果与最佳基线完整保留。'}
       {r && <strong>{r.legacy?r.question:'第 '+r.iteration_no+' 轮 · '+r.hypothesis_delta}</strong>}
       {action==='approve' && r && <>

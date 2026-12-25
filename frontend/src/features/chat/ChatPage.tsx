@@ -2,11 +2,12 @@ import { useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { notifyConversationDirectory, useWorkspace } from '../../shared/state/workspace';
 import { useKnowledgeChat } from '../knowledge/chatPlugin';
+import { CodingLiveStrip } from '../research/CodingLiveStrip';
 import { ExperimentLiveStrip } from '../research/ExperimentLiveStrip';
 import { DownloadApproval } from '../sources/DownloadApproval';
 import { useLearningChat } from '../learning/chatPlugin';
 import { useResearchChat } from '../research/chatPlugin';
-import { isExperimentEvent, publishExperiment } from '../research/experimentApi';
+import { isExperimentEvent, isExperimentUpdate, publishExperiment } from '../research/experimentApi';
 import { RunOutputSummaryCard } from './RunOutputSummaryCard';
 import { ChatShell, chatActivity } from './ChatShell';
 import { useThreadStore } from './thread/threadStore';
@@ -23,11 +24,11 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
     conversationId?: string; revision: number; experimentEvent?: Record<string, unknown>;
   }>();
   const thread = useThreadStore(conversationId, params.get('message'), (event) => {
-    if (event.kind === 'research_state_changed' || event.kind === 'research_experiment_updated') {
+    if (event.kind === 'research_state_changed' || isExperimentUpdate(event.kind)) {
       setResearchEvent({ conversationId, revision: event.sequence,
-        experimentEvent: event.kind === 'research_experiment_updated' && isExperimentEvent(event.data) ? event.data : undefined });
+        experimentEvent: isExperimentUpdate(event.kind) && isExperimentEvent(event.data) ? event.data : undefined });
     }
-    if (event.kind === 'research_experiment_updated' && isExperimentEvent(event.data)) publishExperiment(event.data);
+    if (isExperimentUpdate(event.kind) && isExperimentEvent(event.data)) publishExperiment(event.data);
   });
   const { domainRevision, active } = chatActivity(thread.snapshot);
   const downloadRevision = thread.snapshot?.turns.flatMap(turn =>
@@ -89,6 +90,9 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
     composerContextSlot={<div className="grid max-h-[36dvh] min-w-0 gap-1.5 overflow-auto mb-1.5 empty:mb-0">
       {conversationId && <DownloadApproval key={conversationId} conversationId={conversationId}
         revision={domainRevision + ':' + downloadRevision} />}
+      {research.liveTask&&research.liveBranch&&<CodingLiveStrip onRefreshTask={research.refreshResearch} key={[conversationId,research.liveTask.id,research.liveBranch].join(':')}
+        task={research.liveTask} branch={research.liveBranch} readonly={research.liveReadonly}
+        openCompanion={spec=>setRequest({conversationId,spec})}/>}
       {research.liveTask&&research.liveBranch&&<ExperimentLiveStrip key={conversationId+':'+research.liveBranch} task={research.liveTask} branch={research.liveBranch} readonly={research.liveReadonly}
         revision={[domainRevision,event?.revision,version,research.researchRevision].join(':')} openCompanion={spec=>setRequest({conversationId,spec})}/>}
       {research.composerContextSlot}

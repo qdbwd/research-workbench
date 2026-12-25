@@ -25,7 +25,7 @@ from knowledgeops_agent.persistence.files import FileStore
 from knowledgeops_agent.sources.service import SourceService
 
 
-def main():
+def main(seed_fixture=None, marker_env="EXEC52_FIXTURE_FILE", prefix="exec52"):
     url = make_url(os.environ["TEST_DATABASE_URL"])
     if url.database != "knowledgeops_test" or any(
         make_url(os.environ[k]) != url for k in ("DATABASE_URL", "ACCOUNTING_DATABASE_URL")
@@ -50,7 +50,7 @@ def main():
     redis = Redis.from_url(os.environ["TEST_REDIS_URL"])
     if redis.dbsize():
         raise RuntimeError("Redis 15 must be idle")
-    schema = "exec52_" + uuid4().hex
+    schema = prefix + "_" + uuid4().hex
     owned = set()
     admin = create_engine(url)
     with admin.begin() as conn:
@@ -68,7 +68,7 @@ def main():
             cfg.attributes["connection"] = conn
             command.upgrade(cfg, "head")
         prepare_accounting(engine)
-        with TemporaryDirectory(prefix="exec52-") as tmp:
+        with TemporaryDirectory(prefix=prefix + "-") as tmp:
             workspace = Path(tmp) / "workspace"
             (workspace / "outputs").mkdir(parents=True)
             assets = Path(tmp) / "compute-assets"
@@ -117,9 +117,9 @@ def main():
                 ),
             )
             app = create_app(services=services, publish_jobs=False)
-            from runtime_seed import seed
-
-            seed(app, services, Path(tmp), assets, owned)
+            if seed_fixture is None:
+                from runtime_seed import seed as seed_fixture
+            seed_fixture(app, services, Path(tmp), assets, owned)
             uvicorn.run(app, host="127.0.0.1", port=8001, log_level="warning")
     finally:
         engine.dispose()
@@ -130,9 +130,15 @@ def main():
         for stream, identifier in owned:
             for key in redis.scan_iter(f"knowledgeops:runtime:v1:*:{stream}:{identifier}"):
                 redis.unlink(key)
+        if prefix == "exec54":
+            # 队列名与临时 schema 相同，仅回收本次离线送评产生的消息及绑定。
+            redis.unlink(schema, "_kombu.binding." + schema)
+            # 入口已校验专用 DB 15 为空。异常中断时连接器可能留下心跳和命令。
+            for key in list(redis.scan_iter("ko:coding:*")):
+                redis.unlink(key)
         redis.close()
-        marker = Path(os.environ["EXEC52_FIXTURE_FILE"])
-        if marker.parent == Path("/tmp") and marker.name.startswith("exec52-"):
+        marker = Path(os.environ[marker_env])
+        if marker.parent == Path("/tmp") and marker.name.startswith(prefix + "-"):
             marker.unlink(missing_ok=True)
 
 

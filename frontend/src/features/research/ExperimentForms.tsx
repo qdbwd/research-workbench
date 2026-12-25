@@ -1,4 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { Switch } from '../../shared/ui/Switch';
+import { AgentSelect, ModelField, SystemLink } from './CodingFields';
+import { blocked, preferred, type Agent, type BridgeStatus } from './codingBridgeApi';
 import { Button } from '../../shared/ui/Button';
 import { Select } from '../../shared/ui/Select';
 import { StatusPill } from '../../shared/ui/StatusPill';
@@ -130,10 +133,18 @@ const options=[
   ['max_valid_runs','最大有效轮数',1,5,3],['max_total_executions','总执行硬上限',1,8,6],
   ['max_crash_retries_per_step','单步报错自动修错',0,2,2],['early_stop_no_improve','连续无提升早停',1,3,2],
 ] as const;
-export function readLimits(form:FormData){
-  return Object.fromEntries(options.map(([key,label,min,max])=>[key,parseInteger(value(form,key),min,max,label)]));
+export function readLimits(form:FormData,status?:BridgeStatus){
+  const agent=value(form,'external_agent') as Agent, model=value(form,'external_model');
+  const allow_external_coding=form.has('external_agent');
+  if(allow_external_coding && blocked(status,agent)) throw new Error(blocked(status,agent));
+  return {...Object.fromEntries(options.map(([key,label,min,max])=>[key,parseInteger(value(form,key),min,max,label)])),
+    allow_external_coding,...(allow_external_coding&&{external_agent:agent,...(model&&{external_model:model})})};
 }
-export function LoopFields(){
+export function LoopFields({status,codingError}:{status?:BridgeStatus;codingError?:string}){
+  const [on,setOn]=useState(false),[model,setModel]=useState('');
+  const [chosen,choose]=useState<Agent>();
+  const b=status?.bridge,agent=chosen??(b?preferred(b):'antigravity');
+  const reason=codingError||(status===undefined?'正在检查本机编码连接器状态…':blocked(status)),id=useId();
   const [total,setTotal]=useState(6);
   const limits=deriveGrantBudgets(total);
   return <>
@@ -150,5 +161,12 @@ export function LoopFields(){
       <StatusPill tone="success">活跃时间 ≤ {formatDurationSec(limits.active_seconds)}</StatusPill>
       <StatusPill>在线搜索 = 0 次</StatusPill>
     </div>:'请填写有效的总执行次数。'}
+    {status?.feature_enabled!==false&&<div className="grid gap-2 border-t border-line pt-3">
+      <Switch checked={on} disabled={!!reason&&!on} aria-describedby={id} onChange={setOn}>允许外部编程智能体参与自动迭代</Switch>
+      <div id={id} className="text-xs text-muted">{reason?<>{reason} {status&&!codingError&&<SystemLink/>}</>:'默认关闭。开启后每轮可自动委派本机工具编写候选代码并送断网评测。遇断线、待你拍板或动作确认时停止自动迭代。'}</div>
+      {on&&<><input type="hidden" name="external_agent" value={agent}/><input type="hidden" name="external_model" value={model}/>
+        <div className="grid gap-3 md:grid-cols-2">{b&&<AgentSelect label="自动迭代所用外部工具" value={agent} bridge={b} onChange={choose}/>}
+          <ModelField value={model} onChange={setModel}/></div></>}
+    </div>}
   </>
 }

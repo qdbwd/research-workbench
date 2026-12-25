@@ -4,6 +4,8 @@ const TOOL_LABELS: Record<string, string> = {
   promote_experiment_export: '保存实验产出为资产',
   list_compute_assets: '查看数据与模型',
   inspect_compute_asset: '抽样检查数据与模型',
+  get_coding_bridge_status: '查看本机编码连接器',
+  propose_coding_delegation: '提议外部协同编码',
   request_external_download: '申请外部下载',
   start_async_task: '启动异步子任务',
   check_async_task: '查看子任务状态',

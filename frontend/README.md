@@ -79,3 +79,7 @@ Tailwind 通过官方 `@tailwindcss/vite` 插件参与开发与生产构建，�
 ### 多环境独立实验
 
 环境与挂载契约在 `features/research/runtimeContract.ts`；草稿选择器在 `RuntimeFields.tsx`，只读代码与按阶段日志在 `RuntimeRun.tsx`，产出入仓在 `ExperimentExport.tsx`。聊天输入区通过 `ExperimentLiveStrip.tsx` 打开同一分支和轮次的工作台。真实离线浏览器用例与隔离服务在 `e2e/multi-runtime*` 和 `e2e/runtime_seed.py`。
+
+### 外部协同编码
+
+`features/system/CodingBridgePanel.tsx` 管理连接器、一次性配对凭证和设置。`features/research/codingBridgeApi.ts` 负责状态门控、委派读取与写入幂等。实验页和聊天页共用 `CodingCard.tsx`，发起委派与共用表单见 `CodingDialog.tsx` 和 `CodingFields.tsx`。聊天输入区的 `CodingLiveStrip.tsx` 与实验实况并列，通过既有会话事件和伴生工作台刷新协议同步。离线联调入口为 `e2e/coding-bridge.config.ts`。

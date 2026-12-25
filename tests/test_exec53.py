@@ -718,6 +718,13 @@ def test_e06_e11_e14_submit(live, tmp_path, mode, monkeypatch):
 
     c, s, b, chat, node, sid, sent = live
     if mode == "cpu-science":
+        # CI 普通用户不能切换目录属主，保留真实执行流程并核对每次权限设置的目标。
+        can_chown = os.geteuid() == 0 or (os.geteuid() == 65534 and os.getegid() == 65534)
+        chown_calls = []
+        if not can_chown:
+            monkeypatch.setattr(
+                os, "chown", lambda p, uid, gid: chown_calls.append((Path(p), uid, gid))
+            )
         enable(s, monkeypatch, tmp_path)
         sid = series(s, chat, node, mode, mode="same-profile")
     lock(c, b, sid)
@@ -761,6 +768,9 @@ def test_e06_e11_e14_submit(live, tmp_path, mode, monkeypatch):
 
     monkeypatch.setattr(heavy, "run_job", stage)
     exp.execute(s.jobs, eid, FakeExperimentRunner(callback=lite))
+    if mode == "cpu-science" and not can_chown:
+        assert len(chown_calls) >= 2
+        assert all((uid, gid) == (65534, 65534) for _, uid, gid in chown_calls)
     item = ok(c.get(b + "/experiments/" + eid))
     assert item["verdict"] == "keep" and item["coding_agent_label"] == "antigravity"
     assert (
@@ -771,6 +781,17 @@ def test_e06_e11_e14_submit(live, tmp_path, mode, monkeypatch):
         assert action(c, b, eid, "reproduce")["code_commit_sha"] == item["code_commit_sha"]
         d = ok(start(c, b, sid, "candidate"))["delegation"]["id"]
         assert detail(c, b, d, "failed")["delegation"]["stop_reason"]
+
+
+def test_e06_e11_e14_submit_non_root(live, tmp_path, monkeypatch):
+    """即使开发容器是 root，也按无权切换目录属主的 CI 用户跑完整送评流程。"""
+
+    def denied(path, uid, gid):
+        raise PermissionError(1, "Operation not permitted", str(path))
+
+    monkeypatch.setattr(os, "geteuid", lambda: 1001)
+    monkeypatch.setattr(os, "chown", denied)
+    test_e06_e11_e14_submit(live, tmp_path, "cpu-science", monkeypatch)
 
 
 @pytest.mark.parametrize("mode", ["disabled", "policy", "disconnect"])

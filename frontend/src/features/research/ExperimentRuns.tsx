@@ -13,6 +13,7 @@ import { ExperimentDialog, codeClass, Diff } from './ExperimentDialog';
 import { ResearchExperimentResult } from './ExperimentResult';
 
 import { CodeFiles, FailureCard, isLive, isLog, RunLogs, RunMeta } from './RuntimeRun';
+import { agentLabel } from './codingBridgeApi';
 import { ExportCard } from './ExperimentExport';
 
 export const panel='grid min-w-0 gap-3.5 rounded-2xl border border-line bg-white px-5 py-[18px] max-md:p-3.5';
@@ -26,7 +27,8 @@ export function Subtabs({names,current,select}:{names:string[];current:number;se
 }
 function Status({run:r}:{run:Attempt}){
   return <span className="flex flex-wrap gap-1"><StatusPill tone={r.status==='awaiting_approval'?'warning':'neutral'}>{labels[r.status]??'待核对'}</StatusPill>
-    {r.verdict && <StatusPill tone={r.verdict==='keep'?'success':r.verdict==='crash'?'danger':r.verdict==='needs_review'?'warning':'neutral'}>{verdicts[r.verdict]}</StatusPill>}</span>
+    {r.verdict && <StatusPill tone={r.verdict==='keep'?'success':r.verdict==='crash'?'danger':r.verdict==='needs_review'?'warning':'neutral'}>{verdicts[r.verdict]}</StatusPill>}
+    {r.code_source==='git_commit'&&r.code_commit_sha&&<span className="text-xs text-muted font-mono tabular-nums">{agentLabel(r.coding_agent_label)} {r.code_commit_sha.slice(0,8)}</span>}</span>
 }
 export function Board({series:s,selected,choose}:{series:Detail;selected?:string;choose:(id:string)=>void}){
   if(!s.leaderboard.length) return <div className="rounded-xl border border-dashed border-line p-6 text-center text-muted">
@@ -101,7 +103,7 @@ export function RunCard({series:s,id,task,version,branchArchived,taskReadonly,un
       {r.status==='unknown'&&button('acknowledge_stop','确认已停（解锁交付）')}
     </header>
     <div className={row+' text-xs text-muted'}>
-      {new Date(r.created_at).toLocaleString()}{r.exit_code!=null && ' · 退出码 '+r.exit_code}
+      {new Date(r.created_at).toLocaleString('zh-CN')}{r.exit_code!=null && ' · 退出码 '+r.exit_code}
       {r.reproduced_from && ' · 复现自 #'+s?.leaderboard.find(x=>x.id===r.reproduced_from)?.iteration_no}
       <Link to={`${root}?tab=map&branch=${encodeURIComponent(r.branch_id)}&revision=${encodeURIComponent(r.source_revision_id)}`} state={back}>固定研究版本 ↗</Link>
       {r.evidence_id && <Link to={root+'/evidence/'+encodeURIComponent(r.evidence_id)} state={back}>查看实验回执和全部指标 ↗</Link>}

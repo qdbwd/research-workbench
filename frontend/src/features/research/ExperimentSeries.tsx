@@ -1,4 +1,9 @@
-import { useRef, useState } from 'react';
+import { CodingCard, CodingHistory, applied, pendingQuestion } from './CodingCard';
+import { CodingDialog } from './CodingDialog';
+import { active, blocked, useCoding, type Delegation } from './codingBridgeApi';
+import { SystemLink } from './CodingFields';
+import { Terminal } from 'lucide-react';
+import { useId, useRef, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { LockKeyhole, ShieldCheck, RotateCcw } from 'lucide-react';
 import { Button } from '../../shared/ui/Button';
@@ -58,7 +63,32 @@ export function SeriesDetail({series:s,attempt,...controls}:Controls & {series:D
   const runTarget=useRef<HTMLDivElement>(null);
   const archived=s.status==='archived', draft=s.status==='draft', loop=s.auto_loop_config;
   const stop=archiveReason(branchArchived,archived);
-  const locked=stop||(taskReadonly?taskReadonlyReason:'');
+  const coding=useCoding(task.id,s.branch_id,s.id);
+  const [create,showCreate]=useState<{previous?:Delegation}>();
+  const codingId=useId();
+  const loadErrorId=codingId+'-error';
+  const enabled=coding.status?.feature_enabled===true;
+  const items=enabled?coding.items:[];
+  const current=items.find(active);
+  const inProgress=!!current||enabled&&coding.status?.active_delegations.some(d=>d.series_id===s.id);
+  const inProgressReason=inProgress?'本系列当前已有进行中的外部协同编码，完成后可发起下一轮或归档。':'';
+  const readonly=stop||(taskReadonly?taskReadonlyReason:'');
+  const locked=readonly||inProgressReason;
+  const codingReason=locked||coding.error||(loop.enabled?'请先结束自动迭代。':blocked(coding.status));
+  const described=inProgress?codingId:undefined;
+  const proposals=items.filter(d=>d.status==='awaiting_approval');
+  const latest=items.find(d=>!active(d)&&d.status!=='awaiting_approval');
+  const showLast=latest&&!current&&!proposals.length&&!archived&&latest.status!=='discarded'
+    &&(latest.repo_role==='verifier')===draft&&(!applied(latest,s)||!!latest.applied_experiment_id);
+  const cards=[...(current?[current]:[]),...proposals,...(showLast?[latest]:[])];
+  const history=items.filter(d=>!active(d)&&d.status!=='awaiting_approval'&&(!cards.includes(d)||applied(d,s)));
+  const questions=(d:Delegation)=>coding.details.find(x=>x.delegation.id===d.id)?.clarifications??[];
+  // 一个系列可能同时有在途编码和待批提议，优先让用户处理阻塞当前编码的请求。
+  const urgent=cards.find(d=>d.status==='awaiting_permission'||pendingQuestion(questions(d))
+    ||d.status==='awaiting_approval'||d.status==='completed'&&!applied(d,s));
+  const entryReasonId=coding.error&&!locked?loadErrorId:codingId;
+  const entry=enabled&&<Button compact className="max-md:min-h-9" variant="secondary" disabled={!!codingReason} aria-describedby={codingReason?entryReasonId:undefined} onClick={()=>showCreate({})}><Terminal aria-hidden="true" size={14}/>{draft?'外部协同编写裁判':'外部协同编写实验'}</Button>;
+  const codingHint=enabled&&codingReason&&entryReasonId===codingId&&<div id={codingId} className="text-xs text-muted">{codingReason} {!locked&&!loop.enabled&&<SystemLink/>}</div>;
   const unknown=s.leaderboard.find(run=>run.status==='unknown');
   const hasUnknown=Boolean(unknown)||count(s,['unknown'])>0;
   const runBlock=hasUnknown?'存在未知状态的实验。请核对执行器是否已停止，并确认已停后再开启自动迭代。'
@@ -82,7 +112,7 @@ export function SeriesDetail({series:s,attempt,...controls}:Controls & {series:D
   const {primary_metric,direction,seed,constraints}=s.metric_spec;
   const base=s.best_summary;
   const nodeLink=researchPath(task.id)+'?'+new URLSearchParams({tab:'map',node:s.target_node_id,branch:s.branch_id});
-  const edit=(label:string,section:DraftSection)=><Button compact variant="secondary" disabled={!!locked} title={locked} onClick={()=>setAction('edit',section)}>{label}</Button>;
+  const edit=(label:string,section:DraftSection)=><Button compact variant="secondary" disabled={!!locked} aria-describedby={described} title={locked} onClick={()=>setAction('edit',section)}>{label}</Button>;
   const counts='有效轮 '+(loop.used_valid_runs??0)+'/'+loop.max_valid_runs+' · 总执行 '+(loop.used_total_executions??0)+'/'+loop.max_total_executions;
   return <div className="grid min-w-0 gap-3.5">
     <section className={panel}>
@@ -91,10 +121,12 @@ export function SeriesDetail({series:s,attempt,...controls}:Controls & {series:D
         {!!judge&&<StatusPill tone="warning"><LockKeyhole size={12}/> {judge} 份仅裁判可见真值</StatusPill>}
       </div>
       <div className={row+' justify-between'}><h2 className="m-0 text-[15.5px] font-semibold">{s.title}</h2>
-        <div className={row}><Button compact disabled={!!start} title={start} onClick={()=>setAction('start')}>{loop.enabled?'自动迭代运行中':'开启有界自动迭代'}</Button>
-          <Button compact variant="secondary" title={archive} disabled={!!archive} onClick={()=>setAction('archive')}>归档系列</Button>
+        <div className={row}>{!draft&&entry}<Button compact variant={urgent||draft?'secondary':'primary'} aria-describedby={described} disabled={!!start} title={start} onClick={()=>setAction('start')}>{loop.enabled?'自动迭代运行中':'开启有界自动迭代'}</Button>
+          <Button compact variant="secondary" title={archive} aria-describedby={described} disabled={!!archive} onClick={()=>setAction('archive')}>归档系列</Button>
           <Link className="text-xs" to={nodeLink}>前往研究地图节点 ↗</Link></div>
       </div>
+      {!draft&&codingHint}
+      {coding.error&&(!create||!enabled||locked)&&<div id={loadErrorId} role="alert" className="text-xs text-control">{coding.error} <Button compact variant="secondary" onClick={coding.refresh}>重试</Button></div>}
       {showRunBlock&&<div className={warning+' '+row}>
         <span role="status" className="min-w-0 flex-1">{hasUnknown&&stop?'存在未知状态的实验。当前为只读，不能确认已停。':runBlock}</span>
         {unknown&&<Button compact variant="secondary" onClick={showUnknown}>查看{unknownLabel}{!stop&&'并确认已停'}</Button>}
@@ -106,11 +138,11 @@ export function SeriesDetail({series:s,attempt,...controls}:Controls & {series:D
         <div><dt>硬约束护栏</dt><dd className="max-h-24 overflow-auto">{constraints.map(c=>c.metric+' '+c.op+' '+c.value).join(' 且 ')||'无额外硬约束'}</dd></div>
         <div><dt>当前最佳基线 / 单轮超时</dt><dd>{base?'#'+base.iteration_no+' · '+base.metrics?.primary_value:'尚无基线'} · 上限 {s.timeout_seconds} 秒</dd></div>
       </dl>
-      {draft && <div className={warning}><strong>评测裁判尚未锁定（草稿态）</strong> — 请先审阅 5 要素实验设计框架、输入可见性与评测裁判。锁定后永久不可改。
-        <div className={row+' mt-2'}>{edit('修订草稿','basic')}
-          {!count(s)&&!s.leaderboard.length&&<Button compact variant="danger" disabled={!!locked} title={locked} onClick={()=>setAction('delete')}>删除空草稿</Button>}
-          <Button compact disabled={!!locked} title={locked} onClick={()=>setAction('lock')}>锁定评测裁判</Button>
-        </div></div>}
+      {draft && <div className={warning}><strong>评测裁判尚未锁定（草稿态）</strong> — 请先审阅 5 要素实验设计框架、输入可见性与评测裁判。锁定后永久不可改。{s.verifier_commit_sha&&<>（已采纳外部编写的裁判改动快照 <code>{s.verifier_commit_sha.slice(0,8)}</code>）</>}
+        <div className={row+' mt-2'}>{edit('修订草稿','basic')}{entry}
+          {!count(s)&&!s.leaderboard.length&&<Button compact variant="danger" aria-describedby={described} disabled={!!locked} title={locked} onClick={()=>setAction('delete')}>删除空草稿</Button>}
+          <Button compact variant={urgent?'secondary':'primary'} aria-describedby={described} disabled={!!locked} title={locked} onClick={()=>setAction('lock')}>锁定评测裁判</Button>
+        </div>{codingHint}</div>}
       {archived && <div className={neutral}>该实验系列已归档（严格只读）。可查看和导出历史记录，不能再提交、复现或开启自动迭代。</div>}
       {(loop.enabled||loop.stop_reason)&&<div className={loop.enabled?green:neutral}>
         {loop.enabled?<><div className={row}><strong>有界自动迭代运行中</strong>
@@ -121,6 +153,10 @@ export function SeriesDetail({series:s,attempt,...controls}:Controls & {series:D
           {!locked&&<Button compact variant="secondary" disabled={!!start} title={start} onClick={()=>setAction('start')}><RotateCcw size={13}/>重新开启</Button>}</div>}
         <Budget series={s}/>
       </div>}
+      {coding.status&&cards.map(d=><CodingCard key={d.id} job={d} series={s} questions={questions(d)} version={task.control_version}
+        status={coding.status!} secondary={urgent!==d} reason={readonly||coding.error||(active(d)?'':inProgressReason)} unavailable={unavailable}
+        reasonId={!readonly&&coding.error?loadErrorId:undefined} onConflict={refresh} refresh={coding.refresh} retry={previous=>showCreate({previous})}/>)}
+      <CodingHistory items={history} series={s}/>
       <Subtabs names={['指标榜单与运行详情（'+s.leaderboard.length+'）','实验设计框架'+(s.design_plan?'（5 要素）':'（早期兼容）'),'评测裁判源码 (verifier.py)',(s.asset_mounts===undefined?'只读输入清单（':'只读输入与挂载资产（')+total+(judge?' · 含真值':'')+'）']} current={tab} select={setTab}/>
       {tab===0&&<Board series={s} selected={selected?.id} choose={choose}/>}
       {tab===1&&<>
@@ -160,7 +196,9 @@ export function SeriesDetail({series:s,attempt,...controls}:Controls & {series:D
     {tab===0&&selected&&<div ref={runTarget} className="min-w-0 scroll-mt-3">
       <RunCard key={selected.id} {...controls} series={s} id={selected.id}/>
     </div>}
-    {action&&<ExperimentDialog series={s} task={task} action={action} focusSection={dialog?.focusSection} disabled={action==='start'?start:action==='archive'?archive:action==='stop'?stop:locked} onConflict={refresh}
+    {create&&enabled&&coding.status&&<CodingDialog task={task} series={s} status={coding.status}
+      previous={create.previous} close={()=>showCreate(undefined)} reason={codingReason} reasonId={coding.error&&!locked?loadErrorId:undefined} onConflict={refresh} refresh={coding.refresh}/>}
+    {action&&<ExperimentDialog codingError={coding.error} codingStatus={coding.error?undefined:coding.status} series={s} task={task} action={action} focusSection={dialog?.focusSection} disabled={action==='start'?start:action==='archive'?archive:action==='stop'?stop:locked} onConflict={refresh}
       onClose={()=>setAction(undefined)} onSuccess={()=>{
         setAction(undefined);
         if(action==='lock') setTab(0);

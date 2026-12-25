@@ -1,19 +1,29 @@
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { SystemPage } from './SystemPage';
 
+const disabledBridge = {
+  feature_enabled: false,
+  configured: false,
+  bridge: null,
+  active_delegations: [],
+  active_acp_count: 0,
+};
+
 it('keeps unavailable backups explicit', async () => {
   vi.stubGlobal('fetch', async (url: string) =>
     Response.json(
-      url.includes('settings')
-        ? settings
-        : url.includes('model-health')
-          ? empty
-          : url.includes('readiness')
-            ? payload
-            : { available: false, detail: '备份目录不可用' },
+      url === '/api/coding-bridge'
+        ? disabledBridge
+        : url.includes('settings')
+          ? settings
+          : url.includes('model-health')
+            ? empty
+            : url.includes('readiness')
+              ? payload
+              : { available: false, detail: '备份目录不可用' },
     ),
   );
   render(
@@ -75,9 +85,7 @@ const backups = {
       format: '3',
       status: 'verified',
       detail: '已发布清单并通过隔离恢复校验',
-      operations: [
-        { id: 'op1', kind: 'backup', state: 'complete', phase: 'complete', database: '' },
-      ],
+      operations: [{ id: 'op1', kind: 'backup', state: 'complete', phase: 'complete', database: '' }],
       restore: { checked: true, passed: true, failed_checks: [], database: 'restore_b1' },
     },
     {
@@ -106,13 +114,15 @@ it('shows layered readiness, refreshes on a bounded interval and lists backup re
     .fn()
     .mockImplementation(async (url: string) =>
       Response.json(
-        url.includes('model-health')
-          ? empty
-          : url.includes('settings')
-            ? settings
-            : String(url).includes('/api/readiness')
-              ? payload
-              : backups,
+        url === '/api/coding-bridge'
+          ? disabledBridge
+          : url.includes('model-health')
+            ? empty
+            : url.includes('settings')
+              ? settings
+              : String(url).includes('/api/readiness')
+                ? payload
+                : backups,
       ),
     );
   vi.stubGlobal('fetch', fetcher);
@@ -123,9 +133,7 @@ it('shows layered readiness, refreshes on a bounded interval and lists backup re
   );
   await act(async () => {});
 
-  expect(
-    screen.getByRole('heading', { name: /总体状态：基础就绪，执行未就绪/ }),
-  ).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: /总体状态：基础就绪，执行未就绪/ })).toBeInTheDocument();
   expect(screen.getByText(/迁移版本表缺失/)).toBeInTheDocument();
   expect(screen.getByText(/Worker 未启动或已停止/)).toBeInTheDocument();
   expect(screen.getByText('2 个')).toBeInTheDocument();
@@ -135,7 +143,9 @@ it('shows layered readiness, refreshes on a bounded interval and lists backup re
   expect(screen.getByText('未完成')).toHaveClass('text-[#a03e36]');
   expect(screen.queryByRole('link', { name: '长期记忆' })).not.toBeInTheDocument();
   const calls = (path: string) => fetcher.mock.calls.filter(([url]) => url.includes(path)).length;
-  expect(fetcher).toHaveBeenCalledTimes(4);
+  expect(fetcher).toHaveBeenCalledTimes(5);
+  expect(calls('/api/coding-bridge')).toBe(1);
+  expect(fetcher.mock.calls.filter(([url]) => url !== '/api/coding-bridge')).toHaveLength(4);
   expect(calls('model-health?window=24h')).toBe(1);
   expect(screen.getByText(/未开启（仅本机免登）/)).toBeVisible();
   expect(screen.getByText(/请求限流.*已开启/)).toBeVisible();
@@ -146,7 +156,9 @@ it('shows layered readiness, refreshes on a bounded interval and lists backup re
     expect(screen.getByText(name).parentElement?.querySelector('svg')).toBeTruthy();
 
   await act(() => vi.advanceTimersByTimeAsync(5000));
-  expect(fetcher).toHaveBeenCalledTimes(6);
+  expect(fetcher).toHaveBeenCalledTimes(8);
+  expect(calls('/api/coding-bridge')).toBe(2);
+  expect(fetcher.mock.calls.filter(([url]) => url !== '/api/coding-bridge')).toHaveLength(6);
   for (const path of ['readiness', 'maintenance/backups']) expect(calls(path)).toBe(2);
   expect(calls('model-health')).toBe(1);
   for (const name of ['近 7 天', '重新检查']) {
@@ -181,13 +193,15 @@ it('displays idle heartbeat neutrally instead of error when worker is ready with
       .fn()
       .mockImplementation(async (url: string) =>
         Response.json(
-          url.includes('model-health')
-            ? empty
-            : url.includes('settings')
-              ? settings
-              : String(url).includes('/api/readiness')
-                ? readyPayload
-                : backups,
+          url === '/api/coding-bridge'
+            ? disabledBridge
+            : url.includes('model-health')
+              ? empty
+              : url.includes('settings')
+                ? settings
+                : String(url).includes('/api/readiness')
+                  ? readyPayload
+                  : backups,
         ),
       ),
   );
@@ -200,8 +214,8 @@ it('displays idle heartbeat neutrally instead of error when worker is ready with
   expect(screen.getByText('空闲')).toBeInTheDocument();
   expect(screen.queryByText('未就绪')).not.toBeInTheDocument();
 });
-it('retries a failed aggregate, filters 20 records and keeps backup failures visible', async () => {
-  let first = true;
+it('P1-2 retries a failed aggregate, filters 20 records and keeps backup failures visible', async () => {
+  let healthCalls = 0;
   const categories = [
     'timeout',
     'stream_interrupted',
@@ -212,6 +226,7 @@ it('retries a failed aggregate, filters 20 records and keeps backup failures vis
     'upstream_5xx',
   ];
   vi.stubGlobal('fetch', async (url: string) => {
+    if (url === '/api/coding-bridge') return Response.json(disabledBridge);
     if (url.includes('settings')) return Response.json(settings);
     if (url.includes('readiness')) return Response.json(payload);
     if (url.includes('backups'))
@@ -219,27 +234,36 @@ it('retries a failed aggregate, filters 20 records and keeps backup failures vis
         ...backups,
         items: [{ ...backups.items[0], restore: { failed_checks: ['checksum'] } }],
       });
-    if (first) {
-      first = false;
-      return Response.json({ detail: '不可用' }, { status: 503 });
+    if (url.includes('model-health')) {
+      healthCalls++;
+      if (healthCalls === 1) {
+        return Response.json({ detail: '不可用' }, { status: 503 });
+      }
+      return Response.json({
+        ...empty,
+        recent_failures: Array.from({ length: 20 }, (_, id) => ({
+          id,
+          model: 'x'.repeat(200),
+          error_summary: '失败项目' + id,
+          error_category: categories[id % 7],
+        })),
+      });
     }
-    return Response.json({
-      ...empty,
-      recent_failures: Array.from({ length: 20 }, (_, id) => ({
-        id,
-        model: 'x'.repeat(200),
-        error_summary: '失败项目' + id,
-        error_category: categories[id % 7],
-      })),
-    });
+    throw new Error('未识别的系统请求 ' + url);
   });
   render(
     <MemoryRouter>
       <SystemPage />
     </MemoryRouter>,
   );
-  fireEvent.click(await screen.findByRole('button', { name: '重试' }));
-  expect(await screen.findAllByText(/^失败项目/)).toHaveLength(20);
+  const health = within(await screen.findByRole('region', { name: '访问保护与模型服务稳定性' }));
+  await act(async () => {});
+  expect(healthCalls).toBe(1);
+  expect(health.queryAllByText(/^失败项目/)).toHaveLength(0);
+  expect(health.getByText(/模型稳定性指标读取失败/)).toBeVisible();
+  fireEvent.click(health.getByRole('button', { name: '重试' }));
+  expect(await health.findAllByText(/^失败项目/)).toHaveLength(20);
+  expect(healthCalls).toBe(2);
   fireEvent.click(screen.getByRole('switch', { name: '仅看严重失败' }));
   expect(screen.getAllByText(/^失败项目/)).toHaveLength(12);
   expect(screen.getByText(/checksum/)).toBeVisible();

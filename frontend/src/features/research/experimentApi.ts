@@ -17,11 +17,13 @@ type Metrics = { primary_value:number; delta_vs_baseline:number|null; values:Rec
   constraints_passed:boolean; failed_constraints:Constraint[] };
 type Asset = { name:string; bytes:number; sha256:string; storage_key:string };
 export type Limits = { max_valid_runs:number; max_total_executions:number; max_crash_retries_per_step:number; early_stop_no_improve:number };
-type Loop = Partial<Limits> & {enabled?:boolean; status?:string; stop_reason?:string|null; grant_id?:string;
+export type ExternalCoding = {allow_external_coding?:boolean;external_agent?:'antigravity'|'codex'|null;external_model?:string|null};
+type Loop = ExternalCoding & Partial<Limits> & {enabled?:boolean; status?:string; stop_reason?:string|null; grant_id?:string;
   grant_budgets?:ReturnType<typeof deriveGrantBudgets>; used_valid_runs?:number; used_total_executions?:number;
   consecutive_no_improve?:number; active_attempt_id?:string|null; pending_run_id?:string|null; agent_run_id?:string|null;
   budget_root_id?:string; crash_retries?:number; last_result?:unknown};
 export type Series = {
+  verifier_commit_sha?: string | null;
   id:string; branch_id:string; target_node_id:string; title:string; goal:string; design_plan:Design|null;
   runner_kind:'python-sandbox-v1'|'provisioner-v1'; runtime_profile:string; verifier_mode:Mode; asset_mounts:Mount[]; status:'draft'|'locked'|'archived'; timeout_seconds:number;
   metric_spec:MetricSpec; verifier_sha256:string; baseline_experiment_id:string|null;
@@ -32,6 +34,8 @@ export type Series = {
 };
 export type Detail = Series & {ruled_out:string; verifier_script:string; leaderboard:Attempt[]};
 export type Attempt = {
+  code_source?: 'pg_inline' | 'git_commit'; code_commit_sha?: string | null;
+  coding_delegation_id?: string | null; coding_agent_label?: string | null;
   runtime_profile:string; runtime_image_digest:string|null; verifier_mode:string; helper_files:Helper[];
   queue_pool:string|null; queue_position:number|null; execution_stage:Stage|null; failure_category:string|null; failure_hint:string|null; export_summary:SavedExport|null;
   series_id:string|null; legacy:boolean; target_node_id:string|null; iteration_no:number|null;
@@ -72,7 +76,7 @@ export type Attempts = {enabled:boolean; items:Attempt[]};
 export type Patch = Partial<Pick<Detail,'title'|'goal'|'metric_spec'|'timeout_seconds'|'verifier_script'> & {
   runtime_profile:string; verifier_mode:Mode; asset_mounts:MountInput[]; design_plan:Design; input_visibilities:Record<string,Visibility>}>;
 export type RunAction = 'approve'|'reject'|'cancel'|'reproduce'|'acknowledge_stop'|'record_ruled_out'|'review_verdict';
-export type Command = {url:string; method?:'DELETE'|'PATCH'|'POST'; body:Patch | {action:'start'|'stop'} & Partial<Limits>
+export type Command = {url:string; method?:'DELETE'|'PATCH'|'POST'; body:Patch | {action:'start'|'stop'} & ExternalCoding & Partial<Limits>
   | {action:RunAction; reason?:string; verdict_choice?:'keep'|'discard'; expected_revision_id:string}};
 export function execute(command:Command, operation_id:string, version:number, signal:AbortSignal) {
   // 自动迭代使用独立授权，后端拒收任务控制版本。
@@ -120,6 +124,9 @@ export function parseInteger(text:string,min:number,max:number,label:string) {
     throw new Error(label+'须为 '+min+' 至 '+max+' 之间的整数。');
   return n;
 }
+export function isExperimentUpdate(kind:string) {
+  return kind==='research_experiment_updated'||kind==='coding_delegation_updated'||kind==='coding_clarification_updated';
+}
 export type ExperimentEvent = {task_id:string;branch_id:string;series_id:string|null;status:string};
 const eventName='workbench:experiment';
 export function isExperimentEvent(data:unknown):data is ExperimentEvent {
@@ -157,7 +164,7 @@ export function useExperimentStream(chat?:string|null) {
       stream.addEventListener('conversation',event=>{
         if(controller.signal.aborted) return;
         const item=JSON.parse(event.data);
-        if(item.kind==='research_experiment_updated' && isExperimentEvent(item.data)) publishExperiment(item.data);
+        if(isExperimentUpdate(item.kind) && isExperimentEvent(item.data)) publishExperiment(item.data);
       });
       stream.addEventListener('closed',()=>stream?.close());
     }).catch(()=>{ /* 切换会话或离线时由列表刷新兜底。 */ });
