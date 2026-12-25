@@ -1065,3 +1065,59 @@ def test_e04_tampered_role_and_locked_verifier(scenario):
         assert c.get(path, headers=h).status_code == 403
         ok(post(c, b + D + d + "/action", action="cancel"))
         assert not relay.cache(s).exists(relay.PREFIX + "git:" + d)
+
+
+def test_e04_uvloop_fast_exit_stdin_race(tmp_path, monkeypatch):
+    """uvloop 下 git http-backend 先于 feed() 退出时，GET 空请求与早退 POST 均不得抛 RuntimeError 500。"""
+    import asyncio
+
+    uvloop = pytest.importorskip("uvloop")
+    from fastapi import HTTPException
+
+    from knowledgeops_agent.coding_bridge.git_http import backend
+    from knowledgeops_agent.research.git_code_source import ENV, CodingRepoStore
+
+    store = CodingRepoStore(tmp_path)
+    sid = str(uuid4())
+    store.ensure(sid, "verifier", "score = 1\n")
+    folder = tmp_path / "experiment-repos" / sid
+
+    orig_exec = asyncio.create_subprocess_exec
+
+    async def delayed_exec(*args, **kwargs):
+        proc = await orig_exec(*args, **kwargs)
+        await proc.wait()
+        return proc
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", delayed_exec)
+
+    async def run():
+        get_env = {
+            **ENV,
+            "GIT_PROJECT_ROOT": str(folder),
+            "GIT_HTTP_EXPORT_ALL": "1",
+            "PATH_INFO": "/verifier.git/info/refs",
+            "REQUEST_METHOD": "GET",
+            "REMOTE_USER": "bridge",
+            "REMOTE_ADDR": "127.0.0.1",
+            "QUERY_STRING": "service=git-upload-pack",
+            "CONTENT_TYPE": "",
+            "CONTENT_LENGTH": "0",
+        }
+        body = await backend(get_env, bytearray())
+        assert b"refs/heads/main" in body
+
+        # 模拟早退 POST（如请求无效路径触发 git http-backend 直接返回 Status: 404/403 并退出）
+        post_env = {
+            **get_env,
+            "PATH_INFO": "/missing.git/git-upload-pack",
+            "REQUEST_METHOD": "POST",
+            "QUERY_STRING": "",
+            "CONTENT_TYPE": "application/x-git-upload-pack-request",
+            "CONTENT_LENGTH": "4",
+        }
+        with pytest.raises(HTTPException) as err:
+            await backend(post_env, bytearray(b"0000"))
+        assert err.value.status_code == 403
+
+    uvloop.run(run())

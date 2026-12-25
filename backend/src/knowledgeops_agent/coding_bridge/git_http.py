@@ -65,11 +65,12 @@ def authorize(svc, auth, sid, role, scope):
 
 
 async def backend(env, data):
+    # 无请求体（如 GET info/refs）直接接 DEVNULL，避免 uvloop 下子进程先退出关闭 stdin 管道引发 RuntimeError。
     proc = await asyncio.create_subprocess_exec(
         "git",
         "http-backend",
         env=env,
-        stdin=-1,
+        stdin=-1 if data else asyncio.subprocess.DEVNULL,
         stdout=-1,
         stderr=asyncio.subprocess.DEVNULL,
         start_new_session=True,
@@ -77,13 +78,21 @@ async def backend(env, data):
     try:
 
         async def feed():
+            if not proc.stdin:
+                return
             try:
-                proc.stdin.write(data)
-                await proc.stdin.drain()
+                if not proc.stdin.is_closing():
+                    proc.stdin.write(data)
+                    await proc.stdin.drain()
             except (BrokenPipeError, ConnectionResetError):
                 pass  # 后续以 Git 的退出码/输出决定请求结果。
+            except RuntimeError:
+                # uvloop 子进程早退关闭 WriteUnixTransport 后写入会抛 RuntimeError；仅当管道已关闭时忽略。
+                if not proc.stdin.is_closing():
+                    raise
             finally:
-                proc.stdin.close()
+                if not proc.stdin.is_closing():
+                    proc.stdin.close()
 
         async def receive():
             buf = bytearray()
