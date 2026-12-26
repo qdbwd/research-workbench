@@ -12,6 +12,27 @@ const disabledBridge = {
   active_acp_count: 0,
 };
 
+it.each([true, false, undefined, 'true'])('ACP 仅在宿主机明确上报 true 时只读展示自动放行（%s）', async (flag) => {
+  const bridge = {
+    label: '离线主机', online: true, status: 'online', default_agent: 'antigravity',
+    max_concurrent_acp: 1, default_timeout_seconds: 900, max_auto_clarify_rounds: 10,
+    capabilities: { auto_approve: flag },
+  };
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url === '/api/coding-bridge')
+      return Response.json({ ...disabledBridge, feature_enabled: true, configured: true, bridge });
+    if (url.includes('settings')) return Response.json(settings);
+    if (url.includes('model-health')) return Response.json(empty);
+    return Response.json(url.includes('readiness') ? payload : backups);
+  });
+  render(<MemoryRouter><SystemPage /></MemoryRouter>);
+  const guard = (await screen.findByText('运行与并发护栏')).nextElementSibling!;
+  expect(guard).toHaveTextContent('16 GB 单机默认 1');
+  if (flag === true) expect(guard).toHaveTextContent(/· 权限模式：宿主机自动放行$/);
+  else expect(guard).not.toHaveTextContent('宿主机自动放行');
+  expect(guard.childElementCount).toBe(0);
+});
+
 it('keeps unavailable backups explicit', async () => {
   vi.stubGlobal('fetch', async (url: string) =>
     Response.json(

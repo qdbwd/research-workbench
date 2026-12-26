@@ -171,6 +171,7 @@ function ExperimentsScreen({taskId,branchId,embedded=false,onChanged}:{taskId:st
         </aside>}
         {task.data&&historical?<RunCard {...controls} task={task.data} id={historical.id} key={historical.id}/>:
           task.data&&s?<SeriesDetail {...controls} series={s} task={task.data} key={s.id} attempt={attempt??undefined}/>:
+          task.data&&current&&!s&&!detail.error?<div className={panel} role="status">正在读取实验系列详情…</div>:
           !current&&list.data&&!list.loading&&<div className={panel}>暂无实验系列。可在研究地图节点点击「在对话中发起实验」，或在研发对话中让助手起草实验系列。</div>}
       </div>}
     </section>

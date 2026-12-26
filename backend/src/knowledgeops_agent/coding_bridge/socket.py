@@ -68,6 +68,43 @@ def clean(value, n):
     return value
 
 
+def permission_text(value, limit):
+    return "" if value is None else str(value).replace("\0", "")[:limit]
+
+
+def permission_options(raw):
+    """只接收可回传的选项，缺少 kind 时不推断为允许。"""
+    options = []
+    if not isinstance(raw, list):
+        return options
+    seen = set()
+    for index, item in enumerate(raw):
+        if not isinstance(item, dict):
+            continue
+        key = item.get("optionId") or item.get("id")
+        if not isinstance(key, str):
+            continue
+        # 只展示前 16 项。其余仅核对原始 ID，防止拒绝时回传另一个允许项的 ID。
+        if index >= 16:
+            if key in seen:
+                return []
+            continue
+        option_id = permission_text(key, 128)
+        if not option_id.strip():
+            continue
+        if option_id in seen:
+            return []
+        seen.add(option_id)
+        options.append(
+            dict(
+                optionId=option_id,
+                name=permission_text(item.get("name"), 128) or option_id,
+                kind=permission_text(item.get("kind"), 128),
+            )
+        )
+    return options
+
+
 class Connection:
     def __init__(self, svc, bid):
         self.svc = svc
@@ -83,7 +120,10 @@ class Connection:
     def register(self, f):
         if f.get("type") != "bridge.register" or f["channel"] != "control":
             raise ValueError()
-        agents = f["capabilities"]["agents"]
+        capabilities = f.get("capabilities")
+        if not isinstance(capabilities, dict):
+            raise ValueError()
+        agents = capabilities.get("agents")
         if not isinstance(agents, dict) or any(not isinstance(v, dict) for v in agents.values()):
             raise ValueError()
         if not relay.lease(self.svc, self.cid, True):
@@ -100,7 +140,8 @@ class Connection:
             b.host_name = clean(f.get("host_name", ""), 128)
             b.workspace_root_hint = clean(f.get("workspace_root_hint", ""), 512)
             b.capabilities = {
-                **f["capabilities"],
+                **capabilities,
+                "auto_approve": bool(capabilities.get("auto_approve", False)),
                 "bridge_version": clean(f.get("bridge_version", ""), 64),
             }
         return control("bridge.ack", bridge_id=self.bid, server_time=db.utcnow().isoformat())
@@ -251,15 +292,16 @@ class Connection:
                     return self.fail(did, "ACP 进程异常退出。")
                 return
             root = s.info["file_store"].root
-        if (
-            not f.get("ok")
-            or not SHA.fullmatch(sha or "")
-            or sha in (d.base_commit_sha, self.heads.pop(did, None))
-        ):
-            return self.fail(did, "推送失败或无新提交。")
+        head = self.heads.pop(did, None)
+        valid = isinstance(sha, str) and SHA.fullmatch(sha) is not None
+        if f.get("error") == "no_changes" or (valid and sha in (d.base_commit_sha, head)):
+            return self.fail(did, "外部工具未修改文件，无新提交。")
+        failure = "代码推送失败或提交无效。"
+        if f.get("ok") is not True or not valid:
+            return self.fail(did, failure)
         store = CodingRepoStore(root)
         if store.head(d.series_id, d.repo_role) != sha:
-            return self.fail(did, "提交与仓库不一致。")
+            return self.fail(did, failure)
         try:
             files = store.scan(d.series_id, d.repo_role, sha, latest=True)
             error = None
@@ -363,26 +405,25 @@ class Connection:
             if "method" in p:
                 if "id" not in p:
                     return
-                if p["method"] != "session/requestPermission":
+                if p["method"] not in ("session/request_permission", "session/requestPermission"):
                     return acp(
                         did, id=p.get("id"), error={"code": -32601, "message": "unsupported"}
                     )
-                params = p["params"]
+                params = p.get("params")
                 if (
-                    d.status != "running"
+                    not isinstance(params, dict)
+                    or d.status != "running"
                     or not d.acp_session_id
                     or params.get("sessionId") != d.acp_session_id
                     or any(k == did for k, _ in self.questions.values())
+                    or not (options := permission_options(params.get("options")))
                 ):
                     return acp(did, id=p["id"], result={"outcome": {"outcome": "cancelled"}})
-                options = [
-                    {k: clean(v[k], 128) for k in ("optionId", "kind", "name")}
-                    for v in params["options"][:16]
-                ]
+                tool = params.get("toolCall")
                 d.pending_permission = dict(
                     id=p["id"],
                     options=options,
-                    title=clean(params.get("toolCall", {}).get("title", ""), 512),
+                    title=permission_text(tool.get("title"), 512) if isinstance(tool, dict) else "",
                 )
                 d.status = "awaiting_permission"
                 state.stop_loop(s, d, "外部编码请求权限确认。")

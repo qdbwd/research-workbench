@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { toolLabel } from '../../shared/toolLabels';
 import { SystemPage } from '../system/SystemPage';
 import { SeriesDetail } from './ExperimentSeries';
+import { EmbeddedResearchExperiments } from './ResearchExperimentsPage';
 import { Board } from './ExperimentRuns';
 import { publishExperiment, type Detail } from './experimentApi';
 import { CodingLiveStrip } from './CodingLiveStrip';
@@ -146,6 +147,33 @@ async function system() {
   );
   await act(async () => {});
 }
+it.each([true, false])('ACP 详情返回前显示加载占位，完成后移除（成功 %s）', async (success) => {
+  let finish!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => { finish = resolve; });
+  const { fetcher } = stub();
+  const initial = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation(async (url, opts) => {
+    if (url.endsWith('/experiment-series/s')) return pending;
+    if (url.includes('/experiments')) return Response.json({ enabled: true, items: [] });
+    if (url.includes('/map')) return Response.json({ nodes: [] });
+    if (url.endsWith('/t?branch_id=b')) return Response.json(task);
+    return initial(url, opts);
+  });
+  render(
+    <MemoryRouter initialEntries={['/research/t?tab=experiments']}>
+      <EmbeddedResearchExperiments taskId="t" branchId="b" />
+    </MemoryRouter>,
+  );
+  await screen.findByText(series.title);
+  const label = '正在读取实验系列详情…';
+  expect(screen.getByText(label)).toHaveAttribute('role', 'status');
+  await act(async () => {
+    finish(success ? Response.json(series) : Response.json({ detail: '详情读取失败' }, { status: 400 }));
+  });
+  expect(screen.queryByText(label)).toBeNull();
+  expect(screen.getByText(success ? /指标榜单与运行详情/ : /详情读取失败/)).toBeVisible();
+});
+
 it('F01 保留输入区和实验实况，复用唯一事件连接', () => {
   const chat = readFileSync('src/features/chat/ChatPage.tsx', 'utf8');
   expect(chat).toMatch(/composerContextSlot=[\s\S]*<CodingLiveStrip/);

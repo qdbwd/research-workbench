@@ -428,6 +428,7 @@ export function CodingBridgePanel({
                 默认工具 {agentLabel(b.default_agent)} · 单次超时 {b.default_timeout_seconds} 秒 ·
                 澄清熔断 {b.max_auto_clarify_rounds} 轮 · 最大同时编码 {data.active_acp_count} /{' '}
                 {b.max_concurrent_acp}（16 GB 单机默认 1）
+                {b.capabilities?.auto_approve === true && ' · 权限模式：宿主机自动放行'}
               </dd>
             </div>
           </dl>

@@ -12,6 +12,8 @@ from uuid import uuid4
 import pytest
 from starlette.websockets import WebSocketDisconnect
 from test_exec53 import (
+    AGENTS,
+    B,
     D,
     ask,
     connect,
@@ -42,6 +44,185 @@ from knowledgeops_agent.coding_bridge import clarification, relay, state
 from knowledgeops_agent.coding_bridge import socket as server
 from knowledgeops_agent.persistence import models as db
 from knowledgeops_agent.research.git_code_source import CodingRepoStore, git
+
+
+@pytest.mark.parametrize("method", ["session/request_permission", "session/requestPermission"])
+def test_acp_fix_cancel_bad_permission_on_same_socket(scenario, method):
+    c, _, b, _, _, sid, _ = scenario
+    with connect(c, pair(c)) as w:
+        did, _, _ = running(w, c, b, sid)
+        for params in (
+            None,
+            [],
+            {"sessionId": did},
+            {"sessionId": did, "options": {}},
+            {"sessionId": did, "options": []},
+            {"sessionId": did, "options": [None, {}, {"id": "\0"}]},
+            {"sessionId": "wrong", "options": [{"id": "yes"}]},
+        ):
+            rpc(w, did, id=42, method=method, params=params)
+            assert w.receive_json()["payload"] == {
+                "jsonrpc": "2.0",
+                "id": 42,
+                "result": {"outcome": {"outcome": "cancelled"}},
+            }
+        detail(c, b, did, "running")
+
+
+@pytest.mark.parametrize("suffix,position", [("b", 2), ("\0", 2), ("b", 17)])
+def test_acp_fix_permission_id_collision(scenario, suffix, position):
+    """拒绝项清洗后的 ID 不得指向另一个原始允许项，包括展示范围以外的项。"""
+    c, _, b, _, _, sid, _ = scenario
+    with connect(c, pair(c)) as w:
+        did, _, _ = running(w, c, b, sid)
+        key = "a" * 128
+        options = [
+            dict(id=key + suffix, kind="reject_once"),
+            *(dict(id=str(i)) for i in range(position - 2)),
+            dict(optionId=key, kind="allow_once"),
+        ]
+        rpc(
+            w, did, id=45, method="session/request_permission",
+            params=dict(sessionId=did, options=options),
+        )
+        # 用后续请求界定响应顺序，避免旧实现挂起等人审批时测试永久阻塞。
+        rpc(w, did, id=46, method="unknown")
+        reply = w.receive_json()["payload"]
+        assert reply["id"] == 45 and reply["result"]["outcome"] == {"outcome": "cancelled"}
+        assert w.receive_json()["payload"]["id"] == 46
+        detail(c, b, did, "running")
+
+
+def test_acp_fix_permission_on_same_socket(scenario):
+    c, _, b, _, _, sid, _ = scenario
+    with connect(c, pair(c)) as w:
+        did, _, _ = running(w, c, b, sid)
+        for tool, title in (
+            (None, ""),
+            ({}, ""),
+            ({"title": None}, ""),
+            ({"title": 123}, "123"),
+            ({"title": "执\0行" + "长" * 600}, "执行" + "长" * 510),
+        ):
+            options = [
+                {"id": "y\0es", "kind": "allow_once"},
+                {"optionId": "a\0" * 140, "kind": "b\0" * 140, "name": "c\0" * 140},
+                *({"id": str(i)} for i in range(16)),
+            ]
+            rpc(
+                w, did, id=43, method="session/request_permission",
+                params=dict(sessionId=did, toolCall=tool, options=options),
+            )
+            rpc(w, did, id=44, method="unknown")
+            reply = w.receive_json()["payload"]
+            assert reply["id"] == 44 and reply["error"]["code"] == -32601
+            pending = detail(c, b, did, "awaiting_permission")["delegation"]["pending_permission"]
+            assert pending["title"] == title and len(pending["options"]) == 16
+            assert pending["options"][:3] == [
+                dict(optionId="yes", name="yes", kind="allow_once"),
+                dict(optionId="a" * 128, kind="b" * 128, name="c" * 128),
+                dict(optionId="0", name="0", kind=""),
+            ]
+            ok(post(c, b + D + did + "/permission", decision="allow", option_id="yes"))
+            assert w.receive_json()["payload"]["result"]["outcome"] == {
+                "outcome": "selected",
+                "optionId": "yes",
+            }
+
+
+@pytest.mark.parametrize(
+    "exc,code,reason",
+    [
+        (ValueError("无新提交"), "no_changes", "外部工具未修改文件，无新提交。"),
+        (ValueError("无新提交 /private"), "collection_failed", "代码推送失败或提交无效。"),
+        (OSError("无新提交"), "collection_failed", "代码推送失败或提交无效。"),
+    ],
+)
+def test_acp_fix_collect_wire_and_reason(live, monkeypatch, exc, code, reason):
+    from rw_bridge.ws_client import Workspace
+
+    c, _, b, _, _, sid, _ = live
+    frames = []
+    collected = server.Connection.collected
+
+    def observe(self, did, frame):
+        frames.append(frame)
+        return collected(self, did, frame)
+
+    monkeypatch.setattr(Workspace, "collect", Mock(side_effect=exc))
+    monkeypatch.setattr(server.Connection, "collected", observe)
+    did = ok(start(c, b, sid))["delegation"]["id"]
+    result = detail(c, b, did, "failed")["delegation"]
+    assert frames == [server.control("workspace.collected", delegation_id=did, ok=False, error=code)]
+    assert result["stop_reason"] == reason
+
+
+@pytest.mark.parametrize("sha", ["base", "bad", "f" * 40, None])
+def test_acp_fix_collect_sha(scenario, sha):
+    c, _, b, _, _, sid, _ = scenario
+    with connect(c, pair(c)) as w:
+        did, prep, prompt = running(w, c, b, sid)
+        rpc(w, did, id=prompt["id"], result={"stopReason": "end_turn"})
+        assert w.receive_json()["type"] == "workspace.collect"
+        value = prep["base_commit_sha"] if sha == "base" else sha
+        ctl(w, did, "workspace.collected", ok=True, result_commit_sha=value)
+        reason = detail(c, b, did, "failed")["delegation"]["stop_reason"]
+        assert reason == ("外部工具未修改文件，无新提交。" if sha == "base" else "代码推送失败或提交无效。")
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_acp_fix_commands(enabled):
+    from rw_bridge import discovery
+
+    paths = dict(agy="agy", codex="codex", codex_acp="codex-acp")
+    extra = ["--dangerously-skip-permissions"] if enabled else []
+    expected = discovery.commands(paths)
+    assert expected["antigravity"] == ["agy", "acp", "--stdio"]
+    assert discovery.commands(paths, auto_approve=enabled) == {
+        "antigravity": [*expected["antigravity"], *extra],
+        "codex": expected["codex"],
+    }
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_acp_fix_host_flag_and_registration(monkeypatch, capsys, enabled):
+    from rw_bridge import cli, discovery, ws_client
+
+    paths = dict(agy="agy", codex="codex", codex_acp="codex-acp")
+    commands = Mock(wraps=discovery.commands)
+    monkeypatch.setattr(discovery, "discover", lambda: paths)
+    monkeypatch.setattr(discovery, "commands", commands)
+    monkeypatch.setattr(discovery, "version", lambda _: None)
+    ws = AsyncMock()
+    ws.recv.return_value = '{"type":"bridge.ack"}'
+    ws.__aiter__.return_value = ['{"type":"bridge.kick"}']
+    transport = AsyncMock()
+    transport.__aenter__.return_value = ws
+    monkeypatch.setattr(ws_client, "connect", Mock(return_value=transport))
+    monkeypatch.setenv("RW_BRIDGE_TOKEN", "offline-fixture")
+    monkeypatch.setattr(sys, "argv", ["rw-bridge", "run"] + (["--auto-approve"] if enabled else []))
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main()
+    assert exit_info.value.code == 0
+    commands.assert_called_once_with(paths, auto_approve=enabled)
+    registration = json.loads(ws.send.await_args.args[0])
+    assert registration["type"] == "bridge.register"
+    assert registration["capabilities"]["auto_approve"] is enabled
+    err = capsys.readouterr().err
+    assert ("宿主机自动放行" in err) is enabled
+    assert ("--dangerously-skip-permissions" in err) is enabled
+
+
+@pytest.mark.parametrize("flags,expected", [({}, False), ({"auto_approve": 1}, True)])
+def test_acp_fix_register_read_only(client, flags, expected):
+    token = pair(client)
+    with client.websocket_connect(
+        B + "/ws", headers={"Host": "localhost", "Authorization": "Bearer " + token}
+    ) as ws:
+        ws.send_json(server.control("bridge.register", capabilities=dict(agents=AGENTS, **flags)))
+        ack = ws.receive_json()
+        assert ack["type"] == "bridge.ack" and "auto_approve" not in ack
+        assert ok(client.get(B))["bridge"]["capabilities"]["auto_approve"] is expected
 
 
 def test_p01_codex_launch_and_environment(monkeypatch):

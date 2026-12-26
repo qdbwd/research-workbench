@@ -13,7 +13,7 @@ from websockets.exceptions import WebSocketException
 from . import discovery, ws_client
 
 
-async def serve(url, root, token):
+async def serve(url, root, token, auto_approve=False):
     delay = 1
     token = token.strip()
     if not token:
@@ -26,7 +26,10 @@ async def serve(url, root, token):
 
     while True:
         try:
-            if await ws_client.run_once(url, token, root, on_connected=connected) == "kicked":
+            result = await ws_client.run_once(
+                url, token, root, on_connected=connected, auto_approve=auto_approve
+            )
+            if result == "kicked":
                 print("连接已由工作台关闭，请核对配对状态。", file=sys.stderr)
                 return 0
         except (OSError, WebSocketException, TimeoutError) as exc:
@@ -39,7 +42,7 @@ async def serve(url, root, token):
         delay = min(delay * 2, 30)
 
 
-async def run(url, root, token):
+async def run(url, root, token, auto_approve=False):
     task = asyncio.current_task()
     loop = asyncio.get_running_loop()
     previous = {}
@@ -52,7 +55,7 @@ async def run(url, root, token):
         for name in ("SIGTERM", "SIGBREAK"):
             if sig := getattr(signal, name, None):
                 previous[sig] = signal.signal(sig, stop)
-        return await serve(url, root, token)
+        return await serve(url, root, token, auto_approve)
     except asyncio.CancelledError:
         return 0
     finally:
@@ -61,12 +64,17 @@ async def run(url, root, token):
 
 
 def main():
-    parser = argparse.ArgumentParser(prog="rw-bridge")
+    parser = argparse.ArgumentParser(prog="rw-bridge", allow_abbrev=False)
     parser.add_argument("action", choices=["doctor", "run"])
     parser.add_argument("--url", default="http://localhost:8787")
     parser.add_argument("--workspace-root", type=Path, default=Path.home() / "rw-workspaces")
+    parser.add_argument(
+        "--auto-approve", action="store_true", help="仅 run 可用，允许 Antigravity 跳过权限确认"
+    )
     args = parser.parse_args()
     if args.action == "doctor":
+        if args.auto_approve:
+            parser.error("--auto-approve 仅适用于 run")
         for k, path in discovery.discover().items():
             print(k, path or "未发现", discovery.version(path) or "")
         return
@@ -74,8 +82,15 @@ def main():
     token = os.environ.pop("RW_BRIDGE_TOKEN", None) or getpass.getpass("配对令牌 ")
     if not token.strip():
         parser.error("缺少令牌")
+    if args.auto_approve:
+        print(
+            "已开启宿主机自动放行模式，仅向 Antigravity 透传 --dangerously-skip-permissions。",
+            file=sys.stderr,
+        )
     try:
-        raise SystemExit(asyncio.run(run(args.url, args.workspace_root, token.strip())))
+        raise SystemExit(
+            asyncio.run(run(args.url, args.workspace_root, token.strip(), args.auto_approve))
+        )
     except KeyboardInterrupt:
         pass
 

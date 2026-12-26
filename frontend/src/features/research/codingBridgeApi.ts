@@ -31,7 +31,10 @@ export type Bridge = {
   workspace_root_hint: string | null;
   revision: number;
   online: boolean;
-  capabilities: { agents?: Partial<Record<Agent, { available: boolean; version?: string | null }>> };
+  capabilities: {
+    agents?: Partial<Record<Agent, { available: boolean; version?: string | null }>>;
+    auto_approve?: boolean;
+  };
   last_seen_at: string | null;
   revoked_at: string | null;
   created_at: string;

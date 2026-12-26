@@ -63,10 +63,12 @@ def version(path):
     return None
 
 
-def commands(paths):
+def commands(paths, *, auto_approve=False):
     result = {}
     if paths["agy"]:
         result["antigravity"] = [paths["agy"], "acp", "--stdio"]
+        if auto_approve:
+            result["antigravity"].append("--dangerously-skip-permissions")
     if paths["codex"] and paths["codex_acp"]:
         result["codex"] = [paths["codex_acp"], "-c", 'forced_login_method="chatgpt"']
     return result

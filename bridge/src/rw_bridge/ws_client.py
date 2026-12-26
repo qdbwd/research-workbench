@@ -81,12 +81,12 @@ def environment(codex):
     return env
 
 
-async def run_once(url, token, root, commands=None, *, on_connected=None):
+async def run_once(url, token, root, commands=None, *, on_connected=None, auto_approve=False):
     url = url.rstrip("/")
     uri = endpoint(url)
     paths = discovery.discover()
     if commands is None:
-        commands = discovery.commands(paths)
+        commands = discovery.commands(paths, auto_approve=auto_approve)
     agents = {
         k: dict(available=k in commands, version=discovery.version(paths[key]), models=[])
         for k, key in (("antigravity", "agy"), ("codex", "codex"))
@@ -117,7 +117,7 @@ async def run_once(url, token, root, commands=None, *, on_connected=None):
             host_name=socket.gethostname(),
             workspace_root_hint=str(Path(root).resolve()),
             bridge_version="1.0.0",
-            capabilities=dict(agents=agents),
+            capabilities=dict(agents=agents, auto_approve=bool(auto_approve)),
             active_delegation_ids=[],
         )
         if json.loads(await asyncio.wait_for(ws.recv(), 10))["type"] != "bridge.ack":
@@ -185,9 +185,13 @@ async def run_once(url, token, root, commands=None, *, on_connected=None):
                     result_summary=f"提交 {n} 个文件",
                     changed_files_count=n,
                 )
-            except Exception:
+            except Exception as exc:
+                unchanged = isinstance(exc, ValueError) and str(exc) == "无新提交"
                 await control(
-                    "workspace.collected", delegation_id=did, ok=False, error="collection failed"
+                    "workspace.collected",
+                    delegation_id=did,
+                    ok=False,
+                    error="no_changes" if unchanged else "collection_failed",
                 )
             finally:
                 await close(did, False)
