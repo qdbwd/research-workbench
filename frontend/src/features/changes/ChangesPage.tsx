@@ -9,6 +9,7 @@ import { BackLink } from '../../shared/ui/Workbench';
 import { messageOf, send, statusText, usePagedResource, useResource } from '../../shared/api/api';
 import {
   ChangeReview,
+  ExternalSource,
   Empty,
   ErrorBox,
   Loading,
@@ -73,6 +74,7 @@ export function ChangesPage() {
                   <p className="m-0 mt-1 text-xs text-muted">
                     {draft.content_removed ? '正文已清理' : draft.operations.length + ' 篇文章'} · 修订 {draft.revision}
                     {draft.proactive ? ' · 主动建议' : ''}
+                    {draft.external_source_label?.trim() && <> <ExternalSource label={draft.external_source_label}/></>}
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">

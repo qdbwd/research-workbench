@@ -1,3 +1,5 @@
+import { ExternalMcpPanel, externalSummary } from './ExternalMcpPanel';
+import { base as externalBase, type Overview } from './externalMcpApi';
 import { bridgeSummary, CodingBridgePanel } from './CodingBridgePanel';
 import { bridgeUrl, type BridgeStatus } from '../research/codingBridgeApi';
 import type { ReadinessRuntimes } from '../research/runtimeContract';
@@ -138,12 +140,16 @@ export function RuntimeRows({value:r}:{value?:ReadinessRuntimes|null}){
 export function SystemPage() {
   const [tick, setTick] = useState(0);
   const [refresh, recheck] = useState(0);
+  // 外部接入概览不随基础依赖的 5 秒轮询刷新。
+  const [externalVersion, refreshExternal] = useState(0);
+  const external = useResource<Overview>(externalBase + '/overview', externalVersion);
+  const access = externalSummary(external);
   const coding = useResource<BridgeStatus>(bridgeUrl,tick);
   const summary = bridgeSummary(coding.data,coding.error);
   const guide = useFeatureGuide('使用说明', {
-    purpose: '查看数据库、Redis、后台队列与执行器心跳等运行健康状态与近期备份核验记录，管理本机编码连接器。不领取、批准或恢复业务任务。',
+    purpose: '查看数据库、Redis、后台队列与执行器心跳等运行健康状态与近期备份核验记录，管理本机编码连接器与工作台外部接入服务。不领取、批准或恢复业务任务。',
     steps: [
-      '基础依赖、队列与备份每 5 秒检查一次。模型稳定性只在打开页面、切换时间窗、重新检查或重试时更新。',
+      '基础依赖、队列与备份每 5 秒检查一次。模型稳定性与外部接入服务只在打开页面、切换时间窗、重新检查、写操作或重试时更新。',
       '服务重启后中断的后台任务不会自动重跑，请前往「运行记录」按需手动恢复。',
     ],
   });
@@ -192,6 +198,7 @@ export function SystemPage() {
           onClick={() => {
             setTick((v) => v + 1);
             recheck((v) => v + 1);
+            refreshExternal((v) => v + 1);
           }}
         >
           <RefreshCw size={15} />
@@ -201,7 +208,7 @@ export function SystemPage() {
       {guide.panel}
       <ErrorBox message={error} />
       <p className="mt-0 mb-4 text-xs text-muted">
-        呈现系统运行条件、访问保护、模型服务稳定性、本机编码连接器与备份记录，不领取、批准或恢复业务任务。
+        呈现系统运行条件、访问保护、模型服务稳定性、本机编码连接器、工作台外部接入服务与备份记录，不领取、批准或恢复业务任务。
       </p>
       {loading && !data && <Loading />}
       {data && layers && (
@@ -396,10 +403,14 @@ export function SystemPage() {
               <RuntimeRows value={data.runtimes}/>
               <Row label="本机编码连接器" tone={summary.tone} stateLabel={summary.stateLabel}
                 detail={<>{summary.detail}{'action' in summary && <> · <a className="text-brand" href="#coding-bridge">{summary.action}</a></>}</>}/>
+              <Row label="工作台外部接入服务" tone={access.tone} stateLabel={access.label}
+                detail={<>{access.detail}{access.action && <> · <a className="text-brand" href="#external-mcp">{access.action}</a></>}</>}/>
             </section>
           </div>
 
           <CodingBridgePanel data={coding.data} error={coding.error} refresh={()=>setTick(v=>v+1)}/>
+
+          <ExternalMcpPanel resource={external} version={externalVersion} refresh={() => refreshExternal(v => v + 1)} />
 
           <section
             className="card min-w-0 rounded-xl border border-line bg-white p-5 max-md:p-4"

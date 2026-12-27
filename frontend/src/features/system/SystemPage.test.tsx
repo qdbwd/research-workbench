@@ -4,6 +4,12 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { SystemPage } from './SystemPage';
 
+const overviewPath = '/api/external-mcp/overview';
+const overview = {
+  feature_enabled: false, clients: [], endpoint_url: '/api/workbench-mcp',
+  settings: { enabled: false, default_read_rpm: 60, default_write_rpm: 15, audit_retention_days: 30, audit_max_entries: 500, revision: 1, updated_at: '' },
+  stats_24h: { total_calls: 0, blocked_calls: 0, active_clients: 0 },
+};
 const disabledBridge = {
   feature_enabled: false,
   configured: false,
@@ -19,6 +25,7 @@ it.each([true, false, undefined, 'true'])('ACP 仅在宿主机明确上报 true 
     capabilities: { auto_approve: flag },
   };
   vi.stubGlobal('fetch', async (url: string) => {
+    if (url === overviewPath) return Response.json(overview);
     if (url === '/api/coding-bridge')
       return Response.json({ ...disabledBridge, feature_enabled: true, configured: true, bridge });
     if (url.includes('settings')) return Response.json(settings);
@@ -36,7 +43,7 @@ it.each([true, false, undefined, 'true'])('ACP 仅在宿主机明确上报 true 
 it('keeps unavailable backups explicit', async () => {
   vi.stubGlobal('fetch', async (url: string) =>
     Response.json(
-      url === '/api/coding-bridge'
+      url === overviewPath ? overview : url === '/api/coding-bridge'
         ? disabledBridge
         : url.includes('settings')
           ? settings
@@ -135,7 +142,7 @@ it('shows layered readiness, refreshes on a bounded interval and lists backup re
     .fn()
     .mockImplementation(async (url: string) =>
       Response.json(
-        url === '/api/coding-bridge'
+        url === overviewPath ? overview : url === '/api/coding-bridge'
           ? disabledBridge
           : url.includes('model-health')
             ? empty
@@ -164,9 +171,10 @@ it('shows layered readiness, refreshes on a bounded interval and lists backup re
   expect(screen.getByText('未完成')).toHaveClass('text-[#a03e36]');
   expect(screen.queryByRole('link', { name: '长期记忆' })).not.toBeInTheDocument();
   const calls = (path: string) => fetcher.mock.calls.filter(([url]) => url.includes(path)).length;
-  expect(fetcher).toHaveBeenCalledTimes(5);
+  expect(fetcher).toHaveBeenCalledTimes(6);
+  expect(calls(overviewPath)).toBe(1);
   expect(calls('/api/coding-bridge')).toBe(1);
-  expect(fetcher.mock.calls.filter(([url]) => url !== '/api/coding-bridge')).toHaveLength(4);
+  expect(fetcher.mock.calls.filter(([url]) => url !== '/api/coding-bridge' && url !== overviewPath)).toHaveLength(4);
   expect(calls('model-health?window=24h')).toBe(1);
   expect(screen.getByText(/未开启（仅本机免登）/)).toBeVisible();
   expect(screen.getByText(/请求限流.*已开启/)).toBeVisible();
@@ -177,15 +185,18 @@ it('shows layered readiness, refreshes on a bounded interval and lists backup re
     expect(screen.getByText(name).parentElement?.querySelector('svg')).toBeTruthy();
 
   await act(() => vi.advanceTimersByTimeAsync(5000));
-  expect(fetcher).toHaveBeenCalledTimes(8);
+  expect(fetcher).toHaveBeenCalledTimes(9);
+  expect(calls(overviewPath)).toBe(1);
+  expect(calls('/api/external-mcp/audit')).toBe(0);
   expect(calls('/api/coding-bridge')).toBe(2);
-  expect(fetcher.mock.calls.filter(([url]) => url !== '/api/coding-bridge')).toHaveLength(6);
+  expect(fetcher.mock.calls.filter(([url]) => url !== '/api/coding-bridge' && url !== overviewPath)).toHaveLength(6);
   for (const path of ['readiness', 'maintenance/backups']) expect(calls(path)).toBe(2);
   expect(calls('model-health')).toBe(1);
   for (const name of ['近 7 天', '重新检查']) {
     fireEvent.click(screen.getByRole('button', { name }));
     await act(async () => {});
   }
+  expect(calls(overviewPath)).toBe(2);
   expect(calls('model-health?window=7d')).toBe(2);
 });
 
@@ -214,7 +225,7 @@ it('displays idle heartbeat neutrally instead of error when worker is ready with
       .fn()
       .mockImplementation(async (url: string) =>
         Response.json(
-          url === '/api/coding-bridge'
+          url === overviewPath ? overview : url === '/api/coding-bridge'
             ? disabledBridge
             : url.includes('model-health')
               ? empty
@@ -247,6 +258,7 @@ it('P1-2 retries a failed aggregate, filters 20 records and keeps backup failure
     'upstream_5xx',
   ];
   vi.stubGlobal('fetch', async (url: string) => {
+    if (url === overviewPath) return Response.json(overview);
     if (url === '/api/coding-bridge') return Response.json(disabledBridge);
     if (url.includes('settings')) return Response.json(settings);
     if (url.includes('readiness')) return Response.json(payload);

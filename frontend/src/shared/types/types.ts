@@ -134,6 +134,7 @@ export type Change = {
   relations?: { target_id: string; label: string }[];
 };
 export type ChangeSet = {
+  external_source_label?: string | null;
   content_removed?: boolean;
   id: string;
   root_id: string;

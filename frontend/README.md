@@ -83,3 +83,7 @@ Tailwind 通过官方 `@tailwindcss/vite` 插件参与开发与生产构建，�
 ### 外部协同编码
 
 `features/system/CodingBridgePanel.tsx` 管理连接器、一次性配对凭证和设置。`features/research/codingBridgeApi.ts` 负责状态门控、委派读取与写入幂等。实验页和聊天页共用 `CodingCard.tsx`，发起委派与共用表单见 `CodingDialog.tsx` 和 `CodingFields.tsx`。聊天输入区的 `CodingLiveStrip.tsx` 与实验实况并列，通过既有会话事件和伴生工作台刷新协议同步。离线联调入口为 `e2e/coding-bridge.config.ts`。
+
+### 工作台外部接入服务
+
+`features/system/SystemPage.tsx` 让摘要行和 `ExternalMcpPanel.tsx` 共用一次总览请求。总览在进入页面、重新检查、写入成功或冲突、失败重试时更新，不参与基础依赖的轮询。`externalMcpApi.ts` 维护管理接口、写操作幂等与中文提示。`ExternalMcpDialog.tsx` 处理权限、限流和一次性签发回执，关闭即卸载。`ExternalMcpAudit.tsx` 展开后按游标读取审计。实验榜单、运行详情与知识草稿审阅通过 `shared/ui/components.tsx` 的 `ExternalSource` 展示提交时的客户端名称。离线联调入口为 `e2e/external-mcp.config.ts`。

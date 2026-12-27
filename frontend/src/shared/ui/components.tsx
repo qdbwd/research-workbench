@@ -5,7 +5,7 @@ import ReactMarkdown from 'react-markdown';
 import type { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Link } from 'react-router-dom';
-import { AlertCircle, ArrowRight, ArrowUpRight, BookOpen, FileText, Globe, LoaderCircle } from 'lucide-react';
+import { AlertCircle, ArrowRight, ArrowUpRight, BookOpen, FileText, Globe, LoaderCircle, Plug } from 'lucide-react';
 import { messageOf, statusText } from '../api/api';
 import type { Change, ChangeSet, Knowledge } from '../types/types';
 import { classifyObject } from './lineAnchor';
@@ -342,6 +342,14 @@ const actionLabels: Record<string, string> = {
 };
 
 /** 结构性变更需要用户看见受影响文章并勾选；服务端仍会校验同一修订号。 */
+export function ExternalSource({label,experiment=false}:{label?:string|null;experiment?:boolean}) {
+  if (!label?.trim()) return null;
+  return <span className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-md border border-line bg-canvas px-[7px] py-px align-middle text-[11.5px] font-normal text-control [overflow-wrap:anywhere]">
+    <Plug size={13} strokeWidth={1.75} className="shrink-0" aria-hidden="true"/>
+    {experiment ? '来源：' : '外部来源：'}{label.trim()}
+  </span>;
+}
+
 export function ChangeReview({
   draft,
   busy,
@@ -360,6 +368,10 @@ export function ChangeReview({
   const [operations, setOperations] = useState(draft.operations);
   const [diffIndex, setDiffIndex] = useState<number>();
   const pending = ['draft', 'approved'].includes(draft.status);
+  const source = draft.external_source_label?.trim();
+  const externalSummary = pending ? '提交的待审草稿，需人工核对后手动发布，绝不静默覆盖正式文档。'
+    : draft.status === 'published' ? '提交，已经人工核对并发布。'
+    : draft.status === 'rejected' ? '提交的草稿，已拒绝发布。' : '提交的变更记录。';
   const publishedArticles =
     draft.status === 'published' && !draft.content_removed
       ? Array.from(
@@ -383,12 +395,14 @@ export function ChangeReview({
         <div className="row flex items-center gap-3 between justify-between">
           <h2>
             变更概览 <span className="muted text-muted">修订 {draft.revision}</span>
+            {source && <> <ExternalSource label={source}/></>}
           </h2>
           <Badge status={draft.status} />
         </div>
         <p className="muted text-muted">
           共 {draft.operations.length} 篇文章。
-          {draft.proactive ? '这是 Agent 主动提出的维护建议。' : '以下是本次任务准备的完整变更。'}
+          {source ? '由外部接入客户端「' + source + '」' + externalSummary + (draft.proactive ? '（主动维护建议）' : '')
+            : draft.proactive ? '这是 Agent 主动提出的维护建议。' : '以下是本次任务准备的完整变更。'}
         </p>
         {draft.operations.map((item, index) => (
           <div
@@ -546,7 +560,7 @@ export function ChangeReview({
             )}
           </div>
           <p className="muted text-muted small text-xs">
-            发布会创建新版本。已有历史和来源引用保留；拒绝后 Agent 无法再自动发布这份草稿。
+            发布会创建新版本。已有历史和来源引用保留；{source ? '拒绝后外部客户端无法再自动发布这份草稿。' : '拒绝后 Agent 无法再自动发布这份草稿。'}
           </p>
         </div>
       )}

@@ -3,7 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { useResource } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
 import { Select } from '../../shared/ui/Select';
-import { ErrorBox } from '../../shared/ui/components';
+import { ErrorBox, ExternalSource } from '../../shared/ui/components';
 import { StatusPill } from '../../shared/ui/StatusPill';
 import { returnLinkState } from '../../shared/ui/Workbench';
 import { researchPath, type ResearchTask } from './api';
@@ -28,7 +28,8 @@ export function Subtabs({names,current,select}:{names:string[];current:number;se
 function Status({run:r}:{run:Attempt}){
   return <span className="flex flex-wrap gap-1"><StatusPill tone={r.status==='awaiting_approval'?'warning':'neutral'}>{labels[r.status]??'待核对'}</StatusPill>
     {r.verdict && <StatusPill tone={r.verdict==='keep'?'success':r.verdict==='crash'?'danger':r.verdict==='needs_review'?'warning':'neutral'}>{verdicts[r.verdict]}</StatusPill>}
-    {r.code_source==='git_commit'&&r.code_commit_sha&&<span className="text-xs text-muted font-mono tabular-nums">{agentLabel(r.coding_agent_label)} {r.code_commit_sha.slice(0,8)}</span>}</span>
+    {r.code_source==='git_commit'&&r.code_commit_sha&&<span className="text-xs text-muted font-mono tabular-nums">{agentLabel(r.coding_agent_label)} {r.code_commit_sha.slice(0,8)}</span>}
+    {r.code_source!=='git_commit'&&<ExternalSource label={r.coding_agent_label} experiment/>}</span>
 }
 export function Board({series:s,selected,choose}:{series:Detail;selected?:string;choose:(id:string)=>void}){
   if(!s.leaderboard.length) return <div className="rounded-xl border border-dashed border-line p-6 text-center text-muted">
