@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import inspect, text
+from sqlalchemy import MetaData, Table, inspect, text
 from sqlalchemy.orm import Session, sessionmaker
 from test_api_worker import client as api_client
 from test_api_worker import services as api_services
@@ -216,7 +216,6 @@ def test_0072_rewrites_links_backfills_materials_cleans_tools_and_roundtrips(_te
                         origin="start",
                         reason="init",
                     ),
-                    db.ChangeSet(id="cs1", root_id="run1", operations=cs_ops, operation_format=2, revision=1),
                     db.Preference(
                         id="pref1", category="preference", content="回答简洁", scope="global", status="active"
                     ),
@@ -268,6 +267,25 @@ def test_0072_rewrites_links_backfills_materials_cleans_tools_and_roundtrips(_te
                 p.revision = base_policy_rev
                 p.content = policy_v1
             s.flush()
+            # 按 0071 实有列反射写入 changesets，避免当前 ORM 引用 0080 新增列。
+            changesets_0071 = Table("changesets", MetaData(), autoload_with=s.connection())
+            s.execute(
+                changesets_0071.insert().values(
+                    id="cs1",
+                    root_id="run1",
+                    publication_root_id="run1",
+                    operations=cs_ops,
+                    operation_format=2,
+                    revision=1,
+                    status="draft",
+                    retention_intent="saved",
+                    proactive=False,
+                    requires_impact_confirmation=False,
+                    impact_confirmed=False,
+                    workspace_paths={},
+                    created_at=db.utcnow(),
+                )
+            )
             s.add_all(
                 [
                     db.ResearchDelivery(
