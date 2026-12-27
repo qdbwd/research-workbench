@@ -209,6 +209,7 @@ class KnowledgeService:
         guard: Callable | None = None,
         workspace_paths: dict | None = None,
         independently_saved: bool = False,
+        external_source_label: str | None = None,
         session=None,
     ) -> dict:
         """草稿和幂等标识同事务保存；工具恢复重放不能产生第二份待审核内容。
@@ -269,6 +270,7 @@ class KnowledgeService:
                 root_id=root_id,
                 retention_intent="saved",
                 learning_unit_id=run.learning_unit_id if run else None,
+                external_source_label=external_source_label,
                 publication_root_id=root_id,
                 operations=[item.model_dump() for item in changes],
                 operation_format=2,
@@ -280,6 +282,10 @@ class KnowledgeService:
             )
             session.add(draft)
             session.flush()
+            if external_source_label is not None:
+                # 列默认值会回填 root_id，必须在首次 flush 后显式清空。
+                draft.publication_root_id = None
+                session.flush()
             if draft.learning_unit_id:
                 from knowledgeops_agent.persistence.models import LearningUnit
 
@@ -404,6 +410,7 @@ class KnowledgeService:
         return {
             "id": draft.id,
             "root_id": draft.root_id,
+            "external_source_label": draft.external_source_label,
             "retention_intent": draft.retention_intent,
             "status": draft.status,
             "content_removed": draft.status == "published" and not draft.operations,

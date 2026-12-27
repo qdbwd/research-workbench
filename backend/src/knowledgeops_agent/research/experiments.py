@@ -872,15 +872,17 @@ def execute(jobs, attempt_id, runner: ExperimentRunner):
     except (OSError, ValueError, KeyError, TypeError, AssetError):
         result = RunnerResult(exit_code=-1)
         error = "输入、脚本或裁判摘要核验失败，已拒绝执行。"
-    if large and result is not None:
-        from .runtime_logs import archive
-
-        try:
-            result, extra["logs"] = archive(jobs, owner, attempt_id, result)
-        except (OSError, ValueError, KeyError):
-            error = "日志归档失败。"
     values, artifacts = None, []
     with jobs.sessions.begin() as session:
+        if large and result is not None:
+            from .runtime_logs import archive
+
+            # 先取得安装共享锁，日志和产物都安装完毕后才由 _settle 取得控制锁。
+            try:
+                result, extra["logs"] = archive(jobs, owner, attempt_id, result, session=session)
+            except (OSError, ValueError, KeyError):
+                # 归档与指标各自结算，日志盘不可写时仍保留有效成绩。
+                extra["log_error"] = "日志归档失败。"
         if result is not None:
             try:
                 artifacts = assets.publish(session, sid, attempt_id, result)

@@ -360,7 +360,7 @@ def _write(session, task, branch, head, nodes, reason, *, actor, origin, adoptio
     return {"task": task_view(task, new, branch), "map": _map_view(session, new, nodes)}
 
 
-def apply(session, task, branch, operation, reason, *, actor, run_id=None):
+def apply(session, task, branch, operation, reason, *, actor, run_id=None, origin="map_edit"):
     head = _fixed(session, branch, branch.head_revision_id)
     original = load(session, head)
     nodes = deepcopy(original)
@@ -388,7 +388,7 @@ def apply(session, task, branch, operation, reason, *, actor, run_id=None):
     reason = reason or f"{action}研究主题：{node['question']}"
     run_change = {"run_id": run_id, "node_id": identifier, "action": operation.action,
                   "question": node["question"], "status": node["status"]} if run_id else None
-    return _write(session, task, branch, head, nodes, reason, actor=actor, origin="map_edit", run_change=run_change)
+    return _write(session, task, branch, head, nodes, reason, actor=actor, origin=origin, run_change=run_change)
 
 
 def edit(sessions, task_id, body):

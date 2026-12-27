@@ -10,14 +10,16 @@ import subprocess
 import sys
 import tempfile
 import threading
-from concurrent.futures import CancelledError
 from multiprocessing.connection import Client, Listener
 from pathlib import Path
 from uuid import uuid4
 
 
-class ClarifyPipe:
-    def __init__(self, ask):
+class McpPipe:
+    def __init__(self, ask, read=None, tools=None):
+        self.tools = tools or []
+        self.read = read
+        self.slots = threading.BoundedSemaphore(4)
         self.auth = secrets.token_bytes(32)
         self.temp = tempfile.TemporaryDirectory(prefix="rw-")
         address = None if os.name == "nt" else str(Path(self.temp.name) / "q")
@@ -27,7 +29,6 @@ class ClarifyPipe:
         self.ask = ask
         self.loop = asyncio.get_running_loop()
         self.closed = False
-        self.active = None
         self.thread = threading.Thread(target=self.listen, daemon=True)
         self.thread.start()
 
@@ -36,59 +37,70 @@ class ClarifyPipe:
         return dict(
             name="research-workbench",
             command=sys.executable,
-            args=["-I", str(Path(__file__).with_name("clarify_stdio.py").resolve())],
+            args=["-I", str(Path(__file__).with_name("mcp_stdio.py").resolve())],
             env=[dict(name=k, value=v) for k, v in env.items()],
         )
 
     def listen(self):
         while not self.closed:
             try:
-                with self.listener.accept() as con:
-                    while not self.closed and not con.poll(0.2):
-                        pass
-                    if self.closed:
-                        return
-                    args = json.loads(con.recv_bytes(32768))
-                    if set(args) != {"question", "context_hint"}:
-                        continue
-                    frames = queue.SimpleQueue()
-                    task = asyncio.run_coroutine_threadsafe(
-                        self.ask(**args, progress=lambda q=frames: q.put({"type": "keepalive"})),
-                        self.loop,
-                    )
-                    self.active = task
-
-                    def finished(done, outgoing=frames):
-                        try:
-                            frame = {"type": "answer", "answer": done.result()}
-                        except CancelledError:
-                            frame = {"type": "cancelled"}
-                        except Exception:
-                            frame = {"type": "cancelled"}
-                        outgoing.put(frame)
-
-                    task.add_done_callback(finished)
-                    if self.closed:
-                        task.cancel()
-                    try:
-                        while True:
-                            frame = frames.get()
-                            con.send_bytes(json.dumps(frame, ensure_ascii=False).encode())
-                            if frame["type"] != "keepalive":
-                                break
-                    finally:
-                        self.active = None
-                        task.cancel()
+                con = self.listener.accept()
             except Exception:
-                if self.closed:
+                continue
+            if not self.slots.acquire(blocking=False):
+                con.close()
+                continue
+            threading.Thread(target=self.handle, args=(con,), daemon=True).start()
+
+    def handle(self, con):
+        task = None
+        try:
+            if not con.poll(5) or self.closed:
+                return
+            args = json.loads(con.recv_bytes(65536))
+            if args == {"type": "list"}:
+                con.send_bytes(json.dumps(self.tools, ensure_ascii=False).encode())
+                return
+            frames = queue.SimpleQueue()
+            if set(args) == {"question", "context_hint"}:
+                work = self.ask(**args, progress=lambda: frames.put({"type": "keepalive"}))
+            elif (
+                set(args) == {"name", "arguments"}
+                and self.read
+                and args["name"] in {v["name"] for v in self.tools}
+            ):
+                work = self.read(args["name"], args["arguments"])
+            else:
+                return
+            task = asyncio.run_coroutine_threadsafe(work, self.loop)
+            task.add_done_callback(lambda _: frames.put(None))
+            while not self.closed:
+                try:
+                    frame = frames.get(timeout=0.2)
+                except queue.Empty:
+                    continue
+                if frame is None:
+                    result = task.result()
+                    frame = (
+                        {"type": "answer", "answer": result}
+                        if "question" in args
+                        else {"type": "result", **result}
+                    )
+                con.send_bytes(json.dumps(frame, ensure_ascii=False).encode())
+                if frame["type"] != "keepalive":
                     return
+        except Exception:
+            return
+        finally:
+            if task:
+                task.cancel()
+            con.close()
+            self.slots.release()
 
     def close(self):
         if self.closed:
             return
         self.closed = True
-        if self.active:
-            self.active.cancel()
         # 不参与认证：短连立即关闭，唤醒 AF_PIPE / AF_UNIX 阻塞的 accept。
         try:
             Client(self.listener.address, authkey=None).close()
@@ -98,6 +110,10 @@ class ClarifyPipe:
         self.temp.cleanup()
 
 
+# 兼容旧连接器和仅提供澄清工具的工作台。
+ClarifyPipe = McpPipe
+
+
 class Runner:
     def __init__(self, cmd, path, did, send):
         self.cmd = cmd
@@ -105,6 +121,8 @@ class Runner:
         self.did = did
         self.send = send
         self.pending = {}
+        self.reads = {}
+        self.tools = []
         self.progress = {}
         self.session = None
         self.proc = None
@@ -145,6 +163,28 @@ class Runner:
             self.progress.pop(rid, None)
             self.pending.pop(rid, None)
 
+    async def read_tool(self, name, args):
+        if len(self.reads) >= 2 or self.stopping:
+            raise ValueError()
+        rid = uuid4().hex
+        frame = dict(
+            channel="control",
+            type="mcp.call",
+            delegation_id=self.did,
+            request_id=rid,
+            tool_name=name,
+            arguments=args,
+        )
+        if len(json.dumps(frame, ensure_ascii=False).encode()) > 65536:
+            raise ValueError()
+        future = self.reads[rid] = asyncio.get_running_loop().create_future()
+        try:
+            async with asyncio.timeout(15):
+                await self.send(frame)
+                return await future
+        finally:
+            self.reads.pop(rid, None)
+
     async def start(self, env):
         flags = (
             dict(creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
@@ -161,7 +201,7 @@ class Runner:
             limit=524288,
             **flags,
         )
-        self.pipe = ClarifyPipe(self.ask)
+        self.pipe = McpPipe(self.ask, self.read_tool, self.tools)
         self.reader = asyncio.create_task(self.receive())
 
     @staticmethod
@@ -227,7 +267,7 @@ class Runner:
         if self.stopping or not self.proc:
             return
         self.stopping = True
-        for future in self.pending.values():
+        for future in (*self.pending.values(), *self.reads.values()):
             if not future.done():
                 future.cancel()
         if hasattr(self, "pipe"):

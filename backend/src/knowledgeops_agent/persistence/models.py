@@ -289,6 +289,7 @@ class TaskGrant(Base):
 
 
 class ChangeSet(Base):
+    external_source_label: Mapped[str | None] = mapped_column(String(64))
     __tablename__ = "changesets"
     workspace_paths: Mapped[dict] = mapped_column(JSONB, default=dict)
     __table_args__ = (UniqueConstraint("operation_key", name="uq_changesets_operation_key"),)
@@ -2588,3 +2589,79 @@ class CodingClarification(Base):
     answer_evidence: Mapped[list] = mapped_column(JSONB, server_default="[]", default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ExternalMcpSettings(Base):
+    __tablename__ = "external_mcp_settings"
+    __table_args__ = (
+        CheckConstraint("id = 'default'", name="ck_ext_settings_id"),
+        CheckConstraint("default_read_rpm BETWEEN 10 AND 600", name="ck_ext_settings_default_read_rpm"),
+        CheckConstraint("default_write_rpm BETWEEN 1 AND 120", name="ck_ext_settings_default_write_rpm"),
+        CheckConstraint("audit_retention_days BETWEEN 1 AND 365", name="ck_ext_settings_audit_retention_days"),
+        CheckConstraint("audit_max_entries BETWEEN 100 AND 5000", name="ck_ext_settings_audit_max_entries"),
+        CheckConstraint("revision >= 1", name="ck_ext_settings_revision"),
+    )
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, server_default=text("'default'"))
+    enabled: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    default_read_rpm: Mapped[int] = mapped_column(Integer, server_default=text("60"))
+    default_write_rpm: Mapped[int] = mapped_column(Integer, server_default=text("15"))
+    audit_retention_days: Mapped[int] = mapped_column(Integer, server_default=text("30"))
+    audit_max_entries: Mapped[int] = mapped_column(Integer, server_default=text("500"))
+    revision: Mapped[int] = mapped_column(Integer, server_default=text("1"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
+
+
+class ExternalMcpClient(Base):
+    __tablename__ = "external_mcp_clients"
+    __table_args__ = (
+        CheckConstraint("char_length(btrim(name)) BETWEEN 1 AND 32", name="ck_ext_client_name"),
+        CheckConstraint("status IN ('active','paused','revoked')", name="ck_ext_client_status"),
+        CheckConstraint("read_rpm_override BETWEEN 10 AND 600", name="ck_ext_client_read_rpm_override"),
+        CheckConstraint("write_rpm_override BETWEEN 1 AND 120", name="ck_ext_client_write_rpm_override"),
+        CheckConstraint("total_calls >= 0", name="ck_ext_client_total_calls"),
+        CheckConstraint("blocked_calls >= 0", name="ck_ext_client_blocked_calls"),
+        CheckConstraint("revision >= 1", name="ck_ext_client_revision"),
+        Index("uq_ext_mcp_clients_active_name", text("lower(btrim(name))"), unique=True, postgresql_where=text("status IN ('active','paused')")),
+        Index("ix_ext_mcp_clients_status_created", "status", text("created_at DESC")),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    name: Mapped[str] = mapped_column(String(32))
+    status: Mapped[str] = mapped_column(String(16), server_default=text("'active'"))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    token_prefix: Mapped[str] = mapped_column(String(16))
+    allow_draft_write: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    allow_experiment_submit: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    require_experiment_approval: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    read_rpm_override: Mapped[int | None] = mapped_column(Integer)
+    write_rpm_override: Mapped[int | None] = mapped_column(Integer)
+    total_calls: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    blocked_calls: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revision: Mapped[int] = mapped_column(Integer, server_default=text("1"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
+
+
+class ExternalMcpAuditLog(Base):
+    __tablename__ = "external_mcp_audit_logs"
+    __table_args__ = (
+        CheckConstraint("mode IN ('delegation','desktop')", name="ck_ext_auditlog_mode"),
+        CheckConstraint("outcome IN ('ok','blocked','error')", name="ck_ext_auditlog_outcome"),
+        CheckConstraint("duration_ms >= 0", name="ck_ext_auditlog_duration_ms"),
+        Index("ix_ext_mcp_audit_created", text("created_at DESC"), text("id DESC")),
+        Index("ix_ext_mcp_audit_client_created", "client_id", text("created_at DESC")),
+        Index("ix_ext_mcp_audit_outcome_created", "outcome", text("created_at DESC")),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    mode: Mapped[str] = mapped_column(String(16))
+    client_id: Mapped[str | None] = mapped_column(String(36))
+    client_label: Mapped[str] = mapped_column(String(64))
+    delegation_id: Mapped[str | None] = mapped_column(String(36))
+    tool_name: Mapped[str] = mapped_column(String(64))
+    target_summary: Mapped[str] = mapped_column(String(200), server_default=text("''"))
+    outcome: Mapped[str] = mapped_column(String(16))
+    reason_code: Mapped[str | None] = mapped_column(String(64))
+    duration_ms: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    request_id: Mapped[str] = mapped_column(String(32), server_default=text("''"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))

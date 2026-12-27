@@ -152,6 +152,7 @@ async def run_once(url, token, root, commands=None, *, on_connected=None, auto_a
                 if did not in workspaces:
                     return
                 r = runners[did] = Runner(commands[f["agent_kind"]], w.path, did, send)
+                r.tools = f.get("mcp_tools", [])
                 await r.start(environment(paths["codex"] if f["agent_kind"] == "codex" else None))
                 await control(
                     "workspace.prepared",
@@ -229,6 +230,10 @@ async def run_once(url, token, root, commands=None, *, on_connected=None, auto_a
                         r = runners[did]
                         if f["channel"] == "acp":
                             await r.write(f["payload"])
+                        elif kind == "mcp.result":
+                            future = r.reads.get(f["request_id"])
+                            if future and not future.done():
+                                future.set_result(dict(text=f["text"], is_error=f["is_error"]))
                         elif kind == "clarification.keepalive":
                             r.keepalive(f["request_id"])
                         elif kind == "clarification.response":

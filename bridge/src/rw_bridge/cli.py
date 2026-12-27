@@ -65,13 +65,23 @@ async def run(url, root, token, auto_approve=False):
 
 def main():
     parser = argparse.ArgumentParser(prog="rw-bridge", allow_abbrev=False)
-    parser.add_argument("action", choices=["doctor", "run"])
+    parser.add_argument("action", choices=["doctor", "run", "mcp"])
     parser.add_argument("--url", default="http://localhost:8787")
     parser.add_argument("--workspace-root", type=Path, default=Path.home() / "rw-workspaces")
     parser.add_argument(
         "--auto-approve", action="store_true", help="仅 run 可用，允许 Antigravity 跳过权限确认"
     )
-    args = parser.parse_args()
+    args, extra = parser.parse_known_args()
+    if extra:
+        # 拒绝未知参数，不将误传的令牌写进标准错误。
+        parser.error("参数无效，请使用 --help 查看用法")
+    if args.action == "mcp":
+        from .forward import forward
+
+        if args.auto_approve:
+            parser.error("--auto-approve 仅适用于 run")
+        forward(args.url)
+        return
     if args.action == "doctor":
         if args.auto_approve:
             parser.error("--auto-approve 仅适用于 run")

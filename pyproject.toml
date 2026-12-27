@@ -9,6 +9,7 @@ description = "Traceable knowledge operations web application"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "mcp>=2.3,<3",
     "langchain[mcp]==1.4.3",
     "langchain-openai>=1.1,<2",
     "langgraph>=1.0,<2",

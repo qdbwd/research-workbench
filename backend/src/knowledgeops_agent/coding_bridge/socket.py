@@ -4,6 +4,7 @@ import asyncio
 import hmac
 import json
 import logging
+import re
 import time
 from collections import deque
 from urllib.parse import urlsplit
@@ -12,6 +13,8 @@ from fastapi import WebSocket, WebSocketDisconnect
 from sqlalchemy import select
 
 from knowledgeops_agent.app.runs.control import lock_control
+from knowledgeops_agent.external_mcp import tools as external_tools
+from knowledgeops_agent.external_mcp.service import Identity
 from knowledgeops_agent.persistence import models as db
 from knowledgeops_agent.persistence.maintenance import MaintenanceLost
 from knowledgeops_agent.research import experiment_assets
@@ -273,6 +276,7 @@ class Connection:
         return control(
             "workspace.prepare",
             **fields,
+            mcp_tools=external_tools.catalog(Identity("委派", delegation_id=did)),
             series_short_id=d.series_id[:8],
             base_commit_sha=parent_sha or head,
             task_markdown=task,
@@ -280,6 +284,24 @@ class Connection:
             agent_model=d.agent_model,
             timeout_seconds=d.timeout_seconds,
         )
+
+    def mcp_read(self, f):
+        did = f["delegation_id"]
+        self.svc.check_maintenance()
+        with self.svc.sessions() as s:
+            d = self.check(s, did)
+            if not d or state.expired(d) or not self.svc.settings.coding_bridge_enabled:
+                raise ValueError()
+            who = Identity("委派·" + d.agent_kind, delegation_id=did, connection_id=self.cid)
+        args = f.get("arguments")
+        value = external_tools.invoke(
+            self.svc, who, f.get("tool_name"), {} if args is None else args, f["request_id"]
+        )
+        # 防止慢查询完成时委派已终止、连接已被新桥替换。
+        with self.svc.sessions() as s:
+            if not self.check(s, did):
+                raise ValueError()
+        return value
 
     def collected(self, did, f):
         sha = f.get("result_commit_sha")
@@ -543,6 +565,16 @@ async def send(ws, frame):
         await asyncio.wait_for(ws.send_text(data), 5)
 
 
+def mcp_result(did, rid, value=None):
+    frame = control("mcp.result", delegation_id=did, request_id=rid)
+    if value:
+        frame.update(ok=not value["is_error"], **value)
+        if len(json.dumps(frame, ensure_ascii=False).encode()) <= 65536:
+            return frame
+    frame.update(ok=False, is_error=True, text='{"error_code":"unavailable","message":"委派不可用、超时或请求过大，请缩小查询。"}')
+    return frame
+
+
 async def serve(ws: WebSocket):
     svc = ws.app.state.services
     io = asyncio.to_thread
@@ -558,6 +590,8 @@ async def serve(ws: WebSocket):
         await ws.close(code=4401)
         return
     conn = Connection(svc, bid)
+    # 由单一 WS 主循环发送，线程超时仍占用名额，防止重试堆积。
+    pending = {}
     await ws.accept()
     try:
         await send(ws, await io(conn.register, await asyncio.wait_for(read(ws), 10)))
@@ -588,10 +622,32 @@ async def serve(ws: WebSocket):
                         ws, control("clarification.keepalive", delegation_id=did, request_id=rid)
                     )
                 keep = now
+            for key, (job, deadline) in list(pending.items()):
+                if job.done():
+                    del pending[key]
+                    value = None if job.cancelled() or job.exception() else job.result()
+                    if deadline:
+                        await send(ws, mcp_result(*key, value if now <= deadline else None))
+                elif deadline and now >= deadline:
+                    pending[key] = (job, None)
+                    await send(ws, mcp_result(*key))
             await send(ws, await io(conn.outgoing))
             try:
                 f = await asyncio.wait_for(read(ws), 0.08)
             except TimeoutError:
+                continue
+            if f.get("channel") == "control" and f.get("type") == "mcp.call":
+                did, rid = f.get("delegation_id"), f.get("request_id")
+                if not all(isinstance(k, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", k) for k in (did, rid)):
+                    continue
+                if (did, rid) in pending:
+                    continue
+                if (len(json.dumps(f, ensure_ascii=False).encode()) > 65536 or len(pending) >= 6
+                        or sum(k[0] == did for k in pending) >= 2):
+                    await send(ws, mcp_result(did, rid))
+                else:
+                    job = asyncio.create_task(io(conn.mcp_read, f))
+                    pending[did, rid] = (job, time.monotonic() + 15)
                 continue
             await send(ws, await io(conn.incoming, f))
     except WebSocketDisconnect:
@@ -603,4 +659,7 @@ async def serve(ws: WebSocket):
         import anyio
 
         with anyio.CancelScope(shield=True):
+            for job, _ in pending.values():
+                job.cancel()
+            await asyncio.gather(*(job for job, _ in pending.values()), return_exceptions=True)
             await io(conn.close)

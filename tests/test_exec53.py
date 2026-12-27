@@ -84,7 +84,7 @@ def test_e01_roundtrip(_test_database_admin, tmp_path):
     from knowledgeops_agent.research.contracts import ExperimentAction
 
     cfg = Config("alembic.ini")
-    assert ScriptDirectory.from_config(cfg).get_current_head() == "0079"
+    assert ScriptDirectory.from_config(cfg).get_current_head() == "0080"
     data = json.loads(Path("tests/fixtures/research_30e10c7_0078.json").read_text())
     store = FileStore(tmp_path)
     for k, v in data["files"].items():

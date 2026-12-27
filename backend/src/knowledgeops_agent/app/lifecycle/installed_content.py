@@ -36,6 +36,11 @@ def _registered(session, root, kind, key):
         if group == "runs":
             model = db.ResearchExperiment
             used = (model.script_key == key) | model.artifacts.contains([{"storage_key": key}])
+            if "/logs/" in key:
+                stage = key.rsplit("/", 1)[1].split(".")[0]
+                used = (model.id == key.split("/")[4]) & model.receipt.contains(
+                    {"logs": {stage: {"storage_key": key}}}
+                )
             statement = select(model.id).where(model.series_id == series_id, used)
         else:
             model = db.ResearchExperimentSeries

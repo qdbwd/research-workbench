@@ -59,6 +59,7 @@ class Settings(BaseSettings):
     runtime_profiles_path: Path = (
         PROJECT_ROOT or Path("/workspace")
     ) / "config/runtime-profiles.json"
+    external_mcp_enabled: bool = False
     coding_bridge_enabled: bool = True
     coding_bridge_heartbeat_ttl_seconds: int = Field(default=45, ge=1)
     coding_bridge_git_max_pack_bytes: int = Field(default=10485760, ge=1, le=10485760)

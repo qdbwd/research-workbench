@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -29,6 +29,7 @@ from knowledgeops_agent.app.routes.changesets import router as changesets_router
 from knowledgeops_agent.app.routes.conversations import router as conversations_router
 from knowledgeops_agent.app.routes.evolution import router as evolution_router
 from knowledgeops_agent.app.routes.execution import execution_router
+from knowledgeops_agent.app.routes.external_mcp import router as external_mcp_router
 from knowledgeops_agent.app.routes.knowledge import router as knowledge_router
 from knowledgeops_agent.app.routes.learning import learning_router
 from knowledgeops_agent.app.routes.mcp import router as mcp_router
@@ -44,6 +45,7 @@ from knowledgeops_agent.app.routes.workspace import router as workspace_router
 from knowledgeops_agent.app.runs.queue import OutboxPublisher, create_queue
 from knowledgeops_agent.app.services import Services, create_services
 from knowledgeops_agent.core.config import get_settings
+from knowledgeops_agent.external_mcp import sdk_http
 from knowledgeops_agent.persistence.maintenance import MaintenanceLease, MaintenanceLost
 from knowledgeops_agent.retrieval.indexing import RagIndexPublisher
 
@@ -119,7 +121,11 @@ def create_app(*, services: Services | None = None, publish_jobs: bool = True) -
 
         task = asyncio.create_task(publish_loop()) if publish_jobs else None
         try:
-            yield
+            async with AsyncExitStack() as stack:
+                app.state.external_mcp = await stack.enter_async_context(
+                    sdk_http.session_manager_context(app.state.limiter, dependencies.engine)
+                )
+                yield
         finally:
             stop.set()
             if task is not None:
@@ -168,6 +174,8 @@ def create_app(*, services: Services | None = None, publish_jobs: bool = True) -
 
     app.state.failure = failure
     app.include_router(auth_router)
+    app.include_router(external_mcp_router)
+    app.router.add_route(sdk_http.PATH, sdk_http.Endpoint(), methods=["POST"])
     app.include_router(learning_router())
     app.include_router(execution_router)
 
@@ -184,7 +192,7 @@ def create_app(*, services: Services | None = None, publish_jobs: bool = True) -
         if request.scope["path"] == "/api/auth/login":
             return failure(request, 422, "登录参数无效", "invalid_request", "请检查用户名和密码")
         # 新MCP导入/密钥表单会短暂携带原值，验证响应不能回显input/context。
-        if request.url.path.startswith('/api/mcp/'):
+        if request.url.path.startswith(('/api/mcp/', '/api/external-mcp/')) or request.scope['path'] == sdk_http.PATH:
             return failure(request, 422, 'MCP请求格式无效，请检查字段和参数类型',
                            'invalid_request', '按提示修正字段后重新提交')
         # 实验控制参数非法（含额度越界）是 400；状态冲突仍交给 ResearchConflict 映射为 409。
@@ -251,6 +259,11 @@ def create_app(*, services: Services | None = None, publish_jobs: bool = True) -
             return failure(request, 403, "cross-site request is not allowed",
                            "cross_origin", "从应用自身的页面发起请求")
         path = request.scope["path"]
+        external = path == sdk_http.PATH
+        if external and ("origin" in request.headers or any(
+            value.strip().lower() == "cross-site" for value in request.headers.getlist("sec-fetch-site")
+        )):
+            return failure(request, 403, "禁止浏览器请求此端点", "cross_origin", "使用桌面客户端")
         git = path.startswith("/api/coding-bridge/git/")
         if git and ("origin" in request.headers or any(
             value.lower() == "cross-site" for value in request.headers.getlist("sec-fetch-site")
@@ -259,7 +272,7 @@ def create_app(*, services: Services | None = None, publish_jobs: bool = True) -
         auth = app.state.auth
         # 默认保护所有入口，包括框架自带文档和将来新增的非 API 路径。
         if (
-            auth.enabled and not git
+            auth.enabled and not git and not external
             and (request.method, path) not in PUBLIC
             and auth.expires(request.cookies.get(COOKIE)) is None
         ):
