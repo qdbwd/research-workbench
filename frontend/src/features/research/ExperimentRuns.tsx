@@ -31,12 +31,18 @@ function Status({run:r}:{run:Attempt}){
     {r.code_source==='git_commit'&&r.code_commit_sha&&<span className="text-xs text-muted font-mono tabular-nums">{agentLabel(r.coding_agent_label)} {r.code_commit_sha.slice(0,8)}</span>}
     {r.code_source!=='git_commit'&&<ExternalSource label={r.coding_agent_label} experiment/>}</span>
 }
+export function formatMetric(value:number):string{
+  return Number.isInteger(value)?String(value):String(Number(value.toPrecision(6)));
+}
+function measured(value:number|undefined){
+  return value==null?'缺失':formatMetric(value);
+}
 export function Board({series:s,selected,choose}:{series:Detail;selected?:string;choose:(id:string)=>void}){
   if(!s.leaderboard.length) return <div className="rounded-xl border border-dashed border-line p-6 text-center text-muted">
     <strong>尚无实验运行记录</strong><br/>{s.status==='draft'?'请先审阅实验设计框架、输入与裁判，锁定后再提交基线实验。':
       s.status==='locked'?'可在研发对话中提交第 1 轮基线运行，或开启有界自动迭代。':'本系列已归档。'}</div>;
   return <div className={tableWrap}><table className={table}><thead><tr>
-    {['轮次','状态 / 判定',s.metric_spec.primary_metric,'较基线','硬约束','耗时','本轮单变量假设改动'].map((title,i)=><th key={i} className={i===1?'min-w-28':i===4?'min-w-40':undefined}>{title}</th>)}
+    {['轮次','状态 / 判定',s.metric_spec.primary_metric,'较基线','硬约束','耗时','本轮单变量假设改动'].map((title,i)=><th key={i} className={i===1?'min-w-44':i===4?'min-w-24':undefined}>{title}</th>)}
   </tr></thead><tbody>{s.leaderboard.map(r=>{
     const delta=r.metrics?.delta_vs_baseline, best=s.baseline_experiment_id===r.id;
     const good=delta && (s.metric_spec.direction==='maximize'?delta>0:delta<0);
@@ -44,10 +50,10 @@ export function Board({series:s,selected,choose}:{series:Detail;selected?:string
     return <tr key={r.id} onClick={()=>choose(r.id)} className={'cursor-pointer hover:bg-canvas '+(selected===r.id?'bg-[#f3f9f6]':'')}>
       <td className={best?'shadow-[inset_3px_0_0_#225d4d]':''}><button type="button" className="cursor-pointer font-semibold text-brand" aria-pressed={selected===r.id}>#{r.iteration_no}</button>
         {best && <StatusPill tone="success">最佳</StatusPill>}</td>
-      <td className="min-w-28"><Status run={r}/><RunMeta run={r} brief/></td><td>{r.metrics?.primary_value??'—'}</td>
-      <td className={'whitespace-nowrap '+(!delta?'text-muted':good?'text-brand':'text-danger')}>{delta==null?'—':(delta>0?'+':'')+Number(delta.toPrecision(5))}</td>
-      <td className="min-w-40">{!r.metrics?'—':!s.metric_spec.constraints.length?'无约束':r.metrics.constraints_passed?'全部通过':
-        <span className="text-danger">超标 {r.metrics.failed_constraints.map(c=>c.metric+'='+(r.metrics?.values[c.metric]??'缺失')+'（限 '+c.op+c.value+'）').join('、')}</span>}</td>
+      <td className="min-w-44"><Status run={r}/><RunMeta run={r} brief/></td><td>{r.metrics?.primary_value==null?'—':formatMetric(r.metrics.primary_value)}</td>
+      <td className={'whitespace-nowrap '+(!delta?'text-muted':good?'text-brand':'text-danger')}>{delta==null?'—':(delta>0?'+':'')+formatMetric(delta)}</td>
+      <td className="min-w-24">{!r.metrics?'—':!s.metric_spec.constraints.length?'无约束':r.metrics.constraints_passed?'全部通过':
+        <span className="text-danger">超标 {r.metrics.failed_constraints.map(c=>c.metric+'='+measured(r.metrics?.values[c.metric])+'（限 '+c.op+c.value+'）').join('、')}</span>}</td>
       <td className="whitespace-nowrap">{r.duration_ms==null?'—':r.duration_ms+'ms'}</td>
       <td className="min-w-36"><div className="line-clamp-3 [overflow-wrap:anywhere]" title={hypothesis||undefined}>{hypothesis}</div></td>
     </tr>
@@ -116,10 +122,10 @@ export function RunCard({series:s,id,task,version,branchArchived,taskReadonly,un
       <div>脚本 SHA256 · <code>{r.script_sha256.slice(0,16)}…</code></div>
       <ResearchExperimentResult result={r.result} status={r.status}/></>:<>
       {r.metrics && <div className="grid max-h-48 gap-2 overflow-auto text-xs">
-        <div className={row}>全部实测指标 {Object.entries(r.metrics.values).map(([key,v])=><span className="rounded-md bg-canvas p-1" key={key}>{key} = {v}</span>)}</div>
+        <div className={row}>全部实测指标 {Object.entries(r.metrics.values).map(([key,v])=><span className="rounded-md bg-canvas p-1" key={key}>{key} = {formatMetric(v)}</span>)}</div>
         {s?.metric_spec.constraints.map((c,i)=>{
           const failed=r.metrics?.failed_constraints.some(x=>x.metric===c.metric&&x.op===c.op&&x.value===c.value);
-          return <span key={i} className={failed?'text-danger':'text-brand'}>{c.metric} = {r.metrics?.values[c.metric]??'缺失'}（要求 {c.op} {c.value} · {failed?'超标':'通过'}）</span>
+          return <span key={i} className={failed?'text-danger':'text-brand'}>{c.metric} = {measured(r.metrics?.values[c.metric])}（要求 {c.op} {c.value} · {failed?'超标':'通过'}）</span>
         })}
       </div>}
       <div className={row}>

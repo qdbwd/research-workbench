@@ -344,9 +344,10 @@ const actionLabels: Record<string, string> = {
 /** 结构性变更需要用户看见受影响文章并勾选；服务端仍会校验同一修订号。 */
 export function ExternalSource({label,experiment=false}:{label?:string|null;experiment?:boolean}) {
   if (!label?.trim()) return null;
-  return <span className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-md border border-line bg-canvas px-[7px] py-px align-middle text-[11.5px] font-normal text-control [overflow-wrap:anywhere]">
+  const sizing=experiment?'whitespace-nowrap max-w-[200px]':'max-w-full [overflow-wrap:anywhere]';
+  return <span className={'inline-flex min-w-0 items-center gap-1 rounded-md border border-line bg-canvas px-[7px] py-px align-middle text-[11.5px] font-normal text-control '+sizing}>
     <Plug size={13} strokeWidth={1.75} className="shrink-0" aria-hidden="true"/>
-    {experiment ? '来源：' : '外部来源：'}{label.trim()}
+    {experiment ? <span className="truncate" title={label.trim()}>来源：{label.trim()}</span> : '外部来源：'+label.trim()}
   </span>;
 }
 

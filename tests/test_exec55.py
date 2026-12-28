@@ -117,6 +117,73 @@ def names(c, x):
     return {v["name"] for v in result(c, x, "tools/list")["tools"]}
 
 
+def assert_annotations(tool, *, read_only=True, idempotent=True):
+    hints = tool["annotations"]
+    assert hints["readOnlyHint"] is read_only
+    assert hints["destructiveHint"] is False
+    assert hints["idempotentHint"] is idempotent
+    assert hints["openWorldHint"] is False
+
+
+def test_exec57_http_annotations(client):
+    enable(client)
+    reader = issue(client)
+    reads = names(client, reader)
+    writes = {CREATE, NOTE, SUBMIT}
+    assert len(reads) == 13 and reads.isdisjoint(writes)
+    full = issue(client, "受控写", allow_draft_write=True, allow_experiment_submit=True)
+    for account, expected in [(reader, reads), (full, reads | writes)]:
+        tools = result(client, account, "tools/list")["tools"]
+        assert len(tools) == len(expected)
+        assert {t["name"] for t in tools} == expected
+        for tool in tools:
+            assert_annotations(tool, read_only=tool["name"] in reads)
+
+
+def test_exec57_clarify_annotations():
+    from rw_bridge import clarify_stdio
+
+    (tool,) = clarify_stdio.handle({"method": "tools/list"})["tools"]
+    assert tool["name"] == "ask_research_workbench"
+    assert_annotations(tool, idempotent=False)
+
+
+def test_exec57_delegation_annotations(scenario):
+    from rw_bridge.acp_runner import McpPipe
+
+    c, _, b, _, _, sid, _ = scenario
+    lock(c, b, sid)
+    with connect(c, pair(c)) as ws:
+        ok(start(c, b, sid, role="candidate"))
+        frame = ws.receive_json()
+        assert frame["type"] == "workspace.prepare"
+        prepared = frame["mcp_tools"]
+        assert len(prepared) == 11
+
+    # 将真实委派清单交给桥接管道，检查独立进程输出的 JSON-RPC 结果。
+    async def list_tools():
+        pipe = McpPipe(None, tools=prepared)
+        try:
+            server = pipe.server()
+            proc = await asyncio.create_subprocess_exec(
+                server["command"], *server["args"],
+                env={item["name"]: item["value"] for item in server["env"]},
+                stdin=-1, stdout=-1,
+            )
+            msg = b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n'
+            out, _ = await asyncio.wait_for(proc.communicate(msg), 8)
+            return json.loads(out)["result"]["tools"]
+        finally:
+            pipe.close()
+
+    tools = asyncio.run(list_tools())
+    assert len(tools) == len({t["name"] for t in tools}) == 12
+    assert tools[0]["name"] == "ask_research_workbench"
+    assert tools[1:] == prepared
+    for tool in tools:
+        assert_annotations(tool, idempotent=tool["name"] != "ask_research_workbench")
+
+
 def audit(c, **kw):
     return ok(c.get(ROOT + "/audit", params=kw))["items"]
 

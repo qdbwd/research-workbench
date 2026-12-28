@@ -169,7 +169,17 @@ def allowed(who, name):
 
 def catalog(who):
     return [
-        dict(name=k, description=d, inputSchema=m.model_json_schema())
+        dict(
+            name=k,
+            description=d,
+            inputSchema=m.model_json_schema(),
+            annotations=dict(
+                readOnlyHint=k not in writes.PERMISSIONS,
+                destructiveHint=False,
+                idempotentHint=True,
+                openWorldHint=False,
+            ),
+        )
         for k, (d, m) in TOOLS.items()
         if allowed(who, k)
     ]

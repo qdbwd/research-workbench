@@ -11,7 +11,7 @@ import { base, reasonText, toolLabel, type AuditItem, type Overview } from './ex
 function AuditTable({ items }: { items: AuditItem[] }) {
   return (
     <div className="max-h-[360px] w-full min-w-0 overflow-auto overscroll-contain rounded-[10px] border border-line">
-      <table className="w-full min-w-[680px] border-collapse text-left text-[12.5px] tabular-nums [&_th]:sticky [&_th]:top-0 [&_th]:bg-canvas [&_th]:font-medium [&_th]:whitespace-nowrap [&_th]:text-muted [&_th]:px-[11px] [&_th]:py-[9px] [&_td]:border-t [&_td]:border-line [&_td]:px-[11px] [&_td]:py-2.5 [&_td]:align-top">
+      <table className="w-full min-w-[780px] border-collapse text-left text-[12.5px] tabular-nums [&_th]:sticky [&_th]:top-0 [&_th]:bg-canvas [&_th]:font-medium [&_th]:whitespace-nowrap [&_th]:text-muted [&_th]:px-[11px] [&_th]:py-[9px] [&_td]:border-t [&_td]:border-line [&_td]:px-[11px] [&_td]:py-2.5 [&_td]:align-top">
         <thead>
           <tr>
             <th>时间</th>
@@ -29,16 +29,16 @@ function AuditTable({ items }: { items: AuditItem[] }) {
                 {new Date(a.created_at).toLocaleString('zh-CN')}
               </td>
               <td>
-                <strong className="font-medium">{a.client_label}</strong>
-                <div className="text-[11px] text-muted">
+                <strong className="font-medium whitespace-nowrap">{a.client_label}</strong>
+                <div className="text-[11px] whitespace-nowrap text-muted">
                   {a.mode === 'delegation' ? '委派编码' : '桌面端直连'}
                 </div>
               </td>
               <td>
                 {toolLabel(a.tool_name)}
-                <div className="font-mono text-[11px] text-muted">{a.tool_name}</div>
+                <div className="font-mono text-[11px] whitespace-nowrap text-muted">{a.tool_name}</div>
               </td>
-              <td className="font-mono text-[11.5px] text-control">{a.target_summary || '—'}</td>
+              <td className="font-mono text-[11.5px] whitespace-nowrap text-control">{a.target_summary || '—'}</td>
               <td>
                 <div className="flex flex-wrap items-center gap-1.5 text-xs text-control">
                   {a.outcome === 'ok' ? (

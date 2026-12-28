@@ -57,7 +57,9 @@ function ExperimentsScreen({taskId,branchId,embedded=false,onChanged}:{taskId:st
   const map=useResource<ResearchMap>(base+'/map'+suffix,version);
   const runs=useResource<Attempts>(base+'/experiments'+suffix,version);
   const tabs=usePreviewTabs(taskId+':'+branch);
-  const folded=!!tabs.active&&!tabs.narrow;
+  const [manualFold,setManualFold]=useState(false);
+  const autoFold=!!tabs.active&&!tabs.narrow;
+  const folded=autoFold||manualFold;
   const refresh=useCallback(()=>{bump(v=>v+1);onChanged?.()},[onChanged]);
   useExperimentStream(isCompanionWindow()||embedded?null:resolveBranchConversation(branch,branches,task.data?.control_version).id);
   const receiveExperiment=useCallback(({status,series_id}:ExperimentEvent)=>{
@@ -149,15 +151,20 @@ function ExperimentsScreen({taskId,branchId,embedded=false,onChanged}:{taskId:st
         <Button className="justify-self-start" variant="secondary" compact onClick={refresh}>重试加载实验系列</Button>
       </section>}
       {!list.data&&list.loading&&<div className={panel} role="status">正在读取实验系列…</div>}
-      {(list.data||legacy.length>0)&&<div className={'grid min-w-0 items-start gap-[18px] '+(folded?'':'lg:grid-cols-[300px_minmax(0,1fr)]')}>
+      {/* 主题只注册了 md 和 lg，局部补齐 xl 对应的 1280px 断点。 */}
+      {(list.data||legacy.length>0)&&<div className={'grid min-w-0 items-start gap-[18px] '+(folded?'':'lg:grid-cols-[248px_minmax(0,1fr)] xl:grid-cols-[264px_minmax(0,1fr)] min-[1280px]:grid-cols-[264px_minmax(0,1fr)]')}>
         {folded?<div className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-[#cde0d8] bg-[#eef5f2] p-3 text-xs text-brand">
-          已自动收起左侧实验系列<Select aria-label="切换系列" className="max-w-full" value={current?.id??historical?.id}
+          {autoFold?'已自动收起左侧实验系列':<Button compact variant="secondary" aria-expanded={false} onClick={()=>setManualFold(false)}>展开系列列表</Button>}
+          <Select aria-label="切换系列" className="max-w-full" value={current?.id??historical?.id}
             onValueChange={id=>legacy.some(r=>r.id===id)?select(undefined,id):select(id)}>
             {visible.map(x=><Select.Option key={x.id} value={x.id}>{x.title}{x.status==='archived'?'（已归档）':''}</Select.Option>)}
             {legacy.map(x=><Select.Option key={x.id} value={x.id}>{x.question}（早期版本{node?' · 未归属节点':''}）</Select.Option>)}
           </Select></div>:<aside className={panel+' max-h-[260px] overflow-y-auto lg:sticky lg:top-14 lg:max-h-[calc(100dvh-80px)]'}>
           {list.data&&<>
-            <h2 className="m-0 text-[14.5px] font-semibold">实验系列（{active.length}）</h2>
+            <div className={row+' justify-between'}>
+              <h2 className="m-0 text-[14.5px] font-semibold">实验系列（{active.length}）</h2>
+              <Button compact variant="secondary" aria-expanded onClick={()=>setManualFold(true)}>收起</Button>
+            </div>
             <div className="grid min-w-0 gap-2">{cards(active)}{!active.length&&'当前无活跃实验系列。'}</div>
             {!!archived.length&&<><Button compact variant="secondary" aria-expanded={archive} onClick={()=>setArchive(!archive)}>已归档实验系列（{archived.length}）</Button>
               {archive&&cards(archived)}</>}

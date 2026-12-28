@@ -389,7 +389,12 @@ it('G03 G08 关闸签发、嵌套权限、宽容校验、四片段、输入法�
   await click('复制凭证');
   expect(copy).toHaveBeenCalledWith(secret);
   expect(screen.getByRole('tab', { selected: true })).toHaveTextContent('通用配置 JSON');
-  for (const [i, tab] of screen.getAllByRole('tab').entries()) {
+  const tabs = screen.getAllByRole('tab');
+  expect(tabs.map((tab) => tab.textContent)).toEqual([
+    '通用配置 JSON（dot）', 'Antigravity CLI', 'Codex CLI', '本地桥接 JSON',
+  ]);
+  for (const [i, tab] of tabs.entries()) {
+    expect(tab).toHaveClass('whitespace-nowrap');
     fireEvent.click(tab);
     await click('复制片段');
     expect(copy).toHaveBeenLastCalledWith(Object.values(snippets)[i]);
@@ -518,6 +523,18 @@ it('G04 G05 总闸与暂停均为最小补丁，精确撤销清除筛选', async
   expect(screen.getByLabelText('按客户端筛选')).toHaveTextContent('全部客户端');
   expect(paths.filter((p) => p.startsWith('audit')).at(-1)).not.toContain('client_id');
 });
+it('EXEC57 端点单行滚动，审计来源、工具和对象不折行', async () => {
+  await mount(overview, (path) => path.startsWith('audit')
+    ? json({ ...page, items: [{ ...log, target_summary: 'series/123' }] }) : undefined);
+  expect(panel().getByText(overview.endpoint_url)).toHaveClass('overflow-x-auto', 'whitespace-nowrap', 'min-w-0');
+  await click(/立即筛查异常/);
+  const table = await screen.findByRole('table');
+  expect(table).toHaveClass('min-w-[780px]');
+  expect(table.parentElement).toHaveClass('overflow-auto');
+  for (const value of [log.client_label, '桌面端直连', log.tool_name, 'series/123']) {
+    expect(within(table).getByText(value)).toHaveClass('whitespace-nowrap');
+  }
+});
 it('G05 懒加载、筛选取消旧请求、审计重试、游标去重与未知原因兜底', async () => {
   let signal: AbortSignal | null | undefined;
   let count = 0;
@@ -588,6 +605,10 @@ it('G06 榜单七列保留短哈希，直投只标来源，内置不变', () => 
   expect(screen.getAllByRole('columnheader')).toHaveLength(7);
   expect(screen.getByText('Codex 12345678')).toBeVisible();
   expect(screen.getByText('来源：codex')).toBeVisible();
+  const source = screen.getByText('来源：codex');
+  expect(source).toHaveClass('truncate');
+  expect(source).toHaveAttribute('title', 'codex');
+  expect(source.parentElement).toHaveClass('whitespace-nowrap', 'max-w-[200px]');
 });
 const draft = {
   id: 'd',

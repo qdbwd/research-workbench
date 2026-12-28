@@ -326,7 +326,7 @@ export function ExternalMcpPanel({
                 </Switch>
               </div>
               <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <code className="min-w-0 flex-[1_1_180px] rounded-lg border border-line bg-white px-2.5 py-[7px] text-xs text-ink select-all">
+                <code className="min-w-0 flex-[1_1_220px] overflow-x-auto whitespace-nowrap rounded-lg border border-line bg-white px-2.5 py-[7px] text-xs text-ink select-all">
                   {data.endpoint_url}
                 </code>
                 <CopyButton

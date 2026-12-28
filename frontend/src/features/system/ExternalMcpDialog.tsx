@@ -73,18 +73,18 @@ export function CopyButton({
 const tabs = [
   [
     'mcp_config_json',
-    '通用配置 JSON（dot / 桌面端）',
+    '通用配置 JSON（dot）',
     '适用于 dot、Antigravity 桌面端等支持标准外部服务 JSON 配置的工具，复制到对应外部服务配置文件中保存即可。',
   ],
   ['agy_cli', 'Antigravity CLI', '适用于在终端用一条命令为 Antigravity 注册工作台外部接入服务。'],
   [
     'codex_cli',
-    'Codex CLI（PowerShell）',
-    '先在当前终端或系统环境变量设置 RW_MCP_TOKEN，再运行下方注册命令；请勿将凭证写入仓库文件。',
+    'Codex CLI',
+    '先在 PowerShell 或系统环境变量中设置 RW_MCP_TOKEN，再运行下方注册命令。请勿将凭证写入仓库文件。',
   ],
   [
     'bridge_stdio_json',
-    '本地桥接 JSON（旧客户端）',
+    '本地桥接 JSON',
     '适用于仅支持本地命令方式接入的旧版桌面端，须先在本机安装 ./bridge 连接器。',
   ],
 ] as const;
@@ -138,7 +138,7 @@ function Issued({ receipt, live }: { receipt: Receipt; live: boolean }) {
               key={id}
               role="tab"
               aria-selected={index === i}
-              className="cursor-pointer rounded-[7px] border border-transparent px-2.5 py-[5px] text-xs font-medium text-control aria-selected:border-line aria-selected:bg-white aria-selected:font-semibold aria-selected:text-brand"
+              className="cursor-pointer rounded-[7px] border border-transparent whitespace-nowrap px-2 py-[5px] text-[11.5px] font-medium text-control aria-selected:border-line aria-selected:bg-white aria-selected:font-semibold aria-selected:text-brand"
               onClick={() => select(i)}
             >
               {label}

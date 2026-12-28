@@ -22,6 +22,12 @@ def handle(m):
                 dict(
                     name=NAME,
                     description="向研发工作台询问依据或请求人工澄清",
+                    annotations=dict(
+                        readOnlyHint=True,
+                        destructiveHint=False,
+                        idempotentHint=False,
+                        openWorldHint=False,
+                    ),
                     inputSchema={
                         "type": "object",
                         "properties": {

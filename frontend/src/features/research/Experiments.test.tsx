@@ -9,6 +9,7 @@ import { useResearchChat } from './chatPlugin';
 import { ComposerSession } from '../chat/drafts/session';
 import { EmbeddedResearchExperiments, ResearchExperimentsPage } from './ResearchExperimentsPage';
 import { ResearchMapPage } from './ResearchMapPage';
+import { formatMetric } from './ExperimentRuns';
 
 afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals()});
 const node={id:'n',question:'验证对照组',status:'open',required:true,evidence:[],related:[],evidence_ids:[],
@@ -640,6 +641,55 @@ it('UX04 按节点筛选时早期实验仍折叠可读，且明示未归属节�
   expect(screen.getByRole('button',{name:acknowledge})).toBeEnabled();
 });
 
+it('EXEC57 实测指标去掉浮点长尾，保留整数和微小非零值',()=>{
+  expect(formatMetric(0.8200000000000001)).toBe('0.82');
+  expect(formatMetric(-0.010000000000000009)).toBe('-0.01');
+  expect(formatMetric(12345678)).toBe('12345678');
+  expect(formatMetric(0.00000001)).toBe('1e-8');
+});
+
+it('EXEC57 榜单、较基线及详情按六位有效数字显示，保留正号',async()=>{
+  const score=0.8200000000000001;
+  const metrics={primary_value:score,delta_vs_baseline:-0.010000000000000009,
+    values:{score,cost:score},constraints_passed:true,failed_constraints:[]};
+  fixture({status:'locked',metric_spec:{...sample.metric_spec,constraints:[{metric:'cost',op:'<=',value:1}]},
+    leaderboard:[{...run,metrics},{...run,id:'b',iteration_no:2,metrics:{...metrics,delta_vs_baseline:0.123456789}}]});
+  page();
+  const board=within(await screen.findByRole('table'));
+  expect(board.getAllByText('0.82')).toHaveLength(2);
+  expect(board.getByText('-0.01')).toBeVisible();
+  expect(board.getByText('+0.123457')).toBeVisible();
+  await click('#1');
+  expect(await screen.findByText('score = 0.82')).toBeVisible();
+  expect(screen.getByText('cost = 0.82')).toBeVisible();
+  expect(screen.getByText(/cost = 0.82（要求/)).toBeVisible();
+});
+
+it('EXEC57 手动收起可切换系列，预览自动收起不会覆盖手动选择',async()=>{
+  const second={...sample,id:'next',title:'第二系列'};
+  fixture({},false,{readSeries:url=>Response.json(url.endsWith('/next')?second:[sample,second])});
+  branchPage('experiments');
+  await click('收起');
+  expect(screen.queryByRole('complementary')).toBeNull();
+  await click('切换系列','combobox');
+  await click('第二系列','option');
+  expect(await screen.findByRole('heading',{name:'第二系列'})).toBeVisible();
+  await click(/评测裁判源码/,'tab');
+  await click('在右侧分栏展开');
+  expect(screen.getByText(/已自动收起左侧实验系列/)).toBeVisible();
+  expect(screen.queryByRole('button',{name:'展开系列列表'})).toBeNull();
+  await click('关闭 裁判 · 第二系列');
+  await click('展开系列列表');
+  const list=screen.getByRole('complementary');
+  expect(within(list).getByRole('button',{name:/第二系列/})).toHaveAttribute('aria-pressed','true');
+  expect(list.parentElement).toHaveClass('lg:grid-cols-[248px_minmax(0,1fr)]','xl:grid-cols-[264px_minmax(0,1fr)]',
+    'min-[1280px]:grid-cols-[264px_minmax(0,1fr)]');
+  await click('在右侧分栏展开');
+  expect(screen.queryByRole('complementary')).toBeNull();
+  await click('关闭 裁判 · 第二系列');
+  expect(screen.getByRole('complementary')).toBeVisible();
+});
+
 it('UX04 榜单状态判定和硬约束有窄屏最小列宽，仍可局部横滚',async()=>{
   fixture({status:'locked',
     metric_spec:{...sample.metric_spec,constraints:[{metric:'cost',op:'<=',value:1}]},
@@ -649,10 +699,10 @@ it('UX04 榜单状态判定和硬约束有窄屏最小列宽，仍可局部横�
   page();
   const statusHeader=await screen.findByRole('columnheader',{name:'状态 / 判定'});
   const constraintHeader=screen.getByRole('columnheader',{name:'硬约束'});
-  expect(statusHeader).toHaveClass('min-w-28');
-  expect(constraintHeader).toHaveClass('min-w-40');
-  expect(within(screen.getByRole('table')).getByRole('cell',{name:/结果已收录.*舍弃/})).toHaveClass('min-w-28');
-  expect(within(screen.getByRole('table')).getByRole('cell',{name:/超标 cost=2/})).toHaveClass('min-w-40');
+  expect(statusHeader).toHaveClass('min-w-44');
+  expect(constraintHeader).toHaveClass('min-w-24');
+  expect(within(screen.getByRole('table')).getByRole('cell',{name:/结果已收录.*舍弃/})).toHaveClass('min-w-44');
+  expect(within(screen.getByRole('table')).getByRole('cell',{name:/超标 cost=2/})).toHaveClass('min-w-24');
   expect(screen.getByRole('table').parentElement).toHaveClass('overflow-auto');
 });
 
