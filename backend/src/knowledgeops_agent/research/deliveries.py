@@ -403,7 +403,7 @@ def _has_verified_inline_basis(session, branch, root, rewritten_content: dict) -
     ) is not None
 
 
-def submit(jobs, run_id, worker_id, call_id, content):
+def submit(jobs, run_id, worker_id, call_id, content, *, consume=False):
     from knowledgeops_agent.research.execution import active_binding
     from knowledgeops_agent.research.experiments import cancel_branch
 
@@ -426,6 +426,11 @@ def submit(jobs, run_id, worker_id, call_id, content):
         branch = active_binding(session, binding)
         head = session.get(ResearchRevision, branch.head_revision_id)
         task = session.get(ResearchTask, branch.task_id)
+        from knowledgeops_agent.research import autopilot, evaluator
+
+        ap = autopilot.by_run(session, root)
+        if ap:
+            evaluator.hard_check(session, ap, head, content)
         by_id, by_url = _validate_delivery_snapshots(session, root, branch, snapshot_ids, urls=urls)
         rewritten_content = dict(normalized_content)
         referenced = dict.fromkeys(snapshot_ids)
@@ -450,7 +455,18 @@ def submit(jobs, run_id, worker_id, call_id, content):
             and not _has_verified_inline_basis(session, branch, root, rewritten_content)
         ):
             raise ValueError("缺少固定依据时请具体说明依据不足的限制。")
+        if ap:
+            review = evaluator.review(
+                session, jobs, ap, root, head, call_id, normalized_content, consume=consume
+            )
+            if isinstance(review, dict):
+                if "rejected" in review:
+                    return _save_receipt(session, key, request_hash, review)
+                return review
         delivery_id = new_id()
+        if ap:
+            review.delivery_id = delivery_id
+            autopilot.end(session, ap, "独立评审已通过，等待人工验收。", completed=True)
         from knowledgeops_agent.coding_bridge.state import require_idle
         from knowledgeops_agent.research.docs import sync_handoff_md
 

@@ -201,7 +201,7 @@ def submit(b, sid):
 
 def test_p02_roundtrip(_test_database_admin):
     cfg = Config("alembic.ini")
-    assert ScriptDirectory.from_config(cfg).get_current_head() == "0080"
+    assert ScriptDirectory.from_config(cfg).get_current_head() == "0081"
     data = json.loads(Path("tests/fixtures/research_30e10c7_0078.json").read_text())
     with _test_database_admin[1].connect() as c, c.begin() as tx:
         schema = "external_" + uuid4().hex

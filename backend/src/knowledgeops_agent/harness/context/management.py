@@ -214,10 +214,10 @@ def summarize(context, prefix: list, artifact_id: str) -> str:
     while start < len(content):
         root = context.jobs.guard(context.run_id, worker_id=context.worker_id)
         if (
-            root["budgets"]["model_requests"]
-            - context.gateway.ledger.summary(context.root_id)["root_used"]
-            <= 2
-        ):
+            1000 if root["input"].get("autopilot_session_id") else root["budgets"]["model_requests"]
+        ) - context.gateway.ledger.summary(context.gateway.budget_root_id or context.root_id)[
+            "root_used"
+        ] <= 2:
             raise InvalidSummary("model budget reserved for final response; summary incomplete")
         low, high = 0, len(content) - start
         while low < high:
@@ -237,7 +237,9 @@ def summarize(context, prefix: list, artifact_id: str) -> str:
             root_id=context.root_id,
             run_id=context.run_id,
             purpose="context_summary",
-            root_limit=root["budgets"]["model_requests"],
+            root_limit=1000
+            if root["input"].get("autopilot_session_id")
+            else root["budgets"]["model_requests"],
             root_reserve=1 if context.run_id != context.root_id else 0,
             call_id=f"summary:{artifact_id}:{batch}",
             **settings,
@@ -417,6 +419,13 @@ class ContextMiddleware(AgentMiddleware):
         也提前整理。旧冻结运行继续使用原触发口径，避免恢复时改变运行合同。
         """
         gateway = context.gateway
+
+        def observe(ok):
+            if (getattr(gateway, "budget_root_id", None) or "").startswith("autopilot:"):
+                from knowledgeops_agent.research.autopilot import observe_compression
+
+                observe_compression(context, ok)
+
         previous = state.get("context_compaction")
         view = working_messages(history, previous)
         measured = measure(view)
@@ -443,6 +452,7 @@ class ContextMiddleware(AgentMiddleware):
                 prefix, tail = [], view
         if not prefix:
             if strict and over_window:
+                observe(False)
                 raise ContextCapacityExceeded(
                     "request capacity exceeded: 当前任务、有效要求或完整近期工具组已超出容量；"
                     "请缩小材料或拆分任务。未调用摘要模型，原记录保留。"
@@ -471,6 +481,7 @@ class ContextMiddleware(AgentMiddleware):
             ModelBudgetExceeded,
             ContextCapacityExceeded,
         ) as exc:
+            observe(False)
             context.jobs.append_event(
                 context.run_id,
                 "context_summary_failed",
@@ -500,6 +511,8 @@ class ContextMiddleware(AgentMiddleware):
         updated_view = working_messages(history, preview_compaction)
         after_measured = measure(updated_view)
         saved_tokens = measured["input_tokens"] - after_measured["input_tokens"]
+        if not force:
+            observe(saved_tokens > 0 and saved_tokens >= min_reclaim)
         if force:
             if saved_tokens <= 0:
                 # 很短的历史可能生成更长的摘要，不能把负收益结果替换工作上下文。

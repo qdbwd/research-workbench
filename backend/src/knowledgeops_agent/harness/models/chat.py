@@ -111,14 +111,25 @@ class LedgerChatModel(BaseChatModel):
             deadline = min(check_after, flush_after) if fragments else check_after
             return max(0.0, deadline - monotonic())
 
+        evaluating = (
+            context.run_id != context.root_id
+            and context.jobs.get_run(context.run_id)["input"].get("system_role")
+            == "builtin-research-evaluator"
+        )
         context.jobs.append_event(context.run_id, "model_started", event_scope)
         try:
             response = context.gateway.invoke(
                 messages,
                 root_id=context.root_id,
                 run_id=context.run_id,
-                purpose="research" if context.run_id != context.root_id else "agent",
-                root_limit=root["budgets"]["model_requests"],
+                purpose="research_evaluator"
+                if evaluating
+                else "research"
+                if context.run_id != context.root_id
+                else "agent",
+                root_limit=1000
+                if root["input"].get("autopilot_session_id")
+                else root["budgets"]["model_requests"],
                 root_reserve=1 if context.run_id != context.root_id else 0,
                 tools=tools,
                 stream=True,
@@ -126,10 +137,14 @@ class LedgerChatModel(BaseChatModel):
                 on_reasoning=lambda content: collect("reasoning_delta", content),
                 on_stream_tick=tick,
                 on_retry=lambda info: context.jobs.append_event(
-                    context.run_id, "model_retrying", {**info, **event_scope},
+                    context.run_id,
+                    "model_retrying",
+                    {**info, **event_scope},
                 ),
                 on_fallback=lambda info: context.jobs.append_event(
-                    context.run_id, "model_fallback", {**info, **event_scope},
+                    context.run_id,
+                    "model_fallback",
+                    {**info, **event_scope},
                 ),
                 on_stream_progress=lambda: context.jobs.note_progress(context.run_id),
                 call_id=call_id,

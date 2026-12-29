@@ -138,6 +138,11 @@ def guard(session, root, active_ms=None):
     if binding := root.input_data.get("research"):
         from knowledgeops_agent.research.experiment_loop import validate_agent
 
+        if root.input_data.get("autopilot_session_id"):
+            from knowledgeops_agent.research.autopilot import budget
+
+            if not session.get(ResearchBranch, binding["branch_id"]).pending_delivery_id:
+                budget(session, root)
         validate_agent(session, root)
         active_binding(session, binding, run=root)
 
@@ -230,6 +235,12 @@ def apply_control(session, jobs, task, action):
         return
     if action == "resume":
         return resume_paused_runs(session, jobs, task, paused_runs_for_resume(session, task))
+    from knowledgeops_agent.research.autopilot import ACTIVE, Session, end
+
+    for ap in session.scalars(
+        select(Session).where(Session.task_id == task.id, Session.status.in_(ACTIVE))
+    ):
+        end(session, ap, "研发任务已暂停或结束。", jobs=jobs)
     withdrawn = []
     if action in {"pause", "cancel"}:
         from knowledgeops_agent.research.experiments import cancel_branch
@@ -300,6 +311,8 @@ def background(session, binding):
     docs = document_view(state)
     handoff = docs["handoff_md"]
     nodes = load(session, revision)
+    from knowledgeops_agent.research.autopilot import semantic
+
     outline = _map_outline(nodes)
     delivery = latest_for_branch(session, branch.id)
     attempts = session.scalars(select(ResearchExperiment).where(
@@ -307,16 +320,23 @@ def background(session, binding):
     ).order_by(ResearchExperiment.created_at.desc(), ResearchExperiment.id.desc()).limit(6))
     return {
         **binding,
+        **semantic(session, branch, state, nodes),
         "research_revision_id": revision.id,
         "research_rules_md": (docs["research_rules_md"] or DEFAULT_RESEARCH_RULES_MD)[:8000],
-        **({"handoff_md": handoff[:8000]} if handoff and conversation and conversation.user_sequence <= 2 else {}),
+        **(
+            {"handoff_md": handoff[:8000]}
+            if handoff and conversation and conversation.user_sequence <= 2
+            else {}
+        ),
         "map_outline": outline,
         "map_outline_truncated": len(nodes) > len(outline),
         "map_node_total": len(nodes),
         "phase": state["phase"],
         "phase_pinned": state.get("phase_pinned", False),
         "custom_instructions": state.get("custom_instructions", ""),
-        "focus_skills": available(session, names=state.get("skill_names", []), include_excerpt=True),
+        "focus_skills": available(
+            session, names=state.get("skill_names", []), include_excerpt=True
+        ),
         "capabilities": state["active_capabilities"],
         "brief": state["brief"],
         "current_topic_node_id": state.get("current_topic_node_id"),
@@ -328,14 +348,23 @@ def background(session, binding):
             "enabled": bool(session.info.get("sandbox_enabled")),
             **loop_background(session, binding),
             "recent": [
-                {"id": row.id, "status": row.status,
-                 "question": row.specification.get("question") or row.hypothesis_delta or "",
-                 "evidence_id": row.evidence_id, "series_id": row.series_id, "verdict": row.verdict,
-                 "metrics": row.metrics} for row in attempts
+                {
+                    "id": row.id,
+                    "status": row.status,
+                    "question": row.specification.get("question") or row.hypothesis_delta or "",
+                    "evidence_id": row.evidence_id,
+                    "series_id": row.series_id,
+                    "verdict": row.verdict,
+                    "metrics": row.metrics,
+                }
+                for row in attempts
             ],
         },
         "latest_delivery": {
-            "status": delivery.status, "title": delivery.content["title"],
+            "status": delivery.status,
+            "title": delivery.content["title"],
             "review_reason": delivery.review_reason,
-        } if delivery else None,
+        }
+        if delivery
+        else None,
     }

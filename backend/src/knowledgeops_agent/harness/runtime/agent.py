@@ -102,11 +102,14 @@ from knowledgeops_agent.research.tools import (
     promote_experiment_export,
     propose_coding_delegation,
     propose_experiment_run,
+    propose_research_knowledge_draft,
     read_experiment_series,
     read_research_experiment,
     read_research_map,
+    record_autopilot_blocker,
     set_research_focus,
     submit_research_delivery,
+    submit_research_plan,
     update_research_docs,
     update_research_map,
 )
@@ -172,10 +175,16 @@ LOCAL_TOOLS = {
         list_compute_assets,
         inspect_compute_asset,
         request_external_download,
+        submit_research_plan,
+        propose_research_knowledge_draft,
+        record_autopilot_blocker,
         set_research_focus,
         submit_research_delivery,
-        get_coding_bridge_status, propose_coding_delegation,
-        list_runtime_profiles, promote_experiment_export, create_experiment_series,
+        get_coding_bridge_status,
+        propose_coding_delegation,
+        list_runtime_profiles,
+        promote_experiment_export,
+        create_experiment_series,
         propose_experiment_run,
         read_experiment_series,
         read_research_experiment,
@@ -260,11 +269,18 @@ def build_agent(context: RunContext, *, checkpointer):
         # 有技能时第二项是 SkillsMiddleware；无技能也能使用真实文件工具。
         skill_middleware = [file_middleware, *skill_middleware[1:]]
     root_input = context.jobs.get_run(context.root_id)["input"]
+    from knowledgeops_agent.harness.subagents.registry import EVALUATOR_BUILTIN_ID
+
+    evaluator = bool(
+        definition
+        and definition["id"] == EVALUATOR_BUILTIN_ID
+        and context.jobs.get_run(context.run_id)["input"].get("system_role") == EVALUATOR_BUILTIN_ID
+    )
     tools = [
         LOCAL_TOOLS[name]
         for name in local_tool_names(
             root_input,
-            is_root=context.run_id == context.root_id,
+            is_root=evaluator or context.run_id == context.root_id,
             legacy_snapshot="subagents" not in manifest,
             role_tools=role_tool_names(definition) if definition is not None else None,
         )
@@ -312,6 +328,8 @@ def build_agent(context: RunContext, *, checkpointer):
     delegation_middleware = (
         build_delegation_middleware(context, backend) if "middleware:task" in allowed else []
     )
+    from knowledgeops_agent.harness.runtime.control import ResearchAutopilotMiddleware
+
     middleware = [
         ContinuityMiddleware(),
         *skill_middleware,
@@ -319,8 +337,17 @@ def build_agent(context: RunContext, *, checkpointer):
         *discovery,
         RuntimeControlMiddleware(),
         *file_reliability,
-        *([context.jobs.adapters.knowledge.middleware()] if "knowledge" in manifest.get("feature_packs", ("knowledge",)) else []),
+        *(
+            [context.jobs.adapters.knowledge.middleware()]
+            if "knowledge" in manifest.get("feature_packs", ("knowledge",))
+            else []
+        ),
         ContextMiddleware(),
+        *(
+            [ResearchAutopilotMiddleware()]
+            if root_input.get("autopilot_session_id") and context.run_id == context.root_id
+            else []
+        ),
         approval_middleware(context),
         FinalAnswerValidation(),
         ChildLifecycleMiddleware(),

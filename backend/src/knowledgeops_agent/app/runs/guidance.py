@@ -56,6 +56,7 @@ def _route(jobs, session, target, message, *, source=None, request_key=None) -> 
     )
     if pending_search_plan is not None:
         mark_plan_revised_by_steer(session, target.id, message.content)
+    # research_plan 与普通补问一样撤下旧卡。steer 只要求修订，不能像搜索计划那样授予执行权。
     invalidate_inputs(session, root_id=target.id)
     for action in session.scalars(select(ExecutionAction).where(
         ExecutionAction.root_id == target.id,
@@ -74,6 +75,7 @@ def _route(jobs, session, target, message, *, source=None, request_key=None) -> 
     # 目标的写入许可等待新的真人引导解释后决定。
     grant_roots = [target.id, source.id] if source else [target.id]
     session.execute(delete(TaskGrant).where(TaskGrant.root_id.in_(grant_roots)))
+    jobs.adapters.research.on_steer(session, jobs, target)
     result = view(delivery)
     if source:
         session.execute(delete(RunDispatch).where(RunDispatch.run_id == source.id))

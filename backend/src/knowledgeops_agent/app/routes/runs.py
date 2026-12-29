@@ -23,7 +23,7 @@ from knowledgeops_agent.app.runs.guidance import (
     steer,
     steer_receipt,
 )
-from knowledgeops_agent.app.runs.questions import QuestionAnswer, RunQuestions
+from knowledgeops_agent.app.runs.questions import QuestionAnswer, QuestionView, RunQuestions
 from knowledgeops_agent.app.runs.queued_message import edit_queued_message, withdraw_queued_message
 from knowledgeops_agent.app.runs.service import Budgets
 from knowledgeops_agent.app.schemas import (
@@ -38,6 +38,7 @@ from knowledgeops_agent.app.schemas import (
 )
 from knowledgeops_agent.harness.mcp.calls import MCPCalls
 from knowledgeops_agent.harness.runtime.resources import ResourceService
+from knowledgeops_agent.research.contracts import PlanAnswer
 
 router = APIRouter()
 
@@ -305,8 +306,10 @@ def questions(run_id: str, request: Request):
     return RunQuestions(jobs).list(jobs.get_run(run_id)["root_id"])
 
 
-@router.post("/api/runs/{run_id}/questions/{question_id}/answer")
-def answer_question(run_id: str, question_id: str, body: QuestionAnswer, request: Request):
+@router.post("/api/runs/{run_id}/questions/{question_id}/answer", response_model=QuestionView)
+def answer_question(
+    run_id: str, question_id: str, body: QuestionAnswer | PlanAnswer, request: Request
+):
     jobs = svc(request).jobs
     return RunQuestions(jobs).answer(jobs.get_run(run_id)["root_id"], question_id, body)
 

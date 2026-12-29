@@ -48,6 +48,17 @@ class SearchPlanQuestionInput(BaseModel):
     ttl_hours: int = Field(ge=6, le=72)
 
 
+class QuestionView(BaseModel):
+    id: str
+    root_id: str
+    run_id: str
+    status: str
+    kind: str
+    revision: int
+    request: dict
+    answer: dict | None
+
+
 class QuestionAnswer(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     expected_revision: int = Field(ge=1)
@@ -151,13 +162,15 @@ class RunQuestions:
 
     def ensure(self, context, tool_call_id: str, request: dict, *, kind: str = "clarification") -> dict:
         """同一工具提议重入时复用问题，参数不允许在原身份下漂移。"""
-        if kind == "search_plan":
+        if kind == "research_plan":
+            body = self.jobs.adapters.research.validate_plan(request)
+        elif kind == "search_plan":
             body = SearchPlanQuestionInput.model_validate(request).model_dump()
         else:
             body = QuestionInput.model_validate(request).model_dump()
-        if any(not item.strip() or len(item) > 500 for item in body["options"]):
+        if any(not item.strip() or len(item) > 500 for item in body.get("options", [])):
             raise ValueError("选项须为非空且不超过500字符的文字")
-        if len(set(body["options"])) != len(body["options"]):
+        if len(set(body.get("options", []))) != len(body.get("options", [])):
             raise ValueError("问题选项不能重复")
         with self.jobs.sessions.begin() as session:
             root, executor = self.jobs.execution_guard(session, context.run_id, context.worker_id)
@@ -176,6 +189,10 @@ class RunQuestions:
                 if row.request != body or row.kind != kind:
                     raise ValueError("原问题身份不能替换为另一份内容")
                 return question_view(row)
+            if kind == "research_plan":
+                if executor.id != root.id:
+                    raise PermissionError("仅研发主运行可以提交研究计划。")
+                self.jobs.adapters.research.propose_plan(session, root, body)
             row = RunQuestion(root_id=root.id, run_id=context.run_id, tool_call_id=tool_call_id,
                               kind=kind, authority_epoch=executor.authority_epoch, request=body)
             session.add(row)
@@ -268,12 +285,16 @@ class RunQuestions:
                     "origin": "human", "instruction": "这是信息回答，不是执行或知识发布授权。"}
 
     def answer(self, root_id: str, question_id: str, answer: QuestionAnswer) -> dict:
+        if not isinstance(answer, QuestionAnswer):
+            return self.jobs.adapters.research.answer_plan(self.jobs, root_id, question_id, answer)
         wanted = {"kind": answer.kind, "value": "" if answer.kind == "decline" else answer.value}
         with self.jobs.sessions.begin() as session:
             root = self.jobs._locked(session, root_id)
             row = session.get(RunQuestion, question_id)
             if not row or row.root_id != root.id:
                 raise KeyError("question not found")
+            if row.kind == "research_plan":
+                raise ValueError("请通过计划卡选择处理方式。")
             executor = session.get(Run, row.run_id)
             if row.status in {"answered", "declined"} and row.answer == wanted:
                 result = question_view(row)

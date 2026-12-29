@@ -59,6 +59,7 @@ class Settings(BaseSettings):
     runtime_profiles_path: Path = (
         PROJECT_ROOT or Path("/workspace")
     ) / "config/runtime-profiles.json"
+    research_autopilot_enabled: bool = True
     external_mcp_enabled: bool = False
     coding_bridge_enabled: bool = True
     coding_bridge_heartbeat_ttl_seconds: int = Field(default=45, ge=1)

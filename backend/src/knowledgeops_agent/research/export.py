@@ -183,6 +183,8 @@ def _entries(session, revision, assets):
     documents = document_view(state)
     yield "RESEARCH_RULES.md", documents["research_rules_md"]
     yield "HANDOFF.md", documents["handoff_md"]
+    if state.get("plan_md"):
+        yield "PLAN.md", state["plan_md"]
     yield "BRIEF.md", _brief(state.get("brief", {}))
     nodes = maps.load(session, revision)
     references = [{"evidence_id": identity} for identity in dict.fromkeys(

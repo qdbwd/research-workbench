@@ -95,9 +95,11 @@ def test_e06_two_slots_sibling_handoff_and_collection_do_not_cancel_second(clien
 
     # 三次调用的是生产执行入口，不靠测试自己的线程池上限冒充两个实验槽。
     with ThreadPoolExecutor(max_workers=3) as pool:
-        first, second = pool.submit(execute, 0), pool.submit(execute, 1)
+        first = pool.submit(execute, 0)
         try:
-            assert all(event.wait(10) for event in entered)
+            assert entered[0].wait(10)
+            second = pool.submit(execute, 1)
+            assert entered[1].wait(10)
             assert [status(0), status(1)] == ["running", "running"]
             third = FakeExperimentRunner(callback=lambda _: runner_result())
             assert pool.submit(

@@ -9,7 +9,7 @@ from dataclasses import replace
 from threading import Lock
 from urllib.parse import urlsplit, urlunsplit
 
-from langchain.agents.middleware import AgentMiddleware
+from langchain.agents.middleware import AgentMiddleware, hook_config
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.types import Command
 from sqlalchemy import select
@@ -43,19 +43,45 @@ from knowledgeops_agent.vendor.deerflow.task_continuity_state import (
 
 _SUMMARY_KEYS = {
     "inspect_image": ("workspace_path", "artifact_name", "browser_artifact_id"),
-    **dict.fromkeys(("search_references", "search_knowledge", "search_web", "memory_search", "history_search"), ("query",)),
-    **dict.fromkeys(("read_file", "write_file", "edit_file", "import_file", "present_files"), ("path", "file_path")),
+    **dict.fromkeys(
+        ("search_references", "search_knowledge", "search_web", "memory_search", "history_search"),
+        ("query",),
+    ),
+    **dict.fromkeys(
+        ("read_file", "write_file", "edit_file", "import_file", "present_files"),
+        ("path", "file_path"),
+    ),
     **dict.fromkeys(("read_knowledge", "knowledge_history"), ("document_id", "title", "version")),
     **dict.fromkeys(("read_source", "inspect_material"), ("source_id", "segment_id")),
-    **dict.fromkeys(("prepare_changes", "publish_changes", "read_changeset", "revise_changeset", "reject_changeset"), ("changeset_id",)),
-    **dict.fromkeys(("read_research_map", "update_research_map", "set_research_focus", "submit_research_delivery",
-                     "create_experiment_series"), ("focus", "node_id", "title", "summary")),
+    **dict.fromkeys(
+        (
+            "prepare_changes",
+            "publish_changes",
+            "read_changeset",
+            "revise_changeset",
+            "reject_changeset",
+        ),
+        ("changeset_id",),
+    ),
+    **dict.fromkeys(
+        (
+            "read_research_map",
+            "update_research_map",
+            "set_research_focus",
+            "submit_research_delivery",
+            "create_experiment_series",
+        ),
+        ("focus", "node_id", "title", "summary"),
+    ),
     "propose_experiment_run": ("hypothesis_delta", "series_id"),
     "read_experiment_series": ("series_id",),
     "read_research_experiment": ("attempt_id",),
     "execute": ("command",),
     "read_web": ("url",),
     "batch_search_web": ("focus",),
+    "submit_research_plan": ("goal",),
+    "record_autopilot_blocker": ("title",),
+    "propose_research_knowledge_draft": ("title",),
     "submit_search_plan": ("focus",),
     "task": ("description", "task"),
     "start_async_task": ("description", "task"),
@@ -210,7 +236,7 @@ class RuntimeControlMiddleware(AgentMiddleware):
 
     def _execute_tool_call(self, request, handler):
         context: RunContext = request.runtime.context
-        context.jobs.guard(context.run_id, worker_id=context.worker_id)
+        root_view = context.jobs.guard(context.run_id, worker_id=context.worker_id)
         if context.resources is not None:
             ResourceService(context.jobs.sessions).validate(context, context.resources)
         call = request.tool_call
@@ -223,7 +249,14 @@ class RuntimeControlMiddleware(AgentMiddleware):
         if last is not None:
             proposals = [*last.tool_calls, *last.invalid_tool_calls]
             if len(proposals) > 1 and any(
-                item.get("name") in {"set_research_focus", "submit_research_delivery", "update_research_map", "update_research_docs"}
+                item.get("name")
+                in {
+                    "submit_research_plan",
+                    "set_research_focus",
+                    "submit_research_delivery",
+                    "update_research_map",
+                    "update_research_docs",
+                }
                 for item in proposals
             ):
                 return ToolMessage(content="未执行：调整焦点、更新地图、修改固定文档和提交成果均须单独调用。",
@@ -231,8 +264,14 @@ class RuntimeControlMiddleware(AgentMiddleware):
         journal, ticket = CommandJournal(context), None
         arg_summary = _summarize_tool_args(call["name"], call.get("args"), context.gateway._redact)
         observation = {"summary": arg_summary} if arg_summary is not None else {}
+        from knowledgeops_agent.research.service import ResearchConflict
+
         started_monotonic = None
         try:
+            from knowledgeops_agent.research.plan_mode import guard
+
+            if root_view["input"].get("research"):
+                guard(context, call)
             if context.resources is not None:
                 check_tool_call(context, call["name"])
             current = context.jobs.get_run(context.run_id)
@@ -241,11 +280,15 @@ class RuntimeControlMiddleware(AgentMiddleware):
             # 深度搜索计划在 waiting_input 被用户 steer 微调唤醒或已作答后重入原 submit_search_plan 工具节点时，
             # 放行该原 tool_call_id 正常消费 LangGraph resume 并返回已批准/降级回执，避免被 SteeringPending 截断成错误。
             resuming_search_plan = False
-            if tool_name == "submit_search_plan" and call.get("id"):
+            if tool_name in {"submit_search_plan", "submit_research_plan"} and call.get("id"):
                 from knowledgeops_agent.app.runs.questions import RunQuestions
 
                 prior_plan_q = RunQuestions(context.jobs).find_by_tool_call(context.run_id, call["id"])
-                if prior_plan_q is not None and prior_plan_q["kind"] == "search_plan" and prior_plan_q["status"] != "pending":
+                if (
+                    prior_plan_q is not None
+                    and prior_plan_q["kind"] in {"search_plan", "research_plan"}
+                    and prior_plan_q["status"] != "pending"
+                ):
                     resuming_search_plan = True
             if not resuming_search_plan and (
                 current["authority_epoch"] != current["applied_authority_epoch"]
@@ -364,7 +407,7 @@ class RuntimeControlMiddleware(AgentMiddleware):
                         }})
                 else:
                     result = handler(request)
-        except (ValueError, KeyError, PermissionError, SteeringPending) as exc:
+        except (ValueError, KeyError, PermissionError, SteeringPending, ResearchConflict) as exc:
             if ticket and not ticket["cached"]:
                 journal.mark_unknown(ticket)
                 from knowledgeops_agent.harness.permissions.receipts import ExecutionUnknown
@@ -381,9 +424,16 @@ class RuntimeControlMiddleware(AgentMiddleware):
                 status="error",
             )
             if isinstance(exc, SteeringPending) and started_monotonic is None:
-                context.jobs.append_event(context.run_id, "tool_skipped", {
-                    "tool_call_id": call["id"], "name": call["name"], "status": "skipped", **observation,
-                })
+                context.jobs.append_event(
+                    context.run_id,
+                    "tool_skipped",
+                    {
+                        "tool_call_id": call["id"],
+                        "name": call["name"],
+                        "status": "skipped",
+                        **observation,
+                    },
+                )
                 return result
         except BaseException:
             # 包括取消和图中断；若命令已经开始，不能凭异常推断没有副作用。
@@ -424,6 +474,10 @@ class RuntimeControlMiddleware(AgentMiddleware):
                 ]
                 result = replace(result, update=updates)
         if isinstance(result, ToolMessage):
+            if root_view["input"].get("autopilot_session_id"):
+                from knowledgeops_agent.research.autopilot import observe_tool
+
+                observe_tool(context, call, result)
             payload = {"content": result.content, "status": result.status}
         else:
             # Command可含消息对象；仅事件转JSON，不更改其状态更新语义。
@@ -518,13 +572,24 @@ class RuntimeControlMiddleware(AgentMiddleware):
         model_limit = root["budgets"]["model_requests"]
         effective_limit = min(model_limit, used["root_limit"] or model_limit)
         remaining = max(0, effective_limit - used["root_used"])
-        finalize = remaining <= 2
+        hide_budget = bool(root["input"].get("research")) and not root["input"]["research"].get("experiment_series_id")
+        finalize = remaining <= 2 and not hide_budget
         feedback = request.state.get("final_response_feedback", [])
         from knowledgeops_agent.harness.models.validation import is_protocol_repair_feedback
 
         protocol_repair = is_protocol_repair_feedback(feedback)
         current_run = context.jobs.get_run(context.run_id)
         task = current_run["task"]
+        if current_run["input"].get("system_role") == "builtin-research-evaluator":
+            # 评审仅使用固定角色与给定材料，不拼接聊天、记忆、引导、主助手工作笔记。
+            return handler(
+                request.override(
+                    tools=filter_tools(context, request.tools),
+                    system_message=SystemMessage(
+                        content=current_run["input"]["subagent"]["system_prompt"]
+                    ),
+                )
+            )
         limit = current_length_limit(context)
         from knowledgeops_agent.learning.intent import current_learning
 
@@ -639,6 +704,9 @@ class RuntimeControlMiddleware(AgentMiddleware):
             if context.resources is not None
             else {},
         }
+        if hide_budget:
+            controls.pop("models_remaining", None)
+            controls.pop("tools_remaining", None)
         if not has_knowledge:
             for key in ("knowledge_policy", "knowledge_only", "changesets", "publication_mode", "publication_choice"):
                 controls.pop(key)
@@ -885,3 +953,51 @@ class RuntimeControlMiddleware(AgentMiddleware):
                 system_message=SystemMessage(content=system_text),
             )
         )
+
+
+class ResearchAutopilotMiddleware(AgentMiddleware):
+    """最后一组工具先完整落盘。段边界不再发模型请求，普通早停则接回模型。"""
+
+    @hook_config(can_jump_to=["end"])
+    def before_model(self, state, runtime):
+        from knowledgeops_agent.research import autopilot as auto
+
+        context = runtime.context
+        with context.jobs.sessions() as s:
+            root = s.get(auto.db.Run, context.root_id)
+            if context.run_id == root.id and (ap := auto.by_run(s, root)) and auto.boundary(
+                s, ap, run=root, jobs=context.jobs
+            ):
+                return {"jump_to": "end"}
+
+    def after_model(self, state, runtime):
+        from knowledgeops_agent.research import autopilot as auto
+
+        c = runtime.context
+        with c.jobs.sessions.begin() as s:
+            root = c.jobs._locked(s, c.root_id)
+            last = state["messages"][-1]
+            auto.observe_model(
+                s,
+                root,
+                state.get("model_step_key") or last.id,
+                not bool(getattr(last, "tool_calls", None)),
+            )
+
+    @hook_config(can_jump_to=["model"])
+    def after_agent(self, state, runtime):
+        from knowledgeops_agent.research import autopilot as auto
+
+        c = runtime.context
+        with c.jobs.sessions() as s:
+            root = s.get(auto.db.Run, c.root_id)
+            ap = auto.by_run(s, root)
+            if c.run_id == root.id and ap and ap.status == "running" and not auto.boundary(
+                s, ap, run=root, jobs=c.jobs
+            ):
+                return {
+                    "jump_to": "model",
+                    "messages": [
+                        HumanMessage("请继续查证未完成的必答议题，登记阻塞或提交完整成果。")
+                    ],
+                }

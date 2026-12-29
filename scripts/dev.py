@@ -106,6 +106,7 @@ def build_environment(env_file: Path, inherited: Mapping[str, str]) -> dict[str,
         "RUNTIME_PROFILES_PATH",
         str(Path(__file__).resolve().parents[1] / "config/runtime-profiles.json"),
     )
+    environment.setdefault("RESEARCH_AUTOPILOT_ENABLED", "true")
     environment.setdefault("EXTERNAL_MCP_ENABLED", "false")
     environment.setdefault("CODING_BRIDGE_ENABLED", "true")
     environment.setdefault("CODING_BRIDGE_HEARTBEAT_TTL_SECONDS", "45")

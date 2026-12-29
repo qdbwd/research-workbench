@@ -1161,7 +1161,7 @@ class RunService:
             pending_search_plan_runs = set(
                 session.scalars(
                     select(RunQuestion.run_id).where(
-                        RunQuestion.kind == "search_plan",
+                        RunQuestion.kind.in_(("search_plan", "research_plan")),
                         RunQuestion.status == "pending",
                     )
                 )
@@ -1405,6 +1405,10 @@ class RunService:
                     raise ValueError("同一调用身份不能用于其他工具")
                 return
         cost = max(1, int(search_cost)) if is_search else 0
+        if run.parent_id and run.input_data.get("system_role") == "builtin-research-evaluator":
+            if is_search or run.tool_calls >= run.budgets["tool_calls"]:
+                raise RunStopped("tool budget exhausted")
+            run.tool_calls += 1
         if root.tool_calls >= root.budgets["tool_calls"]:
             raise RunStopped("tool budget exhausted")
         if is_search and root.searches + cost > root.budgets["searches"]:
@@ -1582,7 +1586,8 @@ class RunService:
                 run.status, run.stop_reason = "cancelled", stop_reason or "用户取消任务，已执行结果保留"
                 run.outcome = {**run.outcome, "kind": "partial"}
                 run.finished_at = self.now()
-                self.adapters.research.on_agent_stopped(session, run)
+                if not run.parent_id:
+                    self.adapters.research.on_agent_stopped(session, run)
                 if run.learning_unit_id and not run.parent_id:
                     self.adapters.learning.on_turn_finished(session, run)
             if run.kind == "evolution_review" and run.status == "cancelled":
@@ -1593,6 +1598,7 @@ class RunService:
             if run.parent_id:
                 if run.status == "cancelled":
                     child_finished(self, session, run)
+                    self.adapters.research.on_agent_stopped(session, run)
             else:
                 for child in unsettled_children(session, run.id):
                     child.cancel_requested = True
@@ -1600,6 +1606,7 @@ class RunService:
                         child.status, child.stop_reason = "cancelled", "根任务已取消"
                         child.finished_at = self.now()
                         child_finished(self, session, child)
+                        self.adapters.research.on_agent_stopped(session, child)
                 sync_group_clock(self, session, run)
             return self._view(run)
 

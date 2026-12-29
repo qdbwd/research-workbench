@@ -16,21 +16,41 @@ def allowed_local_ids(context, *, is_root: bool | None = None) -> set[str]:
     """历史清单没有策略时只采用固定零版本，不能借恢复获得当前新增工具。"""
     resources = context.resources or {}
     inputs = context.jobs.get_run(context.root_id)["input"]
+    evaluator = False
+    if context.run_id != context.root_id:
+        from knowledgeops_agent.harness.subagents.registry import (
+            EVALUATOR_BUILTIN_ID,
+            EVALUATOR_TOOLS,
+        )
+
+        evaluator = (
+            context.jobs.get_run(context.run_id)["input"].get("system_role") == EVALUATOR_BUILTIN_ID
+        )
     browser_enabled = (resources.get("browser", {}).get("enabled") is True
                        and context.jobs.browser_config.browser_enabled and task_allowed(inputs))
     binding = resources.get("tool_policy", baseline_policy())
     allowed = ToolPolicyService(context.jobs.sessions).allowed_ids(
         binding,
-        is_root=context.run_id == context.root_id if is_root is None else is_root,
+        is_root=evaluator or (context.run_id == context.root_id if is_root is None else is_root),
         include_browser=browser_enabled,
         include_features="feature_packs" in resources,
     )
     if "feature_tool_ids" in resources:
         allowed.intersection_update(resources["feature_tool_ids"])
     else:
-        allowed -= {"builtin:inspect_image", "builtin:list_compute_assets",
-                    "builtin:inspect_compute_asset", "builtin:request_external_download","builtin:get_coding_bridge_status", "builtin:propose_coding_delegation",
-                    "builtin:list_runtime_profiles","builtin:promote_experiment_export"}
+        allowed -= {
+            "builtin:inspect_image",
+            "builtin:list_compute_assets",
+            "builtin:inspect_compute_asset",
+            "builtin:request_external_download",
+            "builtin:get_coding_bridge_status",
+            "builtin:propose_coding_delegation",
+            "builtin:submit_research_plan",
+            "builtin:propose_research_knowledge_draft",
+            "builtin:record_autopilot_blocker",
+            "builtin:list_runtime_profiles",
+            "builtin:promote_experiment_export",
+        }
     is_main = context.run_id == context.root_id if is_root is None else is_root
     if not is_main and not binding.get("enabled", {}).get("middleware:tool_search"):
         allowed.discard("middleware:tool_search")
@@ -54,6 +74,8 @@ def allowed_local_ids(context, *, is_root: bool | None = None) -> set[str]:
         if inputs.get("research", {}).get("review_only"):
             allowed &= {item["id"] for item in tool_options()
                         if item["effect"] == "read" and item["condition"] != "web"}
+    if evaluator:
+        allowed.intersection_update("builtin:" + k for k in EVALUATOR_TOOLS)
     return allowed
 
 
@@ -64,10 +86,23 @@ def unavailable_tools(context, *, visible_packs_only: bool = False) -> dict[str,
     # 缺少功能包清单的历史请求不能看到此后只随新研发功能包装配的工具。
     legacy_only_hidden = (
         {
-            "builtin:inspect_image", "builtin:update_research_docs", "builtin:batch_search_web", "builtin:submit_search_plan",
-            "builtin:list_compute_assets", "builtin:inspect_compute_asset", "builtin:request_external_download","builtin:get_coding_bridge_status", "builtin:propose_coding_delegation",
-                    "builtin:list_runtime_profiles","builtin:promote_experiment_export",
-            "builtin:create_experiment_series", "builtin:propose_experiment_run", "builtin:read_experiment_series",
+            "builtin:inspect_image",
+            "builtin:update_research_docs",
+            "builtin:batch_search_web",
+            "builtin:submit_search_plan",
+            "builtin:list_compute_assets",
+            "builtin:inspect_compute_asset",
+            "builtin:request_external_download",
+            "builtin:get_coding_bridge_status",
+            "builtin:propose_coding_delegation",
+            "builtin:submit_research_plan",
+            "builtin:propose_research_knowledge_draft",
+            "builtin:record_autopilot_blocker",
+            "builtin:list_runtime_profiles",
+            "builtin:promote_experiment_export",
+            "builtin:create_experiment_series",
+            "builtin:propose_experiment_run",
+            "builtin:read_experiment_series",
         }
         if frozen_tools is None
         else set()

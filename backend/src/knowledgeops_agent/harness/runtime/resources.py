@@ -131,7 +131,11 @@ class ResourceService:
             binding = root.input_data.get("research", {})
             # 两个身份字段必须配对；任一出现即复核授权，不允许残缺绑定降级为普通根。
             self.budget_root_id = None
-            if "experiment_series_id" in binding or "experiment_budget_root_id" in binding:
+            if root.input_data.get("autopilot_session_id"):
+                from knowledgeops_agent.research.autopilot import budget
+
+                self.budget_root_id = budget(session, root)
+            elif "experiment_series_id" in binding or "experiment_budget_root_id" in binding:
                 from knowledgeops_agent.research.experiment_loop import validate_agent
 
                 self.budget_root_id = validate_agent(session, root)
@@ -503,4 +507,8 @@ def prepare_resources(context) -> dict:
     context.gateway.workspace_root = getattr(context, "workspace_root", None)
     context.gateway.capacity = ModelCapacity.from_snapshot(manifest["model"]["capacity"])
     context.gateway.budget_root_id = service.budget_root_id
+    if service.budget_root_id and context.run_id != context.root_id:
+        current_run = context.jobs.get_run(context.run_id)
+        if current_run["input"].get("system_role") == "builtin-research-evaluator":
+            context.gateway.run_limit = current_run["budgets"]["model_requests"]
     return manifest

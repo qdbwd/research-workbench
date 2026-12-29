@@ -58,6 +58,15 @@ def selected_definition(context, manifest: dict) -> dict | None:
     definition = context.jobs.get_run(context.run_id)["input"].get("subagent")
     if definition is None:
         return None
+    from knowledgeops_agent.harness.subagents.registry import (
+        EVALUATOR_BUILTIN_ID,
+        evaluator_definition,
+    )
+
+    if context.jobs.get_run(context.run_id)["input"].get("system_role") == EVALUATOR_BUILTIN_ID:
+        if definition != evaluator_definition():
+            raise ResourceUnavailable("验收角色绑定无效")
+        return definition
     if definition not in manifest.get("subagents", []):
         raise ResourceUnavailable("子Agent绑定不在根任务冻结目录中")
     from knowledgeops_agent.harness.subagents.registry import SubagentRegistry

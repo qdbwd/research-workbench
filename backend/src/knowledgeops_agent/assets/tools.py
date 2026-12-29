@@ -15,9 +15,11 @@ from .contracts import Category
 def scope(ctx, s, *, request=False):
     root, run = ctx.jobs.execution_guard(s, ctx.run_id, ctx.worker_id)
     binding = root.input_data.get("research")
+    from knowledgeops_agent.harness.subagents.registry import is_evaluator
+
     if (
         not binding
-        or root.id != run.id
+        or (root.id != run.id and (request or not is_evaluator(run)))
         or root.id != ctx.root_id
         or request
         and binding.get("review_only")

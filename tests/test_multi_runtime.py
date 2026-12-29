@@ -53,7 +53,7 @@ def isolate(monkeypatch, tmp_path):
 def test_m01_legacy_roundtrip(_test_database_admin):
     _, engine = _test_database_admin
     cfg = Config("alembic.ini")
-    assert ScriptDirectory.from_config(cfg).get_current_head() == "0080"
+    assert ScriptDirectory.from_config(cfg).get_current_head() == "0081"
     with engine.connect() as c, c.begin() as tx:
         schema = "rt_" + uuid4().hex
         c.execute(text(f'CREATE SCHEMA "{schema}"'))

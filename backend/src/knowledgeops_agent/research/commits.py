@@ -208,6 +208,9 @@ def delete_branch(sessions, task_id, branch_id, body):
         branch = _branch(session, task, branch_id)
         if branch_id == task.main_branch_id:
             raise ResearchConflict("main_branch_delete_forbidden", "主分支 main 不允许删除。")
+        from knowledgeops_agent.research.autopilot import retire_branch
+
+        retire_branch(session, branch_id)
         _protect_writing_branch(task, branch, "当前写入分支不允许删除，请先切换写入分支。")
         commits = select(ResearchCommit.id).where(ResearchCommit.branch_id == branch_id)
         child = select(ResearchBranch.id).where(
@@ -278,6 +281,9 @@ def archive(sessions, task_id, branch_id, body):
         branch = _branch(session, task, branch_id)
         if branch.head_revision_id != body.expected_revision_id:
             raise ResearchConflict("branch_conflict", "该分支进展已变化，请重新核对后归档。", task=task, branch=branch)
+        from knowledgeops_agent.research.autopilot import retire_branch
+
+        retire_branch(session, branch_id)
         _protect_writing_branch(task, branch, "该分支用于后续会话写入，请先切换写入分支。")
         if branch.pending_delivery_id or _unsettled(session, task_id, branch.id) or experiment_service.blockers(session, branch.id):
             raise ResearchConflict("branch_busy", "该分支仍有运行、实验或成果在收尾，请处理后再归档。")
@@ -688,11 +694,18 @@ _BRIEF_LABELS = {
     "dead_ends": "已排除方向 / 踩坑记录",
 }
 _STAGE_FIELDS = {
+    "plan_md": ("研究计划", ""),
+    "plan_status": ("计划状态", "legacy"),
+    "plan_meta": ("计划依据", {}),
+    "plan_version": ("计划版本", 0),
     "research_rules_md": ("研发工作守则", DEFAULT_RESEARCH_RULES_MD),
     "handoff_md": ("交接文档", ""),
-    "phase": ("研发阶段", "exploration"), "phase_pinned": ("阶段锁定", False),
-    "custom_instructions": ("补充指令", ""), "active_capabilities": ("研发方法", []),
-    "skill_names": ("补充技能", []), "capability_override": ("固定研发方法", None),
+    "phase": ("研发阶段", "exploration"),
+    "phase_pinned": ("阶段锁定", False),
+    "custom_instructions": ("补充指令", ""),
+    "active_capabilities": ("研发方法", []),
+    "skill_names": ("补充技能", []),
+    "capability_override": ("固定研发方法", None),
     "current_topic_node_id": ("当前议题", None),
 }
 _ASSET_FIELDS = (

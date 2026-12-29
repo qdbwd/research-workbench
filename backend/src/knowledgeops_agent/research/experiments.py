@@ -203,6 +203,13 @@ def create_series(
         )
         session.add(series)
         session.flush()
+        from knowledgeops_agent.research import autopilot
+
+        if ap := autopilot.by_run(session, root):
+            autopilot.decision(
+                ap, "lock_verifier", "请核对并锁定裁判", node_id=target_node_id, ref_id=sid
+            )
+            autopilot.notify(session, ap)
         if mounts:
             storage.bind(session, series, mounts)
         session.flush()
@@ -242,6 +249,10 @@ def change_series(sessions, task_id, series_id, body, *, action, jobs):
         attempts = select(ResearchExperiment.id).where(ResearchExperiment.series_id == series_id).limit(1)
         if action in ("archive", "delete", "update"):
             coding.require_idle(session, series=series_id)
+        if action in ("archive", "delete"):
+            from knowledgeops_agent.research import autopilot
+
+            autopilot.clear_external(session, branch.id, series.id)
         if action == "archive":
             if series.status not in ("draft", "locked"):
                 _conflict("系列已归档。")
@@ -328,6 +339,9 @@ def lock_series(sessions, task_id, series_id, body, *, jobs):
             _conflict("裁判已锁定，或当前任务控制版本已变化。")
         _scope(session, branch, series.target_node_id)
         coding.require_idle(session, series=series_id)
+        from knowledgeops_agent.research import autopilot
+
+        autopilot.clear_external(session, branch.id, series.id)
         series.status, series.locked_at = "locked", jobs.now()
         series.updated_at = series.locked_at
         result = _save_receipt(session, key, digest, series_view(session, series, ledger=getattr(jobs, "experiment_ledger", None)))
@@ -347,6 +361,13 @@ def auto_loop(sessions, task_id, series_id, body, *, jobs):
         if series.status != "locked":
             _conflict("请先锁定实验裁判。")
         if body.action == "start":
+            from knowledgeops_agent.research import autopilot
+
+            if (ap := autopilot.current(session, branch.id)) and ap.status in autopilot.LIVE:
+                raise ResearchConflict(
+                    "autopilot_active_single_commander",
+                    "当前分支正由持续推进统一指挥实验调优，无需重复开启。",
+                )
             _enabled(jobs)
             _writable(task, branch)
             _scope(session, branch, series.target_node_id)
@@ -479,6 +500,9 @@ def propose_run(
         row = _attempt(session, task, branch, series, root.id, hypothesis_delta, eid, storage, sha, parent_experiment_id)
         row.helper_files=helpers
         loop.authorize(session, root, series, row)
+        from knowledgeops_agent.research import autopilot
+
+        autopilot.authorize(session, root, series, row)
         if row.status == "approved":
             runtime.approve(session, series, row, profiles, ready)
         session.flush()
@@ -615,6 +639,8 @@ def act(sessions, task_id, attempt_id, body, *, jobs):
             ):
                 _conflict("当前状态不能撤回或拒绝该实验。")
             _cancel(row, body.reason or "已撤回本次实验授权。")
+            if row.status == "cancelled":
+                _wake_autopilot(session, jobs, row)
             if series.auto_loop_config.get("active_attempt_id") == row.id:
                 loop.stop(series, "已撤回本次实验授权。")
         elif body.action == "acknowledge_stop":
@@ -623,6 +649,10 @@ def act(sessions, task_id, attempt_id, body, *, jobs):
             row.export_bytes = 0
             row.failure_category="cancelled"
             row.status, row.reason = "cancelled", "用户确认已停止，原结果未知。" + body.reason
+            from knowledgeops_agent.research.autopilot import clear_external
+
+            clear_external(session, branch.id, row.id)
+            _wake_autopilot(session, jobs, row)
             _drain(session, jobs, branch)
         elif body.action == "reproduce":
             _enabled(jobs)
@@ -653,6 +683,16 @@ def act(sessions, task_id, attempt_id, body, *, jobs):
     return result
 
 
+def _wake_autopilot(session, jobs, row):
+    """持有主控制锁，在同一事务消费等待引用、创建外盒，提交后才可派发。"""
+    from knowledgeops_agent.research import autopilot
+
+    session.flush()
+    autopilot.on_async_settled(
+        session, jobs, locked=True, kind="experiment", ref_id=row.id, branch_id=row.branch_id
+    )
+
+
 def _claim(jobs, eid):
     profiles, ready = runtime.catalog(jobs, True)
     with jobs.sessions.begin() as session:
@@ -670,6 +710,7 @@ def _claim(jobs, eid):
                 _conflict("实验前提已变化。")
         except ResearchConflict:
             _cancel(row, "实验前提已变化，未执行。")
+            _wake_autopilot(session, jobs, row)
             if series.auto_loop_config.get("active_attempt_id") == eid:
                 loop.stop(series, row.reason)
             _emit(session, task, branch, series, row)
@@ -695,6 +736,7 @@ def _claim(jobs, eid):
             if exc.code == "quota_exceeded":
                 return None
             _cancel(row, exc.code)
+            _wake_autopilot(session, jobs, row)
             row.failure_category = "infra_error"
             if series.auto_loop_config.get("active_attempt_id") == eid:
                 loop.stop(series, exc.code)
@@ -791,7 +833,7 @@ def _settle(session, jobs, eid, result, artifacts, values, error, extra=None):
         "status": row.status, "attempt_id": eid, "script_sha256": row.script_sha256,
         "verifier_sha256": series.verifier_sha256, "input_sha256": row.specification["input_sha256"],
     }
-    session.flush()
+    _wake_autopilot(session, jobs, row)
     loop.advance(session, jobs, task, branch, series, row, result.stderr if result else b"")
     _drain(session, jobs, branch)
     if revision:

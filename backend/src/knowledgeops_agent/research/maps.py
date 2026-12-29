@@ -333,7 +333,7 @@ def record_ruled_out(session, task, branch, row, reason=None) -> ResearchRevisio
     return _append(session, branch, state, parent=head, reason=lesson, origin="experiment_ruled_out")
 
 
-def _write(session, task, branch, head, nodes, reason, *, actor, origin, adoption=None, run_change=None):
+def _write(session, task, branch, head, nodes, reason, *, actor, origin, adoption=None, run_change=None, plan_meta=None):
     identity = _freeze_map(session, nodes)
     references = sorted({identifier for node in nodes.values() for identifier in node["evidence_ids"]})
     preserved = [ref for ref in head.state.get("provenance_refs", []) if ref.get("kind") != "map_evidence"]
@@ -342,6 +342,8 @@ def _write(session, task, branch, head, nodes, reason, *, actor, origin, adoptio
             *preserved, *({"kind": "map_evidence", **evidence.projection(session, identifier)} for identifier in references),
         ],
     }
+    if plan_meta is not None:
+        state["plan_meta"] = plan_meta
     if (topic_id := state.get("current_topic_node_id")) and not researchable_node(nodes, topic_id):
         state["current_topic_node_id"] = None
     records = {key: entry for key, entry in state.get("node_adoptions", {}).items() if key in nodes}
@@ -356,6 +358,11 @@ def _write(session, task, branch, head, nodes, reason, *, actor, origin, adoptio
     )
     from knowledgeops_agent.research.service import notify_revision
 
+    if head.state.get("map_ref") != identity:
+        from knowledgeops_agent.research import autopilot
+
+        if ap := autopilot.current(session, branch.id):
+            autopilot.progress(ap)
     notify_revision(session, task, branch, new, run_id=(run_change or {}).get("run_id"))
     return {"task": task_view(task, new, branch), "map": _map_view(session, new, nodes)}
 
@@ -382,6 +389,14 @@ def apply(session, task, branch, operation, reason, *, actor, run_id=None, origi
         requested = node["evidence_ids"] if "evidence_ids" in operation.node.model_fields_set else previous
         node["evidence_ids"] = evidence.compatible_refs(session, requested, branch, previous)
         nodes[identifier] = node
+    if actor != "user" and identifier in head.state.get("plan_meta", {}).get(
+        "required_node_ids", []
+    ):
+        if identifier not in nodes or any(
+            nodes[identifier].get(k) != original[identifier].get(k)
+            for k in ("question", "criteria", "required", "parent_id")
+        ):
+            raise ValueError("修改或移除计划必答议题须先提交修订提案。")
     _guard_experiment_premises(session, branch.id, original, identifier, nodes.get(identifier))
     _validate(nodes, identifier)
     action = "移除" if operation.action == "remove" else "保存"

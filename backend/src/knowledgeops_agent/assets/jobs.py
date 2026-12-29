@@ -259,6 +259,29 @@ class DownloadJobService:
                     quota(s, estimated)
                 s.add(job)
                 s.flush()
+                if research_task_id and agent and job.status == "awaiting_approval":
+                    from knowledgeops_agent.research import autopilot as auto
+
+                    ap = s.scalar(
+                        select(auto.Session).where(
+                            auto.Session.task_id == research_task_id,
+                            auto.Session.conversation_id == conversation_id,
+                            auto.Session.status == "running",
+                        )
+                    )
+                    if ap:
+                        b = s.get(auto.db.ResearchBranch, ap.branch_id)
+                        node = s.get(auto.db.ResearchRevision, b.head_revision_id).state.get(
+                            "current_topic_node_id"
+                        )
+                        auto.decision(
+                            ap,
+                            "download",
+                            "请审批下载：" + job.display_name,
+                            node_id=node,
+                            ref_id=job.id,
+                        )
+                        auto.notify(s, ap)
                 return dto(job)
 
             return repeat(s, body.operation_id, fingerprint, perform)
@@ -329,6 +352,16 @@ class DownloadJobService:
                     row.error_code = row.error_message = None
                     row.generation += 1
                     row.downloaded_bytes = 0
+                if row.research_task_id:
+                    from knowledgeops_agent.research import autopilot as auto
+
+                    for ap in s.scalars(
+                        select(auto.Session).where(
+                            auto.Session.task_id == row.research_task_id,
+                            auto.Session.status.in_(auto.ACTIVE),
+                        )
+                    ):
+                        auto.clear_external(s, ap.branch_id, row.id)
                 return dto(row)
 
             result = repeat(s, operation, [action, key, reason], perform)

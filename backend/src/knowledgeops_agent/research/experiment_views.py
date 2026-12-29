@@ -180,6 +180,10 @@ def series_view(session, series, *, detail=False, ledger=None):
         "created_at": series.created_at.isoformat(),
     }
     if detail:
+        cache = series.verifier_precheck
+        result["verifier_precheck"] = (
+            cache if cache and cache["verifier_sha256"] == series.verifier_sha256 else None
+        )
         result.update(design_context(session, series))
         result.update(verifier_script=assets.script(session, series), leaderboard=[view(row) for row in rows])
     return result

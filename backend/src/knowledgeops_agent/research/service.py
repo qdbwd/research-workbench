@@ -144,6 +144,12 @@ def notify_revision(session, task, branch, revision, *, run_id=None, bridge=None
 def detach_conversation(session, conversation_id):
     """随会话删除受理解除入口绑定；任务正文及固定历史保留。"""
 
+    from knowledgeops_agent.research.autopilot import ACTIVE, Session, end
+
+    for ap in session.scalars(select(Session).where(Session.conversation_id == conversation_id)):
+        if ap.status in ACTIVE:
+            end(session, ap, "关联会话已删除。")
+        ap.conversation_id = None
     sessions_by_branch.remove(session, conversation_id)
     session.execute(
         update(ResearchTask)
@@ -242,7 +248,16 @@ def _require_idle_research(session, task):
         raise ResearchConflict("task_busy", "研发任务仍有运行、实验或成果在处理，请稍后重试。")
 
 
-def _new_task(session, conversation_id, title, brief, material_refs=(), *, bind_on_enqueue=False):
+def _new_task(
+    session,
+    conversation_id,
+    title,
+    brief,
+    material_refs=(),
+    *,
+    bind_on_enqueue=False,
+    plan_mode=None,
+):
     from knowledgeops_agent.research.docs import DEFAULT_RESEARCH_RULES_MD, default_handoff_md
     from knowledgeops_agent.research.methods import freeze
 
@@ -259,12 +274,23 @@ def _new_task(session, conversation_id, title, brief, material_refs=(), *, bind_
     session.add(branch)
     session.flush()
     head = _append(
-        session, branch,
+        session,
+        branch,
         {
             "brief": brief,
             "research_rules_md": DEFAULT_RESEARCH_RULES_MD,
             "handoff_md": default_handoff_md(title, brief["goal"]),
-            "phase": "exploration",
+            "phase": "investigation" if plan_mode == "skip" else "exploration",
+            **(
+                {
+                    "plan_status": "planning" if plan_mode == "plan" else "skipped",
+                    "plan_md": "",
+                    "plan_meta": {},
+                    "plan_version": 0,
+                }
+                if plan_mode
+                else {}
+            ),
             "active_capabilities": [],
             "capability_source": None,
             "capability_reason": "",
@@ -279,7 +305,9 @@ def _new_task(session, conversation_id, title, brief, material_refs=(), *, bind_
             "method_dependencies": [],
             "extensions": {},
         },
-        parent=None, reason="用户在会话中启用研发", origin="activation",
+        parent=None,
+        reason="用户在会话中启用研发",
+        origin="activation",
     )
     sessions_by_branch.register(session, task, branch, session.get(Conversation, conversation_id))
     return task_view(task, head, branch)
@@ -380,8 +408,23 @@ class ResearchService:
                     raise ValueError(f"材料「{source.title}」还没有可用正文。")
                 claim_source(session, source.id, conversation_id=conversation_id)
                 materials.append({"source_id": source.id, "source_version_id": version.id, "title": source.title})
-            task = _new_task(session, conversation_id, _derive_task_title(body.goal),
-                             BriefPatch(goal=body.goal).model_dump(), materials, bind_on_enqueue=body.auto_run)
+            task = _new_task(
+                session,
+                conversation_id,
+                _derive_task_title(body.goal),
+                BriefPatch(goal=body.goal).model_dump(),
+                materials,
+                bind_on_enqueue=body.auto_run,
+                plan_mode=body.plan_mode
+                if getattr(
+                    getattr(getattr(self.jobs, "runtime_services", None), "settings", None),
+                    "research_autopilot_enabled",
+                    True,
+                )
+                else None,
+            )
+            plan_status = task["head"]["state"].get("plan_status", "legacy")
+            task["plan_status"] = plan_status
             if body.auto_run:
                 from knowledgeops_agent.harness.permissions.settings import settings_view
 
@@ -395,7 +438,12 @@ class ResearchService:
                     task_row = session.get(ResearchTask, task["id"])
                     branch = session.get(ResearchBranch, task_row.writing_branch_id)
                     head = session.get(ResearchRevision, branch.head_revision_id)
-                    task = {**task_view(task_row, head, branch), "initial_run_id": run["id"], "initial_run": run}
+                    task = {
+                        **task_view(task_row, head, branch),
+                        "plan_status": plan_status,
+                        "initial_run_id": run["id"],
+                        "initial_run": run,
+                    }
                     # 回执随业务行先 flush，最后才取得会话事件序号叶子锁。
                     _save_receipt(session, key, request_hash, task)
 

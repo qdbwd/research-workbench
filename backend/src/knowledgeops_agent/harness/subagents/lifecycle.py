@@ -15,7 +15,8 @@ class ChildLifecycleMiddleware(AgentMiddleware):
     def _notices(self, context, seen):
         with context.jobs.sessions() as session:
             return [{"id": row.id, "payload": row.payload} for row in session.scalars(
-                select(ChildNotification).where(ChildNotification.root_id == context.root_id)
+                select(ChildNotification).where(ChildNotification.root_id == context.root_id,
+                                                ChildNotification.consumed_at.is_(None))
                 .order_by(ChildNotification.created_at, ChildNotification.id)
             ) if row.id not in seen]
 

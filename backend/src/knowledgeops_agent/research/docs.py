@@ -274,6 +274,8 @@ def edit(sessions, task_id, body, *, materials=False):
     origin = "materials_edit" if materials else "docs_edit"
     key = f"research:{origin}:" + fingerprint([task_id, body.operation_id])
     payload = body.model_dump(exclude={"operation_id"})
+    if payload.get("plan_md") is None:
+        payload.pop("plan_md", None)
     if payload.get("branch_id") is None:
         payload.pop("branch_id", None)
     digest = fingerprint(payload)
@@ -300,7 +302,11 @@ def edit(sessions, task_id, body, *, materials=False):
             ]}
             reason = "更新锚定材料分类与备注"
         else:
-            changes = body.model_dump(include={"research_rules_md", "handoff_md"}, exclude_none=True)
+            changes = body.model_dump(
+                include={"research_rules_md", "handoff_md", "plan_md"}, exclude_none=True
+            )
+            if "plan_md" in changes and changes["plan_md"] != head.state.get("plan_md"):
+                changes["plan_version"] = head.state.get("plan_version", 0) + 1
             reason = body.reason or "更新研发固定文档"
         updated = append_metadata(session, task, branch, head, changes, reason=reason, origin=origin)
         if updated is not head:

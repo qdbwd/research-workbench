@@ -265,6 +265,10 @@ def execute_run(
     children_wait = None
     compacted_state = None
 
+    # 一次模型步还会经过多层钩子和工具节点，图递归上限计的是节点超步。
+    if run["input"].get("autopilot_session_id"):
+        config["recursion_limit"] = 2000
+
     def finish_foreground(**kwargs):
         finished = services.jobs.finish(run_id, owner, **kwargs)
         services.jobs.adapters.evolution.on_after_commit_finished(services, finished)

@@ -109,7 +109,7 @@ def queue_if_ready(jobs, session, root: Run) -> bool:
         raise ValueError("等待的子任务身份不完整")
     ready = any(map(_done, rows)) if spec["mode"] == "any" else all(map(_done, rows))
     guided = pending_guidance(session, root)
-    if not ready and not guided:
+    if not ready and (not guided or jobs.adapters.research.draining_evaluator(root, rows)):
         return False
     from knowledgeops_agent.app.runs.queue_order import advance_wait_generation
 

@@ -48,6 +48,7 @@ class ReviseResearch(Input):
 
 
 class StartResearch(Input):
+    plan_mode: Literal["plan", "skip"] | None = None
     operation_id: OperationId
     goal: GoalText
     source_ids: list[Identity] = Field(default_factory=list, max_length=30)
@@ -138,6 +139,7 @@ class ActivateBranchConversation(ResearchCommand):
 
 
 class UpdateResearchDocs(ResearchCommand):
+    plan_md: Annotated[str, Field(min_length=1, max_length=12000)] | None = None
     expected_revision_id: Identity
     branch_id: Identity | None = None
     research_rules_md: ResearchMarkdown | None = None
@@ -146,7 +148,7 @@ class UpdateResearchDocs(ResearchCommand):
 
     @model_validator(mode="after")
     def requires_document(self):
-        if self.research_rules_md is None and self.handoff_md is None:
+        if self.research_rules_md is None and self.handoff_md is None and self.plan_md is None:
             raise ValueError("至少提供一份固定文档。")
         return self
 
@@ -507,7 +509,22 @@ class ExperimentRunListView(BaseModel):
     items: list[ExperimentRunView]
 
 
+class StrictInput(Input):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+
+class VerifierPrecheckView(StrictInput):
+    status: Literal["completed", "skipped_offline", "disabled", "failed"]
+    verifier_sha256: str
+    risk_level: Literal["low", "medium", "high", "unknown"] = "unknown"
+    summary: str
+    findings: list[str]
+    checked_at: str
+    model_step_id: str | None = None
+
+
 class ExperimentSeriesDetailView(ExperimentSeriesView):
+    verifier_precheck: VerifierPrecheckView | None = None
     ruled_out: str = ""
     verifier_script: str
     leaderboard: list[ExperimentRunView]
@@ -644,3 +661,153 @@ class AdoptFromResearchCommit(CommitAdoptionPreview):
     operation_id: OperationId
     preview_hash: Annotated[str, Field(pattern="^[a-f0-9]{64}$")]
     reason: Annotated[str, Field(min_length=1, max_length=1000)]
+
+
+Profile = Literal["standard", "extended", "off"]
+Agent = Literal["codex", "antigravity"]
+
+
+class StartResearchView(ResearchCommandView):
+    plan_status: str = "legacy"
+    initial_run_id: str | None = None
+    initial_run: dict | None = None
+
+
+class ResearchExecutionSettingsView(StrictInput):
+    revision: int
+    checkpoint_profile: Profile
+    checkpoint_steps_map: dict[str, int | None]
+    hard_step_cap: int
+    max_eval_rejections: int
+    default_auto_external_coding: bool
+    default_external_agent: Agent
+    verifier_precheck_enabled: bool
+    updated_at: str
+
+
+class UpdateResearchExecutionSettings(StrictInput):
+    expected_revision: int = Field(ge=1)
+    operation_id: OperationId
+    checkpoint_profile: Profile | None = None
+    max_eval_rejections: int | None = Field(None, ge=1, le=3)
+    default_auto_external_coding: bool | None = None
+    default_external_agent: Agent | None = None
+    verifier_precheck_enabled: bool | None = None
+
+    @model_validator(mode="after")
+    def valid_patch(self):
+        if not self.model_fields_set - {"expected_revision", "operation_id"} or any(
+            getattr(self, k) is None for k in self.model_fields_set
+        ):
+            raise ValueError("请指定有效的偏好设置")
+        return self
+
+
+class ControlResearchAutopilot(StrictInput):
+    operation_id: OperationId
+    expected_control_version: int = Field(ge=1)
+    branch_id: Identity | None = None
+    action: Literal[
+        "start", "resume", "pause", "stop", "switch_step", "skip_plan", "takeover_auto_loop"
+    ]
+    checkpoint_profile: Profile | None = None
+    auto_external_coding: bool | None = None
+    external_agent: Agent | None = None
+    guidance: str | None = Field(None, max_length=2000)
+
+
+class ResolveAutopilotDecision(StrictInput):
+    operation_id: OperationId
+    expected_revision: int = Field(ge=1)
+    resolution: Literal["resolved", "defer_optional", "mark_external_limit", "dismiss"]
+    note: str | None = Field(None, max_length=1000)
+
+
+class PrecheckVerifierRequest(StrictInput):
+    operation_id: OperationId
+    force: bool = False
+
+
+class ResearchEvaluationView(StrictInput):
+    id: str
+    round_no: int
+    status: str
+    plan_version: int
+    evaluator_run_id: str | None
+    delivery_id: str | None
+    verdict_json: dict
+    created_at: str
+    completed_at: str | None
+
+
+class AutopilotSessionView(StrictInput):
+    id: str
+    mode: str
+    status: str
+    segment_index: int
+    current_run_id: str | None
+    total_model_steps: int
+    steps_since_checkpoint: int
+    checkpoint_profile: Profile
+    auto_external_coding: bool
+    external_agent: Agent
+    pending_decisions: list[dict]
+    waiting_async_refs: list[dict]
+    async_ledger: list[dict]
+    stop_reason: str | None
+    eval_rejection_count: int
+    revision: int
+
+
+class ResearchAutopilotView(StrictInput):
+    plan_status: str
+    plan_version: int
+    plan_md_present: bool
+    plan_meta: dict
+    active_session: AutopilotSessionView | None
+    required_progress: dict[str, int]
+    recent_evaluations: list[ResearchEvaluationView]
+    feature_enabled: bool
+
+
+class ProposalNode(StrictInput):
+    question: str = Field(min_length=3, max_length=300)
+    criteria: str = Field(min_length=1, max_length=1200)
+    parent_index: int | None = Field(None, ge=0)
+
+
+class PlanProposal(StrictInput):
+    plan_md: str = Field(min_length=200, max_length=12000)
+    goal: GoalText
+    scope: BriefText
+    constraints: BriefText
+    acceptance_criteria: BriefText
+    required_nodes: list[ProposalNode] = Field(min_length=2, max_length=6)
+    optional_nodes: list[ProposalNode] = Field(default_factory=list, max_length=6)
+    human_redlines: list[Annotated[str, Field(max_length=500)]] = Field(
+        default_factory=list, max_length=12
+    )
+    expected_capabilities: list[Annotated[str, Field(max_length=100)]] = Field(
+        default_factory=list, max_length=12
+    )
+    is_revision: bool = False
+    revision_reason: str = Field("", max_length=1000)
+
+    @model_validator(mode="after")
+    def validate_nodes(self):
+        nodes = self.required_nodes + self.optional_nodes
+        if len({n.question for n in nodes}) != len(nodes) or any(
+            n.parent_index is not None and n.parent_index >= i for i, n in enumerate(nodes)
+        ):
+            raise ValueError("议题不可重复，父节点须引用前序议题")
+        return self
+
+
+class PlanAnswer(StrictInput):
+    expected_revision: int = Field(ge=1)
+    operation_id: OperationId | None = None
+    choice: Literal["approve_autopilot", "approve_step", "revise", "skip_plan"]
+    feedback: str = Field("", max_length=2000)
+    auto_external_coding: bool | None = None
+    external_agent: Agent | None = None
+    checkpoint_profile: Profile | None = None

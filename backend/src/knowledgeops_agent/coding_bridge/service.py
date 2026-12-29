@@ -10,7 +10,7 @@ from knowledgeops_agent.persistence import models as db
 from knowledgeops_agent.research import experiment_loop as loop
 from knowledgeops_agent.research import experiments as exp
 from knowledgeops_agent.research.git_code_source import CodingRepoStore
-from knowledgeops_agent.research.service import _read_receipt, _save_receipt
+from knowledgeops_agent.research.service import ResearchConflict, _read_receipt, _save_receipt
 
 from . import contracts as api
 from . import relay, state
@@ -152,10 +152,20 @@ def validate(s, d, expected=None):
     if branch.id != d.branch_id:
         raise KeyError("分支不匹配")
     exp._writable(task, branch)
+    if d.ancestor_digest and d.brief_digest:
+        try:
+            changed = exp._scope(s, branch, series.target_node_id) != (
+                d.ancestor_digest,
+                d.brief_digest,
+            )
+        except ResearchConflict:
+            changed = True
+    else:
+        changed = branch.head_revision_id != d.source_revision_id
     if (
         expected not in (None, task.control_version)
         or task.control_version != d.source_control_version
-        or branch.head_revision_id != d.source_revision_id
+        or changed
     ):
         conflict("revision_conflict", "研发前提已改变，请重新发起。")
     if series.status != ("draft" if d.repo_role == "verifier" else "locked"):
@@ -213,6 +223,7 @@ def make(s, task, branch, series, body, cid, origin="manual", run=None):
         timeout_seconds=body.timeout_seconds or b.default_timeout_seconds,
         max_auto_clarify_rounds=body.max_auto_clarify_rounds or b.max_auto_clarify_rounds,
     )
+    d.ancestor_digest, d.brief_digest = exp._scope(s, branch, series.target_node_id)
     validate(s, d, body.expected_control_version)
     s.add(d)
     if origin != "agent_proposed":
@@ -265,7 +276,13 @@ def propose_coding_delegation(
         series = s.get(db.ResearchExperimentSeries, series_id)
         if not series or series.branch_id != branch.id:
             raise KeyError("当前分支没有此系列")
+        from knowledgeops_agent.research import autopilot
+
+        ap = autopilot.by_run(s, root)
         origin = "agent_proposed"
+        if ap and ap.auto_external_coding:
+            origin = "autopilot"
+            agent_kind, agent_model, timeout_seconds = ap.external_agent, None, None
         if loop.validate_agent(s, root):
             cfg = series.auto_loop_config
             if (
@@ -291,7 +308,37 @@ def propose_coding_delegation(
             timeout_seconds=timeout_seconds,
             expected_control_version=task.control_version,
         )
-        d = make(s, task, branch, series, body, cid, origin, root)
+        s.flush()
+        try:
+            with s.begin_nested():
+                d = make(s, task, branch, series, body, cid, origin, root)
+        except ResearchConflict as exc:
+            if not ap or exc.code not in {
+                "bridge_offline",
+                "agent_unavailable",
+                "acp_concurrency_limit_reached",
+                "series_delegation_busy",
+            }:
+                raise
+            autopilot.decision(
+                ap,
+                "bridge_offline",
+                "连接器离线或忙碌，请检查连接器。",
+                node_id=series.target_node_id,
+                ref_id=series_id,
+            )
+            autopilot.notify(s, ap)
+            return _save_receipt(
+                s, key, digest, dict(status="bridge_offline", instruction="请绕行其他议题。")
+            )
+        if ap:
+            if origin == "autopilot":
+                autopilot.track(ap, "coding", d.id, series)
+            else:
+                autopilot.decision(
+                    ap, "coding", "请确认外部编码委派", node_id=series.target_node_id, ref_id=d.id
+                )
+            autopilot.notify(s, ap)
         return _save_receipt(s, key, digest, view(api.CodingDelegationView, d))
 
 

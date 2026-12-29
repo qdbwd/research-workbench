@@ -590,6 +590,7 @@ class ModelLedger:
         call_id: str | None = None,
         input_hash: str | None = None,
         allow_retry_from: str | None = None,
+        run_limit: int | None = None,
     ) -> tuple[str, bool]:
         """原子预占根任务预算，提交事务后才能接触供应商。
 
@@ -680,6 +681,15 @@ class ModelLedger:
                             raise ModelReplayConflict("same model call ID has different input")
                         return allow_retry_from, False
                     raise ModelReplayConflict("retry requires a failed attempt")
+            # 与根预算同一把锁。独立评审的重试与摘要也必须占用该子运行的额度。
+            if run_limit is not None:
+                used = connection.scalar(
+                    select(func.count())
+                    .select_from(requests)
+                    .where(requests.c.scope == self.scope, requests.c.run_id == run_id)
+                )
+                if used >= run_limit:
+                    raise ModelBudgetExceeded("独立评审已到安全上限。")
             if root["used"] >= max(0, min(root["request_limit"], root_limit) - root_reserve):
                 raise ModelBudgetExceeded("root model request budget exhausted")
             if self.legacy_project_accounting:
@@ -978,6 +988,7 @@ class ModelGateway:
         self.fallback_provider = fallback_provider
         self.fallback_model = fallback_model
         self.budget_root_id: str | None = None
+        self.run_limit: int | None = None
         self.attempt_guard: Callable[[str, str, str], None] | None = None
 
     def _redact(self, value: Any) -> Any:
@@ -1137,6 +1148,7 @@ class ModelGateway:
             purpose,
             request,
             allow_retry_from=prior,
+            run_limit=self.run_limit,
             root_limit=root_limit,
             root_reserve=root_reserve,
             call_id=call_id,

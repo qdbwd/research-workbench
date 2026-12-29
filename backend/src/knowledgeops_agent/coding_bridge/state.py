@@ -49,6 +49,19 @@ def blockers(s, bid):
 
 def notify(s, d, q=None):
     d.updated_at = db.utcnow()
+    if (
+        d.status != "awaiting_approval"
+        and d.origin in ("autopilot", "agent_proposed")
+        and (svc := s.info.get("coding_services"))
+    ):
+        from knowledgeops_agent.research import autopilot
+
+        if d.origin == "agent_proposed" and d.status != "interrupted":
+            autopilot.clear_external(s, d.branch_id, d.id)
+        if d.origin == "autopilot":
+            autopilot.on_async_settled(
+                s, svc.jobs, locked=True, kind="coding", ref_id=d.id, branch_id=d.branch_id
+            )
     task = s.get(db.ResearchTask, d.task_id)
     branch = s.get(db.ResearchBranch, d.branch_id)
     cid = loop.active_chat(s, task, branch)

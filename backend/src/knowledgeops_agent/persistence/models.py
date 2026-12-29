@@ -597,6 +597,7 @@ class ResearchExperimentSeries(Base):
     """同一分支、同一地图节点上按固定裁判和输入进行对比的实验系列。"""
 
     __tablename__ = "research_experiment_series"
+    verifier_precheck: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True), deferred=True)
     verifier_commit_sha: Mapped[str | None] = mapped_column(String(40))
     code_repo_initialized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     __table_args__ = (
@@ -2454,6 +2455,8 @@ class CodingBridge(Base):
 
 class CodingDelegation(Base):
     __tablename__ = "coding_delegations"
+    brief_digest: Mapped[str | None] = mapped_column(String(64), deferred=True)
+    ancestor_digest: Mapped[str | None] = mapped_column(String(64), deferred=True)
     __table_args__ = (
         CheckConstraint(
             "repo_role IN ('verifier','candidate')", name="ck_coding_delegations_repo_role"
@@ -2462,7 +2465,8 @@ class CodingDelegation(Base):
             "agent_kind IN ('antigravity','codex')", name="ck_coding_delegations_agent_kind"
         ),
         CheckConstraint(
-            "origin IN ('manual','agent_proposed','auto_loop')", name="ck_coding_delegations_origin"
+            "origin IN ('manual','agent_proposed','auto_loop','autopilot')",
+            name="ck_coding_delegations_origin",
         ),
         CheckConstraint(
             "base_commit_sha ~ '^[0-9a-f]{40}$'", name="ck_coding_delegations_base_commit_sha"
@@ -2665,3 +2669,161 @@ class ExternalMcpAuditLog(Base):
     duration_ms: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     request_id: Mapped[str] = mapped_column(String(32), server_default=text("''"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
+
+
+class ResearchExecutionSettings(Base):
+    __tablename__ = "research_execution_settings"
+    __table_args__ = (
+        CheckConstraint("id = 'default'", name="ck_research_execution_settings_id"),
+        CheckConstraint(
+            "checkpoint_profile IN ('standard','extended','off')",
+            name="ck_research_execution_settings_checkpoint_profile",
+        ),
+        CheckConstraint(
+            "max_eval_rejections BETWEEN 1 AND 3",
+            name="ck_research_execution_settings_max_eval_rejections",
+        ),
+        CheckConstraint(
+            "default_external_agent IN ('codex','antigravity')",
+            name="ck_research_execution_settings_default_external_agent",
+        ),
+        CheckConstraint("revision >=1", name="ck_research_execution_settings_revision"),
+    )
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default="default")
+    checkpoint_profile: Mapped[str] = mapped_column(String(16), server_default="standard")
+    max_eval_rejections: Mapped[int] = mapped_column(Integer, server_default="2")
+    default_auto_external_coding: Mapped[bool] = mapped_column(Boolean, server_default="false")
+    default_external_agent: Mapped[str] = mapped_column(String(32), server_default="codex")
+    verifier_precheck_enabled: Mapped[bool] = mapped_column(Boolean, server_default="true")
+    revision: Mapped[int] = mapped_column(Integer, server_default="1")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()")
+    )
+
+
+class ResearchAutopilotSession(Base):
+    __tablename__ = "research_autopilot_sessions"
+    __table_args__ = (
+        CheckConstraint("mode IN ('step','autopilot')", name="ck_research_autopilot_sessions_mode"),
+        CheckConstraint(
+            "status IN ('running','waiting_async','evaluating','checkpoint_paused','blocked_user','interrupted','completed','stopped')",
+            name="ck_research_autopilot_sessions_status",
+        ),
+        CheckConstraint(
+            "checkpoint_profile IN ('standard','extended','off')",
+            name="ck_research_autopilot_sessions_checkpoint_profile",
+        ),
+        CheckConstraint(
+            "external_agent IN ('codex','antigravity')",
+            name="ck_research_autopilot_sessions_external_agent",
+        ),
+        CheckConstraint("segment_index >=0", name="ck_research_autopilot_sessions_segment_index"),
+        CheckConstraint(
+            "total_model_steps >=0", name="ck_research_autopilot_sessions_total_model_steps"
+        ),
+        CheckConstraint(
+            "steps_since_checkpoint >=0",
+            name="ck_research_autopilot_sessions_steps_since_checkpoint",
+        ),
+        CheckConstraint(
+            "segment_exp_runs >=0", name="ck_research_autopilot_sessions_segment_exp_runs"
+        ),
+        CheckConstraint(
+            "eval_rejection_count >=0", name="ck_research_autopilot_sessions_eval_rejection_count"
+        ),
+        CheckConstraint("revision >=1", name="ck_research_autopilot_sessions_revision"),
+        Index(
+            "uq_research_autopilot_active_branch",
+            "branch_id",
+            unique=True,
+            postgresql_where=text(
+                "status IN ('running','waiting_async','evaluating','checkpoint_paused','blocked_user','interrupted')"
+            ),
+        ),
+        Index("ix_research_autopilot_branch_created", "branch_id", text("created_at DESC")),
+        Index(
+            "ix_research_autopilot_current_run",
+            "current_run_id",
+            postgresql_where=text("current_run_id IS NOT NULL"),
+        ),
+        Index(
+            "ix_research_autopilot_waiting_async",
+            "branch_id",
+            postgresql_where=text("status = 'waiting_async'"),
+        ),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    task_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("research_tasks.id", ondelete="CASCADE")
+    )
+    branch_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("research_branches.id", ondelete="CASCADE")
+    )
+    conversation_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("conversations.id", ondelete="SET NULL")
+    )
+    mode: Mapped[str] = mapped_column(String(16), server_default="autopilot")
+    status: Mapped[str] = mapped_column(String(24), server_default="running")
+    grant_id: Mapped[str] = mapped_column(String(36), default=new_id)
+    checkpoint_profile: Mapped[str] = mapped_column(String(16), server_default="standard")
+    auto_external_coding: Mapped[bool] = mapped_column(Boolean, server_default="false")
+    external_agent: Mapped[str] = mapped_column(String(32), server_default="codex")
+    segment_index: Mapped[int] = mapped_column(Integer, server_default="0")
+    total_model_steps: Mapped[int] = mapped_column(Integer, server_default="0")
+    steps_since_checkpoint: Mapped[int] = mapped_column(Integer, server_default="0")
+    segment_exp_runs: Mapped[int] = mapped_column(Integer, server_default="0")
+    eval_rejection_count: Mapped[int] = mapped_column(Integer, server_default="0")
+    current_run_id: Mapped[str | None] = mapped_column(String(36))
+    waiting_async_refs: Mapped[list] = mapped_column(JSONB, server_default="[]")
+    pending_decisions: Mapped[list] = mapped_column(JSONB, server_default="[]")
+    async_ledger: Mapped[list] = mapped_column(JSONB, server_default="[]")
+    stuck_state: Mapped[dict] = mapped_column(JSONB, server_default="{}")
+    stop_reason: Mapped[str | None] = mapped_column(Text)
+    revision: Mapped[int] = mapped_column(Integer, server_default="1")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()")
+    )
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ResearchEvaluationRun(Base):
+    __tablename__ = "research_evaluation_runs"
+    __table_args__ = (
+        CheckConstraint("plan_version >=0", name="ck_research_evaluation_runs_plan_version"),
+        CheckConstraint("round_no >=1", name="ck_research_evaluation_runs_round_no"),
+        CheckConstraint(
+            "status IN ('running','passed','rejected','interrupted','failed')",
+            name="ck_research_evaluation_runs_status",
+        ),
+        Index("ix_research_eval_branch_created", "branch_id", text("created_at DESC")),
+        Index(
+            "ix_research_eval_delivery",
+            "delivery_id",
+            postgresql_where=text("delivery_id IS NOT NULL"),
+        ),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    task_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("research_tasks.id", ondelete="CASCADE")
+    )
+    branch_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("research_branches.id", ondelete="CASCADE")
+    )
+    autopilot_session_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("research_autopilot_sessions.id", ondelete="SET NULL")
+    )
+    delivery_id: Mapped[str | None] = mapped_column(String(36))
+    parent_run_id: Mapped[str] = mapped_column(String(36))
+    evaluator_run_id: Mapped[str | None] = mapped_column(String(36))
+    source_revision_id: Mapped[str] = mapped_column(String(36))
+    plan_version: Mapped[int] = mapped_column(Integer, server_default="0")
+    round_no: Mapped[int] = mapped_column(Integer, server_default="1")
+    status: Mapped[str] = mapped_column(String(24), server_default="running")
+    verdict_json: Mapped[dict] = mapped_column(JSONB, server_default="{}")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()")
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

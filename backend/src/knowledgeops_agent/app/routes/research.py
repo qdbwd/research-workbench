@@ -9,13 +9,16 @@ from pydantic import Field
 from knowledgeops_agent.app.dependencies import reasoning_service, svc
 from knowledgeops_agent.assets.contracts import ComputeAssetDetail
 from knowledgeops_agent.research import (
+    autopilot,
     commits,
     deliveries,
     docs,
+    execution_settings,
     experiments,
     export,
     maps,
 )
+from knowledgeops_agent.research import contracts as plan_api
 from knowledgeops_agent.research.contracts import (
     ActivateBranchConversation,
     AdoptFromResearchCommit,
@@ -104,7 +107,12 @@ def current_for_conversation(conversation_id: str, request: Request):
     return service(request).for_conversation(conversation_id)
 
 
-@router.post("/api/conversations/{conversation_id}/research-task", status_code=201)
+@router.post(
+    "/api/conversations/{conversation_id}/research-task",
+    status_code=201,
+    response_model=plan_api.StartResearchView,
+    response_model_exclude_unset=True,
+)
 def start_from_chat(conversation_id: str, body: StartResearch, request: Request):
     return service(request).start_from_chat(conversation_id, body, freeze_reasoning=reasoning_service(request).freeze_local)
 
@@ -134,7 +142,7 @@ def activate_branch_conversation(task_id: str, body: ActivateBranchConversation,
     return service(request).activate_conversation(task_id, body)
 
 
-@router.post("/api/research-tasks/{task_id}/docs")
+@router.post("/api/research-tasks/{task_id}/docs", response_model=ResearchCommandView)
 def edit_research_docs(task_id: str, body: UpdateResearchDocs, request: Request):
     return docs.edit(svc(request).sessions, task_id, body)
 
@@ -519,3 +527,78 @@ def promote_export(
     from knowledgeops_agent.research.exports import promote_export
 
     return promote_export(svc(request), task_id, attempt_id, body)
+
+
+@router.get(
+    "/api/research-execution/settings", response_model=plan_api.ResearchExecutionSettingsView
+)
+def execution_preferences(request: Request):
+    return execution_settings.access(svc(request).sessions)
+
+
+@router.patch(
+    "/api/research-execution/settings", response_model=plan_api.ResearchExecutionSettingsView
+)
+def update_execution_preferences(request: Request, body: plan_api.UpdateResearchExecutionSettings):
+    return execution_settings.access(svc(request).sessions, body)
+
+
+@router.get(
+    "/api/research-tasks/{task_id}/autopilot", response_model=plan_api.ResearchAutopilotView
+)
+def autopilot_state(request: Request, task_id: Identity, branch_id: Identity | None = None):
+    services = svc(request)
+    with services.sessions() as s:
+        task = commits._task(s, task_id)
+        return autopilot.view(
+            s, services.jobs, commits._branch(s, task, branch_id or task.writing_branch_id)
+        )
+
+
+@router.post(
+    "/api/research-tasks/{task_id}/autopilot/control", response_model=plan_api.ResearchAutopilotView
+)
+def control_autopilot(request: Request, task_id: Identity, body: plan_api.ControlResearchAutopilot):
+    return autopilot.manage(svc(request), task_id, body)
+
+
+@router.post(
+    "/api/research-tasks/{task_id}/autopilot/decisions/{decision_id}/resolve",
+    response_model=plan_api.ResearchAutopilotView,
+)
+def resolve_autopilot_decision(
+    request: Request,
+    task_id: Identity,
+    decision_id: Identity,
+    body: plan_api.ResolveAutopilotDecision,
+):
+    return autopilot.manage(svc(request), task_id, body, decision_id)
+
+
+@router.get(
+    "/api/research-tasks/{task_id}/evaluations",
+    response_model=list[plan_api.ResearchEvaluationView],
+)
+def research_evaluations(
+    request: Request,
+    task_id: Identity,
+    branch_id: Identity | None = None,
+    delivery_id: Identity | None = None,
+    limit: int = Query(20, ge=1, le=100),
+):
+    with svc(request).sessions() as s:
+        task = commits._task(s, task_id)
+        branch = commits._branch(s, task, branch_id or task.writing_branch_id)
+        return autopilot.evaluations(s, branch.id, delivery_id, limit)
+
+
+@router.post(
+    "/api/research-tasks/{task_id}/experiment-series/{series_id}/precheck-verifier",
+    response_model=plan_api.VerifierPrecheckView,
+)
+def verifier_precheck(
+    request: Request, task_id: Identity, series_id: Identity, body: plan_api.PrecheckVerifierRequest
+):
+    from knowledgeops_agent.research.verifier_precheck import check
+
+    return check(svc(request), task_id, series_id, body)
