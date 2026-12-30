@@ -10,6 +10,7 @@ from test_api_worker import client as client
 from test_api_worker import services as services
 from test_exec53 import isolate as isolate
 from test_exec58_plan_and_autopilot import HIDDEN, Script, ctl, execute, ok, start
+from test_exec58_plan_and_autopilot import offline_plan_mode as offline_plan_mode
 from test_research_execution import focus_runtime
 from test_research_experiments import draft, finish, lock, runner_result, setup_branch
 from test_research_map import update_node

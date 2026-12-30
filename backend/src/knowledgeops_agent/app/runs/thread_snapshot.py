@@ -9,6 +9,7 @@ from knowledgeops_agent.app.lifecycle.access import require_conversation
 from knowledgeops_agent.app.runs.outputs import output_counts
 from knowledgeops_agent.app.runs.thread_items import (
     active_prompts,
+    plan_item,
     primary_queue_id,
     queue_item,
     turn_fields,
@@ -23,6 +24,7 @@ from knowledgeops_agent.persistence.models import (
     RagCollection,
     ResearchBranchConversation,
     Run,
+    RunQuestion,
 )
 
 
@@ -140,7 +142,20 @@ def _projected_items(session, cid, ids):
     return items
 
 
-def _turn(run, messages, projected, counts):
+def _missing_plans(session, ids, items):
+    # 旧会话未记录提案完成事件。仅查询本页，一次读取并保留多次修订的顺序。
+    missing = defaultdict(list)
+    if ids:
+        for q in session.scalars(select(RunQuestion).where(
+            RunQuestion.run_id.in_(ids), RunQuestion.kind == "research_plan",
+            RunQuestion.status == "answered",
+        ).order_by(RunQuestion.created_at, RunQuestion.id)):
+            if f"plan:{q.id}" not in items[q.run_id]:
+                missing[q.run_id].append(plan_item(q))
+    return missing
+
+
+def _turn(run, messages, projected, counts, missing_plans):
     # 无事件的历史消息直接使用持久正文。分支种子可能含多个用户/助手气泡。
     initial = _first_user(messages) if not messages or messages[0].role == "user" else None
     projected_message_ids = {item.get("message_id") for item in projected.values()}
@@ -150,7 +165,12 @@ def _turn(run, messages, projected, counts):
          "status": "completed"}
         for message in messages if message is not initial and message.id not in projected_message_ids
     ]
-    return {**turn_fields(run), "output_counts": counts, "items": [*projected.values(), *legacy_items],
+    timeline = [*projected.values(), *legacy_items]
+    if missing_plans:
+        index = next((i for i in reversed(range(len(timeline)))
+                      if timeline[i]["kind"] == "assistant_text"), len(timeline))
+        timeline[index:index] = missing_plans
+    return {**turn_fields(run), "output_counts": counts, "items": timeline,
             "user_message": message_view(initial) if initial else None}
 
 
@@ -219,8 +239,10 @@ def thread_snapshot(sessions, cid, *, cursor=None, message_id=None, queue_after=
         queue = _queue_page(session, root_scope, primary, queue_after, limit)
         scope = (*root_scope, or_(Run.id == (primary or ""), ~and_(*_queue_scope())))
         page, older, newer = _run_page(session, scope, cid, cursor, message_id, limit)
-        messages = _messages(session, [run.id for run in page])
-        items = _projected_items(session, cid, [run.id for run in page])
+        ids = [run.id for run in page]
+        messages = _messages(session, ids)
+        items = _projected_items(session, cid, ids)
+        missing = _missing_plans(session, ids, items)
         counts = output_counts(session, page)
         running = session.scalar(select(Run.id).where(*root_scope, Run.status == "running")
                                  .order_by(Run.execution_sequence.desc().nullslast(), Run.id).limit(1))
@@ -237,7 +259,8 @@ def thread_snapshot(sessions, cid, *, cursor=None, message_id=None, queue_after=
                              "runtime_settings": settings_view(conversation), "runtime_revision": conversation.runtime_revision},
             "last_run_preferences": _last_run_preferences(session, conversation),
             "event_cursor": event_cursor, "active_turn_id": running, "waiting_turn_ids": waiting,
-            "turns": [_turn(run, messages[run.id], items[run.id], counts[run.id]) for run in page],
+            "turns": [_turn(run, messages[run.id], items[run.id], counts[run.id], missing[run.id])
+                      for run in page],
             "older_cursor": older, "newer_cursor": newer, "queue": queue,
             "active_question": prompts["question"], "active_approval": prompts["approval"],
         }

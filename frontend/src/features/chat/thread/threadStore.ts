@@ -17,7 +17,17 @@ export type RunPreferences = {
   delegation: boolean;
   browser_mode: 'launch' | 'attach' | null;
 };
+export type PlanResolutionAnswer = {
+  choice?: string;
+  feedback?: string;
+  plan_version?: number | null;
+  kept_previous?: boolean;
+};
 export type ThreadItem = {
+  question_id?: string;
+  request?: ThreadQuestion['request'];
+  answer?: PlanResolutionAnswer | null;
+  resolved_at?: string | null;
   attachments?: ChatAttachmentView[];
   id: string;
   reason?: string;
@@ -26,7 +36,7 @@ export type ThreadItem = {
   delay_seconds?: number;
   from_model?: string;
   to_model?: string;
-  kind: 'model_resilience' | 'reasoning' | 'tool_call' | 'subagent' | 'steer' | 'assistant_text' | 'turn_attachment' | 'user_message';
+  kind: 'plan_proposal' | 'model_resilience' | 'reasoning' | 'tool_call' | 'subagent' | 'steer' | 'assistant_text' | 'turn_attachment' | 'user_message';
   content?: string;
   status?: string;
   aborted?: boolean;

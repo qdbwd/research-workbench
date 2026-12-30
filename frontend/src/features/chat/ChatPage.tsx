@@ -14,10 +14,11 @@ import { isExperimentEvent, isExperimentUpdate, publishExperiment } from '../res
 import { RunOutputSummaryCard } from './RunOutputSummaryCard';
 import { ChatShell, chatActivity } from './ChatShell';
 import { api } from '../../shared/api/api';
-import { useThreadStore, type ThreadSnapshot } from './thread/threadStore';
+import { useThreadStore, type ThreadItem, type ThreadSnapshot } from './thread/threadStore';
 import { useComposerDraft } from './useComposerDraft';
 import { conversationPreferences } from './drafts/preferences';
-import type { PreviewTabSpec } from './preview/spec';
+import { researchPath } from '../research/api';
+import { companionTab, type PreviewTabSpec } from './preview/spec';
 import { renderDomainPreview } from './preview/DomainPreview';
 
 export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled?: boolean } = {}) {
@@ -86,7 +87,13 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
   const paused = live && pausedStatus(live.view.active_session?.status);
   // 两处入口共用在途锁和重试身份，离开本段停顿时取消旧请求。
   const pauseCommand = useScopedCommand(paused ? pauseScope : '');
-  return <ChatShell conversationId={conversationId} thread={thread} composer={composer}
+  const { liveTask, liveBranch } = research;
+  const openPlan = liveTask?.status === 'open' && liveBranch && !research.liveReadonly
+    ? () => setRequest({ conversationId, spec: companionTab('research',
+        researchPath(liveTask.id) + '?' + new URLSearchParams({ tab: 'brief', branch: liveBranch, doc: 'plan_md' }),
+        '研发工作台 · ' + liveTask.title) })
+    : undefined;
+  return <ChatShell onOpenPlanDoc={openPlan} conversationId={conversationId} thread={thread} composer={composer}
     model={model} modelEnabled={modelEnabled}
     topBannerSlot={topBanner}
     composerAddonSlot={{
@@ -127,7 +134,23 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
     </div>}
     planSlots={question ? {card:<ResearchPlanInlineCard key={question.id+':'+question.revision} question={question}/>,
       bar:<ResearchPlanApproveBar key={question.id+':'+question.revision} question={question} view={research.pilot.data} readOnly={research.liveReadonly || research.liveTask?.status !== 'open'}
-        refresh={refreshPlan} accepted={()=>{thread.patch(s=>sameQuestion(s)?{...s,active_question:null}:s);research.refreshResearch()}}/>}:undefined}
+        refresh={refreshPlan} accepted={answered => {
+          // HTTP 先到时一次发布；若事件已先写入，则保留服务端时间与原顺序。
+          thread.patch(s => {
+            if (!sameQuestion(s)) return s;
+            const item: ThreadItem = {
+              id: 'plan:' + question.id, kind: 'plan_proposal', status: 'completed',
+              question_id: question.id, request: question.request, answer: answered.answer,
+            };
+            return { ...s, active_question: null, turns: s.turns.map(turn => {
+              if (turn.id !== (question.root_id ?? question.run_id)) return turn;
+              const prior = turn.items.find(i => i.id === item.id);
+              const items = prior ? turn.items.map(i => i === prior ? { ...item, ...i } : i) : [...turn.items, item];
+              return { ...turn, items };
+            }) };
+          });
+          research.refreshResearch();
+        }}/>}:undefined}
     autopilotSlots={paused ? {
       card: <AutopilotSummaryCard key={pauseScope} {...live} cmd={pauseCommand} />,
       bar: <AutopilotResumeBar key={pauseScope} {...live} cmd={pauseCommand} />,

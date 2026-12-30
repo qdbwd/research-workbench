@@ -129,6 +129,15 @@ def _item(kind, identity, **fields):
     return {"item": {"id": identity, "kind": kind, **fields}}
 
 
+def plan_item(row: RunQuestion) -> dict:
+    """实时与历史投影共用问题快照，避免读取后续已变更的分支正文。"""
+    return _item(
+        "plan_proposal", f"plan:{row.id}", question_id=row.id, request=row.request,
+        answer=row.answer, resolved_at=row.updated_at.isoformat() if row.updated_at else None,
+        status="completed",
+    )["item"]
+
+
 def _has_open_retry(session, row, step):
     # 只看上一个模型事件，避免每段增量都持久化一次空的完成通知。
     previous = session.scalar(select(RunEvent).where(
@@ -270,8 +279,17 @@ def project(session, run, row, base_turn):
                        status=data.get("status", child.status), summary=child.task[:300],
                        child_id=child.id))]
     if kind in PROMPT_EVENTS:
-        return [(PROMPT_EVENTS[kind], {**active_prompts(session, [run.id]), "turn": base_turn,
-                                      **{key: data[key] for key in ("question_id", "action_id", "receipt_id") if key in data}})]
+        events = []
+        if kind == "question_answered" and (qid := data.get("question_id")):
+            question = session.get(RunQuestion, qid)
+            if (question and question.run_id == run.id and question.kind == "research_plan"
+                    and question.status == "answered"):
+                events.append(("item_completed", {"item": plan_item(question)}))
+        events.append((PROMPT_EVENTS[kind], {
+            **active_prompts(session, [run.id]), "turn": base_turn,
+            **{key: data[key] for key in ("question_id", "action_id", "receipt_id") if key in data},
+        }))
+        return events
     if kind not in TURN_EVENTS:
         return []
     result = {"turn": base_turn}

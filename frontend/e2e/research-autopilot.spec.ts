@@ -39,6 +39,33 @@ async function photos(page: Page, scene: string, focus: Locator) {
     expect(box).not.toBeNull();
     expect(box!.x).toBeGreaterThanOrEqual(-1);
     expect(box!.x + box!.width).toBeLessThanOrEqual(width + 1);
+    if (scene === 'workbench-tabs') {
+      const tabs = focus.getByRole('tab');
+      await expect(tabs).toHaveCount(5);
+      await expect(tabs.nth(2)).toContainText('1 系列');
+      const sizes = await focus.evaluate((nav) => ({
+        content: nav.scrollWidth,
+        available: nav.clientWidth,
+        // 徽章使各标签高度不同，居中排列时同一行共享纵向中心。
+        rows: new Set(
+          Array.from(nav.children, (el) => {
+            const rect = el.getBoundingClientRect();
+            return Math.round(rect.top + rect.height / 2);
+          }),
+        ).size,
+        wrap: getComputedStyle(nav).flexWrap,
+      }));
+      console.log('tabs', width, sizes);
+      expect(sizes.content).toBeLessThanOrEqual(sizes.available);
+      expect(sizes.wrap).toBe(width === 390 ? 'wrap' : 'nowrap');
+      if (width === 390) expect(sizes.rows).toBeGreaterThan(1);
+      else expect(sizes.rows).toBe(1);
+    }
+    if (scene === 'plan-approved') {
+      await expect(focus).toBeInViewport();
+      await expect(focus.locator('time')).toBeVisible();
+      expect(await focus.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+    }
     if (scene === 'decision-summary') {
       const bar = page.locator('.composer-dock').getByRole('region', { name: '持续推进续跑操作' });
       await expect(bar).toBeVisible();
@@ -76,10 +103,40 @@ async function photos(page: Page, scene: string, focus: Locator) {
         await selected.evaluate((e) => e.scrollIntoView({ block: 'center' }));
         await expect(selected).toBeInViewport({ ratio: 1 });
         await expect(focus.getByPlaceholder(/其他：输入自定义/)).toBeInViewport({ ratio: 1 });
+        const float = page.getByRole('button', { name: '回到最新消息' });
+        await expect(float).toBeVisible();
+        const bounds = (await float.boundingBox())!;
+        const dock = (await page.locator('.composer-dock').boundingBox())!;
+        expect(Math.abs(bounds.x + bounds.width - (dock.x + dock.width - 12))).toBeLessThan(1);
+        expect(Math.abs(bounds.y - (dock.y - 44))).toBeLessThan(1);
+        await expect(page.locator('.chat-content')).toHaveCSS('padding-bottom', '56px');
+        const overlaps = await focus.locator('button,input').evaluateAll(
+          (els, b) =>
+            els
+              .filter((el) => {
+                const r = el.getBoundingClientRect();
+                return (
+                  r.left < b.x + b.width &&
+                  r.right > b.x &&
+                  r.top < b.y + b.height &&
+                  r.bottom > b.y
+                );
+              })
+              .map((el) => el.outerHTML.slice(0, 120)),
+          bounds,
+        );
+        console.log('mobile float', bounds, 'overlaps', overlaps);
+        expect(overlaps).toEqual([]);
+        await page.screenshot({
+          path: screenshots + 'exec60-float-390.png',
+          animations: 'disabled',
+        });
+        await float.click();
+        await expect(float).toHaveCount(0);
       } else await focus.evaluate((e) => e.scrollIntoView({ block: 'start' }));
     }
     await page.screenshot({
-      path: screenshots + 'exec59-' + scene + '-' + width + '.png',
+      path: screenshots + 'exec60-' + scene + '-' + width + '.png',
       animations: 'disabled',
     });
   }
@@ -162,6 +219,7 @@ test('真实离线：保存偏好、新建计划、批准持续推进、修订�
   await expect(card.locator('.markdown')).toBeVisible();
   await expect(card.locator('pre')).toHaveCount(0);
   await card.getByRole('button', { name: /收起 PLAN.md 全文/ }).click();
+  const before = (await card.boundingBox())!;
   const approved = await Promise.all([
     response('/questions/' + pending.question + '/answer'),
     button('批准并开启持续推进').click(),
@@ -169,6 +227,24 @@ test('真实离线：保存偏好、新建计划、批准持续推进、修订�
   expect(approved.ok()).toBe(true);
   expect(approved.request().postDataJSON()).toMatchObject({ choice: 'approve_autopilot' });
   expect((await get(base)).head.state).toMatchObject({ plan_status: 'approved', plan_version: 1 });
+  const approvedStatus = card.getByRole('status');
+  for (const reload of [false, true]) {
+    if (reload) await page.reload();
+    await expect(approvedStatus).toContainText('已批准研究计划 v1，已开启持续推进');
+    await expect(card).toHaveCount(1);
+    await expect(card).toContainText('两种策略的召回率是否有差别');
+    await expect(card.getByRole('button', { name: '收起计划' })).toBeVisible();
+    await expect(page.getByRole('region', { name: '研究计划批准操作' })).toHaveCount(0);
+    await expect(
+      page.locator('[data-turn-id="' + r + '"]').getByRole('region', { name: '研究计划提案' }),
+    ).toHaveCount(1);
+    expect(await card.boundingBox()).toMatchObject({ x: before.x, width: before.width });
+  }
+  await photos(page, 'plan-approved', approvedStatus);
+  await approvedStatus.getByRole('button', { name: /查看工作台当前 PLAN.md/ }).click();
+  const planFrame = page.frameLocator('iframe[title^="研发工作台"]');
+  await expect(planFrame.getByRole('button', { name: '编辑研究计划' })).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(chat + '$'));
   const pilot = base + '/autopilot?branch_id=' + b;
   expect((await get(pilot)).active_session.status).toBe('running');
   const { series } = await stage('pause_scene', t, r);
@@ -233,6 +309,9 @@ test('真实离线：保存偏好、新建计划、批准持续推进、修订�
     { category: 'lock_verifier', ref_id: series },
   ]);
   await page.goto(wb + 'experiments&series=' + series);
+  const tabs = page.getByRole('tablist', { name: '研发工作台视图' });
+  await expect(tabs.getByRole('tab', { name: /独立实验/ })).toContainText('1 系列');
+  await photos(page, 'workbench-tabs', tabs);
   const pre = page.getByRole('region', { name: '锁裁判前科学性预审' });
   const offline = await Promise.all([
     response('/precheck-verifier'),

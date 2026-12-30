@@ -632,7 +632,11 @@ function CurrentResearch({
   const changes = git?.uncommitted_total ?? 0;
   const cleanWorktree = Boolean(counts?.commits_total && changes === 0);
   const tabBadges = {
-    brief: null, map: counts?.map_nodes, experiments: counts?.experiments_pending ? counts.experiments_pending + " 待处理" : counts?.experiments_total,
+    brief: null, map: counts?.map_nodes,
+    experiments: counts?.experiments_pending
+      ? `${counts.experiments_pending} 待处理`
+      : counts?.experiments_total || (counts?.experiment_series_total
+        ? `${counts.experiment_series_total} 系列` : counts?.experiments_total),
     commits: git?.latest_commit_short_hash ? commitLabel : null,
     deliveries: counts?.deliveries_pending ? `${counts.deliveries_pending} 待验收` : counts?.deliveries_total,
   };
@@ -649,7 +653,7 @@ function CurrentResearch({
   const branchParamSuffix = params.get('branch') ? `&branch=${encodeURIComponent(viewedBranchId)}` : '';
 
   return (
-    <div className="mx-auto max-w-6xl">
+    <div className="mx-auto max-w-6xl min-w-0">
       <header className="mb-4 grid gap-3.5 rounded-2xl border border-line bg-white p-4 md:p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
@@ -849,7 +853,7 @@ function CurrentResearch({
       <nav
         aria-label="研发工作台视图"
         role="tablist"
-        className="mb-5 flex items-center gap-1 overflow-x-auto border-b border-line"
+        className="mb-5 flex max-w-full min-w-0 items-center gap-1 overflow-x-auto border-b border-line max-md:flex-wrap max-md:gap-1.5 max-md:overflow-x-visible max-md:pb-2.5"
       >
         {WORKBENCH_TABS.map(({ id, label }) => {
           const active = activeTab === id;
@@ -861,12 +865,12 @@ function CurrentResearch({
               role="tab"
               aria-selected={active}
               onClick={() => selectTab(id)}
-              className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 border-b-2 border-transparent px-3 py-2 text-sm text-control whitespace-nowrap transition-colors hover:text-ink aria-selected:border-brand aria-selected:font-semibold aria-selected:text-brand"
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 border-b-2 border-transparent px-3 py-2 text-sm text-control whitespace-nowrap transition-colors hover:text-ink aria-selected:border-brand aria-selected:font-semibold aria-selected:text-brand max-md:min-h-[34px] max-md:rounded-lg max-md:border max-md:border-transparent max-md:bg-canvas max-md:px-2.5 max-md:py-1.5 max-md:text-xs max-md:hover:border-line max-md:hover:bg-white max-md:aria-selected:border-[#cde0d8] max-md:aria-selected:bg-[#eef5f2] max-md:aria-selected:text-brand"
             >
               {label}
               {tabBadges[id] != null && <span className={(id === 'deliveries' && counts?.deliveries_pending) || (id === 'experiments' && counts?.experiments_pending)
-                ? 'rounded-full bg-[#b45309] px-1.5 py-0.5 text-[10.5px] text-white'
-                : 'rounded-full border border-line bg-canvas px-1.5 py-0.5 text-[10.5px] text-control'}>
+                ? 'rounded-full bg-[#b45309] px-1.5 py-0.5 text-[10.5px] text-white tabular-nums'
+                : 'rounded-full border border-line bg-canvas px-1.5 py-0.5 text-[10.5px] text-control tabular-nums'}>
                 {tabBadges[id]}
               </span>}
             </button>

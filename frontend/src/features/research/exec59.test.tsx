@@ -1,5 +1,9 @@
 import '@testing-library/jest-dom/vitest';
 import 'fake-indexeddb/auto';
+import { useLayoutEffect, useRef } from 'react';
+import { useScopedCommand } from './autopilotApi';
+import { TurnView } from '../chat/thread/TurnView';
+import type { ThreadItem } from '../chat/thread/threadStore';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
   act,
@@ -180,7 +184,17 @@ function setup(opts: RouteFixture = {}) {
       return opts.rejectSteer
         ? Response.json({ detail: '版本变化' }, { status: 409 })
         : Response.json({ run_id: 'root' });
-    if (url.endsWith('/answer')) return Response.json({ status: 'answered' });
+    if (url.endsWith('/answer'))
+      return Response.json({
+        id: 'q',
+        run_id: 'root',
+        root_id: 'root',
+        kind: 'research_plan',
+        revision: 3,
+        status: 'answered',
+        request: { ...proposal, is_revision: opts.revision ?? false },
+        answer: { choice: body.choice, feedback: '', plan_version: 2 },
+      });
     if (url.includes('/evaluations')) return Response.json(opts.history ?? []);
     if (url.includes('/research-execution/settings')) {
       if (init.method === 'PATCH' && opts.settingsReply) return opts.settingsReply;
@@ -1052,7 +1066,10 @@ it('F05 仅剩 evaluation_dispute 时保留评审缺口与待拍板计数，不�
   expect(panel.getByText('最近评审缺口')).toBeVisible();
   expect(card).toHaveTextContent('仍缺一组观测');
   expect(card).toHaveTextContent('时延对照');
-  expect(panel.getByRole('link', { name: /查看只读评审子任务/ })).toHaveAttribute('href', '/runs/rr');
+  expect(panel.getByRole('link', { name: /查看只读评审子任务/ })).toHaveAttribute(
+    'href',
+    '/runs/rr',
+  );
   expect(panel.getByRole('link', { name: /查看打回历史/ })).toHaveAttribute(
     'href',
     '/research/t?tab=deliveries&branch=b',
@@ -1271,4 +1288,155 @@ it('R2 UX-7 保存成功后弹窗外提示应用时机，再打开清除', async
   expect(screen.getByRole('status')).toHaveTextContent(savedMessage);
   fireEvent.click(button('研发全局设置'));
   expect(screen.queryByText(savedMessage)).toBeNull();
+});
+
+it('EXEC60 空作用域切到停顿段，在首帧点击不会被旧清理取消或解锁', () => {
+  const signals: AbortSignal[] = [];
+  function Probe({ scope }: { scope: string }) {
+    const cmd = useScopedCommand(scope);
+    const target = useRef<HTMLButtonElement>(null);
+    // 提交后、被动 effect 清理前立即发起请求，稳定覆盖浏览器首次可点击的窗口。
+    useLayoutEffect(() => {
+      if (scope) target.current?.click();
+    }, [scope]);
+    return (
+      <button
+        ref={target}
+        disabled={cmd.busy}
+        onClick={() =>
+          void cmd.execute(
+            {},
+            (_, signal) => {
+              signals.push(signal);
+              return new Promise<void>(() => {});
+            },
+            () => {},
+          )
+        }
+      >
+        裁决
+      </button>
+    );
+  }
+  const ui = render(<Probe scope="" />);
+  ui.rerender(<Probe scope="pause:1" />);
+  expect(signals).toHaveLength(1);
+  expect(signals[0].aborted).toBe(false);
+  expect(button('裁决')).toBeDisabled();
+  ui.rerender(<Probe scope="" />);
+  expect(signals[0].aborted).toBe(true);
+  expect(button('裁决')).toBeEnabled();
+});
+
+it('EXEC60 批准回执同帧替换，保留四区块、手动收展和当次 Markdown', async () => {
+  setup({ q: true });
+  chat();
+  const pending = await screen.findByRole('region', { name: '研究计划提案' });
+  fireEvent.click(await screen.findByRole('button', { name: '批准并开启持续推进' }));
+  await waitFor(() =>
+    expect(screen.queryByRole('region', { name: '研究计划批准操作' })).toBeNull(),
+  );
+  const card = screen.getByRole('region', { name: '研究计划提案' });
+  expect(pending).not.toHaveClass('max-w-[74ch]');
+  expect(card.closest('[data-turn-id="root"]')).toBeTruthy();
+  expect(card).toHaveClass('border-line');
+  for (const title of [
+    '目标与不做边界',
+    '可核验验收标准',
+    '研究地图必答议题清单',
+    '预计能力与需你拍板的环节',
+  ])
+    expect(card).toHaveTextContent(title);
+  const status = within(card).getByRole('status');
+  expect(status).toHaveTextContent('已批准研究计划 v2，已开启持续推进');
+  expect(status).not.toHaveTextContent(/步|剩余|checkpoint|预算|倒计时/);
+  expect(within(status).getByRole('button', { name: /查看工作台当前 PLAN.md/ })).toBeVisible();
+  fireEvent.click(button('收起计划'));
+  expect(card).toHaveTextContent('1 项必答议题');
+  expect(card).not.toHaveTextContent('固定基线');
+  expect(within(card).queryByText(/查看 PLAN.md 全文/)).toBeNull();
+  fireEvent.click(button('展开计划'));
+  fireEvent.click(button('查看 PLAN.md 全文'));
+  expect(card.querySelector('.markdown')).toHaveTextContent('核对计划');
+});
+
+it.each([
+  ['approve_step', false, undefined, '已批准研究计划，已进入逐轮协作'],
+  ['approve_autopilot', false, 0, '已批准研究计划，已开启持续推进'],
+  ['skip_plan', true, undefined, '已保留原计划，本次变更提案未应用'],
+  ['skip_plan', false, undefined, '已跳过本次研究计划，直接进入研究'],
+  ['revise', false, undefined, '已退回修订，等待更新研究计划'],
+] as const)(
+  'EXEC60 先到事件不双卡，历史只读 %s revision=%s',
+  (choice, is_revision, plan_version, label) => {
+    const item: ThreadItem = {
+      id: 'plan:q',
+      kind: 'plan_proposal',
+      question_id: 'q',
+      request: { ...proposal, is_revision },
+      answer: { choice, plan_version },
+      resolved_at: '2026-12-29T15:04:00Z',
+    };
+    const timeline = (activePlanQuestionId: string | null) => (
+      <MemoryRouter>
+        <TurnView
+          turn={testTurn({ id: 'root', items: [item] })}
+          activePlanQuestionId={activePlanQuestionId}
+          anchor={null}
+          onFork={async () => {}}
+          forkBusy={false}
+        />
+      </MemoryRouter>
+    );
+    const ui = render(timeline('q'));
+    expect(screen.queryByRole('region')).toBeNull();
+    ui.rerender(timeline(null));
+    const status = screen.getByRole('status');
+    expect(status).toHaveTextContent(label);
+    expect(status).not.toHaveTextContent(/v0|步数|剩余/);
+    expect(status.querySelector('time')).toHaveClass('whitespace-nowrap', 'tabular-nums');
+    expect(within(status).queryByRole('button')).toBeNull();
+  },
+);
+
+it.each([
+  [1, 0, 0, '1 系列'],
+  [1, 4, 1, '1 待处理'],
+  [1, 4, 0, '4'],
+  [0, 0, 0, '0'],
+] as const)('EXEC60 实验系列 %i 运行 %i 待处理 %i', async (series, total, pending, label) => {
+  setup({
+    taskData: {
+      ...task,
+      workbench: {
+        git: { branch_name: 'main' },
+        counts: {
+          experiment_series_total: series,
+          experiments_total: total,
+          experiments_pending: pending,
+        },
+      },
+    } as ResearchTask,
+  });
+  briefPage();
+  const tabs = await screen.findByRole('tablist', { name: '研发工作台视图' });
+  const list = within(tabs).getAllByRole('tab');
+  expect(list).toHaveLength(5);
+  expect(list[2].querySelector('span')?.textContent).toBe(label);
+  expect(list[2].querySelector('span')).toHaveClass('tabular-nums');
+  expect(tabs).toHaveClass('max-md:flex-wrap', 'max-md:overflow-x-visible');
+  for (const tab of list)
+    expect(tab).toHaveClass('max-md:rounded-lg', 'max-md:aria-selected:bg-[#eef5f2]');
+});
+
+it('EXEC60 回到底部浮钮窄屏靠右且有底部留白', async () => {
+  setup({ newer: 'after:root' });
+  chat();
+  expect(await screen.findByRole('button', { name: '回到最新消息' })).toHaveClass(
+    'max-md:left-auto',
+    'max-md:right-3',
+    'max-md:top-[-44px]',
+    'left-[calc(50%_-_18px)]',
+  );
+  expect(document.querySelector('.chat-content')).toHaveClass('max-md:pb-14');
 });

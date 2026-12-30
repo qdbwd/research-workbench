@@ -8,6 +8,7 @@ from knowledgeops_agent.persistence.models import (
     ResearchCommit,
     ResearchDelivery,
     ResearchExperiment,
+    ResearchExperimentSeries,
 )
 from knowledgeops_agent.research import (
     branch_conversations,
@@ -66,6 +67,9 @@ def project(session, task, head, branch):
             "map_nodes": len(nodes), "map_required_total": len(required),
             "map_required_resolved": sum(node["status"] == "resolved" for node in required),
             "deliveries_total": delivery_total, "deliveries_pending": delivery_pending,
+            "experiment_series_total": session.scalar(select(func.count()).where(
+                ResearchExperimentSeries.branch_id == branch.id, ResearchExperimentSeries.status != "archived",
+            )),
             "experiments_total": experiment_total, "experiments_pending": experiment_pending,
             "commits_total": session.scalar(select(func.count()).where(ResearchCommit.branch_id == branch.id)),
             "branches_total": session.scalar(select(func.count()).where(ResearchBranch.task_id == task.id)),

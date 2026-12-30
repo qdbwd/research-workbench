@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { ArrowLeftRight, Clock, Check, ChevronDown, ChevronRight, Copy, FileText, GitFork, Globe2, Pencil, Search, Terminal, Users } from 'lucide-react';
 import { Image as ImageIcon } from 'lucide-react';
+import { ResearchPlanInlineCard } from '../../research/ResearchPlanProposal';
 import { EditorImages, Gallery } from '../images/ImageViews';
 import { useImageEditor } from '../images/useImageEditor';
 import { safeImageEndpoint, type DraftImage, type VisionLimits } from '../images/attachments';
@@ -216,8 +217,10 @@ function ProcessGroup({ items, running,onOpenPreview }: { items: ThreadItem[]; r
 }
 
 /** 时间线条目和展开状态的身份来自持久 ID，结束事件只补齐对应条目。 */
-export function TurnView({ turn, anchor, onOpenFile, onEdit, onFork, vision,onOpenPreview,detailsState, forkBusy, forkError, footer }: {
+export function TurnView({ turn, activePlanQuestionId, onOpenPlanDoc, anchor, onOpenFile, onEdit, onFork, vision,onOpenPreview,detailsState, forkBusy, forkError, footer }: {
   vision?:VisionLimits;onOpenPreview?:OpenPreview;
+  activePlanQuestionId?: string | null;
+  onOpenPlanDoc?: () => void;
   turn: TurnContent; anchor: string | null; onEdit?: EditMessage;
   onOpenFile?: OpenMarkdownFile;
   onFork: (id: string) => Promise<void>; detailsState?: unknown; forkBusy: boolean;
@@ -254,6 +257,18 @@ export function TurnView({ turn, anchor, onOpenFile, onEdit, onFork, vision,onOp
       {parts.map((item) => {
         if (Array.isArray(item)) return <ProcessGroup key={item[0].id} items={item}
           onOpenPreview={onOpenPreview} running={inProgress && item === activePart} />;
+        if (item.kind === 'plan_proposal') {
+          // 流先推送历史项，再撤下待批问题。两次通知之间仍只展示待批卡。
+          if (!item.request || (item.question_id && item.question_id === activePlanQuestionId)) return null;
+          // 抵消回复正文的 pl-0.5，和外层待批卡共用同一左边界。
+          return <div key={item.id} data-item-id={item.id} className="-ml-0.5 min-w-0">
+            <ResearchPlanInlineCard
+              question={{ id: item.question_id ?? item.id, run_id: turn.id, revision: 0,
+                kind: 'research_plan', request: item.request }}
+              resolution={{ answer: item.answer, resolvedAt: item.resolved_at }}
+              onOpenPlanDoc={onOpenPlanDoc} />
+          </div>;
+        }
         if(item.kind==='model_resilience'){
           const retry=item.status==='running'
           const Icon=retry?Clock:ArrowLeftRight

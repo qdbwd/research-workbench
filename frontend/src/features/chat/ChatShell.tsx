@@ -57,6 +57,7 @@ export type ChatSlots = {
   turnFooterSlot?: (turn: TurnContent, openPreview: OpenPreview) => ReactNode;
   previewSlot?: (spec: PreviewTabSpec, actions?: PreviewActions) => ReactNode;
   composerContextSlot?: ReactNode;
+  onOpenPlanDoc?: () => void;
   planSlots?: { card: ReactNode; bar: ReactNode };
   autopilotSlots?: { card: ReactNode; bar: ReactNode };
 };
@@ -88,7 +89,7 @@ export function chatActivity(snapshot?: ThreadSnapshot | null) {
 
 export function ChatShell({
   conversationId, thread, composer, model, modelEnabled, submission,
-  topBannerSlot, composerAddonSlot, workbenchCatalog, companionRequest, companionRefresh, onWorkspaceChanged, turnFooterSlot, composerContextSlot, previewSlot, planSlots, autopilotSlots,
+  topBannerSlot, composerAddonSlot, workbenchCatalog, companionRequest, companionRefresh, onWorkspaceChanged, turnFooterSlot, composerContextSlot, previewSlot, planSlots, onOpenPlanDoc, autopilotSlots,
 }: ChatSlots & {
   conversationId?: string;
   thread: ReturnType<typeof useThreadStore>;
@@ -654,7 +655,7 @@ export function ChatShell({
         }}
       >
         <div
-          className={`chat-content mx-auto w-full max-w-[1168px] px-9 pt-6 pb-6 max-md:px-3 max-md:pt-3.5 ${conversationId ? '' : 'flex min-h-full flex-col justify-center'}`}
+          className={`chat-content mx-auto w-full max-w-[1168px] px-9 pt-6 pb-6 max-md:px-3 max-md:pt-3.5 ${conversationId ? 'max-md:pb-14' : 'flex min-h-full flex-col justify-center'}`}
           ref={historyArea}
         >
           <div className={`conversation mx-auto flex w-full max-w-[780px] flex-col gap-[22px] ${conversationId ? '' : 'min-h-0'}`}>
@@ -673,6 +674,7 @@ export function ChatShell({
                   : <Empty title="这段对话还没有消息">{archived ? '恢复会话后可以继续对话。' : '在下方写下问题，或关联材料开始整理。'}</Empty>
             )}
             {(optimistic ? [...displayedTurns, optimistic] : displayedTurns).map((turn) => <TurnView
+              activePlanQuestionId={planQuestion?.id} onOpenPlanDoc={onOpenPlanDoc}
               key={turn.request_key || turn.id} turn={turn} anchor={anchor} onOpenFile={openFile}
               onOpenPreview={openPreview} vision={capabilities.data??undefined}
               onEdit={archived || submission?.readOnly ? undefined : forkFromMessage} onFork={forkFromMessage}
@@ -688,7 +690,7 @@ export function ChatShell({
         {(awayFromBottom || snapshot?.newer_cursor) && (
           <Button
             type="button"
-            className="scroll-to-bottom absolute top-[-39px] left-[calc(50%_-_18px)] z-[4] size-9 rounded-full p-0 shadow-[0_3px_12px_rgba(15,23,42,0.1)] secondary button-secondary"
+            className="scroll-to-bottom absolute top-[-39px] left-[calc(50%_-_18px)] max-md:left-auto max-md:right-3 max-md:top-[-44px] z-[4] size-9 rounded-full p-0 shadow-[0_3px_12px_rgba(15,23,42,0.1)] secondary button-secondary"
             aria-label="回到最新消息"
             onClick={() => { if (snapshot?.newer_cursor) loadHistory('latest'); else toBottom(); }}
           >

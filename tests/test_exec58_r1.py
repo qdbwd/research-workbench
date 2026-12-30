@@ -12,6 +12,7 @@ from test_exec53 import connect, pair, post
 from test_exec53 import isolate as isolate
 from test_exec58_engine import active, claim
 from test_exec58_plan_and_autopilot import PLAN, Script, ctl, execute, ok, start
+from test_exec58_plan_and_autopilot import offline_plan_mode as offline_plan_mode
 from test_research_execution import focus_runtime
 from test_research_experiments import action, draft, lock, setup_branch
 

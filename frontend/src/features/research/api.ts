@@ -104,7 +104,7 @@ export type ResearchTask = ResearchSummary & {
     counts: {
       map_nodes: number; map_required_total: number; map_required_resolved: number;
       deliveries_total: number; deliveries_pending: number;
-      experiments_total: number; experiments_pending: number;
+      experiments_total: number; experiments_pending: number; experiment_series_total?: number;
       commits_total: number; branches_total: number;
     };
     git: {

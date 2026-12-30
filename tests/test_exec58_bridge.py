@@ -8,6 +8,7 @@ from test_compute_assets import wire as wire
 from test_exec53 import D, connect, pair, post
 from test_exec53 import isolate as isolate
 from test_exec58_engine import active, claim
+from test_exec58_plan_and_autopilot import offline_plan_mode as offline_plan_mode
 from test_exec58_plan_and_autopilot import ok
 from test_research_experiments import draft, lock, setup_branch
 from test_research_map import update_node

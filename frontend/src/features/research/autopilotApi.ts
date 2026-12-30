@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ApiError, api, messageOf, send, useResource } from '../../shared/api/api';
 import { researchApi } from './api';
 
@@ -246,15 +246,17 @@ export function pilotError(e: unknown) {
 /** 键绑定命令的实体、参数及乐观版本；慢响应不能落到切换后的编辑界面。 */
 export function useScopedCommand(scope: string) {
   const pending = useRef<{ signature: string; id: string } | null>(null),
-    req = useRef<AbortController | null>(null);
+    req = useRef<{ scope: string; controller: AbortController } | null>(null);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('');
-  useEffect(() => {
+  // 在新段首次可交互前交接请求锁，旧段清理只取消自己发出的请求。
+  useLayoutEffect(() => {
     pending.current = null;
     setBusy(false);
     setError('');
     return () => {
-      req.current?.abort();
+      if (req.current?.scope !== scope) return;
+      req.current.controller.abort();
       req.current = null;
     };
   }, [scope]);
@@ -269,7 +271,7 @@ export function useScopedCommand(scope: string) {
     if (pending.current?.signature !== signature)
       pending.current = { signature, id: crypto.randomUUID() };
     const c = new AbortController();
-    req.current = c;
+    req.current = { scope, controller: c };
     setBusy(true);
     setError('');
     try {

@@ -24,7 +24,7 @@ export default defineConfig({
   expect: { timeout: 10000 },
   reporter: [
     ['list'],
-    ['json', { outputFile: '/workspace/artifacts/verification/current/exec59-browser.json' }],
+    ['json', { outputFile: '/workspace/artifacts/verification/current/exec60-playwright.json' }],
   ],
   use: { ...shared.use, trace: 'off', screenshot: 'off', video: 'off' },
   webServer: (Array.isArray(shared.webServer) ? shared.webServer : [shared.webServer!]).map(

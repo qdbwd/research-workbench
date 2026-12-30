@@ -133,7 +133,11 @@ def apply_answer(s, jobs, root, row, body):
     head = s.get(db.ResearchRevision, branch.head_revision_id)
     if body.choice in ("skip_plan", "revise"):
         resume_interrupted_plan(s, jobs, root)
-        return skip(s, task, branch, head, root) if body.choice == "skip_plan" else None
+        if body.choice == "revise":
+            return {}
+        kept_previous = head.state.get("plan_status") == "revision_pending"
+        skip(s, task, branch, head, root)
+        return {"kept_previous": kept_previous}
     p = PlanProposal.model_validate(row.request)
     previous = maps.load(s, head)
     nodes = deepcopy(previous)
@@ -164,7 +168,7 @@ def apply_answer(s, jobs, root, row, body):
         **p.model_dump(include={"goal", "scope", "constraints", "acceptance_criteria"}),
         "next_action": p.required_nodes[0].question,
     }
-    write(
+    new_rev = write(
         s,
         task,
         branch,
@@ -205,6 +209,7 @@ def apply_answer(s, jobs, root, row, body):
             autopilot.notify(s, current)
     elif current:
         autopilot.end(s, current, "切回逐轮协作", root=root)
+    return {"plan_version": new_rev.state["plan_version"]}
 
 
 def answer_question(jobs, root_id, question_id, answer):
@@ -233,8 +238,9 @@ def answer_question(jobs, root_id, question_id, answer):
             or root.status not in ("running", "waiting_input")
         ):
             raise ResearchConflict("revision_conflict", "提案已变化，请刷新。")
-        apply_answer(session, jobs, root, row, answer)
-        row.answer = answer.model_dump(include={"choice", "feedback"})
+        # 工具会把答复回传给模型，只允许选择、反馈和本次计划结果进入回执。
+        result = apply_answer(session, jobs, root, row, answer)
+        row.answer = {**answer.model_dump(include={"choice", "feedback"}), **result}
         row.revision += 1
         row.status = "answered"
         row.updated_at = jobs.now()

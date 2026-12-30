@@ -46,6 +46,12 @@ HIDDEN = (
 )
 
 
+@pytest.fixture(autouse=True)
+def offline_plan_mode(services):
+    """仅为计划套件的隔离 Services 打开待测能力，进程和外部调用保持关闭。"""
+    services.settings.research_autopilot_enabled = True
+
+
 def ok(r):
     assert r.is_success, r.text
     return r.json()
