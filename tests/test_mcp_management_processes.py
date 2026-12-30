@@ -41,6 +41,16 @@ def exited(pids):
     raise AssertionError('old MCP process survived rotation or revocation')
 
 
+def removed(storage, installation, timeout=10.0):
+    # stdio 子进程退出后，连接清理还需退出外层 storage.use() 才会释放共享锁。
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if storage.remove(installation) is True:
+            return
+        time.sleep(0.05)
+    raise AssertionError(f'MCP installation {installation} still locked {timeout}s after revocation')
+
+
 def test_two_real_worker_pools_invalidate_sessions_and_hold_installation_files(business_sessions, tmp_path, monkeypatch):
     monkeypatch.setenv('MCP_DIRECTORY', str(tmp_path))
     storage = MCPInstallStorage(tmp_path)
@@ -88,7 +98,7 @@ def test_two_real_worker_pools_invalidate_sessions_and_hold_installation_files(b
         registry.update(row['id'], expected_revision=row['revision'], enabled=False)
         exited([item['result']['pid'] for item in rotated])
         assert all('error' in request(worker) for worker in workers)
-        assert storage.remove(installation) is True
+        removed(storage, installation)
     finally:
         for worker in workers:
             if worker.poll() is None:
