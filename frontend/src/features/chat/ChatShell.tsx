@@ -795,8 +795,8 @@ export function ChatShell({
                     网页取证：{browserMode === 'attach' ? '本机浏览器' : '无头浏览器'}
                     <button type="button" aria-label="关闭网页取证" onClick={() => edit('browserMode', undefined)}><X size={13} /></button>
                   </span>}
-                  {!delegation && <span className="capability-chip border-line bg-canvas text-control">已关子Agent分工
-                    <button type="button" aria-label="重新开启子Agent分工" onClick={() => edit('delegation', true)}><X size={13} /></button>
+                  {!delegation && <span className="capability-chip border-line bg-canvas text-control">已关子智能体分工
+                    <button type="button" aria-label="重新开启子智能体分工" onClick={() => edit('delegation', true)}><X size={13} /></button>
                   </span>}
                 </> : undefined}
                 notice={submission?.notice}

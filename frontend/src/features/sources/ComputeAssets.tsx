@@ -93,7 +93,7 @@ function Sample({ id }: { id: string }) {
                       return (
                         <td key={k}>
                           {v == null ? (
-                            <i className="text-muted">null</i>
+                            <i className="text-muted">—</i>
                           ) : typeof v === 'object' ? (
                             JSON.stringify(v)
                           ) : (

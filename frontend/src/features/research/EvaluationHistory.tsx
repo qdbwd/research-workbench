@@ -1,3 +1,4 @@
+import { formatDateTime } from '../../shared/utils/datetime';
 import { useCallback, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Button } from '../../shared/ui/Button';
@@ -39,6 +40,7 @@ function Row({ v, checks }: { v: Evaluation; checks: boolean }) {
         )}
       </div>
       {typeof verdict.summary === 'string' && <p className="m-0">{verdict.summary}</p>}
+      {v.created_at && <time className="text-xs text-muted tabular-nums" dateTime={v.created_at}>{formatDateTime(v.created_at)}</time>}
       {checks && (
         <>
           {items.map((c, i) => (

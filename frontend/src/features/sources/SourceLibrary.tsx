@@ -131,7 +131,7 @@ export function SourceLibrary({
       <div
         role="tablist"
         aria-label="材料与来源分区"
-        className="mb-4 flex flex-wrap items-center gap-1 border-b border-line max-md:pb-2"
+        className="mb-4 flex flex-wrap items-center gap-1 max-md:gap-1.5 border-b border-line max-md:border-0"
       >
         {(
           [
@@ -147,7 +147,7 @@ export function SourceLibrary({
             aria-selected={selected}
             onClick={() => go(key)}
             className={
-              '-mb-px inline-flex max-w-full flex-wrap items-center gap-1.5 border-b-2 bg-transparent px-[13px] py-[9px] text-[13.5px] ' +
+              'max-md:mb-0 max-md:min-h-9 max-md:rounded-full max-md:border max-md:border-line max-md:bg-white max-md:aria-selected:border-[#cde0d8] max-md:aria-selected:bg-[#eef5f2] -mb-px inline-flex max-w-full flex-wrap items-center gap-1.5 border-b-2 bg-transparent px-[13px] py-[9px] text-[13.5px] ' +
               (selected
                 ? 'border-brand font-semibold text-brand'
                 : 'border-transparent font-medium text-control hover:text-ink')

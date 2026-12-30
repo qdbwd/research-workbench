@@ -138,6 +138,9 @@ def test_review_fixed_delivery_and_stop(
         assert milestone["accepted_delivery_ids"] == [delivery["id"]]
         assert milestone["accepted_deliveries"] == [tag]
         assert history[0]["accepted_deliveries"] == [tag]
+        detail = client.get(base + "/deliveries/" + delivery["id"]).json()
+        assert detail["acceptance_commit_number"] == milestone["number"]
+        assert detail["acceptance_commit_short_hash"] == milestone["short_hash"]
         if manual is not None:
             assert milestone_id == manual["id"]
             assert milestone["snapshot"] == manual["snapshot"]

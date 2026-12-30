@@ -2,9 +2,9 @@ import { isCompanionWindow } from '../shared/companion/bridge';
 import { CompanionBridgeMount } from './CompanionBridgeMount';
 import { LayoutContext, useWorkspaceLayout } from '../shared/ui/layoutPreferences';
 import { ResizeHandle } from '../shared/ui/ResizeHandle';
-import {AuthProvider, AccountBar} from './AuthProvider'
+import {AuthProvider, AccountBar, LogoutConfirmation} from './AuthProvider'
 import {LoginPage} from '../features/auth/LoginPage'
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   createBrowserRouter,
   createRoutesFromElements,
@@ -75,6 +75,10 @@ function FullWorkspaceLayout() {
       setParams(next, { replace: true });
     }
   }
+  const [drawer, showDrawer] = useState(false);
+  const menuTrigger=useRef<HTMLButtonElement>(null);
+  const logoutFromMenu=useRef(false);
+  const [logout, showLogout] = useState(false);
   const [showRecent, setShowRecent] = useState(false);
   const configuringAgent = /^\/(tools|skills|mcp|subagents|retrieval)(\/|$)/.test(pathname);
   const viewingMemories = /^\/(memories|preferences)(\/|$)/.test(pathname);
@@ -85,50 +89,12 @@ function FullWorkspaceLayout() {
     '/api/settings',
     version,
   );
-  return (
-    <WorkspaceContext.Provider value={workspace}>
-      <ApplicationActivity version={version}>
-      <BackgroundDeletions>
-        <LayoutContext.Provider value={layout}>
-        <div style={layout.style} data-collapsed={layout.collapsed} className="app-shell flex min-h-screen max-md:block has-[.chat-page]:h-dvh has-[.chat-page]:overflow-hidden max-md:has-[.chat-page]:flex max-md:has-[.chat-page]:flex-col">
-          {layout.collapsed && <button type="button" ref={layout.toggle} inert={layout.overlay}
-            className="sidebar-toggle fixed top-2 left-3 z-[35] border border-line bg-white shadow-sm"
-            aria-label="展开左侧导航栏" title="展开侧栏" onClick={layout.toggleSidebar}>
-            <PanelLeftOpen size={16} />
-          </button>}
-          <aside inert={layout.collapsed || layout.overlay} className="sidebar fixed inset-y-0 left-0 flex w-[var(--sidebar-width)] shrink-0 flex-col gap-4 overflow-y-auto border-r border-line bg-sidebar px-3 pt-5 pb-4 text-ink max-md:static max-md:grid max-md:w-auto max-md:grid-cols-[1fr_auto] max-md:items-center max-md:gap-2 max-md:border-r-0 max-md:border-b max-md:p-2.5">
-            <div className="flex min-w-0 items-center justify-between gap-1">
-            <Link
-              className="brand mx-1 flex min-w-0 items-center gap-2.5 text-lg font-semibold text-ink hover:no-underline"
-              to="/"
-            >
-              <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-brand text-white max-md:size-8">
-                <Compass size={20} aria-hidden="true" />
-              </span>
-              <div className="min-w-0">
-                <span className="block truncate">研发助手</span>
-                <small className="block truncate text-[11px] font-normal text-control max-md:hidden">
-                  技术调研与知识管理
-                </small>
-              </div>
-            </Link>
-            {layout.desktop && !layout.collapsed && <button type="button" ref={layout.toggle}
-              className="sidebar-toggle" aria-label="收起左侧导航栏" title="收起侧栏" onClick={layout.toggleSidebar}>
-              <PanelLeftClose size={16} />
-            </button>}
-            </div>
-            <div className="flex min-w-0 items-center gap-1.5">
-              <Link className="new-chat button button-secondary min-w-0 flex-1 justify-start whitespace-nowrap max-md:min-h-9" to="/?draft=new">
-                <Plus size={17} /> 新对话
-              </Link>
-              <Button type="button" variant="secondary" aria-label="搜索全部会话" title="搜索全部会话"
-                className="size-9 shrink-0 p-0 max-md:min-h-9" onClick={() => setSearchOpen(true)}>
-                <Search size={16} aria-hidden="true" />
-              </Button>
-            </div>
-            <nav
-              aria-label="主要功能"
-              className="grid gap-0.5 max-md:col-span-2 max-md:flex max-md:flex-wrap max-md:[&_svg]:w-3.5"
+  const closeOnNavigation = (event: React.MouseEvent<HTMLElement>) => {
+    if ((event.target as Element).closest('a')) showDrawer(false);
+  };
+  const mainNavigation = (<nav
+              onClick={closeOnNavigation} aria-label="主要功能"
+              className="grid gap-0.5 max-md:[&_a]:min-h-9"
             >
               <NavLink className={navigationStyle} to="/research">
                 <FlaskConical size={18} aria-hidden="true" />
@@ -154,11 +120,8 @@ function FullWorkspaceLayout() {
                 <GraduationCap size={18} />
                 学习与整理
               </NavLink>
-            </nav>
-            <section className="recent min-w-0 shrink-0 border-t border-line pt-2 max-md:hidden" aria-label="最近对话">
-              <ConversationDirectory />
-            </section>
-            <nav className="mt-auto grid gap-0.5 border-t border-line pt-2 max-md:col-span-2 max-md:grid-cols-[repeat(2,minmax(0,1fr))] max-md:pt-1" aria-label="管理">
+            </nav>);
+  const managementNavigation = (<nav className="mt-auto grid gap-0.5 border-t border-line pt-2 max-md:mt-4 max-md:[&_a]:min-h-9" onClick={closeOnNavigation} aria-label="管理">
               <Link className={navigationStyle + (configuringAgent ? ' active' : '')} to="/tools"
                 aria-current={configuringAgent ? 'true' : undefined}>
                 <SlidersHorizontal size={18} /> 智能体设置
@@ -167,10 +130,56 @@ function FullWorkspaceLayout() {
                 <Settings size={18} />
                 系统与维护
               </NavLink>
-              <Button className="button-quiet hidden justify-start gap-1.5 text-xs max-md:inline-flex"
-                type="button" onClick={() => setShowRecent(true)}><List size={16} /> 最近对话</Button>
-            </nav>
-            <AccountBar />
+            </nav>);
+  return (
+    <WorkspaceContext.Provider value={workspace}>
+      <ApplicationActivity version={version}>
+      <BackgroundDeletions>
+        <LayoutContext.Provider value={layout}>
+        <div style={layout.style} data-collapsed={layout.collapsed} className="app-shell flex min-h-screen max-md:block has-[.chat-page]:h-dvh has-[.chat-page]:overflow-hidden max-md:has-[.chat-page]:flex max-md:has-[.chat-page]:flex-col">
+          {layout.collapsed && <button type="button" ref={layout.toggle} inert={layout.overlay}
+            className="sidebar-toggle fixed top-2 left-3 z-[35] border border-line bg-white shadow-sm"
+            aria-label="展开左侧导航栏" title="展开侧栏" onClick={layout.toggleSidebar}>
+            <PanelLeftOpen size={16} />
+          </button>}
+          <aside inert={layout.collapsed || layout.overlay} className="sidebar fixed inset-y-0 left-0 flex w-[var(--sidebar-width)] shrink-0 flex-col gap-4 overflow-y-auto border-r border-line bg-sidebar px-3 pt-5 pb-4 text-ink max-md:static max-md:h-[54px] max-md:w-auto max-md:flex-row max-md:items-center max-md:justify-between max-md:gap-1 max-md:border-r-0 max-md:border-b max-md:px-2.5 max-md:py-0">
+            <div className="flex min-w-0 items-center justify-between gap-1">
+            {!layout.desktop && <Button type="button" variant="secondary" className="size-9 shrink-0 p-0" aria-label="展开导航菜单" ref={menuTrigger} onClick={() => showDrawer(true)}><PanelLeftOpen size={17} /></Button>}
+            <Link
+              className="brand mx-1 max-md:mx-0 max-md:gap-1.5 max-md:text-[14.5px] flex min-w-0 items-center gap-2.5 text-lg font-semibold text-ink hover:no-underline"
+              to="/"
+            >
+              <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-brand text-white max-md:size-7">
+                <Compass size={20} aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <span className="block truncate">研发助手</span>
+                <small className="block truncate text-[11px] font-normal text-control max-md:hidden">
+                  技术调研与知识管理
+                </small>
+              </div>
+            </Link>
+            {layout.desktop && !layout.collapsed && <button type="button" ref={layout.toggle}
+              className="sidebar-toggle" aria-label="收起左侧导航栏" title="收起侧栏" onClick={layout.toggleSidebar}>
+              <PanelLeftClose size={16} />
+            </button>}
+            </div>
+            <div className="flex min-w-0 items-center gap-1.5">
+              <Link className="new-chat button button-secondary min-w-0 flex-1 justify-start whitespace-nowrap max-md:min-h-9 max-md:px-2.5 max-md:text-xs" to="/?draft=new">
+                <Plus size={layout.desktop ? 17 : 14} /> 新对话
+              </Link>
+              <Button type="button" variant="secondary" aria-label="搜索全部会话" title="搜索全部会话"
+                className="size-9 shrink-0 p-0 max-md:min-h-9" onClick={() => setSearchOpen(true)}>
+                <Search size={16} aria-hidden="true" />
+              </Button>
+              {!layout.desktop && <Button variant="secondary" type="button" className="size-9 shrink-0 p-0" aria-label="最近对话" onClick={() => setShowRecent(true)}><List size={16} /></Button>}
+            </div>
+            {layout.desktop && mainNavigation}
+            <section className="recent min-w-0 shrink-0 border-t border-line pt-2 max-md:hidden" aria-label="最近对话">
+              <ConversationDirectory />
+            </section>
+            {layout.desktop && managementNavigation}
+            {layout.desktop && <AccountBar onLogoutRequest={() => {logoutFromMenu.current=false;showLogout(true);}} />}
             {showRecent && !linkedSearch && <Dialog title="最近对话" onClose={() => setShowRecent(false)}
               footer={<Button variant="secondary" className="max-md:min-h-9" onClick={() => {
                 setShowRecent(false);
@@ -181,6 +190,13 @@ function FullWorkspaceLayout() {
               </div>
             </Dialog>}
           </aside>
+          {drawer && !layout.desktop && <Dialog placement="side-left" title="导航菜单" onClose={() => showDrawer(false)} returnFocusRef={menuTrigger}>
+            <div className="flex min-h-full flex-col">
+              <div className="text-xs font-semibold text-muted">主要功能</div>{mainNavigation}{managementNavigation}
+              <AccountBar className="mt-auto" onLogoutRequest={() => {logoutFromMenu.current=true;showDrawer(false);showLogout(true);}} />
+            </div>
+          </Dialog>}
+          {logout && <LogoutConfirmation onClose={() => showLogout(false)} returnFocusRef={logoutFromMenu.current?menuTrigger:undefined} />}
           {(searchOpen || linkedSearch) && <ConversationSearchDialog onClose={closeSearch} />}
           {!layout.overlay && <ResizeHandle side="left" />}
           <main className="main ml-[var(--sidebar-effective-width)] min-w-0 flex-1 px-11 pt-[35px] pb-[42px] max-lg:p-7 max-md:ml-0 max-md:px-4 max-md:py-6 has-[.chat-page]:flex has-[.chat-page]:min-h-0 has-[.chat-page]:flex-col has-[.chat-page]:px-0 has-[.chat-page]:pt-0 has-[.chat-page]:pb-0 max-md:has-[.chat-page]:pb-[env(safe-area-inset-bottom)]">

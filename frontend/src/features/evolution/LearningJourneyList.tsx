@@ -122,7 +122,7 @@ function jobOutput(job: Job) {
 }
 
 export const evolutionTabClass =
-  '-mb-px inline-flex items-center gap-1.5 border-b-2 border-transparent px-3.5 pt-2 pb-2.5 text-sm font-medium text-control hover:text-ink aria-pressed:border-brand aria-pressed:font-semibold aria-pressed:text-brand';
+  '-mb-px inline-flex max-md:mb-0 max-md:min-h-9 max-md:rounded-full max-md:border max-md:border-line max-md:bg-white max-md:aria-pressed:border-[#cde0d8] max-md:aria-pressed:bg-[#eef5f2] items-center gap-1.5 border-b-2 border-transparent px-3.5 pt-2 pb-2.5 text-sm font-medium text-control hover:text-ink aria-pressed:border-brand aria-pressed:font-semibold aria-pressed:text-brand';
 
 export function PendingCount({ count }: { count: number }) {
   return count > 0 ? (
@@ -502,7 +502,7 @@ export function LearningJourneyList({
         setNotice('已清理 ' + result.deleted + ' 条复盘任务记录。');
         refreshed();
       }} />}
-    {cleanupChangesOpen && <HistoryCleanupDialog title="清理已驳回 / 无效变更记录" url="/api/evolution/changes/cleanup" field="scope"
+    {cleanupChangesOpen && <HistoryCleanupDialog title="清理已驳回 / 无效变更记录" url="/api/evolution/changes/cleanup" scopeKind="ordinary" field="scope"
       scopes={[{ value: 'non_applied', label: '所有已驳回、冲突跳过与已被替代记录（含孤儿历史）' }]}
       description="清理已驳回、因修订冲突跳过或已被替代的变更记录（包括原复盘任务已删除后的遗留记录）。待审核、已生效和已回滚记录不会被删除。"
       confirmLabel="确认清理" onClose={() => setCleanupChangesOpen(false)} onDone={result => {

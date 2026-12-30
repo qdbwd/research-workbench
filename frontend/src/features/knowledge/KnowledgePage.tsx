@@ -1,3 +1,4 @@
+import { MoreActions } from '../../shared/ui/ActionDisclosure';
 import { DeleteRecord, VersionNotice } from '../../shared/ui/VersionActions';
 import { PreviewSplit, usePreviewTabs } from '../chat/preview/usePreviewTabs';
 import { Select } from '../../shared/ui/Select';
@@ -24,8 +25,52 @@ import { useWorkspace } from '../../shared/state/workspace';
 import { KnowledgeTabs } from './KnowledgeTabs';
 import { AssetDeletionDialog } from '../sources/AssetDeletion';
 
+function CreateArticle({ onClose, onSaved }: { onClose: () => void; onSaved: (id: string) => void }) {
+  const [fields, change] = useState({ title: '', category: '', summary: '', body: '' });
+  const [seen, mark] = useState({ title: false, body: false });
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const request = useRef<{ key: string; signature: string } | null>(null);
+  const writing = useRef(false);
+  const form = useRef<HTMLFormElement>(null);
+  async function publish() {
+    if (writing.current) return;
+    mark({title:true, body:true});
+    const missing = !fields.title.trim() ? 'title' : !fields.body.trim() ? 'body' : null;
+    if (missing) { (form.current?.elements.namedItem(missing) as HTMLElement)?.focus(); return; }
+    const signature = JSON.stringify(fields);
+    if (request.current?.signature !== signature) request.current = { key: crypto.randomUUID(), signature };
+    writing.current = true; setBusy(true); setError('');
+    try {
+      const result = await send<{document_ids:string[]}>('/api/knowledge', { ...fields, request_key: request.current.key });
+      onSaved(result.document_ids[0]);
+    } catch (failure) { setError(messageOf(failure)); }
+    finally { writing.current = false; setBusy(false); }
+  }
+  return <Dialog title="新建文章" onClose={onClose} busy={busy} size="medium"
+    footer={<><Button variant="secondary" disabled={busy} onClick={onClose}>取消</Button>
+      <Button form="create-article" type="submit" disabled={busy}>{busy ? '正在发布…' : '发布文章'}</Button></>}>
+    <form id="create-article" ref={form} noValidate onSubmit={e=>{e.preventDefault();void publish();}} className="grid gap-3">
+      {(['title','category','summary','body'] as const).map(key=>{
+        const required=key==='title'||key==='body';
+        const invalid=required && seen[key] && !fields[key].trim();
+        const props={name:key,value:fields[key],required,disabled:busy,'aria-invalid':invalid,
+          'aria-describedby':invalid?'create-article-'+key:undefined, className:invalid?'border-danger':'',
+          maxLength:{title:500,category:200,summary:3000,body:200000}[key],onBlur:()=>{if(required) mark(v=>({...v,[key]:true}));},
+          onChange:(e:React.ChangeEvent<HTMLInputElement|HTMLTextAreaElement>)=>change(v=>({...v,[key]:e.target.value}))};
+        return <label key={key}>{{title:'文章标题',category:'分类（可选）',summary:'摘要（可选）',body:'正文（Markdown）'}[key]}
+          {key==='body'||key==='summary'?<textarea {...props} rows={key==='body'?7:2}/>:<input {...props}/>}
+          {invalid && <span className="text-xs text-danger" id={'create-article-'+key}>{key==='title'?'请输入文章标题。':'请输入文章正文。'}</span>}</label>;
+      })}
+      <ErrorBox message={error}/>
+    </form>
+  </Dialog>;
+}
+
 export function KnowledgePage() {
-  const { version } = useWorkspace();
+  const navigate = useNavigate();
+  const [creating, setCreating] = useState(false);
+  const { version, refresh } = useWorkspace();
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
   const [archived, setArchived] = useState(false);
@@ -41,11 +86,13 @@ export function KnowledgePage() {
   return (
     <>
       <PageTitle title="知识库">
+        <Button onClick={() => setCreating(true)}>新建文章</Button>
         <a className="button secondary button-secondary" href="/api/knowledge/export">
           <Download size={16} />
           导出 Markdown
         </a>
       </PageTitle>
+      {creating && <CreateArticle onClose={()=>setCreating(false)} onSaved={id=>{setCreating(false);refresh();navigate("/knowledge/"+id);}}/>}
       <KnowledgeTabs />
       <div className="row flex items-center gap-3 between justify-between toolbar mb-6 flex-wrap">
         <form
@@ -125,7 +172,7 @@ export function KnowledgePage() {
           {search ? (
             '尝试更具体的词语，或调整检索词。'
           ) : (
-            <Link className="button button-secondary button-compact" to="/">通过对话整理第一篇文章 →</Link>
+            <div className="flex flex-wrap gap-2"><Button compact onClick={()=>setCreating(true)}>新建文章</Button><Link className="button button-secondary button-compact" to="/">在对话中整理</Link></div>
           )}
         </Empty>
       )}
@@ -250,9 +297,6 @@ function ArticleDetail() {
         <div className="flex flex-wrap items-center gap-2">
           {!item.deleted_at && !(latest?.archived ?? item.archived) && <Link className="button button-secondary button-compact"
             to={`/retrieval?tab=docs&asset=knowledge:${encodeURIComponent(item.id)}`}>查看分块与向量 →</Link>}
-          <Button type="button" className="button-secondary" onClick={() => setShowHistory(true)}>
-            <History size={16} /> 版本历史
-          </Button>
           <Button
             disabled={Boolean(item.deleted_at) || !latest || history.loading}
             className="secondary button-secondary"
@@ -261,6 +305,11 @@ function ArticleDetail() {
             <Pencil size={15} />
             {latest && latest.version_id !== item.version_id ? '基于此版本编辑' : '编辑'}
           </Button>
+          <MoreActions>
+          <Button type="button" className="button-secondary" onClick={() => setShowHistory(true)}>
+            <History size={16} /> 版本历史
+          </Button>
+
           {!item.deleted_at &&
             latest &&
             !latest.archived &&
@@ -290,6 +339,7 @@ function ArticleDetail() {
               删除文章
             </Button>
           )}
+          </MoreActions>
         </div>
       </PageTitle>
       {showHistory && <Dialog title="文章版本历史" onClose={() => setShowHistory(false)}>
@@ -333,7 +383,7 @@ function ArticleDetail() {
         </div>
       )}
       {latest && latest.version_id !== item.version_id && (
-        <p className="notice border-l-[3px] border-[#c0a76b] bg-[#f5f0e0] px-4 py-3 text-[13px] [overflow-wrap:anywhere]">
+        <p className="notice border-l-[3px] border-[#c0a76b] bg-[#fef3c7] px-4 py-3 text-[13px] [overflow-wrap:anywhere]">
           {editing && editBase ? `已载入历史版本 V${item.version} 的内容，保存后将基于当前最新版本 V${editBase.version} 生成新版本 V${editBase.version + 1}，不会覆盖中间历史。`
             : '正在查看历史版本。编辑保存时仍会检查当前版本，防止覆盖新内容。'}
         </p>
@@ -361,7 +411,7 @@ function ArticleDetail() {
         />
       ) : (
         <article className="card article mb-5.5 rounded-[11px] border border-line bg-white px-10 py-8 max-lg:p-[25px] max-md:p-4.5 [&>.tags]:mb-5.5">
-          <div className="tags flex flex-wrap gap-[7px] [&>span]:rounded-sm [&>span]:bg-[#f1f4ec] [&>span]:px-2 [&>span]:py-[3px] [&>span]:text-[10px] [&>span]:text-[#798971]">
+          <div className="tags flex flex-wrap gap-[7px] [&>span]:rounded-sm [&>span]:bg-[#f1f4ec] [&>span]:px-2 [&>span]:py-[3px] [&>span]:text-[10px] [&>span]:text-muted">
             {item.category && <span>{item.category}</span>}
             {item.tags.map((tag) => (
               <span key={tag}>#{tag}</span>

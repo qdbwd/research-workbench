@@ -73,7 +73,7 @@ export function RunOutputSummaryCard({ runId, counts, branch, showDetails = true
   }
 
   return <section className="my-3 min-w-0 overflow-hidden rounded-xl border border-[#cde0d8] bg-[#f6faf8]" aria-label="本次产出与变更">
-    <div className="flex items-center justify-between gap-2 px-3 py-2.5">
+    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <Button type="button" className="button-secondary button-compact shrink-0 text-xs font-semibold text-brand" aria-expanded={open} aria-controls={panel} onClick={toggle}>
           <Sparkles size={13} aria-hidden="true" /> 本次产出与变更

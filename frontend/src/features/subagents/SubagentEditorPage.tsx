@@ -243,7 +243,7 @@ export function SubagentEditorPage() {
     role.error ||
     options.error ||
     templates.error ||
-    (templateMissing ? '该模板不存在，请返回列表重新选择。' : '');
+    (templateMissing ? '该模板不存在，请返回子智能体列表新建角色。' : '');
   const loading = role.loading || options.loading || templates.loading;
   return (
     <>
@@ -265,7 +265,7 @@ export function SubagentEditorPage() {
         options.data &&
         (!definitionId || role.data) &&
         (role.data?.builtin ? (
-          <p>这是旧任务使用的固定定义，仅供历史恢复。请从列表选择模板创建可编辑的角色。</p>
+          <p>这是旧任务使用的固定定义，仅供历史恢复。可返回子智能体列表新建可编辑的角色。</p>
         ) : (
           <RoleEditor
             key={`${definitionId ?? 'new'}:${version}:${search.get('template') ?? ''}`}

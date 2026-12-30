@@ -151,8 +151,9 @@ describe('RetrievalPage', () => {
     );
 
     fireEvent.click(screen.getByRole('tab', { name: '引擎与档案配置' }));
-    expect(await screen.findByText(/已安装 \(v0\.8\.6\)/)).toBeTruthy();
-    expect(screen.getByText(/13 \/ 15 \(87%\)/)).toBeTruthy();
+    expect(await screen.findByText(/pgvector v0\.8\.6/)).toBeTruthy();
+    expect(screen.getByText('87%')).toBeVisible();
+    expect(screen.getByText('13 / 15 分块')).toBeVisible();
     const overview = within(screen.getByRole('region', { name: '向量索引概览' }));
     expect(overview.getByText('13 / 15 分块')).toBeTruthy();
     expect(overview.getByText('口径：已发布知识 + 已入库材料（不含临时快照）')).toBeTruthy();

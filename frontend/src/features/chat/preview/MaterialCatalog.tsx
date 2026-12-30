@@ -86,7 +86,7 @@ export function MaterialCatalog({ root, materials, openPreview, count, back, fea
       <div className="mb-2 flex justify-between text-[11.5px] font-semibold text-muted">
         <span>业务工作台</span><span className="tabular-nums">{spaces.length} 个高频入口</span>
       </div>
-      <div className="grid grid-cols-3 gap-2 max-md:grid-cols-1">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(160px,100%),1fr))] gap-2">
         {spaces.map(({ space, path, label, description }) => {
           const spec = companionTab(space, path, label);
           return <button type="button" key={space} onClick={e => openPreview(spec, e.currentTarget)}

@@ -1,6 +1,6 @@
 import { composerTrigger } from './composerTrigger';
 import { Button } from '../../shared/ui/Button';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { messageOf, send, terminal, useResource } from '../../shared/api/api';
 import type { Run } from '../../shared/types/types';
 import { StatusPill } from '../../shared/ui/StatusPill';
@@ -152,6 +152,24 @@ export function ContextUsage({
   const details = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const panelId = useId();
+  const panel = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!open || !panel.current) return;
+    const node = panel.current;
+    const align = () => {
+      node.style.transform = '';
+      const bounds = node.getBoundingClientRect();
+      const width = document.documentElement.clientWidth;
+      const shift = bounds.left < 12 ? 12 - bounds.left : bounds.right > width - 12 ? width - 12 - bounds.right : 0;
+      node.style.transform = shift ? 'translateX(' + shift + 'px)' : '';
+    };
+    align();
+    window.addEventListener('resize', align);
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(align) : undefined;
+    observer?.observe(node);
+    if (trigger.current) observer?.observe(trigger.current);
+    return () => { window.removeEventListener('resize', align); observer?.disconnect(); };
+  }, [open]);
   const control = useResource<{ available: boolean; reason: string; run: Run | null }>(
     `/api/conversations/${conversationId}/context-compaction`,
     `${version}:${tick}`,
@@ -229,7 +247,7 @@ export function ContextUsage({
 
   return (
     <div
-      className="context-usage static m-0 max-w-full shrink-0 text-xs"
+      className="context-usage relative m-0 max-w-full shrink-0 text-xs"
       ref={details}
     >
       <button
@@ -264,7 +282,7 @@ export function ContextUsage({
         <span className="sr-only">{usageLabel}</span>
       </button>
 
-      {open && <div id={panelId} role="dialog" aria-label="上下文窗口占用" className="context-usage-details scrollbar-subtle absolute right-3.5 bottom-[58px] z-20 max-h-[65dvh] w-[min(332px,calc(100%_-_24px))] overflow-y-auto rounded-[14px] border border-line bg-white p-[15px] whitespace-normal shadow-[0_12px_32px_rgba(15,23,42,0.12)]">
+      {open && <div ref={panel} id={panelId} role="dialog" aria-label="上下文窗口占用" className="context-usage-details scrollbar-subtle absolute right-0 bottom-full mb-2 z-20 max-h-[65dvh] w-[min(332px,calc(100vw_-_32px))] overflow-y-auto rounded-[14px] border border-line bg-white p-[15px] whitespace-normal shadow-[0_12px_32px_rgba(15,23,42,0.12)]">
         {/* 顶栏：标题 + 总占用率 + 精确 token 配额 */}
         <div className="mb-2.5 flex items-start justify-between gap-2"><div>
           <div className="text-[11px] font-medium text-muted">上下文窗口</div>

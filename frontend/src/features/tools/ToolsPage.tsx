@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import { BookOpen, Bot, Layers, SquareTerminal, ToggleRight } from 'lucide-react';
-import { Navigate, useLocation, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useSearchParams } from 'react-router-dom';
 import { messageOf, send, useResource } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
 import { ErrorBox, Loading, PageTitle } from '../../shared/ui/components';
 import { useFeatureGuide } from '../../shared/ui/FeatureGuide';
-import { Dialog } from '../../shared/ui/Dialog';
+import { Dialog, DialogSteps } from '../../shared/ui/Dialog';
 import { SettingsRow } from '../../shared/ui/SettingsRow';
 import { BrowserSettingsRow } from './BrowserSettingsDialog';
 import { AgentSettingsTabs } from './AgentSettingsTabs';
@@ -32,17 +32,11 @@ function sameSelection(before: string[] | null, after: string[] | null) {
     before.length === after.length && before.every((id, index) => id === after[index]));
 }
 
-type Skill = CapabilityChoice & {
-  enabled?: boolean;
-  available?: boolean;
-  availability_status?: string;
-};
 
 /** 只提交变更项；保存冲突不丢弃草稿，也不重新展开未修改的组选择。 */
 function PolicyEditor({
   currentPolicy,
   catalog,
-  skills,
   refreshing,
   refresh,
   openGroups,
@@ -50,7 +44,6 @@ function PolicyEditor({
 }: {
   currentPolicy: Policy;
   catalog: Catalog;
-  skills: Skill[];
   refreshing: boolean;
   refresh: () => void;
   openGroups: () => void;
@@ -78,16 +71,6 @@ function PolicyEditor({
       .map((tool) => [tool.id, draft.enabled[tool.id]]),
   );
   if (Object.keys(enabled).length) patch.enabled = enabled;
-  const skillEnabled = Object.fromEntries(
-    skills
-      .filter(
-        (skill) =>
-          (draft.skill_enabled?.[skill.name] ?? true) !==
-          (saved.skill_enabled?.[skill.name] ?? true),
-      )
-      .map((skill) => [skill.name, draft.skill_enabled?.[skill.name] ?? true]),
-  );
-  if (Object.keys(skillEnabled).length) patch.skill_enabled = skillEnabled;
   for (const field of mainFields) {
     if (!sameSelection(draft[field], saved[field])) patch[field] = draft[field];
   }
@@ -103,20 +86,6 @@ function PolicyEditor({
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   }, [changed]);
-  const skillOptions = skills.map((skill) => {
-    const available = skill.available ?? !skill.unavailable_reason;
-    return {
-      ...skill,
-      id: skill.name,
-      disabled: !available,
-      detail_url: `/api/skills/${encodeURIComponent(skill.name)}`,
-      status: !available
-        ? '不可用'
-        : (draft.skill_enabled?.[skill.name] ?? true)
-          ? '已启用'
-          : '已关闭',
-    };
-  });
   const groups = catalog.groups
     .filter((group) => group.id !== 'mcp')
     .map((group) => ({
@@ -191,32 +160,8 @@ function PolicyEditor({
           icon={<SquareTerminal size={17} aria-hidden="true" />}>
           <Button type="button" className="button-secondary" onClick={openRules}>命令执行规则</Button>
         </SettingsRow>
-        <SettingsRow title="全局技能开关" description={`已启用 ${skillOptions.filter((skill) => skill.status === '已启用').length} 项技能`}
-          icon={<BookOpen size={17} aria-hidden="true" />}>
-          <CapabilitySelector
-            title="全局 Skills 开关"
-            options={skillOptions}
-            selected={skillOptions
-              .filter((skill) => !skill.disabled && (draft.skill_enabled?.[skill.name] ?? true))
-              .map((skill) => skill.id)}
-            disabled={busy || refreshing}
-            buttonLabel="管理全部 Skills"
-            triggerOnly
-            globalSwitch
-            onChange={(selected) =>
-              setDraft({
-                ...draft,
-                skill_enabled: {
-                  ...draft.skill_enabled,
-                  ...Object.fromEntries(
-                    skillOptions
-                      .filter((skill) => !skill.disabled)
-                      .map((skill) => [skill.name, selected.includes(skill.id)]),
-                  ),
-                },
-              })
-            }
-          />
+        <SettingsRow title="技能管理" description="查看、启停与管理技能" icon={<BookOpen size={17} aria-hidden="true"/>}>
+          <Link className="button button-secondary max-md:min-h-9" to="/skills">前往技能管理 ↗</Link>
         </SettingsRow>
       </section>
       {mainSelection && (
@@ -231,7 +176,7 @@ function PolicyEditor({
               setMainSelection(null);
             }}>完成配置</Button>
           </>}>
-          {mainGuide.panel}
+          <DialogSteps>{mainGuide.panel}
           <label className="m-0 mb-4 flex-row items-start gap-2.5 rounded-xl border border-line bg-canvas p-3.5">
             <input type="checkbox" aria-labelledby="main-tool-inherit-label" checked={mainInherited}
               className="mt-0.5 size-4 shrink-0 accent-brand" disabled={busy || refreshing}
@@ -262,7 +207,7 @@ function PolicyEditor({
               emptyText="未追加单独工具，使用所选工具组的并集。"
               onChange={(main_tools) => setMainSelection(current => current && { ...current, main_tools })}
             />
-          </div>
+          </div></DialogSteps>
         </Dialog>
       )}
       <ErrorBox message={error} />
@@ -307,7 +252,6 @@ function ToolsManagement() {
   const refresh = () => setVersion((value) => value + 1);
   const catalog = useResource<Catalog>('/api/tools/catalog', version + catalogVersion);
   const policy = useResource<Policy>('/api/tools/policy', version + catalogVersion);
-  const skills = useResource<Skill[]>('/api/skills', version);
   // 聊天仍可通过旧地址直达规则，同时保留会话参数用于限缩作用域。
   const directRules = location.hash === '#execution-rules' || new URLSearchParams(location.search).has('conversation_id');
   const closeRules = () => { setRules(false); setDismissedFor(location.key); };
@@ -315,9 +259,9 @@ function ToolsManagement() {
     <>
       <PageTitle title="智能体设置" />
       <AgentSettingsTabs />
-      <ErrorBox message={catalog.error || policy.error || skills.error} />
-      {(catalog.loading || policy.loading || skills.loading) && <Loading />}
-      {(catalog.error || policy.error || skills.error) && (
+      <ErrorBox message={catalog.error || policy.error} />
+      {(catalog.loading || policy.loading) && <Loading />}
+      {(catalog.error || policy.error) && (
         <Button className="secondary button-secondary" onClick={refresh}>
           重试加载配置
         </Button>
@@ -327,12 +271,10 @@ function ToolsManagement() {
           key={version}
           currentPolicy={policy.data}
           catalog={catalog.data}
-          skills={skills.data ?? []}
           refreshing={
             catalog.loading ||
             policy.loading ||
-            skills.loading ||
-            Boolean(catalog.error || policy.error || skills.error)
+            Boolean(catalog.error || policy.error)
           }
           refresh={refresh}
           openGroups={() => setGroups(true)}
@@ -342,8 +284,7 @@ function ToolsManagement() {
       {groups && (
         <Dialog title="管理工具组" size="wide" headerActions={groupsGuide.trigger} onClose={closeGroups}
           footer={<Button type="button" className="button-secondary" onClick={closeGroups}>关闭工具组</Button>}>
-          {groupsGuide.panel}
-          <ToolGroupsPanel onChanged={() => setCatalogVersion((n) => n + 1)} />
+          <DialogSteps>{groupsGuide.panel}<ToolGroupsPanel onChanged={() => setCatalogVersion((n) => n + 1)} /></DialogSteps>
         </Dialog>
       )}
       {!groups && (rules || (directRules && dismissedFor !== location.key)) &&

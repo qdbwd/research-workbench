@@ -302,12 +302,12 @@ it('keeps empty deliveries compact and filters or reverses tool activity', async
   const allTools = panel.getByRole('button', { name: /^全部$/ });
   const failedTools = panel.getByRole('button', { name: '仅出错' });
   expect(allTools).toHaveAttribute('aria-pressed', 'true');
-  expect(allTools).not.toHaveClass('button-secondary');
-  expect(failedTools).toHaveClass('button-secondary');
+  expect(allTools).toHaveAttribute('aria-pressed','true');
+  expect(failedTools).toHaveAttribute('aria-pressed','false');
   await userEvent.click(failedTools);
   expect(failedTools).toHaveAttribute('aria-pressed', 'true');
-  expect(failedTools).not.toHaveClass('button-secondary');
-  expect(allTools).toHaveClass('button-secondary');
+  expect(failedTools).toHaveAttribute('aria-pressed','true');
+  expect(allTools).toHaveAttribute('aria-pressed','false');
   expect(steps.getAllByRole('listitem')).toHaveLength(1);
   expect(steps.getByText('执行命令')).toBeVisible();
 });
@@ -358,6 +358,7 @@ it('filters only the displayed event page and leaves diagnostics export intact',
   expect(screen.queryByText('推理输出片段')).not.toBeInTheDocument();
   const toolEvent = screen.getByText('工具调用结束').closest('li')!;
   expect(toolEvent).toHaveTextContent('+3.0s');
+  await userEvent.click(screen.getByRole('button',{name:/展开事件流/}));
   await userEvent.click(screen.getByRole('checkbox', { name: /隐藏流式碎片/ }));
   expect(screen.getByText('模型输出片段')).toBeVisible();
   expect(screen.getByText('推理输出片段')).toBeVisible();

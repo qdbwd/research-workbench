@@ -34,7 +34,7 @@ test('EXEC-61 归档操作、材料确认、运行记录至系统清理及命令
     if (width === 1440) await row.hover();
     const restore = row.getByRole('button', { name: '恢复会话' });
     await expect(restore).toBeVisible();
-    await expect(restore).toHaveCSS('width', width === 390 ? '32px' : '20px');
+    await expect(restore).toHaveCSS('width', width === 390 ? '36px' : '20px');
     await capture(page, 'archived', width);
     await row.getByRole('button', { name: '会话“' + title + '”的选项' }).click();
     await expect(page.getByRole('menuitem', { name: '永久删除' })).toBeVisible();
@@ -92,9 +92,9 @@ test('EXEC-61 归档操作、材料确认、运行记录至系统清理及命令
   await expect(target).toHaveCount(0);
   await page.goto('/tools#execution-rules');
   await page.getByRole('button', { name: '保存命令规则' }).click();
-  const rule = page.getByRole('article').filter({ hasText: '["git","status"]' });
+  const rule = page.getByRole('article').filter({ hasText: 'git status' });
   await rule.getByRole('button', { name: '删除规则' }).click();
-  const guard = page.getByRole('dialog', { name: '删除命令规则？' });
+  const guard = page.getByRole('region', { name: '删除命令规则？' });
   await expect(guard).toContainText('默认行为');
   await capture(page, 'rule-dialog', 390);
   await page.setViewportSize({ width: 1440, height: 960 });

@@ -147,7 +147,7 @@ export function ResearchMapCanvas({
                         type === 'removed'
                           ? 'bg-[#fbeae8] text-danger'
                           : type === 'added'
-                            ? 'bg-[#e3f1e8] text-brand'
+                            ? 'bg-[#eef5f2] text-brand'
                             : 'bg-[#fef3c7] text-[#b45309]'
                       }`}
                     >
@@ -258,7 +258,7 @@ export function ResearchMapGraph({ nodes, taskTitle, changes, selectedId, onSele
           </span>
           <span aria-hidden="true" className="shrink-0 text-xs text-brand">查看 →</span>
         </button>
-        <ExperimentBadge node={node} link={experimentHref}/>
+        {experimentHref && node.linked_experiments?.length ? <Link className="text-xs text-brand" to={experimentHref(node.id)}>查看关联实验 ↗</Link> : null}
         {byParent.has(node.id) && <ul className="m-0 grid min-w-0 list-none gap-2 border-l border-[#cde0d8] pl-2 md:ml-2 md:pl-4">{branch(node.id)}</ul>}
       </li>);
   }

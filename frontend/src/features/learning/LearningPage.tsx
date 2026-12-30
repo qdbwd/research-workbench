@@ -1,3 +1,4 @@
+import { MoreActions } from '../../shared/ui/ActionDisclosure';
 import { GlobalLearningProfilesPanel, TaskLearningProfilesPanel, useProfilesGuide } from './LearningProfilesPage';
 import { PageTabs } from '../../shared/ui/PageTabs';
 import { Select } from '../../shared/ui/Select';
@@ -109,6 +110,18 @@ type Collaboration = {
   };
 };
 
+function useActiveRefresh(active: boolean, set: React.Dispatch<React.SetStateAction<number>>) {
+  useEffect(() => {
+    if (!active) return;
+    const tick = () => { if (!document.hidden) set(n=>n+1); };
+    let timer: number | undefined;
+    const visibility = () => { window.clearInterval(timer);if (!document.hidden) { tick();timer=window.setInterval(tick,3000); } };
+    if (!document.hidden) timer=window.setInterval(tick,3000);
+    document.addEventListener('visibilitychange',visibility);
+    return ()=>{ window.clearInterval(timer);document.removeEventListener('visibilitychange',visibility); };
+  },[active,set]);
+}
+
 function CollaborationPanel({ taskId }: { taskId: string }) {
   const [tick, setTick] = useState(0);
   const task = useResource<LearningTask>(`/api/learning-tasks/${taskId}`, tick);
@@ -123,11 +136,7 @@ function CollaborationPanel({ taskId }: { taskId: string }) {
       reason: string | null;
     }[]
   >(`/api/learning-tasks/${taskId}/advances`, tick);
-  useEffect(() => {
-    if (task.data?.status !== 'active') return;
-    const timer = window.setInterval(() => setTick((v) => v + 1), 3000);
-    return () => window.clearInterval(timer);
-  }, [task.data?.status]);
+  useActiveRefresh(task.data?.status === 'active',setTick);
   return (
     <section className="card mb-5.5 rounded-[11px] border border-line bg-white p-6.5 max-md:p-4.5">
       <h2>当前进展与协作记录</h2>
@@ -168,7 +177,7 @@ function CollaborationPanel({ taskId }: { taskId: string }) {
               </p>
             ))}
           {unit.stop_reason && (
-            <p className="notice border-l-[3px] border-[#c0a76b] bg-[#f5f0e0] px-4 py-3 text-[13px] [overflow-wrap:anywhere]">
+            <p className="notice border-l-[3px] border-[#c0a76b] bg-[#fef3c7] px-4 py-3 text-[13px] [overflow-wrap:anywhere]">
               {unit.stop_reason}
             </p>
           )}
@@ -199,7 +208,7 @@ function CollaborationPanel({ taskId }: { taskId: string }) {
                   {report.material_length} 字符的固定材料
                 </p>
                 {report.error && (
-                  <p className="notice border-l-[3px] border-[#c0a76b] bg-[#f5f0e0] px-4 py-3 text-[13px] [overflow-wrap:anywhere]">
+                  <p className="notice border-l-[3px] border-[#c0a76b] bg-[#fef3c7] px-4 py-3 text-[13px] [overflow-wrap:anywhere]">
                     {report.error}
                   </p>
                 )}
@@ -305,10 +314,7 @@ function TaskEditor({ task, changed }: { task: LearningTask; changed: () => void
   const [controlTick, setControlTick] = useState(0);
   const latest = useResource<LearningTask>(`/api/learning-tasks/${task.id}`, controlTick);
   const controlTask = latest.data ?? task;
-  useEffect(() => {
-    const timer = window.setInterval(() => setControlTick((value) => value + 1), 3000);
-    return () => window.clearInterval(timer);
-  }, []);
+  useActiveRefresh(controlTask.status === 'active',setControlTick);
   const [title, setTitle] = useState(task.title);
   const [goal, setGoal] = useState(task.goal);
   const [scope, setScope] = useState(task.scope);
@@ -342,18 +348,18 @@ function TaskEditor({ task, changed }: { task: LearningTask; changed: () => void
         {statuses[controlTask.status] ?? controlTask.status} · 要求修订 {task.requirements_revision}
       </p>
       {controlTask.stop_reason && (
-        <p className="notice border-l-[3px] border-[#c0a76b] bg-[#f5f0e0] px-4 py-3 text-[13px] [overflow-wrap:anywhere]">
+        <p className="notice border-l-[3px] border-[#c0a76b] bg-[#fef3c7] px-4 py-3 text-[13px] [overflow-wrap:anywhere]">
           {controlTask.stop_reason}
         </p>
       )}
       {task.conversation_available === false && (
-        <p className="notice border-l-[3px] border-[#c0a76b] bg-[#f5f0e0] px-4 py-3 text-[13px] [overflow-wrap:anywhere]">
+        <p className="notice border-l-[3px] border-[#c0a76b] bg-[#fef3c7] px-4 py-3 text-[13px] [overflow-wrap:anywhere]">
           原会话已删除。学习目标、成果与配置保留，可在新建任务后通过「学习风格与偏好」复用。
         </p>
       )}
       <ErrorBox message={error} />
       <div className="row flex items-center gap-3 wrap flex-wrap">
-        <Button
+        <Button variant="secondary"
           disabled={busy || !task.conversation_id || task.conversation_available === false}
           onClick={async () => {
             setBusy(true);
@@ -605,14 +611,15 @@ function LearningTaskCard({ task, changed, confirmDelete }: {
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
-        {task.status === 'active' && <Button type="button" compact variant="secondary" disabled={busy} onClick={() => void control('pause')}>暂停</Button>}
+        {conversation && <Link className="button button-secondary button-compact text-xs" to={'/chat/' + conversation}>回到对话 <ExternalLink size={12} /></Link>}
+        <Link className="button button-secondary button-compact text-xs" to={'/learning/' + task.id}>查看详情</Link>
+        <MoreActions>        {task.status === 'active' && <Button type="button" compact variant="secondary" disabled={busy} onClick={() => void control('pause')}>暂停</Button>}
         {resumable(task.status) && conversation && <Button type="button" compact variant="secondary" disabled={busy}
           onClick={() => void control('resume')}>恢复</Button>}
         {!terminal && <Button type="button" compact variant="secondary" disabled={busy} onClick={() => void control('cancel')}>取消</Button>}
-        {conversation && <Link className="button button-secondary button-compact text-xs" to={'/chat/' + conversation}>回到对话 <ExternalLink size={12} /></Link>}
-        <Link className="button button-secondary button-compact text-xs" to={'/learning/' + task.id}>查看详情</Link>
-        {task.status !== 'active' && <Button type="button" compact variant="secondary" className="text-danger" disabled={busy}
-          onClick={confirmDelete}><Trash2 size={13} /> 删除</Button>}
+        <Button type="button" compact variant="subtleDanger" disabled={busy || task.status==='active'}
+          aria-describedby={task.status==='active'?'task-stop-'+task.id:undefined} onClick={confirmDelete}><Trash2 size={13}/> 删除</Button>
+          {task.status==='active' && <small id={'task-stop-'+task.id}>请先暂停任务后再删除</small>}</MoreActions>
       </div>
     </div>
     <p className="mt-2 mb-0 text-[13px] text-control [overflow-wrap:anywhere]">{task.goal}</p>
@@ -637,7 +644,7 @@ function LearningPageContent({ taskId }: { taskId?: string }) {
   const [tick, setTick] = useState(0);
   const tasks = useResource<LearningTask[]>(taskId ? null : '/api/learning-tasks', tick);
   const detail = useResource<LearningTask>(taskId ? `/api/learning-tasks/${taskId}` : null, tick);
-  const conversations = useResource<Conversation[]>(taskId || profiles ? null : '/api/conversations', version);
+  const conversations = useResource<Conversation[]>(creating && !taskId && !profiles ? '/api/conversations' : null, version);
   const conversationId = searchParams.get('conversation_id') ?? '';
   const listedConversation = conversations.data?.some((row) => row.id === conversationId);
   const [title, setTitle] = useState('');
@@ -647,6 +654,10 @@ function LearningPageContent({ taskId }: { taskId?: string }) {
   const [busy, setBusy] = useState(false);
   const [deletingId, setDeletingId] = useState<string>();
   const [deletionError, setDeletionError] = useState('');
+  const [query, setQuery] = useState('');
+  const [statusScope, chooseStatus] = useState('all');
+  const visibleTasks = tasks.data?.filter(t => t.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()) &&
+    (statusScope==='all' || (statusScope==='ended' ? ended(t.status) : !ended(t.status))));
   const selectedTask = taskId ? detail.data : tasks.data?.find(({ id }) => id === deletingId);
   const deleting = selectedTask?.id === deletingId && detail.errorStatus !== 404 ? selectedTask : undefined;
   const deletionLoading = taskId ? detail.loading : tasks.loading;
@@ -723,8 +734,10 @@ function LearningPageContent({ taskId }: { taskId?: string }) {
       {profiles ? (taskId ? detail.data && <TaskLearningProfilesPanel taskId={taskId} onChanged={()=>setTick(v=>v+1)}/> : <GlobalLearningProfilesPanel/>) : taskId ? (
         detail.data && (
           <>
-            {detail.data.status !== 'active' && <Button type="button" compact variant="secondary" className="mb-2 text-danger"
-              onClick={() => openDeletion(taskId)}><Trash2 size={13} /> 删除</Button>}
+            <Button type="button" compact variant="subtleDanger" className="mb-2" disabled={detail.data.status==='active'}
+              aria-describedby={detail.data.status==='active'?'delete-task-reason':undefined} onClick={() => openDeletion(taskId)}><Trash2 size={13} /> 删除</Button>
+            {detail.data.status==='active' && <small id="delete-task-reason">请先暂停任务后再删除</small>}
+            {ended(detail.data.status) && detail.data.conversation_available!==false && detail.data.conversation_id && <Link className="button button-secondary button-compact" to={'/chat/'+detail.data.conversation_id}>返回原对话 ↗</Link>}
             {ended(detail.data.status) ? (
               <p className="text-sm text-muted">此任务已结束，历史记录仅供查看。{detail.data.conversation_available === false && '原会话已解除关联。'}</p>
             ) : (
@@ -815,11 +828,15 @@ function LearningPageContent({ taskId }: { taskId?: string }) {
             </form>
           </Dialog>}
           {conversationId && <ConversationLearning key={conversationId} conversationId={conversationId} />}
+          <div className="mb-3 flex flex-wrap items-center gap-2"><label className="mb-0">搜索学习任务<input type="search" value={query} onChange={e=>setQuery(e.target.value)}/></label>
+            {([['all','全部'],['active','进行中'],['ended','已结束']] as const).map(([id,name])=><Button type="button" key={id} compact variant="secondary" aria-pressed={statusScope===id}
+              className="segmented" onClick={()=>chooseStatus(id)}>{name}</Button>)}</div>
+          {Boolean(tasks.data?.length) && visibleTasks?.length === 0 && <Empty title="没有匹配的学习任务">调整状态或搜索词后再试。</Empty>}
           {tasks.data?.length === 0 && (
             <Empty title="还没有学习任务">可先创建任务，再在对话中梳理框架。</Empty>
           )}
           <div className="grid gap-3">
-            {tasks.data?.map((task) => <LearningTaskCard key={task.id} task={task}
+            {visibleTasks?.map((task) => <LearningTaskCard key={task.id} task={task}
               changed={() => setTick((value) => value + 1)}
               confirmDelete={() => openDeletion(task.id)} />)}
           </div>

@@ -101,7 +101,7 @@ export function KnowledgeMount({ scope, ids, groups, loading, error, disabled, o
       ] as const).map(([mode, label, description]) => {
         const selected = scope === mode;
         return <button key={mode} type="button" aria-pressed={selected}
-          className={`${menuRow} ${selected ? 'bg-[#e3f1e8] text-brand' : 'text-ink'}`}
+          className={`${menuRow} ${selected ? 'bg-[#eef5f2] text-brand' : 'text-ink'}`}
           onClick={() => pick(mode)}>
           <span>
             <strong className="block">{label}</strong>
@@ -112,7 +112,7 @@ export function KnowledgeMount({ scope, ids, groups, loading, error, disabled, o
       })}
       <div className="my-1 border-t border-line" aria-hidden="true" />
       <button type="button" aria-haspopup="dialog"
-        className={`${menuRow} ${scope === 'collections' ? 'bg-[#e3f1e8] text-brand' : 'text-ink'}`}
+        className={`${menuRow} ${scope === 'collections' ? 'bg-[#eef5f2] text-brand' : 'text-ink'}`}
         onClick={() => {
           setOpen(false);
           setQuery('');

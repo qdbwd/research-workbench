@@ -1,7 +1,7 @@
 import { useId, useState } from 'react';
 import { Check, Info } from 'lucide-react';
 import { Button } from '../../shared/ui/Button';
-import { Dialog } from '../../shared/ui/Dialog';
+import { Dialog, DialogSteps, useDialogStepHost } from '../../shared/ui/Dialog';
 import { useFeatureGuide } from '../../shared/ui/FeatureGuide';
 import { Select } from '../../shared/ui/Select';
 import { StatusPill } from '../../shared/ui/StatusPill';
@@ -13,6 +13,7 @@ export { capabilityName, type CapabilityChoice } from './capabilities';
 const allGroups = '全部分组';
 
 /** 选择器只维护前端草稿，实际权限由后端计算。 */
+function ExistingLayer({children}: {children: import('react').ReactNode}) { return <>{children}</>; }
 export function CapabilitySelector({
   title, options, selected, onChange, disabled = false, description, emptyText = '尚未选择',
   buttonLabel, triggerOnly = false, compactTrigger = !triggerOnly, globalSwitch = false,
@@ -43,6 +44,8 @@ export function CapabilitySelector({
     ],
   });
 
+  const inheritedStep = useDialogStepHost();
+  const DetailLayer = inheritedStep ? ExistingLayer : DialogSteps;
   const current = globalSwitch && open ? draft : selected;
   const chosenIds = new Set(current);
   const choices: CapabilityChoice[] = [
@@ -121,7 +124,7 @@ export function CapabilitySelector({
           setOpen(false);
         }}>完成</Button>
       </>}>
-      {globalSwitch && guide.panel}
+      <DetailLayer>{globalSwitch && guide.panel}
       <div className="mb-4 flex items-center gap-2 md:gap-3">
         <input type="search" aria-label={'搜索' + title} placeholder="搜索名称、用途或函数名…"
           className="min-w-0 flex-1 rounded-xl border-line px-3.5 py-2 text-[13px]"
@@ -193,7 +196,9 @@ export function CapabilitySelector({
         })}
         {!visibleGroups.length && <p className="m-0 py-8 text-center text-[12.5px] text-muted">没有匹配的项目。</p>}
       </div>
+      {!inheritedStep && detail && <CapabilityDetails choice={detail} onClose={() => setDetail(null)} />}
+      </DetailLayer>
     </Dialog>}
-    {detail && <CapabilityDetails choice={detail} onClose={() => setDetail(null)} />}
+    {inheritedStep && detail && <CapabilityDetails choice={detail} onClose={() => setDetail(null)} />}
   </>;
 }

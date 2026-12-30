@@ -113,23 +113,12 @@ export function AuthProvider() {
   return <Outlet context={{ session, accept, logout, next } satisfies AuthContext} />;
 }
 
-export function AccountBar() {
-  const { session, logout } = useOutletContext<AuthContext>();
+export function AccountBar({ onLogoutRequest, className = "" }: { onLogoutRequest?: () => void; className?: string } = {}) {
+  const { session } = useOutletContext<AuthContext>();
   const [open, show] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
   if (!session.auth_enabled || !session.authenticated) return null;
-  async function exit() {
-    setBusy(true);
-    try {
-      await logout();
-    } catch (e) {
-      setError(messageOf(e));
-      setBusy(false);
-    }
-  }
   return (
-    <div className="flex min-w-0 items-center gap-2 border-t border-line pt-3 max-md:col-span-2 max-md:pt-2">
+    <div className={"flex min-w-0 items-center gap-2 border-t border-line pt-3 max-md:col-span-2 max-md:pt-2 "+className}>
       <span className="grid size-8 shrink-0 place-items-center rounded-full bg-[#eef5f2] text-sm font-semibold text-brand">
         {session.username?.[0]?.toUpperCase()}
       </span>
@@ -140,20 +129,39 @@ export function AccountBar() {
       <Button
         className="button-quiet text-xs max-md:min-h-9"
         onClick={() => {
-          setError('');
-          show(true);
+          if (onLogoutRequest) onLogoutRequest(); else show(true);
         }}
       >
         <LogOut size={14} />
         退出
       </Button>
-      {open && (
+      {open && <LogoutConfirmation onClose={() => show(false)} />}
+    </div>
+  );
+}
+
+export function LogoutConfirmation({ onClose, returnFocusRef }: { onClose: () => void; returnFocusRef?: import("react").RefObject<HTMLElement | null> }) {
+  const { logout } = useOutletContext<AuthContext>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function exit() {
+    setBusy(true);
+    try {
+      await logout();
+    } catch (e) {
+      setError(messageOf(e));
+      setBusy(false);
+    }
+  }
+  return (
         <Dialog
+          busy={busy}
           title="确认退出登录？"
-          onClose={() => !busy && show(false)}
+          returnFocusRef={returnFocusRef}
+          onClose={() => !busy && onClose()}
           footer={
             <>
-              <Button variant="secondary" disabled={busy} onClick={() => show(false)}>
+              <Button variant="secondary" disabled={busy} onClick={() => onClose()}>
                 取消
               </Button>
               <Button variant="danger" disabled={busy} onClick={exit}>
@@ -165,7 +173,5 @@ export function AccountBar() {
           退出后需要重新登录才能访问工作台，后台任务将继续执行。
           {error && <p role="alert">{error}</p>}
         </Dialog>
-      )}
-    </div>
   );
 }

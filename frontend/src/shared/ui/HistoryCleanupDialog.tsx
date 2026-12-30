@@ -7,11 +7,14 @@ import { ErrorBox } from './components';
 type Counts = { matched: number; enqueued?: number; deleted?: number; skipped_protected?: number; skipped_pending?: number };
 type Scope = { value: string; label: string; detail?: string };
 
-export function HistoryCleanupDialog({ title, url, field, scopes, description, confirmLabel, onClose, onDone }: {
+const scopePayload = (kind: 'curator'|'ordinary'|undefined) => kind === 'curator' ? {job_type:'curator'} : kind === 'ordinary' ? {exclude_job_type:'curator'} : {};
+
+export function HistoryCleanupDialog({ title, url, field, scopes, scopeKind, description, confirmLabel, onClose, onDone }: {
   title: string;
   url: string;
   field: 'scope' | 'mode';
   scopes: readonly [Scope, ...Scope[]];
+  scopeKind?: 'curator' | 'ordinary';
   description?: string;
   confirmLabel: string;
   onClose: () => void;
@@ -26,20 +29,20 @@ export function HistoryCleanupDialog({ title, url, field, scopes, description, c
   useEffect(() => {
     const controller = new AbortController();
     void api<Counts>(url, { method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-      [field]: scope, dry_run: true,
+      [field]: scope, ...scopePayload(scopeKind), dry_run: true,
     }) }).then(result => {
       if (!controller.signal.aborted) setPreview({ scope, counts: result });
     }, failure => {
       if (!controller.signal.aborted) setPreview({ scope, error: messageOf(failure) });
     });
     return () => controller.abort();
-  }, [field, scope, url]);
+  }, [field, scope, url, scopeKind]);
 
   async function confirm() {
     setBusy(true);
     setError('');
     try {
-      onDone(await send<Counts>(url, { [field]: scope, dry_run: false }));
+      onDone(await send<Counts>(url, { [field]: scope, ...scopePayload(scopeKind), dry_run: false }));
     } catch (failure) {
       setError(messageOf(failure));
     } finally {

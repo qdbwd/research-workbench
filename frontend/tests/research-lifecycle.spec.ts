@@ -69,7 +69,7 @@ for (const width of [1440, 390]) {
     await reopen.click();
     await capture('reopen-dialog');
     await page.getByRole('button', { name: '确认重新打开' }).click();
-    await expect(page.getByText('进行中', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('待推进', { exact: true }).first()).toBeVisible();
     expect((await (await page.request.get(base)).json()).status).toBe('open');
     const preview = await (await page.request.get(main + '/commit-preview')).json();
     const commit = await post(main + '/commits', { operation_id: 'save', preview_hash: preview.preview_hash });

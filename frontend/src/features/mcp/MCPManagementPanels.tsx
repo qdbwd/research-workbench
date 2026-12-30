@@ -1,3 +1,4 @@
+import { InlineDisclosure } from '../../shared/ui/ActionDisclosure';
 import { Select } from '../../shared/ui/Select';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -207,11 +208,11 @@ export function MCPImportDialog({
                   提供的 {item.provided_secret_refs.length} 项变量将单独保存。
                 </p>
               )}
-              <DetailDialog title="查看非秘密配置">
+              <InlineDisclosure title="查看非秘密配置">
                 <pre className="max-h-64 overflow-auto text-xs">
                   {JSON.stringify(item.config, null, 2)}
                 </pre>
-              </DetailDialog>
+              </InlineDisclosure>
             </section>
           ))}
         </div>
@@ -358,12 +359,12 @@ function Candidate({ row, changed }: { row: Operation; changed: () => void }) {
       <div className="mt-3 flex flex-wrap gap-2">
         {row.parameters.installation &&
           ['imported', 'failed', 'interrupted', 'cancelled'].includes(row.status) && (
-            <Button disabled={busy} onClick={() => act('/prepare')}>
+            <Button variant="secondary" disabled={busy} onClick={() => act('/prepare')}>
               {row.attempts ? '重新准备依赖' : '准备依赖'}
             </Button>
           )}
         {!!row.result.config && !working && !['cancelled', 'expired'].includes(row.status) && (
-          <Button disabled={busy} onClick={() => act('/test')}>
+          <Button variant="secondary" disabled={busy} onClick={() => act('/test')}>
             {row.status === 'tested' ? '重新测试连接' : '测试连接并发现工具'}
           </Button>
         )}

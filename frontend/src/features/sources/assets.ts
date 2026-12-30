@@ -141,6 +141,7 @@ const errors: Record<string, string> = {
   upload_not_active: '上传已中止或过期，请重新选择文件',
   asset_already_evicted: '本地文件已经清理',
 };
+export const downloadErrorLabel = (code: string | null) => errors[code ?? ''] ?? '下载未完成，请检查来源和存储空间。';
 export function explain(e: unknown) {
   if (!(e instanceof ApiError)) return messageOf(e);
   const fallback: Record<number, string> = {
@@ -153,12 +154,7 @@ export function explain(e: unknown) {
       ? '请求过于频繁，请在 ' + e.retryAfterSeconds + ' 秒后重试'
       : '请求过于频繁，请稍后重试',
   };
-  return (
-    e.status +
-    ' · ' +
-    (errors[e.code ?? ''] ?? fallback[e.status] ?? messageOf(e)) +
-    (e.code ? ' (' + e.code + ')' : '')
-  );
+  return errors[e.code ?? ''] ?? fallback[e.status] ?? '操作未完成，请刷新状态后再试。';
 }
 
 // 写入只允许一次在途，卸载后不再导航或回填。服务端可能已接受请求，重新进入时以列表为准。

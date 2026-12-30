@@ -10,7 +10,7 @@ test('materials stay out of recent chats until a message, and right-click rename
   const initialPath = new URL(page.url()).pathname;
   await message.fill(title);
   await page.getByRole('button', { name: '更多设置与材料', exact: true }).click();
-  await page.getByRole('menuitem', { name: '文件和文件夹' }).click();
+  await page.getByRole('menuitem', { name: '关联材料' }).click();
   await page.getByRole('button', { name: '导入材料', exact: true }).click();
   const importer = page.getByRole('dialog', { name: '导入材料', exact: true });
   await expect(importer).toBeVisible();
@@ -24,7 +24,7 @@ test('materials stay out of recent chats until a message, and right-click rename
   const savedMaterial = await imported;
   expect(savedMaterial.ok()).toBe(true);
   const { id: materialId } = await savedMaterial.json();
-  const picker = page.getByRole('dialog', { name: '文件和文件夹' });
+  const picker = page.getByRole('dialog', { name: '关联材料' });
   await expect(picker.getByRole('status')).toContainText('已保存并勾选「尚未聊天的材料」');
   await picker.getByRole('button', { name: '确定（1）' }).click();
   await expect(page).toHaveURL((url) => url.pathname === initialPath);

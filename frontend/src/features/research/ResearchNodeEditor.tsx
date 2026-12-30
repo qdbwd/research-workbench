@@ -46,6 +46,9 @@ export function ResearchNodeEditor({ task, map, node, onSaved, onClose, onConfli
   const writingBranchId = task.write_branch_id ?? task.main_branch_id;
   const field = (name: string, initial?: string | null) => String(draft?.values[name] ?? initial ?? '');
   const stale = binding.revision !== map.revision_id || binding.control !== task.control_version;
+  const children = node ? map.nodes.filter(n=>n.parent_id===node.id).length : 0;
+  const refs = node ? map.nodes.filter(n=>n.id!==node.id && n.related?.some(r=>r.target_id===node.id)).length : 0;
+  const preventRemoval = remove && (children > 0 || refs > 0);
   const title = remove ? '移除研究主题' : node ? '编辑研究主题' : '新增研究主题';
 
   function remember(ids: string[], overrides: Record<string, FormDataEntryValue> = {}) {
@@ -56,7 +59,7 @@ export function ResearchNodeEditor({ task, map, node, onSaved, onClose, onConfli
   }
 
   async function save(form: HTMLFormElement) {
-    if (busy || (inline && stale)) return;
+    if (busy || preventRemoval || (inline && stale)) return;
     const values = new FormData(form);
     const read = (name: string) => String(values.get(name) ?? '').trim();
     const parentId = read('parent_id') || null;
@@ -105,7 +108,7 @@ export function ResearchNodeEditor({ task, map, node, onSaved, onClose, onConfli
       <Button type="button" className="button-secondary" disabled={busy} onClick={onClose}>
         {inline && stale ? '载入最新内容' : '取消'}
       </Button>
-      <Button type="submit" disabled={busy || (inline && (stale || !draft))} form={formId} className={remove ? 'bg-danger text-white' : ''}>
+      <Button type="submit" aria-describedby={preventRemoval?formId+'-blocked':undefined} disabled={busy || preventRemoval || (inline && (stale || !draft))} form={formId} className={remove ? 'bg-danger text-white' : ''}>
         {remove ? '确认移除' : inline ? '保存修改' : '保存主题'}
       </Button>
     </>;
@@ -120,6 +123,7 @@ export function ResearchNodeEditor({ task, map, node, onSaved, onClose, onConfli
         {blocking.map(item=><Link key={item.id} to={experimentLink(task.id,item.branch_id,item.target_node_id,item.id)}>查看锁定前提的实验 · {item.title}</Link>)}
         <ErrorBox message={series.error}/>
       </div>}
+      {preventRemoval && <p role="status" id={formId+'-blocked'} className="text-danger">当前仍有 {children} 个子主题、{refs} 个主题引用。请先调整这些关联再移除。</p>}
       {remove && <p>将《{node?.question}》从当前地图移除。原版本可以继续查看。</p>}
       {!remove && <>
         <label className="grid gap-1 text-sm font-semibold">具体问题

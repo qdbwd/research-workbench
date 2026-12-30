@@ -103,7 +103,7 @@ it('mounts the library or selected collections and disables mounting when disabl
   const { rerender } = render(<MemoryRouter><ComposerControls {...props} toolbarAddon={<KnowledgeMount {...mount} />} /></MemoryRouter>);
   await userEvent.click(screen.getByRole('button', { name: '挂载知识库' }));
   const auto = screen.getByRole('button', { name: /按需检索/, pressed: true });
-  expect(auto).toHaveClass('bg-[#e3f1e8]', 'text-brand');
+  expect(auto).toHaveClass('bg-[#eef5f2]', 'text-brand');
   expect(auto).toHaveTextContent('✓');
   expect(screen.getByRole('button', { name: /一键挂载全库/, pressed: false })).not.toHaveTextContent('✓');
   await userEvent.click(screen.getByRole('button', { name: /一键挂载全库/ }));
@@ -111,7 +111,7 @@ it('mounts the library or selected collections and disables mounting when disabl
   rerender(<MemoryRouter><ComposerControls {...props} toolbarAddon={<KnowledgeMount {...mount} scope="all" />} /></MemoryRouter>);
   await userEvent.click(screen.getByRole('button', { name: '挂载知识库' }));
   const all = screen.getByRole('button', { name: /一键挂载全库/, pressed: true });
-  expect(all).toHaveClass('bg-[#e3f1e8]', 'text-brand');
+  expect(all).toHaveClass('bg-[#eef5f2]', 'text-brand');
   expect(all).toHaveTextContent('✓');
   expect(screen.getByRole('button', { name: /按需检索/, pressed: false })).not.toHaveTextContent('✓');
   await userEvent.click(screen.getByRole('button', { name: /按向量知识库多选…/ }));
@@ -194,8 +194,8 @@ it('imports text material in-place inside the material picker dialog without lea
   );
 
   await userEvent.click(screen.getByRole('button', { name: '更多设置与材料' }));
-  await userEvent.click(screen.getByRole('menuitem', { name: '文件和文件夹' }));
-  const dialog = within(screen.getByRole('dialog', { name: '文件和文件夹' }));
+  await userEvent.click(screen.getByRole('menuitem', { name: '关联材料' }));
+  const dialog = within(screen.getByRole('dialog', { name: '关联材料' }));
 
   await userEvent.click(dialog.getByRole('button', { name: '导入材料' }));
   const importDialog = within(screen.getByRole('dialog', { name: '导入材料' }));
@@ -211,7 +211,7 @@ it('imports text material in-place inside the material picker dialog without lea
   });
 
   // 自动回到选择列表并勾选新材料
-  const picker = within(await screen.findByRole('dialog', { name: '文件和文件夹' }));
+  const picker = within(await screen.findByRole('dialog', { name: '关联材料' }));
   expect(picker.getByRole('checkbox', { name: /压测摘录/ })).toBeChecked();
   await userEvent.click(picker.getByRole('button', { name: '确定（1）' }));
   expect(setSelected).toHaveBeenCalledWith(['src-new-1']);
@@ -239,7 +239,7 @@ it('omits redundant 添加 heading inside the plus popover menu', async () => {
 
   await userEvent.click(screen.getByRole('button', { name: '更多设置与材料' }));
   const menu = screen.getByRole('menu', { name: '更多设置与材料' });
-  expect(within(menu).getByRole('menuitem', { name: '文件和文件夹' })).toBeVisible();
+  expect(within(menu).getByRole('menuitem', { name: '关联材料' })).toBeVisible();
   expect(within(menu).getByRole('menuitem', { name: '本次任务设置' })).toBeVisible();
   expect(within(menu).queryByText('添加')).not.toBeInTheDocument();
 });

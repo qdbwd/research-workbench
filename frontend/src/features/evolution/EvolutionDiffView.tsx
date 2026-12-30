@@ -75,7 +75,7 @@ export function EvolutionDiffView({ diff, compact = false }: {
             key={index}
             className={`block rounded px-2 ${
               line.startsWith('+') && !line.startsWith('+++')
-                ? 'bg-[#e3f1e8] text-[#185940]'
+                ? 'bg-[#eef5f2] text-[#185940]'
                 : line.startsWith('-') && !line.startsWith('---')
                   ? 'bg-[#fbeae8] text-[#a03e36]'
                   : 'text-muted'

@@ -39,7 +39,14 @@ class HistoryCleanupInput(InputModel):
     dry_run: bool = False
 
 
+class ChangeCleanupResult(InputModel):
+    matched: int
+    deleted: int
+
+
 class ChangeCleanupInput(InputModel):
+    job_type: JobType | None = None
+    exclude_job_type: JobType | None = None
     scope: Literal["non_applied", "older_than_days"] = "non_applied"
     older_than_days: int = Field(default=30, ge=1, le=365)
     dry_run: bool = False
@@ -130,7 +137,7 @@ def changes(
     )
 
 
-@router.post("/changes/cleanup")
+@router.post("/changes/cleanup", response_model=ChangeCleanupResult)
 def cleanup_change_history(body: ChangeCleanupInput, request: Request):
     services = svc(request)
     return cleanup_changes(services.sessions, now=services.jobs.now, **body.model_dump())

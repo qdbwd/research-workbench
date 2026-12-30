@@ -182,3 +182,7 @@ class Deleted(BaseModel):
 class Removed(Deleted):
     freed_bytes: int
     mode: Literal["hard", "tombstone"]
+
+
+class ClearedTerminalResponse(BaseModel):
+    deleted: int

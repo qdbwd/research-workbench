@@ -24,7 +24,8 @@ it('keeps the complete output summary in a tooltip and reserves one row for the 
   expect(controls?.parentElement).toBe(summary.parentElement?.parentElement);
   for (const group of [summary.parentElement, controls, controls?.parentElement]) {
     expect(group).toHaveClass('flex');
-    expect(group).not.toHaveClass('flex-wrap');
+    if(group === controls?.parentElement) expect(group).toHaveClass('flex-wrap');
+    else expect(group).not.toHaveClass('flex-wrap');
   }
 });
 

@@ -1,3 +1,4 @@
+import { commandLine, displayKind } from '../../shared/utils/labels';
 import { Select } from '../../shared/ui/Select';
 import { StatusPill } from '../../shared/ui/StatusPill';
 import { Button } from '../../shared/ui/Button';
@@ -147,7 +148,7 @@ function ActionCard({
                 仅适用于这个工作区和工作目录。
                 {match === 'prefix' ? '以下参数是完整前缀，之后的参数不受这条允许规则限制。' : '全部参数必须完全一致。'}
               </p>
-              <pre className={approvalPreview}>{JSON.stringify(row.rule_candidate.argv)}</pre>
+              <pre className={approvalPreview}>{commandLine(row.rule_candidate.argv)}</pre>
               <div className="mt-3 flex flex-wrap justify-end gap-2">
                 <Button type="button" compact variant="secondary" disabled={busy || !ready}
                   onClick={() => decide(row, true, 'session', match)}>本会话允许</Button>
@@ -291,7 +292,7 @@ export function ExecutionApprovals({
                   文件操作待核对 · {row.status === 'conflict' ? '内容冲突' : '结果未知'}
                 </strong>
                 <p>
-                  <code className="break-all">{row.path}</code> · {row.operation}
+                  <code className="break-all">{row.path}</code> · {displayKind(row.operation,'文件操作')}
                 </p>
                 <p>
                   不会自动覆盖文件。保留现状并跳过会把未确认结果交给

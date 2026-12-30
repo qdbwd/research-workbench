@@ -30,12 +30,13 @@ test('wide chat is centred in the space beside the sidebar; mobile retains navig
 
 test('skills are discoverable from the capabilities page without model calls', async ({ page }) => {
   await page.goto('/tools');
-  await page.getByRole('button', { name: '管理全部 Skills' }).click();
+  await page.getByRole('link', { name: '前往技能管理 ↗' }).click();
+  await expect(page).toHaveURL(/\/skills$/);
   await expect(
-    page.getByRole('checkbox', { name: '代码文档', exact: true }),
+    page.getByRole('article', { name: '代码文档', exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByRole('checkbox', { name: '论文审阅', exact: true }),
+    page.getByRole('article', { name: '论文审阅', exact: true }),
   ).toBeVisible();
 });
 
@@ -51,15 +52,15 @@ test('the composer prepares an editable knowledge request and attaches materials
   await expect(composer).toHaveValue('只整理约束条件。');
   await expect(composer).toBeFocused();
   await plus.click();
-  await page.getByRole('menuitem', { name: '文件和文件夹' }).click();
-  let picker = page.getByRole('dialog', { name: '文件和文件夹' });
+  await page.getByRole('menuitem', { name: '关联材料' }).click();
+  let picker = page.getByRole('dialog', { name: '关联材料' });
   await picker.getByRole('searchbox', { name: '搜索已有材料' }).fill('界面验收');
   await picker.getByRole('checkbox', { name: '知识整理界面验收材料' }).check();
   await picker.getByRole('button', { name: '取消', exact: true }).click();
   await expect(page.getByRole('button', { name: '1 份材料' })).toHaveCount(0);
   await plus.click();
-  await page.getByRole('menuitem', { name: '文件和文件夹' }).click();
-  picker = page.getByRole('dialog', { name: '文件和文件夹' });
+  await page.getByRole('menuitem', { name: '关联材料' }).click();
+  picker = page.getByRole('dialog', { name: '关联材料' });
   await picker.getByRole('checkbox', { name: '知识整理界面验收材料' }).check();
   await picker.getByRole('button', { name: '确定（1）' }).click();
   await expect(page.getByRole('button', { name: '1 份材料' })).toBeVisible();

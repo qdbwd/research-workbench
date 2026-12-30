@@ -21,6 +21,7 @@ const tools = [
   },
 ];
 function serve(conflict = false) {
+  const values:Record<string,boolean> = {'guided-learning':true,'image-generation':false};
   let policy = {
     revision: 0,
     enabled: { 'builtin:read_source': true, 'middleware:read_file': true },
@@ -38,17 +39,17 @@ function serve(conflict = false) {
           model: 'offline',
           model_calls_enabled: false,
         });
-      if (path === '/api/skills')
+      if (path.split('?')[0] === '/api/skills')
         return Response.json([
           {
-            name: 'guided-learning',
+            name: 'guided-learning', display_name:'guided-learning', available:true, managed:true, revision:1, policy_revision:policy.revision,
             description: '学习方法',
             version: '1',
             resource: '/skills/guided-learning/SKILL.md',
-            enabled: true,
+            enabled: values['guided-learning'],
           },
           {
-            name: 'image-generation',
+            name: 'image-generation', display_name:'image-generation', available:false, managed:true, revision:1, policy_revision:policy.revision,
             description: '图片生成',
             version: '1',
             resource: '/skills/image-generation/SKILL.md',
@@ -81,6 +82,7 @@ function serve(conflict = false) {
           revision: policy.revision + 1,
           enabled: { ...policy.enabled, ...body.enabled },
         };
+        Object.assign(values,body.skill_enabled??{});
         return Response.json(policy);
       }
       if (path === '/api/tools/policy') return Response.json(policy);
@@ -145,7 +147,7 @@ it('keeps the page compact and loads effective tools only when requested', async
     vi.mocked(fetch).mock.calls.some(([url]) => String(url).startsWith('/api/tools/effective')),
   ).toBe(false);
   await userEvent.click(await screen.findByRole('button', { name: '查看有效工具' }));
-  const preview = within(await screen.findByRole('dialog', { name: '主 Agent 的有效工具' }));
+  const preview = within(await screen.findByRole('dialog', { name: '主智能体的有效工具' }));
   expect(await preview.findByText('read_source')).toBeVisible();
   expect(sent).toHaveLength(0);
 });
@@ -153,27 +155,28 @@ it('keeps the page compact and loads effective tools only when requested', async
 it('shows imported but unavailable skills with reasons without enabling them', async () => {
   const sent = serve();
   open();
-  await userEvent.click(await screen.findByRole('button', { name: '管理全部 Skills' }));
-  const picker = within(screen.getByRole('dialog', { name: '全局 Skills 开关' }));
-  expect(picker.getByRole('checkbox', { name: 'guided-learning' })).toBeChecked();
-  expect(picker.getByRole('checkbox', { name: 'image-generation' })).toBeDisabled();
-  expect(screen.getByText('尚未配置生成服务')).toBeVisible();
+  await userEvent.click(await screen.findByRole('link', {name:'前往技能管理 ↗'}));
+  expect(window.location.pathname).toBe('/skills');
+  const active = within(await screen.findByRole('article',{name:'guided-learning'}));
+  expect(active.getByRole('button',{name:'停用'})).toBeEnabled();
+  const blocked = within(screen.getByRole('article',{name:'image-generation'}));
+  expect(blocked.getByRole('button',{name:'启用'})).toBeDisabled();
+  expect(blocked.getByText('尚未配置生成服务')).toBeVisible();
   expect(sent).toHaveLength(0);
 });
 
 it('persists skill switches through the versioned policy without changing deployment availability', async () => {
   const sent = serve();
   open();
-  await userEvent.click(await screen.findByRole('button', { name: '管理全部 Skills' }));
-  await userEvent.click(screen.getByRole('checkbox', { name: 'guided-learning' }));
-  await userEvent.click(screen.getByRole('button', { name: '完成' }));
-  await userEvent.click(screen.getByRole('button', { name: '保存工具配置' }));
+  await userEvent.click(await screen.findByRole('link',{name:'前往技能管理 ↗'}));
+  const card=within(await screen.findByRole('article',{name:'guided-learning'}));
+  await userEvent.click(card.getByRole('button',{name:'停用'}));
+  await userEvent.click(screen.getByRole('button',{name:'确认停用技能'}));
   await waitFor(() =>
     expect(sent).toEqual([{ expected_revision: 0, skill_enabled: { 'guided-learning': false } }]),
   );
-  await screen.findByText('当前配置修订 1');
-  await userEvent.click(screen.getByRole('button', { name: '管理全部 Skills' }));
-  expect(screen.getByRole('checkbox', { name: 'guided-learning' })).not.toBeChecked();
+  expect(await card.findByRole('button',{name:'启用'})).toBeEnabled();
+  expect(vi.mocked(fetch).mock.calls.filter(([url,opts])=>String(url)==='/api/tools/policy' && opts?.method==='PATCH')).toHaveLength(1);
 });
 
 it('saves only changed global flags and refreshes the saved preview', async () => {
@@ -191,7 +194,7 @@ it('saves only changed global flags and refreshes the saved preview', async () =
   await screen.findByText('当前配置修订 1');
   await userEvent.click(screen.getByRole('button', { name: '查看有效工具' }));
   expect(
-    await within(screen.getByRole('dialog', { name: '主 Agent 的有效工具' })).findByText(
+    await within(screen.getByRole('dialog', { name: '主智能体的有效工具' })).findByText(
       '全局已关闭',
     ),
   ).toBeVisible();
@@ -304,7 +307,7 @@ it.each(['unchanged main-tool confirmation', 'reverted global-tool edit'])(
     expect(form.getByRole('button', { name: '保存工具配置' })).toBeDisabled();
     await user.click(form.getByRole('button', { name: '管理工具组' }));
     await user.click(screen.getByRole('button', { name: '创建工具组' }));
-    const group = within(screen.getByRole('dialog', { name: '创建工具组' }));
+    const group = within(screen.getByRole('region', { name: '创建工具组' }));
     await user.type(group.getByRole('textbox', { name: '工具组名称' }), '审查复验');
     await user.click(group.getByRole('button', { name: '保存工具组' }));
     await user.click(await screen.findByRole('button', { name: '关闭工具组' }));

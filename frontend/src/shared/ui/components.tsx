@@ -366,6 +366,7 @@ export function ChangeReview({
 }) {
   const [confirmed, setConfirmed] = useState(false);
   const [editing, setEditing] = useState(false);
+  const canEdit = draft.operations.some(op => op.action === 'create' || op.action === 'update');
   const [operations, setOperations] = useState(draft.operations);
   const [diffIndex, setDiffIndex] = useState<number>();
   const pending = ['draft', 'approved'].includes(draft.status);
@@ -407,7 +408,7 @@ export function ChangeReview({
         </p>
         {draft.operations.map((item, index) => (
           <div
-            className="impact-row flex items-center gap-[15px] border-t border-[#edf0e7] py-3 text-[13px] [&>span]:w-10 [&>span]:text-[11px] [&>span]:text-[#8c9c7e] [&>strong]:flex-1"
+            className="impact-row flex items-center gap-[15px] border-t border-[#edf0e7] py-3 text-[13px] [&>span]:w-10 [&>span]:text-[11px] [&>span]:text-muted [&>strong]:flex-1"
             key={`${item.document_id}:${index}`}
           >
             <span>{actionLabels[item.action]}</span>
@@ -545,11 +546,12 @@ export function ChangeReview({
                 </Button>
                 <Button
                   className="secondary button-secondary"
-                  disabled={busy}
+                  disabled={busy || !canEdit} aria-describedby={!canEdit ? 'draft-edit-'+draft.id : undefined}
                   onClick={() => setEditing(true)}
                 >
                   编辑草稿
                 </Button>
+                {!canEdit && <span id={"draft-edit-"+draft.id} className="text-xs text-muted">纯归档或恢复草稿无需编辑正文，请直接审阅影响后发布或驳回。</span>}
                 <Button
                   className="quiet button-quiet danger text-danger"
                   disabled={busy}

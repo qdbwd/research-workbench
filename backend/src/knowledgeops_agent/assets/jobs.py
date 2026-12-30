@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from threading import Event, Lock
 
 from redis.exceptions import RedisError
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from knowledgeops_agent.persistence.files import FileStore
@@ -148,6 +148,11 @@ class DownloadJobService:
         self.progress = Progress(svc)
         self.events = {}
         self.lock = Lock()
+
+    def clear_terminal(self) -> dict:
+        with write(self.sessions) as s:
+            result = s.execute(delete(Job).where(Job.status.notin_((*ACTIVE, "awaiting_approval"))))
+            return {"deleted": result.rowcount}
 
     def listing(self, status=None, target_domain=None, limit=50):
         stmt = select(Job)

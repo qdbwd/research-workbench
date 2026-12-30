@@ -48,8 +48,7 @@ test('candidate credentials, failed update and removal preserve the active conne
     (await active.getByRole('link', { name: '导出非秘密配置' }).getAttribute('href'))!,
   );
   expect(await exported.text()).not.toContain('browser-rotated-value');
-  await active.getByText('配置与管理', { exact: true }).click();
-  await page.getByRole('dialog', { name: '配置与管理' }).getByRole('button', { name: '准备更新候选' }).click();
+  await active.getByRole('button', { name: '准备更新候选' }).click();
   dialog = page.getByRole('dialog', { name: `更新 MCP：${name}`, exact: true });
   await expect(dialog.getByLabel('配置 JSON', { exact: true })).toHaveValue(
     /\/workspace\/\.venv\/bin\/python/,

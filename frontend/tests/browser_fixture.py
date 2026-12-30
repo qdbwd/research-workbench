@@ -90,7 +90,8 @@ def context_receipt(chat, run):
         receipt = ledger.reserve(run, run, "agent", {"capacity": {
             "working_window": 102400, "summary_fraction": 0.65,
             "components": {"history": 7800, "tool_schemas": 4400, "system_rules": 2900,
-                           "required_background": 1800, "optional_background": 1100, "protocol_base": 800},
+                           "required_background": 1800, "optional_background": 1100, "protocol_base": 800,
+                           "estimated": True, "method": "local_estimate", "output_reserve": 0, "framing_reserve": 0},
         }})
         ledger.finish(receipt, usage={"input_tokens": 18800, "input_token_details": {"cache_read": 16620}})
 

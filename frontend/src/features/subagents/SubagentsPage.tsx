@@ -161,7 +161,7 @@ export function SubagentsPage() {
         />
       )}
       {!result.loading && !result.error && result.data?.length === 0 && (
-        <Empty title="尚无子Agent配置">
+        <Empty title="尚无子智能体配置">
           新建并启用只读角色后，即可在任务中委派给该角色。
         </Empty>
       )}

@@ -89,7 +89,8 @@ def cleanup_jobs(sessions, *, now, scope, older_than_days=30, dry_run=False, lim
         return {"matched": len(rows), "deleted": len(rows), "skipped_pending": skipped}
 
 
-def cleanup_changes(sessions, *, now, scope="non_applied", older_than_days=30, dry_run=False):
+def cleanup_changes(sessions, *, now, scope="non_applied", older_than_days=30, dry_run=False,
+                    job_type=None, exclude_job_type=None):
     """清理非生效历史变更（含 job_id IS NULL 孤儿记录），严禁碰待审与已生效回滚链。"""
     change = db.EvolutionChange
     finished_job = select(db.EvolutionJob.id).where(
@@ -100,6 +101,15 @@ def cleanup_changes(sessions, *, now, scope="non_applied", older_than_days=30, d
         change.review_state.in_(NON_APPLIED_STATES),
         or_(change.job_id.is_(None), finished_job),
     ]
+    if job_type is not None or exclude_job_type is not None:
+        from knowledgeops_agent.evolution.service import CURATOR_RECEIPT_PREFIX
+
+        kind = select(db.EvolutionJob.job_type).where(db.EvolutionJob.id == change.job_id).scalar_subquery()
+        is_curator = (kind == "curator") | (change.job_id.is_(None) & change.idempotency_key.startswith(CURATOR_RECEIPT_PREFIX))
+        if job_type is not None:
+            criteria.append(is_curator if job_type == "curator" else kind == job_type)
+        if exclude_job_type is not None:
+            criteria.append(is_curator.is_not(True) if exclude_job_type == "curator" else kind.is_distinct_from(exclude_job_type))
     if scope == "older_than_days":
         timestamp = func.coalesce(change.resolved_at, change.created_at)
         criteria.append(timestamp < now() - timedelta(days=older_than_days))

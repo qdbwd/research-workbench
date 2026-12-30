@@ -102,7 +102,7 @@ function serve(initial: Role[] = [], conflict = false, mcp = false) {
       const row = rows.find((item) => url.endsWith(`/${item.id}`));
       return row
         ? Response.json(row)
-        : Response.json({ detail: '子Agent角色不存在' }, { status: 404 });
+        : Response.json({ detail: '子智能体角色不存在' }, { status: 404 });
     }
     if (url === '/api/conversation-projects') return Response.json({ items: [] });
     if (url.startsWith('/api/conversations/page')) return Response.json({ items: [], next_cursor: null });
@@ -195,7 +195,7 @@ it('opens a concise directory with optional templates and no forced role or inli
   await userEvent.click(await screen.findByRole('link', { name: '智能体设置' }));
   await userEvent.click(screen.getByRole('link', { name: '子智能体' }));
   expect(await screen.findByRole('heading', { name: '子智能体管理', level: 2 })).toBeVisible();
-  expect(await screen.findByText('尚无子Agent配置')).toBeVisible();
+  expect(await screen.findByText('尚无子智能体配置')).toBeVisible();
   expect(screen.queryByRole('link', { name: '使用只读研究者模板' })).not.toBeInTheDocument();
   expect(screen.queryByRole('form')).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '查看历史' })).not.toBeInTheDocument();
@@ -209,7 +209,7 @@ it('opens a concise directory with optional templates and no forced role or inli
 it('creates only explicitly selected tools and skills, with no implicit defaults', async () => {
   const { sent } = serve([]);
   open();
-  expect(await screen.findByText('尚无子Agent配置')).toBeVisible();
+  expect(await screen.findByText('尚无子智能体配置')).toBeVisible();
   const form = await fillCreate();
   await userEvent.click(form.getByRole('button', { name: '选择工具' }));
   expect(screen.getByRole('checkbox', { name: /read_source/ })).not.toBeChecked();
@@ -352,7 +352,7 @@ it('shows list errors and prevents editing when the options catalog cannot load'
   expect(await screen.findByRole('alert')).toHaveTextContent('角色目录暂不可用');
   retryList = true;
   await userEvent.click(screen.getByRole('button', { name: '刷新' }));
-  expect(await screen.findByText('尚无子Agent配置')).toBeVisible();
+  expect(await screen.findByText('尚无子智能体配置')).toBeVisible();
   await userEvent.click(screen.getByRole('link', { name: '新建子智能体' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('选项目录暂不可用');
   expect(screen.queryByRole('form')).not.toBeInTheDocument();
@@ -430,14 +430,14 @@ it('guards sidebar navigation and cancel without saving or losing a draft silent
   expect(window.location.pathname).toBe('/subagents/new');
   await userEvent.click(form.getByRole('button', { name: '取消' }));
   await userEvent.click(screen.getByRole('button', { name: '放弃修改并离开' }));
-  expect(await screen.findByText('尚无子Agent配置')).toBeVisible();
+  expect(await screen.findByText('尚无子智能体配置')).toBeVisible();
   expect(sent).toHaveLength(0);
 });
 
 it('does not treat an absent or historical role as a new editable role', async () => {
   serve();
   open('/subagents/missing/edit');
-  expect(await screen.findByRole('alert')).toHaveTextContent('子Agent角色不存在');
+  expect(await screen.findByRole('alert')).toHaveTextContent('子智能体角色不存在');
   expect(screen.queryByRole('form')).not.toBeInTheDocument();
   cleanup();
   serve([builtin]);

@@ -24,6 +24,27 @@ class InputModel(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
 
+class CreateDocumentInput(InputModel):
+    request_key: str = Field(min_length=1, max_length=160)
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+    body: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200000)]
+    summary: str = Field(default="", max_length=3000)
+    category: str = Field(default="", max_length=200)
+    tags: list[str] = Field(default_factory=list, max_length=30)
+    relations: list[dict[str, str]] = Field(default_factory=list, max_length=50)
+
+
+class PublishedDocumentResult(BaseModel):
+    changeset_id: str
+    document_ids: list[str]
+    version_ids: list[str]
+    outcome: Literal["published"]
+
+
+class SourceRenameInput(InputModel):
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+
+
 class ConversationInput(InputModel):
     title: str = Field(default="新对话", max_length=300)
     request_key: str | None = Field(default=None, min_length=1, max_length=200)

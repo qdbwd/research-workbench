@@ -148,7 +148,7 @@ export function MaterialPickerDialog({
 
   return (
     <Dialog
-      title={importing ? '导入材料' : '文件和文件夹'}
+      title={importing ? '导入材料' : '关联材料'}
       busy={importBusy}
       onClose={onClose}
       footer={
@@ -264,16 +264,18 @@ export function MaterialPickerDialog({
 
           {importKind === 'text' && (
             <div className="grid gap-2.5">
+              <label className="mb-0 text-xs text-control" htmlFor="material-import-title">新材料标题</label>
               <input
-                aria-label="新材料标题"
+                id="material-import-title" aria-label="新材料标题"
                 placeholder="给这份材料一个标题"
                 disabled={importBusy}
                 value={title}
                 onChange={(event) => setTitle(event.target.value)}
                 className="rounded-xl"
               />
+              <label className="mb-0 text-xs text-control" htmlFor="material-import-content">新材料内容</label>
               <textarea
-                aria-label="新材料内容"
+                id="material-import-content" aria-label="新材料内容"
                 rows={4}
                 placeholder="粘贴要保存的材料正文…"
                 disabled={importBusy}
@@ -286,8 +288,9 @@ export function MaterialPickerDialog({
 
           {importKind === 'url' && (
             <div className="grid gap-2">
+              <label className="mb-0 text-xs text-control" htmlFor="material-import-url">公开网页地址</label>
               <input
-                aria-label="公开网页地址"
+                id="material-import-url" aria-label="公开网页地址"
                 type="url"
                 placeholder="https://…"
                 disabled={importBusy}

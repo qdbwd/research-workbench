@@ -13,7 +13,7 @@ export const briefFields = [
   { name: 'key_decisions', label: '关键决策', max: 4000 },
   { name: 'blockers', label: '当前阻塞', max: 4000 },
   { name: 'next_action', label: '下一步', max: 4000 },
-  { name: 'dead_ends', label: '已排除方向 / 踩坑记录', max: 4000 },
+  { name: 'dead_ends', label: '已排除方向', max: 4000 },
 ] as const;
 
 export type Brief = Record<Exclude<(typeof briefFields)[number]['name'], 'dead_ends'>, string> & { dead_ends?: string };
@@ -76,19 +76,19 @@ export function ResearchBrief({
       {autoDraftChat && <Link className="button button-secondary button-compact text-xs" to={autoDraftChat}>查看对话实时过程 ↗</Link>}
     </div>}
     <dl className="m-0 grid gap-3">
-      <div className={briefRow}><dt className="text-xs font-semibold text-muted">研究目标</dt><dd className={briefValue}>{brief.goal || '待填写'}</dd></div>
+      <div className={briefRow}><dt className="text-xs font-semibold text-muted">研发目标</dt><dd className={briefValue}>{brief.goal || '待填写'}</dd></div>
       <div className={briefRow}><dt className="text-xs font-semibold text-muted">当前焦点</dt><dd className={briefValue}>
         {topic && onOpenTopic ? <Button type="button" variant="secondary" compact
           className="max-w-full rounded-full border-[#cde0d8] bg-[#eef5f2] text-brand"
           title={topicLabel} onClick={() => onOpenTopic(topic.id)}><span className="truncate">{topicLabel}</span></Button>
           : topicLabel || '暂无议题'}
       </dd></div>
-      <div className={briefRow}><dt className="text-xs font-semibold text-muted">阶段结论与决策</dt>
+      <div className={briefRow}><dt className="text-xs font-semibold text-muted">关键决策</dt>
         <dd className={briefValue}>{brief.key_decisions || <span className="text-muted">待沉淀</span>}</dd></div>
       <div className={briefRow}><dt className="text-xs font-semibold text-muted">下一步</dt><dd className={briefValue}>
         {brief.next_action || <span className="text-muted">待明确</span>}
         {brief.blockers ? <div className="mt-2 flex flex-wrap items-start gap-2 rounded-[10px] border border-[#eed7ab] bg-[#fef8ec] px-3 py-2">
-          <span className="rounded-full border border-[#eed7ab] px-2 py-0.5 text-[11px] font-medium text-[#8a5a18]">待核实缺口 / 阻塞</span>
+          <span className="rounded-full border border-[#eed7ab] px-2 py-0.5 text-[11px] font-medium text-[#8a5a18]">当前阻塞</span>
           <p className="m-0 min-w-0 flex-1 text-ink [overflow-wrap:anywhere]">{brief.blockers}</p>
         </div>
           : autopilotBlocked || autopilotBlockedCount > 0
@@ -109,7 +109,7 @@ export function ResearchBrief({
           <dt className="text-xs font-semibold text-muted">{label}</dt><dd className={briefValue}>{brief[name] || '待填写'}</dd>
         </div>)}
         <div className={briefRow}>
-          <dt className="text-xs font-semibold text-[#80551d]">已排除方向 / 踩坑记录</dt>
+          <dt className="text-xs font-semibold text-[#80551d]">已排除方向</dt>
           <dd className={briefValue + ' rounded-lg border border-[#eed7ab] bg-[#fef8ec] px-2.5 py-1.5'}>{brief.dead_ends || '暂无记录'}</dd>
         </div>
       </dl>}

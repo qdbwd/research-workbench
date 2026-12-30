@@ -7,10 +7,12 @@ from fastapi.responses import Response
 
 from knowledgeops_agent.app.dependencies import svc
 from knowledgeops_agent.app.schemas import (
+    CreateDocumentInput,
     DeletedVersion,
     DocumentActionInput,
     DocumentDetail,
     EditInput,
+    PublishedDocumentResult,
 )
 
 router = APIRouter()
@@ -23,6 +25,17 @@ def knowledge(request: Request, query: str = "", include_archived: bool = False)
         service.search(query)
         if query.strip()
         else service.list_documents(include_archived=include_archived)
+    )
+
+
+@router.post("/api/knowledge", status_code=201, response_model=PublishedDocumentResult)
+def create_document(body: CreateDocumentInput, request: Request):
+    service = svc(request).knowledge
+    root_id = "user-create:" + body.request_key
+    operation = {**body.model_dump(exclude={"request_key"}), "action": "create"}
+    draft = service.create_draft(root_id, [operation], operation_key=root_id, independently_saved=True)
+    return service.publish(
+        draft["id"], idempotency_key=root_id, expected_revision=draft["revision"], user_approval=True,
     )
 
 

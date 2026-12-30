@@ -61,10 +61,10 @@ export function CollectionsAssetsTab({ groups, revision, canEmbed, onChange, onP
       <p className="mb-3 mt-0 text-[11px] leading-relaxed text-muted">用向量知识库整理已发布文章和材料库资料，供聊天挂载与定向召回测试。</p>
       <div className="grid gap-1" aria-label="向量知识库列表">
         <button type="button" aria-pressed={!selection}
-          className={`rounded-lg px-2.5 py-2 text-left text-xs font-medium ${!selection ? 'bg-[#dceadf] text-brand' : 'hover:bg-canvas'}`}
+          className={`rounded-lg px-2.5 py-2 text-left text-xs font-medium ${!selection ? 'bg-[#cde0d8] text-brand' : 'hover:bg-canvas'}`}
           onClick={() => select('')}>全部可索引资产</button>
         {groups.map((item) => <button key={item.id} type="button" aria-pressed={selection === item.id}
-          className={`min-w-0 rounded-lg px-2.5 py-2 text-left text-xs ${selection === item.id ? 'bg-[#dceadf] text-brand' : 'hover:bg-canvas'}`}
+          className={`min-w-0 rounded-lg px-2.5 py-2 text-left text-xs ${selection === item.id ? 'bg-[#cde0d8] text-brand' : 'hover:bg-canvas'}`}
           onClick={() => select(item.id)}>
           <strong className="block break-words">{item.name}</strong>
           <span className="text-muted">{item.asset_count} 篇 · {item.chunks_embedded}/{item.chunks_total} 分块已向量化</span>
@@ -88,7 +88,7 @@ export function CollectionsAssetsTab({ groups, revision, canEmbed, onChange, onP
             <button className={secondaryClass} onClick={() => setDialog({ kind: 'edit', group })}>编辑</button>
             <button className={`${secondaryClass} text-danger`} onClick={() => setDialog({ kind: 'delete', group })}>删除向量知识库</button>
           </>}
-          <button className={secondaryClass} disabled={Boolean(busy) || !canEmbed}
+          <button className={secondaryClass} aria-describedby={busy || !canEmbed?'collection-index-limit':undefined} disabled={Boolean(busy) || !canEmbed}
             onClick={() => void act('rebuild', basePath + '/rebuild', '已完成向量增量补建。', 'POST', { activate: true })}>
             {busy === 'rebuild' ? '补建中…' : '增量补建未索引'}
           </button>
@@ -103,6 +103,7 @@ export function CollectionsAssetsTab({ groups, revision, canEmbed, onChange, onP
             onClick={() => { setFilter(value); setOffset(0); }}>{value ? stateLabel[value] : '全部状态'}</button>)}
         </div>
       </div>
+      {(busy || !canEmbed) && <p id="collection-index-limit" className="text-xs text-muted">{busy?'正在处理索引变更。':'需要先配置并启用可用的嵌入服务。'}</p>}
       <ErrorBox message={error || assets.error} />
       {assets.loading && !assets.data && <Loading />}
       {assets.data?.total === 0 && <p className="py-4 text-center text-xs text-muted">没有匹配的资产。</p>}
@@ -112,7 +113,7 @@ export function CollectionsAssetsTab({ groups, revision, canEmbed, onChange, onP
             <div className="flex flex-wrap items-center gap-1.5">
               <h3 className="m-0 min-w-0 break-words text-sm font-semibold">{asset.title}</h3>
               <span className={`${chip} ${asset.index_status === 'failed' ? 'bg-[#fbeae8] text-danger' :
-                asset.index_status === 'ready' ? 'bg-[#e3f1e8] text-brand' : 'bg-canvas text-control'}`}>{stateLabel[asset.index_status]}</span>
+                asset.index_status === 'ready' ? 'bg-[#eef5f2] text-brand' : 'bg-canvas text-control'}`}>{stateLabel[asset.index_status]}</span>
             </div>
             <div className="mt-1 text-xs text-muted">{asset.asset_kind === 'knowledge' ? '知识文章' : '材料库'} · V{asset.version} · {asset.subtitle}</div>
             <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
@@ -124,10 +125,11 @@ export function CollectionsAssetsTab({ groups, revision, canEmbed, onChange, onP
           </div>
           <div className="flex flex-wrap gap-1.5">
             <button className={secondaryClass} onClick={() => onPreview(asset)}>分块预览 ({asset.chunks_total})</button>
-            <button className={secondaryClass} disabled={Boolean(busy) || !canEmbed || ['pending', 'indexing'].includes(asset.index_status)}
+            <button className={secondaryClass} aria-describedby={busy || !canEmbed ? 'collection-index-limit' : ['pending','indexing'].includes(asset.index_status) ? 'reindex-'+assetKey(asset) : undefined} disabled={Boolean(busy) || !canEmbed || ['pending', 'indexing'].includes(asset.index_status)}
               onClick={() => void act(assetKey(asset), assetPath(asset) + '/reindex', '已提交单篇向量索引作业。')}>
               {asset.index_status === 'failed' ? '重试' : '重算向量'}
             </button>
+            {['pending','indexing'].includes(asset.index_status) && <small id={'reindex-'+assetKey(asset)} className="text-muted">该资料已在索引队列中。</small>}
           </div>
         </article>)}
       </div>

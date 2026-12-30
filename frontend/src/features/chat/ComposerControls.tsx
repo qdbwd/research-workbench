@@ -260,22 +260,22 @@ export function ComposerControls(props: Props) {
                 aria-label="更多设置与材料"
               >
                 {props.imageMenu&&<button type="button" role="menuitem" aria-label="添加图片" className={menuItemClass}
-                  title={props.imageMenu.reason}
+                  aria-describedby={props.imageMenu.reason?'image-menu-reason':undefined} title={props.imageMenu.reason}
                   disabled={!props.imageMenu.supported||props.imageMenu.disabled||props.imageMenu.count>=props.imageMenu.max}
                   onClick={()=>{setOpen(false);props.imageMenu?.pick();}}>
                   <ImageIcon size={15} className="shrink-0 text-control"/><span className="min-w-0 flex-1"><span className="block">添加图片</span>
-                  <span className="block text-[11px] font-normal text-muted">{props.imageMenu.reason ? '此模式下不可添加图片' : '仅归属本会话，不入材料库（≤ ' + props.imageMenu.max + ' 张）'}</span></span>
+                  <span id="image-menu-reason" className="block text-[11px] font-normal text-muted">{props.imageMenu.reason || '仅归属本会话，不入材料库（≤ ' + props.imageMenu.max + ' 张）'}</span></span>
                   <span className="shrink-0 rounded-full bg-canvas px-1.5 text-xs text-muted tabular-nums">{props.imageMenu.supported?props.imageMenu.count+'/'+props.imageMenu.max:'不支持'}</span>
                 </button>}
                 <button
                   type="button"
                   role="menuitem"
                   className={menuItemClass}
-                  aria-label="文件和文件夹"
+                  aria-label="关联材料"
                   onClick={openMaterials}
                 >
                   <Paperclip size={15} className="shrink-0 text-control" aria-hidden="true" />
-                  <span className="min-w-0 flex-1"><span className="block">文件和文件夹</span>
+                  <span className="min-w-0 flex-1"><span className="block">关联材料</span>
                     <span className="block text-[11px] font-normal text-muted">选择或就地导入材料（存入材料库）</span>
                   </span>
                 </button>
@@ -376,7 +376,7 @@ export function ComposerControls(props: Props) {
                     <label className="check m-0 flex-row items-center justify-between gap-3 rounded-xl border border-[#eef0f2] bg-[#fcfcfd] px-3 py-2.5 font-normal">
                       <span className="min-w-0">
                         <strong className="block text-xs font-semibold text-ink">
-                          允许子Agent分工
+                          允许子智能体分工
                         </strong>
                         <span className="block text-[11px] text-muted">
                           复杂多源调研可委派只读子角色并行检索
@@ -384,7 +384,7 @@ export function ComposerControls(props: Props) {
                       </span>
                       <input
                         type="checkbox"
-                        aria-label="允许子Agent分工"
+                        aria-label="允许子智能体分工"
                         checked={props.delegation}
                         onChange={(e) => props.setDelegation(e.target.checked)}
                       />

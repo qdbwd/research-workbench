@@ -1,8 +1,9 @@
-import { Dialog } from '../../shared/ui/Dialog';
+import { commandLine } from '../../shared/utils/labels';
+
 import { StatusPill } from '../../shared/ui/StatusPill';
 import { Select } from '../../shared/ui/Select';
 import { Button } from '../../shared/ui/Button';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { messageOf, send, useResource } from '../../shared/api/api';
 import { ErrorBox } from '../../shared/ui/components';
@@ -33,6 +34,12 @@ export function ExecutionRules() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState<Rule | null>(null);
+  const deleteOpener=useRef<HTMLButtonElement|null>(null);
+  function cancelDelete(){
+    const opener=deleteOpener.current;
+    setDeleting(null);
+    queueMicrotask(()=>{if(opener?.isConnected)opener.focus();});
+  }
   const [argv, setArgv] = useState('git status');
   const [cwd, setCwd] = useState('');
   const [match, setMatch] = useState('exact');
@@ -86,6 +93,22 @@ export function ExecutionRules() {
           正在查看本会话和跨会话规则 · <Link className="button button-secondary button-compact" to="/tools">只看跨会话规则</Link>
         </p>
       )}
+      {deleting && result.data?.includes(deleting) && <section key={deleting.id} aria-label="删除命令规则？" className="rounded-lg border border-danger p-3">
+         <strong>删除命令规则？</strong><div className="flex flex-wrap gap-2">
+          <Button variant="secondary" compact disabled={busy} autoFocus onClick={cancelDelete}>取消</Button>
+          <Button variant="danger" compact disabled={busy} onClick={() => void remove(deleting)}>确认删除规则</Button>
+        </div>
+        <p className="break-words">确认删除命令规则 <code>{commandLine(deleting.argv)}</code>？</p>
+        <p className={deleting.effect === 'deny'
+          ? 'rounded-lg border border-[#fde68a] bg-[#fef3c7] px-3 py-2 text-[#b45309]'
+          : 'rounded-lg border border-line bg-canvas px-3 py-2'}>
+          {deleting.effect === 'deny'
+            ? '这是一条「拒绝」规则，删除后该命令将不再被自动拦截。若无其他规则或授权，将回到默认人工审批流程。'
+            : deleting.effect === 'allow'
+              ? '这是一条「允许」规则，删除后该命令将不再自动放行。若无其他授权，后续执行时需由你重新确认。'
+              : '删除「询问」规则后，将按其他匹配规则或默认行为处理。'}
+        </p>
+      </section>}
       {result.data?.map((row) => (
         <article
           className="min-w-0 rounded-xl border border-line bg-canvas p-4 [overflow-wrap:anywhere]"
@@ -93,7 +116,7 @@ export function ExecutionRules() {
         >
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <code className="min-w-0">{JSON.stringify(row.argv)}</code>
+              <code className="min-w-0">{commandLine(row.argv)}</code>
               <StatusPill tone={row.effect === 'deny' ? 'danger' : 'neutral'}>
                 {row.effect === 'deny' ? '拒绝' : row.effect === 'allow' ? '允许' : '询问'}
               </StatusPill>
@@ -125,27 +148,11 @@ export function ExecutionRules() {
                 {row.enabled ? '停用规则' : '启用规则'}
               </Button>
               <Button type="button" variant="subtleDanger" compact disabled={busy}
-                onClick={() => setDeleting(row)}>删除规则</Button>
+                onClick={event => {deleteOpener.current=event.currentTarget;setDeleting(row);}}>删除规则</Button>
             </div>
           </div>
         </article>
       ))}
-      {deleting && result.data?.includes(deleting) && <Dialog title="删除命令规则？" confirmation
-        busy={busy} onClose={() => setDeleting(null)} footer={<>
-          <Button variant="secondary" compact disabled={busy} onClick={() => setDeleting(null)}>取消</Button>
-          <Button variant="danger" compact disabled={busy} onClick={() => void remove(deleting)}>确认删除规则</Button>
-        </>}>
-        <p className="break-words">确认删除命令规则 <code>{JSON.stringify(deleting.argv)}</code>？</p>
-        <p className={deleting.effect === 'deny'
-          ? 'rounded-lg border border-[#fde68a] bg-[#fef3c7] px-3 py-2 text-[#b45309]'
-          : 'rounded-lg border border-line bg-canvas px-3 py-2'}>
-          {deleting.effect === 'deny'
-            ? '这是一条「拒绝」规则，删除后该命令将不再被自动拦截。若无其他规则或授权，将回到默认人工审批流程。'
-            : deleting.effect === 'allow'
-              ? '这是一条「允许」规则，删除后该命令将不再自动放行。若无其他授权，后续执行时需由你重新确认。'
-              : '删除「询问」规则后，将按其他匹配规则或默认行为处理。'}
-        </p>
-      </Dialog>}
       {result.data?.length === 0 && <p className="muted text-muted">暂无命令规则。</p>}
       <section className="mt-5 border-t border-line pt-4">
         <h3 className="text-sm font-semibold">手动添加规则</h3>

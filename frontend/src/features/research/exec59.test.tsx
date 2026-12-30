@@ -15,7 +15,8 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes, useLocation } from 'react-router-dom';
+import { WorkspaceContext } from '../../shared/state/workspace';
 import { DraftStore, emptyDraft, normalizeDraft } from '../chat/drafts/store';
 import { dispatchSubmission, reconcileSubmission } from '../chat/drafts/submission';
 import { ChatPage } from '../chat/ChatPage';
@@ -1439,4 +1440,50 @@ it('EXEC60 回到底部浮钮窄屏靠右且有底部留白', async () => {
     'left-[calc(50%_-_18px)]',
   );
   expect(document.querySelector('.chat-content')).toHaveClass('max-md:pb-14');
+});
+
+it('EXEC-63 R1 切分支读取期间不对错配旧分支发 autopilot 请求',async()=>{
+  const calls = setup({ taskData:{...task,viewed_branch_id:'old',head:{...task.head,branch_id:'old'}} });
+  const original=window.fetch;
+  vi.stubGlobal('fetch',(url:string,init?:RequestInit)=> original(url==='/api/research-tasks/t?branch_id=b'?'/api/research-tasks/t':url,init));
+  render(<MemoryRouter initialEntries={['/research/t?branch=b&tab=brief']}><Routes>
+    <Route path="/research/:taskId" element={<ResearchPage/>}/>
+  </Routes></MemoryRouter>);
+  await screen.findByRole('region',{name:'研发阶段进展'});
+  await act(async()=>{});
+  expect(calls.some(call=>call.url.includes('/autopilot?')&&call.url.includes('branch_id=old'))).toBe(false);
+});
+
+
+it('EXEC-63 R1 等待路由提交时不得因工作区刷新重发旧分支 autopilot',async()=>{
+  const stale={...task,viewed_branch_id:'old',viewed_branch_name:'old',viewed_branch_archived:true,head:{...task.head,branch_id:'old'}};
+  const calls=setup({taskData:stale});
+  const original=window.fetch;
+  vi.stubGlobal('fetch',(url:string,init?:RequestInit)=>url==='/api/research-tasks/t?branch_id=b'
+    ? Promise.resolve(Response.json({...task,viewed_branch_id:'b',viewed_branch_name:'main'}))
+    :original(url==='/api/research-tasks/t?branch_id=old'?'/api/research-tasks/t':url,init));
+  let finish!:()=>void;
+  const deferred=new Promise<void>(resolve=>{finish=resolve;});
+  const router=createMemoryRouter([{
+    path:'/research/:taskId',
+    loader:({request})=>new URL(request.url).searchParams.get('branch')==='b'?deferred:null,
+    element:<ResearchPage/>,
+  }],{initialEntries:['/research/t?branch=old']});
+  const tree=(version:number)=><WorkspaceContext.Provider value={{version,refresh:()=>{}}}><RouterProvider router={router}/></WorkspaceContext.Provider>;
+  const view=render(tree(0));
+  try {
+    const main=await screen.findByRole('button',{name:'切回主分支'});
+    await waitFor(()=>expect(calls.some(call=>call.url.includes('/autopilot?')&&call.url.includes('branch_id=old'))).toBe(true));
+    fireEvent.click(main);
+    await waitFor(()=>expect(router.state.navigation.state).toBe('loading'));
+    expect(router.state.location.search).toBe('?branch=old');
+    const start=calls.length;
+    view.rerender(tree(1));
+    await act(async()=>{});
+    expect(calls.slice(start).some(call=>call.url.includes('/autopilot?')&&call.url.includes('branch_id=old'))).toBe(false);
+  } finally {
+    await act(async()=>finish());
+  }
+  await waitFor(()=>expect(router.state.location.search).toBe('?branch=b'));
+  await waitFor(()=>expect(calls.some(call=>call.url.includes('/autopilot?')&&call.url.includes('branch_id=b'))).toBe(true));
 });

@@ -136,7 +136,7 @@ test('EXEC27 composer preserves menu, resets one-shot search and keeps focus', a
     const menu = page.getByRole('button', { name: '更多设置与材料' });
     await menu.click();
     for (const name of [
-      '文件和文件夹',
+      '关联材料',
       '知识与学习',
       '研发模式',
       '本次任务设置',
@@ -240,7 +240,8 @@ for (const branch of [false, true])
         r.url().endsWith('/runs/' + run.id + '/web-snapshots'),
       );
       await card.getByRole('button', { name: '展开', exact: true }).click();
-      expect((await (await list).json()).items).toHaveLength(20);
+      const snapshots = (await (await list).json()).items;
+      expect(snapshots).toHaveLength(20);
       const show = card.getByText('精选保留到材料库…');
       await expect(show).toBeEnabled();
       for (const width of [1440, 390]) {
@@ -327,19 +328,31 @@ for (const branch of [false, true])
         await expect(card.getByText('已入材料库')).toHaveCount(2);
         await show.click();
         await dialog.getByLabel(/数据库升级指南/).check();
-        await dialog.getByLabel(/旧版发行说明/).check();
+        const expired = dialog.getByLabel(/旧版发行说明/);
+        await expect(expired).toBeDisabled();
+        await expect(expired).not.toBeChecked();
+        await expect(expired).toHaveAccessibleDescription(/已过期，无法保留到材料库/);
+        const old = snapshots.find((row: {title:string;status:string})=>row.title.includes('旧版发行说明') && row.status==='expired');
+        expect(old).toBeTruthy();
+        const rejectExpired = await page.request.post(retain,{data:{snapshot_ids:[old.id],collection_ids:[group.id]}});
+        expect(rejectExpired.ok()).toBeTruthy();
+        const rejected = await rejectExpired.json();
+        expect(rejected.retained).toEqual([]);
+        expect(rejected.already_retained).toEqual([]);
+        expect(rejected.failed).toMatchObject([{snapshot_id:old.id,reason:'expired'}]);
         await dialog.getByLabel(/升级案例 3/).check();
         await library.check();
+        const validOnly = page.waitForResponse(r=>r.url().endsWith(retain));
         await dialog.getByText('确认保留').click();
+        expect((await validOnly).request().postDataJSON().snapshot_ids).not.toContain(old.id);
         await expect(dialog.getByText(/新保留到材料库（1）/)).toBeVisible();
         await expect(dialog.getByText(/已在材料库中，已自动复用（1）/)).toBeVisible();
-        await expect(dialog.getByText(/未能保留（1）/)).toBeVisible();
-        await expect(dialog.getByRole('link', { name: /原网页/ })).toHaveAttribute(
-          'href',
-          /example.org/,
-        );
+        await expect(dialog.getByText(/未能保留（0）/)).toBeVisible();
         await shot(page, 'three-buckets', 1440);
         await dialog.getByText('完成', { exact: true }).click();
+        await page.getByRole('link', {name:'旧版说明'}).click();
+        await expect(viewer.getByRole('link',{name:/打开原网页/})).toHaveAttribute('href',old.url);
+        expect(old.url).toMatch(/example.org/);
       }
       const collections = await (await page.request.get('/api/retrieval/collections')).json();
       expect(collections.find((x: { id: string }) => x.id === group.id).source_count).toBe(

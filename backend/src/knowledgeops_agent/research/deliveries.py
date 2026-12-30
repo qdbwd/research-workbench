@@ -63,8 +63,11 @@ def summary(session, row):
             ResearchCommit.revision_id == row.source_revision_id,
             ResearchCommit.snapshot["deliveries"].contains([{"id": row.id, "status": "accepted"}]),
         ).order_by(ResearchCommit.number).limit(1))
+    commit = session.get(ResearchCommit, milestone) if milestone else None
     return {
         "id": row.id, "title": row.content["title"], "status": row.status,
+        "acceptance_commit_short_hash": commit.snapshot_hash[:7] if commit else None,
+        "acceptance_commit_number": commit.number if commit else None,
         "source_revision_id": row.source_revision_id, "acceptance_commit_id": milestone,
         "knowledge_draft_id": draft.result["draft_id"] if draft else None,
         "auto_promoted_web_sources": row.content.get("auto_promoted_web_sources", []),

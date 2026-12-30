@@ -15,7 +15,7 @@ import { CodeFiles } from './RuntimeRun';
 
 const titles={
   edit:['修订实验系列草稿','保存草稿修订'],delete:['删除空草稿实验系列？','确认删除空草稿'],
-  lock:['锁定评测裁判（不可逆）','确认锁定评测裁判'],archive:['归档实验系列？','确认归档系列'],
+  lock:['锁定评测裁判（不可逆）','确认锁定评测裁判'],archive:['归档实验系列（不可恢复）？','确认归档系列'],
   start:['开启有界自动迭代（签发独立预算袋）','签发独立预算袋并启动'],stop:['中止自动迭代','确认中止'],
   approve:['审阅实验提案','批准运行'],reject:['驳回实验提案','确认驳回提案'],cancel:['取消运行','确认取消运行'],
   review_verdict:['人工复核','采纳并更新最佳基线'],record_ruled_out:['写入节点已排除方向','写入研究地图'],
@@ -103,7 +103,7 @@ export function ExperimentDialog({codingStatus,codingError,task,series:s,run:r,a
       {s && action==='edit' && <DraftFields series={s} focusSection={focusSection}/>}
       {s && action!=='edit' && <strong>系列 · {s.title}</strong>}
       {action==='delete' && '此草稿没有运行记录。删除后无法恢复，其他窗口的列表和节点统计也会同步更新。'}
-      {action==='archive' && '归档后系列移入已归档实验系列。设计框架、裁判、指标榜单、图表和导出能力完整保留，无法再提交、复现或开启自动迭代。'}
+      {action==='archive' && '此操作不可撤销。归档后系列移入已归档实验系列。设计框架、裁判、指标榜单、图表和导出能力完整保留，无法再提交、复现或开启自动迭代。'}
       {action==='lock' && s && <>
         <p className="m-0 text-xs text-control">科学性预审：{checkLabel(s.verifier_precheck,s.verifier_sha256)}。这不阻断人工审阅与锁定。</p>
         设计框架、输入可见性、指标护栏与裁判源码将永久只读。如需更换评测标准请新建实验系列。
@@ -120,8 +120,8 @@ export function ExperimentDialog({codingStatus,codingError,task,series:s,run:r,a
       {action==='approve' && r && <>
         批准后在断网沙箱运行，上限 {r.timeout_seconds} 秒。实验无法读取裁判及留出真值。
         <span>目标环境：{profileName(catalog,r.runtime_profile)} · 裁判：{modeName(r.verifier_mode)}</span><GpuNote profile={r.runtime_profile}/>
-        <div className="flex gap-2"><Button type="button" compact variant={full?'secondary':'primary'} onClick={()=>setFull(false)}>代码差异</Button>
-          <Button type="button" compact variant={full?'primary':'secondary'} onClick={()=>setFull(true)}>{r.helper_files?.length?'代码文件（'+(1+r.helper_files.length)+'）':'完整脚本'}</Button></div>
+        <div className="flex gap-2"><Button type="button" compact variant="secondary" aria-pressed={!full} data-segment="" onClick={()=>setFull(false)}>代码差异</Button>
+          <Button type="button" compact variant="secondary" aria-pressed={full} data-segment="" onClick={()=>setFull(true)}>{r.helper_files?.length?'代码文件（'+(1+r.helper_files.length)+'）':'完整脚本'}</Button></div>
         {full?<CodeFiles run={r}/>:!r.diff_against_id?<pre className={codeClass}>{r.experiment_script}</pre>:<Diff text={r.unified_diff||'脚本一致'}/>}
       </>}
       {action==='reject' && '驳回后本轮不会执行，提案记录将保留。'}

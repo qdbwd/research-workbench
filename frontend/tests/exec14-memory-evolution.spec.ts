@@ -72,9 +72,11 @@ for (const width of [1440, 390]) {
     const profileLink = page.getByRole('link', { name: /学习风格与偏好/ });
     await expect(profileLink).toHaveCSS('border-top-width', '1px');
     await expect(page.getByRole('button', { name: '新增记忆' })).toHaveCSS('border-top-width', '1px');
-    for (const label of ['固定 Pin', '锁定 Lock', '停用', '移入回收站']) {
-      await expect(memory.getByRole('button', { name: label })).toHaveCSS('height', '32px');
+    await memory.getByRole('button',{name:'更多操作'}).click();
+    for (const label of ['固定', '锁定', '停用', '移入回收站']) {
+      await expect(memory.getByRole('button', { name: label })).toHaveCSS('height', width === 390 ? '36px' : '32px');
     }
+    await memory.getByRole('button',{name:'更多操作'}).click();
     const query = await page.getByRole('textbox', { name: '查找相关记忆' }).boundingBox();
     const topic = await page.getByRole('textbox', { name: '适用主题（可选）' }).boundingBox();
     if (width === 1440) {
@@ -98,7 +100,8 @@ for (const width of [1440, 390]) {
 
     await page.getByRole('button', { name: '新增记忆' }).click();
     const dialog = page.getByRole('dialog', { name: '新增长期记忆' });
-    await expect(dialog.getByRole('combobox')).toHaveCount(2);
+    await expect(dialog.getByRole('combobox')).toHaveCount(3);
+    await expect(dialog.getByRole('combobox',{name:'适用范围'})).toBeVisible();
     await capture(page, 'create', width, false);
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
@@ -117,8 +120,9 @@ for (const width of [1440, 390]) {
     await capture(page, 'draft-switch', width);
     await memory.getByRole('button', { name: '继续编辑' }).click();
     await expect(draft).toHaveValue('浏览器正在保留未保存的草稿');
+    await memory.getByRole('button',{name:'更多操作'}).click();
     await expect(memory.getByRole('button', { name: '停用' })).toBeDisabled();
-    await expect(memory.getByRole('button', { name: '固定 Pin' })).toBeDisabled();
+    await expect(memory.getByRole('button', { name: '固定' })).toBeDisabled();
     const changed = await page.request.patch('/api/memories/' + fixture.user.id, {
       data: { expected_revision: fixture.user.revision, content: fixture.user.content + '。' },
     });

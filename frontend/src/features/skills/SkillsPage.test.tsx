@@ -56,10 +56,11 @@ it('shows telemetry and honors lock and archive controls', async () => {
     </MemoryRouter>,
   );
   expect(await screen.findByText(/读取 5 次 · 成功 4 · 失败 1/)).toBeVisible();
+  await userEvent.click(screen.getByRole('button',{name:'更多操作'}));
   await userEvent.click(screen.getByRole('button', { name: '固定技能' }));
-  expect(await screen.findByText(/已固定 Pin/)).toBeVisible();
+  expect(await screen.findByText(/已固定/)).toBeVisible();
   await userEvent.click(screen.getByRole('button', { name: '锁定技能' }));
-  expect(await screen.findByText(/已锁定 Lock/)).toBeVisible();
+  expect(await screen.findByText(/已锁定/)).toBeVisible();
   expect(screen.getByRole('button', { name: '更新' })).toBeDisabled();
   expect(screen.getByRole('button', { name: '移除' })).toBeDisabled();
   expect(screen.getByRole('button', { name: '归档' })).toBeDisabled();
@@ -72,6 +73,7 @@ it('shows telemetry and honors lock and archive controls', async () => {
   await userEvent.click(screen.getByRole('checkbox', { name: '显示已归档' }));
   expect(await screen.findByText('已归档')).toBeVisible();
   expect(screen.getByRole('button', { name: /^停用$/ })).toBeDisabled();
+  await userEvent.click(screen.getByRole('button',{name:'更多操作'}));
   await userEvent.click(screen.getByRole('button', { name: '恢复归档' }));
   await waitFor(() => expect(screen.getByRole('button', { name: '归档' })).toBeEnabled());
   expect(writes).toEqual([

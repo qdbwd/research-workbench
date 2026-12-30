@@ -10,10 +10,10 @@ export function ProtectionBadge({ level }: { level?: ProtectionLevel }) {
   return (
     <span
       className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-xs ${
-        locked ? 'bg-[#fbeae8] text-danger' : 'bg-[#f5f0e0] text-[#7a5d1c]'
+        locked ? 'bg-[#fbeae8] text-danger' : 'bg-[#fef3c7] text-[#7a5d1c]'
       }`}
     >
-      <Icon size={13} aria-hidden="true" /> {locked ? '已锁定 Lock' : '已固定 Pin'}
+      <Icon size={13} aria-hidden="true" /> {locked ? '已锁定' : '已固定'}
     </span>
   );
 }
@@ -43,7 +43,7 @@ export function ProtectionControls({
           disabled={disabled}
           onClick={() => onChange(level === 'pinned' ? 'normal' : 'pinned')}
         >
-          {level === 'pinned' ? '取消固定' : showModeLabels ? '固定 Pin' : `固定${noun}`}
+          {level === 'pinned' ? '取消固定' : showModeLabels ? '固定' : `固定${noun}`}
         </Button>
       )}
       <Button
@@ -52,7 +52,7 @@ export function ProtectionControls({
         disabled={disabled}
         onClick={() => onChange(locked ? 'normal' : 'locked')}
       >
-        {locked ? `解锁${noun}` : showModeLabels ? '锁定 Lock' : `锁定${noun}`}
+        {locked ? `解锁${noun}` : showModeLabels ? '锁定' : `锁定${noun}`}
       </Button>
     </div>
   );

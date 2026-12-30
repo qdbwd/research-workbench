@@ -85,7 +85,7 @@ function ConnectionCard({ row, changed }: { row: Connection; changed: () => void
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" compact disabled={busy} onClick={() => act({ expected_revision: row.revision }, true)}>
+          <Button type="button" variant="secondary" compact disabled={busy} onClick={() => act({ expected_revision: row.revision }, true)}>
             测试连接并发现工具
           </Button>
           <Button type="button" variant="secondary" compact disabled={busy} onClick={() => setCredentials(true)}>环境与凭据</Button>
@@ -100,12 +100,12 @@ function ConnectionCard({ row, changed }: { row: Connection; changed: () => void
       <ErrorBox message={error} />
       {busy && <p role="status">正在处理连接操作…</p>}
       <div className="flex flex-wrap items-center gap-2">
-      <DetailDialog title="配置与管理">
+      <div className="flex flex-wrap gap-2">
         <p className="text-sm text-muted">
           更新先生成候选，测试与审查后才替换当前连接。停用或替换会撤回已有任务的旧绑定。
         </p>
-        <Button compact disabled={busy} onClick={() => setEditing(true)}>准备更新候选</Button>
-      </DetailDialog>
+        <Button variant="secondary" compact disabled={busy} onClick={() => setEditing(true)}>准备更新候选</Button>
+      </div>
       <a href={'/api/mcp/connections/' + row.id + '/export'} className="button button-secondary button-compact">导出非秘密配置</a>
       </div>
       {removing && (
@@ -154,7 +154,7 @@ function ConnectionCard({ row, changed }: { row: Connection; changed: () => void
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2">
           <p className="m-0 text-xs text-muted">请按工具的实际用途审查副作用。</p>
-          <Button type="button" compact disabled={busy} onClick={() => act({ expected_revision: row.revision, permissions })}>保存工具许可</Button>
+          <Button type="button" variant="secondary" compact disabled={busy} onClick={() => act({ expected_revision: row.revision, permissions })}>保存工具许可</Button>
         </div>
       </>}
       </div>
@@ -168,7 +168,7 @@ export function MCPPage() {
   const [importing, setImporting] = useState(false);
   const changed = () => setVersion((value) => value + 1);
   const guide = useFeatureGuide('接入与安全说明', {
-    purpose: '接入外部 MCP 服务为助手扩展工具（内置动态浏览器取证在「工具与策略 → 动态浏览器取证」管理）。',
+    purpose: '接入外部 MCP 服务为助手扩展工具（内置动态浏览器取证在「内置工具 → 动态浏览器取证」管理）。',
     steps: [
       '导入或添加配置后，先测试连接并发现工具，再按需逐项授权才会对新任务生效。',
       '运行期禁止临时拉包；高风险工具可设为每次确认，停用连接即可撤回旧绑定。',
@@ -270,7 +270,7 @@ export function MCPApprovals({
             </strong>
             <p>{row.request.description}</p>
             <p className="muted text-muted">
-              连接修订 {row.connection_revision} · {row.status}
+              连接修订 {row.connection_revision} · {({'pending':'待审批','approved':'已批准','rejected':'已驳回','cancelled':'已取消','expired':'已过期','executing':'执行中','completed':'已完成','failed':'失败'} as Record<string,string>)[row.status] ?? '状态待确认'}
             </p>
             <pre>{JSON.stringify(row.request.arguments, null, 2)}</pre>
             {row.decision?.review?.result && (
@@ -298,7 +298,7 @@ export function MCPApprovals({
               </div>
             )}
             {row.result?.error && (
-              <p className="notice border-l-[3px] border-[#c0a76b] bg-[#f5f0e0] px-4 py-3 text-[13px] [overflow-wrap:anywhere]">
+              <p className="notice border-l-[3px] border-[#c0a76b] bg-[#fef3c7] px-4 py-3 text-[13px] [overflow-wrap:anywhere]">
                 {row.result.error}
               </p>
             )}

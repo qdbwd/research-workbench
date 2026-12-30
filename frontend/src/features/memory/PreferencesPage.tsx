@@ -1,3 +1,4 @@
+import { MoreActions } from '../../shared/ui/ActionDisclosure';
 import { Check, Plus, RotateCcw, Trash2, UserRound } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -17,7 +18,7 @@ import {
   LearningJourneyList, PendingCount, TimelineEmpty, evolutionTabClass, useEvolutionChanges,
 } from '../evolution/LearningJourneyList';
 import {
-  ProtectionBadge, ProtectionControls, type ProtectionLevel,
+  ProtectionControls, type ProtectionLevel,
 } from '../evolution/ProtectionControls';
 import { SlotCapacityBar, slotLabels, type MemorySlot } from '../evolution/SlotCapacityBar';
 import { CategoryManager, CategorySelect, type MemoryCategory } from './MemoryCategories';
@@ -85,7 +86,7 @@ const textareaClass = 'min-h-[82px] px-2.5 py-2 text-[13px] leading-relaxed';
 const compactSelect = 'w-full [&>button]:min-h-8 [&>button]:rounded-lg [&>button]:py-1';
 const quiet = 'button-quiet min-h-8';
 const rowLink = 'button button-secondary button-compact min-h-8';
-const warningBar = 'flex flex-wrap items-center justify-between gap-2 rounded-md border-l-[3px] border-[#c0a76b] bg-[#f5f0e0] px-3 py-2 text-[12.5px] text-[#6b5218]';
+const warningBar = 'flex flex-wrap items-center justify-between gap-2 rounded-md border-l-[3px] border-[#c0a76b] bg-[#fef3c7] px-3 py-2 text-[12.5px] text-[#6b5218]';
 
 function draftOf(row: Preference) {
   return {
@@ -230,12 +231,14 @@ function PreferenceCard({
       <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5 [&>span]:max-w-full [&>span]:whitespace-normal">
           {mergeable(row) && <button type="button" role="checkbox" aria-checked={selected}
-            aria-label={'选择合并 ' + row.id}
+            aria-label={'选择合并 ' + row.id} aria-describedby={mergeDisabled && !selected ? 'merge-'+row.id : undefined}
             title={mergeDisabled ? '只可选择用途、槽位、范围和主题兼容的记录，单次最多 10 条' : undefined}
             disabled={disabled || (!selected && mergeDisabled)} onClick={() => onSelect(!selected)}
-            className="mr-0.5 grid size-[17px] shrink-0 cursor-pointer place-items-center rounded-[5px] border border-[#d1d5db] bg-white text-white hover:border-brand aria-checked:border-brand aria-checked:bg-brand disabled:cursor-not-allowed disabled:opacity-50">
-            {selected && <Check size={11} strokeWidth={3} aria-hidden="true" />}
+            className="merge-hit group mr-0.5 grid size-[17px] shrink-0 cursor-pointer place-items-center border-0 bg-transparent p-0 disabled:cursor-not-allowed disabled:opacity-50">
+            <span aria-hidden="true" className="grid size-[17px] place-items-center rounded-[5px] border border-[#d1d5db] bg-white text-white group-hover:border-brand group-aria-checked:border-brand group-aria-checked:bg-brand">
+            {selected && <Check size={11} strokeWidth={3} aria-hidden="true" />}</span>
           </button>}
+          {mergeDisabled && !selected && mergeable(row) && <small id={'merge-'+row.id} className="text-muted">只可选择兼容的记忆，单次最多 10 条。</small>}
           <StatusPill square>{categories.find(item => item.id === displayId(row))?.name
             ?? (row.display_category_id === undefined ? categoryLabel[row.category ?? 'preference'] : '未分类')}</StatusPill>
           {row.status === 'deleted' ? (
@@ -247,10 +250,10 @@ function PreferenceCard({
           ) : (
             <StatusPill tone={statusTone[row.status]}>{statusLabel[row.status]}</StatusPill>
           )}
-          <StatusPill>{slotLabels[currentSlot]}</StatusPill>
+
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          <ProtectionBadge level={protection} />
+          {protection && protection !== 'normal' && <span className="text-xs text-control">{locked ? '已锁定' : '已固定'}</span>}
           <span className="text-xs text-muted">r{row.revision}</span>
           {row.status !== 'deleted' && <Button type="button" variant="secondary" compact className="min-h-8"
             aria-expanded={editing} aria-controls={editorId} disabled={locked || busy}
@@ -269,17 +272,17 @@ function PreferenceCard({
         原话依据：「{row.source.quote}」
       </blockquote>}
       <div className="mb-2.5 flex flex-wrap items-center gap-1.5 [&>span]:max-w-full [&>span]:whitespace-normal">
-        <StatusPill>{row.scope === 'global' ? '适用范围：全局' : '适用主题：' + row.topic}</StatusPill>
+        <span className="text-xs text-muted">{slotLabels[currentSlot]} · {row.scope === 'global' ? '适用范围：全局' : '适用主题：' + row.topic}</span>
         {feedsReader && <Link to="/learning?tab=profiles" className="inline-flex items-center max-md:min-h-9 max-md:px-2.5 rounded-full border border-[#cde0d8] bg-[#eef5f2] px-2 py-0.5 text-[11px] font-medium text-brand hover:bg-[#dff0e8]">
           {row.scope === 'global' ? '自动注入读者画像' : '按主题注入读者画像'} ↗
         </Link>}
-        {currentSlot === 'system' && row.status === 'active' && <StatusPill>仅 Agent 系统经验（不注入读者画像）</StatusPill>}
+        {currentSlot === 'system' && row.status === 'active' && <span className="text-xs text-muted">仅 Agent 系统经验（不注入读者画像）</span>}
       </div>
       {row.needs_review && <div className={warningBar + ' mb-2.5'}>
         这条背景或目标已有一段时间未确认，请检查是否仍然适用。
       </div>}
-      {locked && <p className="mt-0 mb-2.5 rounded-lg border border-[#f5c2c0] bg-[#fef2f2] px-[11px] py-[7px] text-[12.5px] text-danger">
-        已锁定保护，后台复盘与人工编辑均不可改写；请先解锁记忆。
+      {locked && <p id={'lock-'+row.id} className="mt-0 mb-2.5 rounded-lg border border-[#f5c2c0] bg-[#fef2f2] px-[11px] py-[7px] text-[12.5px] text-danger">
+        {row.status === 'deleted' ? '请先点击「恢复为有效」并在有效列表解除锁定后再彻底删除。' : '已锁定保护，后台复盘与人工编辑均不可改写；请先解锁记忆。'}
       </p>}
       {row.classification?.status === 'pending' && <div role="status"
         className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-canvas px-3 py-2 text-[12.5px] text-control">
@@ -299,7 +302,7 @@ function PreferenceCard({
       {row.status === 'pending' && <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2.5 rounded-[10px] border border-[#fde68a] bg-[#fef3c7]/35 px-3 py-2.5">
         <span className="text-[12.5px] font-medium text-[#b45309]">待人工确认生效</span>
         <div className="flex min-w-0 flex-[1_1_280px] items-center justify-end gap-2">
-          <Select aria-label="确认时取代" className="min-w-0 flex-1 min-[641px]:max-w-[260px] [&>button]:min-h-8 [&>button]:py-1"
+          <Select aria-label="确认时取代" className="min-w-0 flex-1 md:max-w-[260px] [&>button]:min-h-8 [&>button]:py-1"
             value={replacement?.id ?? ''} disabled={disabled || locked} onValueChange={setReplace}
             valueLabel={'取代：' + (replacement ? replacement.content.slice(0, 26) : '不取代其他记忆')}>
             <Select.Option value="">不取代其他记忆</Select.Option>
@@ -316,17 +319,19 @@ function PreferenceCard({
           {row.source.conversation_id && <> · <Link to={'/chat/' + row.source.conversation_id}>原对话 ↗</Link></>}
         </span>
         <div className="flex flex-wrap items-center gap-1.5">
+          {row.status !== 'deleted' && <MoreActions>
           {row.source.merged_from && row.status === 'active' && <Button type="button" variant="secondary" compact
             className="min-h-8" disabled={disabled || locked} onClick={() => void write({}, 'undo-merge')}>撤销合并</Button>}
-          {row.status !== 'deleted' && <ProtectionControls noun="记忆" level={protection} compact showModeLabels
+          {<ProtectionControls noun="记忆" level={protection} compact showModeLabels
             disabled={disabled} onChange={level => void write({ protection_level: level })} />}
           {(row.status === 'active' || row.status === 'inactive') && <Button type="button" variant="secondary"
             compact className="min-h-8" disabled={disabled || locked}
             onClick={() => void write({ status: row.status === 'active' ? 'inactive' : 'active' })}>
             {row.status === 'active' ? '停用' : '重新启用'}
           </Button>}
-          {row.status !== 'deleted' && <Button type="button" variant="danger" compact className="min-h-8"
+          {<Button type="button" variant="danger" compact className="min-h-8"
             disabled={disabled || locked} onClick={() => void write({ status: 'deleted' })}>移入回收站</Button>}
+          </MoreActions>}
           {row.status === 'deleted' && <>
             <Button type="button" variant="secondary" compact className="min-h-8"
               disabled={disabled}
@@ -334,7 +339,7 @@ function PreferenceCard({
               <RotateCcw size={13} aria-hidden="true" /> 恢复为有效
             </Button>
             <Button type="button" variant="danger" compact className="min-h-8"
-              disabled={disabled || locked} title={locked ? '已锁定记忆请先恢复并解锁后再彻底删除' : undefined}
+              aria-describedby={locked?'lock-'+row.id:undefined} disabled={disabled || locked} title={locked ? '已锁定记忆请先恢复并解锁后再彻底删除' : undefined}
               onClick={() => setConfirmPurge(true)}>
               <Trash2 size={13} aria-hidden="true" /> 彻底删除
             </Button>
@@ -378,7 +383,7 @@ function PreferenceCard({
             <textarea aria-label={'记忆正文 ' + row.id} className={textareaClass} required maxLength={2000}
               disabled={busy || locked} value={draft.content} onChange={e => edit({ content: e.target.value })} />
           </label>
-          <div className="grid gap-2.5 min-[641px]:grid-cols-3">
+          <div className="grid gap-2.5 md:grid-cols-3">
             <CategorySelect className={fieldClass} categories={categories}
               value={draft.display_category_id ?? ''} disabled={busy || locked}
               onChange={value => edit({ display_category_id: value || null })} />
@@ -454,6 +459,9 @@ function CreateMemoryDialog({
 }) {
   const [open, setOpen] = useState(false);
   const [memorySlot, setMemorySlot] = useState(slot);
+  const [scope,setScope] = useState('global');
+  const [topic,setTopic] = useState('');
+  const [invalid,setInvalid] = useState(false);
   const [content, setContent] = useState('');
   const [category, setCategory] = useState('');
   const [error, setError] = useState('');
@@ -470,13 +478,15 @@ function CreateMemoryDialog({
 
   async function create() {
     if (busy || !content.trim()) return;
+    if(scope==='topic' && !topic.trim()){setInvalid(true);return;}
     setBusy(true);
     setError('');
     try {
       await send('/api/memories', {
-        content, display_category_id: category || null, memory_slot: memorySlot, scope: 'global', topic: '',
+        content, display_category_id: category || null, memory_slot: memorySlot, scope, topic: scope === 'topic' ? topic.trim() : '',
       });
       setContent('');
+      setTopic('');setScope('global');setInvalid(false);
       setCategory('');
       setOpen(false);
       changed();
@@ -501,7 +511,13 @@ function CreateMemoryDialog({
           placeholder="例如：讲新概念时，先解释要解决的问题，再给一个生产案例。"
           onChange={event => setContent(event.target.value)} />
       </label>
-      <div className="grid gap-2.5 min-[641px]:grid-cols-2">
+      <div className="grid gap-2.5 md:grid-cols-2">
+        <label className={fieldClass}>适用范围
+          <Select aria-label="适用范围" value={scope} onValueChange={v=>{setScope(v);setInvalid(false);}} disabled={busy}>
+            <Select.Option value="global">全局</Select.Option><Select.Option value="topic">仅指定主题</Select.Option>
+          </Select></label>
+        {scope==='topic' && <label className={fieldClass}>指定主题名称<input value={topic} disabled={busy} aria-invalid={invalid && !topic.trim()}
+          onChange={e=>setTopic(e.target.value)} maxLength={200} />{invalid&&!topic.trim()&&<span className="text-danger">请输入指定主题名称。</span>}</label>}
         <label className={fieldClass}>记忆槽位
           <Select className={compactSelect} value={memorySlot} disabled={busy}
             onValueChange={value => setMemorySlot(value as MemorySlot)}>
@@ -699,7 +715,7 @@ export function PreferencesPage() {
         </div>
       </section>
 
-      <nav aria-label="记忆与进化视图" className="mb-[18px] flex flex-wrap gap-1 border-b border-line">
+      <nav aria-label="记忆与进化视图" className="max-md:border-0 mb-[18px] flex flex-wrap gap-1 max-md:gap-1.5 border-b border-line">
         <button type="button" className={evolutionTabClass} aria-pressed={tab === 'memory'} onClick={() => chooseTab('memory')}>记忆清单</button>
         <button type="button" className={evolutionTabClass} aria-pressed={tab === 'review'}
           aria-description={reviewChanges.pendingCount ? '待审核 ' + reviewChanges.pendingCount + ' 条' : undefined}
@@ -724,14 +740,14 @@ export function PreferencesPage() {
               className="inline-flex rounded-[9px] border border-line bg-white p-[3px] gap-0.5">
               <button type="button" role="tab" aria-selected={memView === 'active'}
                 onClick={() => { setMemView('active'); setTrashNotice(''); }}
-                className={'cursor-pointer rounded-[6px] border-0 px-2.5 py-1 text-xs font-medium '
-                  + (memView === 'active' ? 'bg-brand text-white' : 'bg-transparent text-control hover:bg-canvas')}>
+                className={'cursor-pointer rounded-full border px-2.5 py-1 text-xs '
+                  + (memView === 'active' ? 'border-[#cde0d8] bg-[#eef5f2] font-semibold text-brand' : 'border-transparent bg-white font-medium text-control hover:bg-canvas')}>
                 有效记忆（{activeCount}）
               </button>
               <button type="button" role="tab" aria-selected={memView === 'trash'}
                 onClick={() => { setMemView('trash'); setSearchPath(null); clearSelection(); setTrashNotice(''); }}
-                className={'cursor-pointer rounded-[6px] border-0 px-2.5 py-1 text-xs font-medium '
-                  + (memView === 'trash' ? 'bg-brand text-white' : 'bg-transparent text-control hover:bg-canvas')}>
+                className={'cursor-pointer rounded-full border px-2.5 py-1 text-xs '
+                  + (memView === 'trash' ? 'border-[#cde0d8] bg-[#eef5f2] font-semibold text-brand' : 'border-transparent bg-white font-medium text-control hover:bg-canvas')}>
                 回收站（{trashCount}）
               </button>
             </div>
@@ -742,9 +758,9 @@ export function PreferencesPage() {
                 const search = new URLSearchParams({ query: query.trim(), topic: topic.trim(), limit: '20' });
                 setSearchPath('/api/memories/search?' + search.toString());
               }}>
-              <input aria-label="查找相关记忆" className={inputClass + ' min-[641px]:w-[200px]'} placeholder="检索记忆正文关键词…"
+              <input aria-label="查找相关记忆" className={inputClass + ' md:w-[200px]'} placeholder="检索记忆正文关键词…"
                 value={query} onChange={event => { setQuery(event.target.value); setSearchPath(null); }} maxLength={500} />
-              <input aria-label="适用主题（可选）" className={inputClass + ' min-[641px]:w-[140px]'} placeholder="适用主题（可选）"
+              <input aria-label="适用主题（可选）" className={inputClass + ' md:w-[140px]'} placeholder="适用主题（可选）"
                 value={topic} onChange={event => { setTopic(event.target.value); setSearchPath(null); }} maxLength={200} />
               <Button type="submit" variant="secondary" compact className="min-h-8" disabled={!query.trim() && !topic.trim()}>检索</Button>
               {(searchPath || query || topic) && <Button type="button" variant="secondary" compact className={quiet}

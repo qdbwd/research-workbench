@@ -152,7 +152,7 @@ function ExperimentsScreen({taskId,branchId,embedded=false,onChanged}:{taskId:st
       </section>}
       {!list.data&&list.loading&&<div className={panel} role="status">正在读取实验系列…</div>}
       {/* 主题只注册了 md 和 lg，局部补齐 xl 对应的 1280px 断点。 */}
-      {(list.data||legacy.length>0)&&<div className={'grid min-w-0 items-start gap-[18px] '+(folded?'':'lg:grid-cols-[248px_minmax(0,1fr)] xl:grid-cols-[264px_minmax(0,1fr)] min-[1280px]:grid-cols-[264px_minmax(0,1fr)]')}>
+      {(list.data||legacy.length>0)&&<div className={'tabular-nums grid min-w-0 items-start gap-[18px] '+(folded?'':'lg:grid-cols-[248px_minmax(0,1fr)] min-[1280px]:grid-cols-[264px_minmax(0,1fr)]')}>
         {folded?<div className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-[#cde0d8] bg-[#eef5f2] p-3 text-xs text-brand">
           {autoFold?'已自动收起左侧实验系列':<Button compact variant="secondary" aria-expanded={false} onClick={()=>setManualFold(false)}>展开系列列表</Button>}
           <Select aria-label="切换系列" className="max-w-full" value={current?.id??historical?.id}

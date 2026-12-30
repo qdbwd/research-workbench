@@ -1,3 +1,5 @@
+import { displayKind } from '../../shared/utils/labels';
+import { formatDateTime } from '../../shared/utils/datetime';
 import { Button } from '../../shared/ui/Button';
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useParams, useSearchParams } from 'react-router-dom';
@@ -203,12 +205,12 @@ export function RunPage() {
         <section className="card mb-5.5 rounded-[11px] border border-line bg-white p-6.5 max-md:p-4.5">
           <h2>{runTitle(run)}</h2>
           <Badge status={run.status} />
-          <p className="notice border-l-[3px] border-[#c0a76b] bg-[#f5f0e0] px-4 py-3 text-[13px] [overflow-wrap:anywhere]">
+          <p className="notice border-l-[3px] border-[#c0a76b] bg-[#fef3c7] px-4 py-3 text-[13px] [overflow-wrap:anywhere]">
             完整执行详情已过期或正在清理，无法原地恢复或导出完整轨迹。下方保留简短结果，聊天和独立文档仍可继续使用。
           </p>
           {run.details_expires_at && (
             <p className="muted text-muted">
-              详情保留至：{new Date(run.details_expires_at).toLocaleString()}
+              详情保留至：{formatDateTime(run.details_expires_at)}
             </p>
           )}
           {run.outcome.answer && <Markdown text={run.outcome.answer} />}
@@ -278,7 +280,7 @@ export function RunPage() {
               <span className="rounded-full border border-line bg-canvas px-2 py-0.5 text-control">
                 {isAutomaticResearch(run) ? '研发自动任务' : runKindLabels[run.kind]}
               </span>
-              <time dateTime={run.created_at} className="text-muted">
+              <time dateTime={run.created_at} className="text-muted tabular-nums">
                 {new Date(run.created_at).toLocaleString('zh-CN')}
               </time>
             </div>
@@ -349,7 +351,7 @@ export function RunPage() {
             <p className="mt-2 mb-0 text-xs text-muted">材料下载与解析不调用大模型。</p>
           )}
           {run.stop_reason && (
-            <p className="notice border-l-[3px] border-[#c0a76b] bg-[#f5f0e0] px-4 py-3 text-[13px] [overflow-wrap:anywhere]">
+            <p className="notice border-l-[3px] border-[#c0a76b] bg-[#fef3c7] px-4 py-3 text-[13px] [overflow-wrap:anywhere]">
               停止原因：{run.stop_reason}
             </p>
           )}
@@ -521,7 +523,7 @@ function RunArtifactView({ runId, artifactId }: { runId?: string; artifactId?: s
           ) : (
             <>
               <p>
-                {result.data.kind} · 字符 {result.data.start}–{result.data.end} /{' '}
+                {displayKind(result.data.kind,'运行产物')} · 字符 {result.data.start}–{result.data.end} /{' '}
                 {result.data.total_length}
               </p>
               <pre className="source-text">{result.data.text}</pre>
@@ -533,7 +535,7 @@ function RunArtifactView({ runId, artifactId }: { runId?: string; artifactId?: s
                 >
                   上一段
                 </Button>
-                <Button
+                <Button variant="secondary"
                   disabled={result.data.next_start === null}
                   onClick={() => setStart(result.data?.next_start ?? start)}
                 >
@@ -564,7 +566,7 @@ function RunBlocking({ runId }: { runId: string }) {
   if (error || !data || data.claimable) return null;
   return (
     <p
-      className="notice border-l-[3px] border-[#c0a76b] bg-[#f5f0e0] px-4 py-3 text-[13px] [overflow-wrap:anywhere]"
+      className="notice border-l-[3px] border-[#c0a76b] bg-[#fef3c7] px-4 py-3 text-[13px] [overflow-wrap:anywhere]"
       role="status"
     >
       还在排队：{data.detail}

@@ -213,7 +213,7 @@ function DecisionRow({
               onChange={(e) => edit(e.target.value)}
             />
           )}
-          <div className="mt-1 flex flex-wrap items-center justify-between gap-1.5">
+          <div className="mt-1 flex flex-wrap items-center justify-between gap-1.5 max-md:pr-10">
             <div className="flex flex-wrap gap-1.5">
               {d.node_id && !withdrawn && (
                 <>
@@ -352,7 +352,7 @@ export function AutopilotSummaryCard({
       data-research-controls
       aria-label="待你拍板汇总卡"
       className={
-        'mx-auto grid w-full max-w-[74ch] min-w-0 gap-3 rounded-2xl border bg-white p-[13px] text-[13px] leading-relaxed [overflow-wrap:anywhere] md:px-[18px] md:py-4 ' +
+        'grid w-full min-w-0 gap-3 rounded-2xl border bg-white p-[13px] text-[13px] leading-relaxed [overflow-wrap:anywhere] md:px-[18px] md:py-4 ' +
         (s.status === 'checkpoint_paused' ? 'border-[#cde0d8]' : 'border-[#eed7ab]')
       }
     >

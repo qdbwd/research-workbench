@@ -82,7 +82,7 @@ export function HitTestingTab({ groups, settings, onPreview }: {
         <div className="grid grid-cols-2 gap-1.5 text-xs">
           {(Object.entries(modes) as [Mode, string][]).map(([id, label]) => <button type="button" key={id}
             aria-pressed={id === mode} onClick={() => { setModeTouched(true); setMode(id); }}
-            className={`rounded-lg border px-2 py-1.5 ${id === mode ? 'border-brand bg-[#e3f1e8] text-brand' : 'border-line text-control'}`}>{label}</button>)}
+            className={`rounded-lg border px-2 py-1.5 ${id === mode ? 'border-brand bg-[#eef5f2] text-brand' : 'border-line text-control'}`}>{label}</button>)}
         </div>
       </fieldset>
       <label className="m-0 grid gap-1 text-xs">检索范围
@@ -128,7 +128,7 @@ export function HitTestingTab({ groups, settings, onPreview }: {
         <div className="grid gap-3">
           {result.hits.map((hit) => <article key={hit.rank} className="min-w-0 rounded-lg border border-line p-3">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded-full bg-[#dceadf] px-2 py-0.5 text-xs font-semibold text-brand">#{hit.rank}</span>
+              <span className="rounded-full bg-[#cde0d8] px-2 py-0.5 text-xs font-semibold text-brand">#{hit.rank}</span>
               <h3 className="m-0 min-w-0 break-words text-sm font-semibold">{hit.title}</h3>
               <span className="text-[11px] text-muted">{hit.kind === 'knowledge' ? '知识文章' : '材料库'} · {hit.retrieval_mode}</span>
             </div>
@@ -136,7 +136,7 @@ export function HitTestingTab({ groups, settings, onPreview }: {
             <div className="flex flex-wrap gap-1.5 text-[11px] text-control">
               {(Object.entries(hit.scores) as [keyof Hit['scores'], number | null][]).filter(([, value]) => value !== null)
                 .map(([key, value]) => <span key={key} className="rounded bg-canvas px-1.5 py-0.5">{scoreLabels[key]} {Number(value?.toFixed(4))}</span>)}
-              {hit.collections.map((group) => <span key={group.id} className="break-words rounded bg-[#e3f1e8] px-1.5 py-0.5 text-brand">{group.name}</span>)}
+              {hit.collections.map((group) => <span key={group.id} className="break-words rounded bg-[#eef5f2] px-1.5 py-0.5 text-brand">{group.name}</span>)}
             </div>
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
               <span>块 #{hit.chunk_index + 1} · [{hit.start}, {hit.end}){hit.page != null ? ` · 第 ${hit.page} 页` : ''}</span>

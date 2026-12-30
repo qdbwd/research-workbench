@@ -51,7 +51,7 @@ export function CodeFiles({ run: r }: { run: RunDetail }) {
             <Button
               type="button"
               compact
-              variant={file === x.key ? 'primary' : 'secondary'}
+              variant="secondary" data-segment=""
               aria-pressed={file === x.key}
               key={x.key}
               onClick={() => select(x.key)}

@@ -84,7 +84,7 @@ it('hydrates the previous run settings, keeping stale collections and browser mo
   const box = within(input.closest('form')!);
   expect(await box.findByText('向量知识库已失效，已降级为按需检索')).toBeVisible();
   expect(box.getByText('仅使用知识库', { exact: true })).toBeVisible();
-  expect(box.getByText('已关子Agent分工')).toBeVisible();
+  expect(box.getByText('已关子智能体分工')).toBeVisible();
   expect(box.queryByText(/网页取证：/)).not.toBeInTheDocument();
   await user.type(input, '继续核对原文');
   await sendMessage(user);
@@ -633,7 +633,7 @@ it('lets the user turn subagent delegation off without forcing it back on', asyn
   );
   await user.click(await screen.findByRole('button', { name: '更多设置与材料' }));
   await user.click(screen.getByRole('menuitem', { name: '本次任务设置' }));
-  const option = screen.getByRole('checkbox', { name: '允许子Agent分工' });
+  const option = screen.getByRole('checkbox', { name: '允许子智能体分工' });
   if ((option as HTMLInputElement).checked) await user.click(option);
   await user.click(screen.getByRole('button', { name: '完成' }));
   await waitFor(() => expect(screen.getByRole('textbox', { name: '发送给研发助手的消息' })).toBeEnabled());
@@ -643,7 +643,7 @@ it('lets the user turn subagent delegation off without forcing it back on', asyn
   expect(submissions[0].delegation).toBe(false);
   await user.click(screen.getByRole('button', { name: '更多设置与材料' }));
   await user.click(screen.getByRole('menuitem', { name: '本次任务设置' }));
-  expect(screen.getByRole('checkbox', { name: '允许子Agent分工' })).not.toBeChecked();
+  expect(screen.getByRole('checkbox', { name: '允许子智能体分工' })).not.toBeChecked();
 });
 
 it('drops collections deleted during an open chat and leaves a dismissible explanation', async () => {

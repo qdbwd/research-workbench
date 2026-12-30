@@ -56,6 +56,7 @@ test('manage a complete skill through preview, read, enable, update, export and 
       '# 只供试读\nraise RuntimeError("import must not execute")',
     );
     await writeFile(path.join(directory, 'assets/input.bin'), Buffer.from([255, 0, 8]));
+    if (await card.getByRole('button',{name:'更多操作'}).getAttribute('aria-expanded') === 'false') await card.getByRole('button',{name:'更多操作'}).click();
     await card.getByRole('button', { name: '更新', exact: true }).click();
     dialog = page.getByRole('dialog', { name: `更新技能：${name}`, exact: true });
     await dialog.getByLabel('选择完整文件夹').setInputFiles(directory);
@@ -77,6 +78,7 @@ test('manage a complete skill through preview, read, enable, update, export and 
     ).toContainText('3 字节');
     await detail.getByRole('button', { name: `关闭${name}`, exact: true }).click();
     const downloaded = page.waitForEvent('download');
+    if (await card.getByRole('button',{name:'更多操作'}).getAttribute('aria-expanded') === 'false') await card.getByRole('button',{name:'更多操作'}).click();
     await card.getByRole('button', { name: '导出', exact: true }).click();
     expect((await downloaded).suggestedFilename()).toBe(`${name}.zip`);
     await disable.click();
@@ -84,6 +86,7 @@ test('manage a complete skill through preview, read, enable, update, export and 
     await expect(disabling.getByText(/已经读取它的任务/)).toBeVisible();
     await disabling.getByRole('button', { name: '确认停用技能' }).click();
     await expect(card.getByText('已停用', { exact: true })).toBeVisible();
+    if (await card.getByRole('button',{name:'更多操作'}).getAttribute('aria-expanded') === 'false') await card.getByRole('button',{name:'更多操作'}).click();
     await card.getByRole('button', { name: '移除', exact: true }).click();
     dialog = page.getByRole('dialog', { name: '移除技能', exact: true });
     await page.screenshot({ path: info.outputPath('skill-remove-mobile.png') });
@@ -116,6 +119,7 @@ test('rejected updates preserve the installed package and cancelled previews sta
   expect((await request.post(`/api/skills/imports/${staged.id}/commit`)).ok()).toBe(true);
   await page.goto('/skills');
   const card = page.getByRole('article', { name, exact: true });
+  if (await card.getByRole('button',{name:'更多操作'}).getAttribute('aria-expanded') === 'false') await card.getByRole('button',{name:'更多操作'}).click();
   await card.getByRole('button', { name: '更新', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: `更新技能：${name}`, exact: true });
   await dialog.getByLabel('选择 SKILL.md 或 ZIP').setInputFiles({

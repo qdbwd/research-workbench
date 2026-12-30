@@ -127,7 +127,7 @@ test('chat omits retired auxiliary toggle and persists the user-controlled deleg
   await page.getByRole('button', { name: '更多设置与材料' }).click();
   await page.getByRole('menuitem', { name: '本次任务设置' }).click();
   await expect(page.getByRole('checkbox', { name: '允许辅助模型', exact: true })).toHaveCount(0);
-  const delegation = page.getByRole('checkbox', { name: '允许子Agent分工', exact: true });
+  const delegation = page.getByRole('checkbox', { name: '允许子智能体分工', exact: true });
   await delegation.uncheck();
   await page.getByRole('button', { name: '完成', exact: true }).click();
   await page.getByLabel('发送给研发助手的消息').fill('浏览器排队夹具：不执行模型。');

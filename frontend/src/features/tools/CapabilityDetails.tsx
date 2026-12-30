@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useResource } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
 import { Dialog } from '../../shared/ui/Dialog';
@@ -97,6 +97,14 @@ export function CapabilityDetails({
 }) {
   const [retry, setRetry] = useState(0);
   const [resource, setResource] = useState<string | null>(null);
+  const resourceOpener = useRef<HTMLButtonElement>(null);
+  function closeResource() {
+    setResource(null);
+    queueMicrotask(() => resourceOpener.current?.focus());
+  }
+  function closeDetail() {
+    if (resource) closeResource(); else onClose();
+  }
   const url =
     choice.detail_url ??
     (/^(builtin|middleware|mcp):/.test(choice.id)
@@ -113,12 +121,12 @@ export function CapabilityDetails({
   const definition = detail.data?.definition;
   const purpose = definition?.description || capabilitySummary(choice);
   return (
-    <Dialog title={title} size="narrow" onClose={onClose}
+    <Dialog title={title} size="narrow" onClose={closeDetail}
       headerActions={<>
         {choice.name !== title && <code className="max-w-full break-all rounded-md border border-line bg-canvas px-2 py-0.5 text-[11.5px] text-brand">{choice.name}</code>}
         {type && <StatusPill tone="success">{type}</StatusPill>}
       </>}
-      footer={<Button type="button" variant="secondary" compact onClick={onClose}>关闭</Button>}>
+      footer={<Button type="button" variant="secondary" compact onClick={closeDetail}>关闭</Button>}>
       <div className="space-y-4">
         {purpose && <section className="rounded-xl border border-line bg-canvas px-4 py-3">
           <h3 className="m-0 mb-1 text-[11.5px] font-semibold text-muted">完整用途</h3>
@@ -156,7 +164,7 @@ export function CapabilityDetails({
                   </span>
                   <Button
                     type="button" compact variant="secondary" className="shrink-0"
-                    onClick={() => setResource(item.path)}
+                    onClick={event => { resourceOpener.current=event.currentTarget; setResource(item.path); }}
                   >
                     {item.binary ? '资源信息' : '查看内容'}
                   </Button>
@@ -180,7 +188,8 @@ export function CapabilityDetails({
         )}
       </div>
       {resource && (
-        <Dialog title={resource} onClose={() => setResource(null)}>
+        <section aria-label={resource} className="mt-3 rounded-lg border border-line p-3">
+          <Button variant="secondary" compact type="button" onClick={closeResource}>← 返回详情</Button><h3>{resource}</h3>
           {source.loading && <Loading />}
           <ErrorBox message={source.error} />
           {source.data?.binary ? (
@@ -192,7 +201,7 @@ export function CapabilityDetails({
               </pre>
             )
           )}
-        </Dialog>
+        </section>
       )}
     </Dialog>
   );

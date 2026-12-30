@@ -309,6 +309,24 @@ class SourceService:
                     collect_source_files(session, [original])
         return {"id": source_id, "version_id": version_id, "deleted": True, "remaining_versions": count - 1}
 
+    def rename_source(self, source_id: str, title: str) -> dict:
+        cleaned_title = title.strip()
+        if not cleaned_title:
+            raise ValueError("材料名称不能为空")
+        with self.sessions.begin() as session:
+            lock_control(session)
+            source = session.scalar(select(Source).where(Source.id == source_id).with_for_update())
+            if source is None or source.deleted_at is not None:
+                raise KeyError("source not found")
+            if source.title != cleaned_title:
+                source.title = cleaned_title
+                latest = session.scalar(select(SourceVersion).where(
+                    SourceVersion.source_id == source_id, SourceVersion.status == "ready",
+                ).order_by(SourceVersion.number.desc()).limit(1))
+                if latest:
+                    maybe_enqueue_asset_index(session, asset_kind="source", asset_id=source.id, version_id=latest.id)
+        return self.get_source(source_id)
+
     def get_source(self, source_id: str, *, version_id: str | None = None, allow_removed: bool = False,
                    root_id: str | None = None, strict_version: bool = False) -> dict:
         with self.sessions() as session:

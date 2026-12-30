@@ -17,14 +17,15 @@ type DeliveredFile = {
 };
 
 /** 已交付内容拥有固定身份；不从工作区目录猜测哪些文件是用户成果。 */
-export function DeliveredFiles() {
+export function DeliveredFiles({ query = '' }: { query?: string }) {
   const { version } = useWorkspace();
   const result = useResource<DeliveredFile[]>('/api/deliveries', version);
   const [removing, setRemoving] = useState<DeliveredFile | null>(null);
+  const items = result.data?.filter(item => item.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
   return (
     <section className="mt-8" aria-labelledby="delivered-files-title">
       <h2 id="delivered-files-title" className="mb-2 text-[17px]">
-        已交付文件 <span className="ml-1 text-xs text-muted">{result.data?.length ?? 0}</span>
+        已交付文件 <span className="ml-1 text-xs text-muted">{items?.length ?? 0}</span>
       </h2>
       <p className="mb-4 text-xs text-muted">
         这里保存交付时的固定内容，后续编辑工作文件不会改变它。
@@ -32,9 +33,9 @@ export function DeliveredFiles() {
       <ErrorBox message={result.error} />
       {result.loading ? (
         <Loading />
-      ) : result.data?.length ? (
+      ) : items?.length ? (
         <div className="grid gap-3">
-          {result.data.map((item) => (
+          {items.map((item) => (
             <div
               key={item.id}
               className="flex items-center gap-4 rounded-lg border border-line bg-white p-5"
@@ -57,13 +58,13 @@ export function DeliveredFiles() {
               >
                 <Download size={18} />
               </a>
-              <Button className="button-quiet text-danger" aria-label={`删除已交付文件 ${item.name}`}
+              <Button variant="subtleDanger" compact aria-label={`删除已交付文件 ${item.name}`}
                 onClick={() => setRemoving(item)}><Trash2 size={18} /></Button>
             </div>
           ))}
         </div>
       ) : (
-        !result.error && <p className="text-sm text-muted">智能体交付的文件会显示在这里。</p>
+        !result.error && <p className="text-sm text-muted">{query.trim() ? '没有匹配的已交付文件。' : '智能体交付的文件会显示在这里。'}</p>
       )}
       {removing && <AssetDeletionDialog kind="delivery" identity={removing.id} title={removing.name} onClose={() => setRemoving(null)} />}
     </section>

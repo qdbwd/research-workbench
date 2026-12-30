@@ -15,9 +15,14 @@ async function capture(page: Page, name: string, focus?: Locator) {
 }
 
 async function sameRow(left: Locator, right: Locator) {
-  const a = await left.boundingBox();
-  const b = await right.boundingBox();
-  expect(a && b && a.x < b.x && a.y < b.y + b.height && b.y < a.y + a.height).toBe(true);
+  await expect.poll(async () => {
+    const second = await right.elementHandle();
+    if(!second) return false;
+    try{return await left.evaluate((first,other)=>{
+      const a=first.getBoundingClientRect(), b=other.getBoundingClientRect();
+      return a.width>0 && b.width>0 && a.x < b.x && a.y < b.bottom && b.y < a.bottom;
+    },second);}finally{await second.dispose();}
+  }).toBe(true);
 }
 
 async function bordered(locator: Locator) {
@@ -30,6 +35,12 @@ async function openGuide(scope: Page | Locator, label: string) {
   expect(await control.evaluate(node => [...node.children].map(part => part.textContent))).toEqual([label, '?']);
   if ((await control.getAttribute('aria-expanded')) === 'false') await control.click();
   await expect(control).toHaveAttribute('aria-expanded', 'true');
+  await control.evaluate(async button=>{
+    const panel=document.getElementById(button.getAttribute('aria-controls') ?? '');
+    if(!panel) throw Error('缺少关联的展开面板');
+    await new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));
+    await Promise.allSettled(panel.getAnimations({subtree:true}).filter(a => a.effect?.getComputedTiming().iterations !== Infinity).map(a=>a.finished));
+  });
 }
 
 async function startRun(page: Page, title: string) {
@@ -66,7 +77,8 @@ test('global switches, browser detail and main tool configuration match the appr
   await expect(browser.getByRole('article').first()).toHaveCSS('background-color', 'rgb(255, 255, 255)');
   await capture(page, 'global-tools');
   await browser.getByRole('button', { name: '查看打开网页详情' }).click();
-  const detail = page.getByRole('dialog', { name: '打开网页', exact: true });
+  const detail = page.getByRole('region', { name: '打开网页', exact: true });
+  await expect(page.locator('dialog[open]')).toHaveCount(1);
   await expect(detail.getByText('browser_navigate', { exact: true })).toBeVisible();
   await expect(detail.getByRole('table')).toContainText('url');
   await expect(detail.getByRole('table')).toContainText('必填');
@@ -91,12 +103,12 @@ test('global switches, browser detail and main tool configuration match the appr
   expect(await picker.getByRole('checkbox', { name: '打开网页' }).isChecked()).toBe(wasChecked);
   await picker.getByRole('button', { name: '完成', exact: true }).click();
 
-  await policy.getByRole('button', { name: '管理全部 Skills' }).click();
-  const skills = page.getByRole('dialog', { name: '全局 Skills 开关', exact: true });
-  await openGuide(skills, '使用说明');
-  await expect(skills.getByRole('region', { name: '全部技能', exact: true }).getByRole('checkbox').first()).toBeVisible();
-  await capture(page, 'global-skills');
-  await skills.getByRole('button', { name: '完成', exact: true }).click();
+  await policy.getByRole('link',{name:'前往技能管理 ↗'}).click();
+  await expect(page).toHaveURL(/\/skills$/);
+  await openGuide(page,'使用说明');
+  await expect(page.getByRole('article',{name:'代码文档'})).toBeVisible();
+  await capture(page,'global-skills');
+  await page.goBack();
 
   await policy.getByRole('button', { name: '配置选择' }).click();
   const main = page.getByRole('dialog', { name: '主智能体工具', exact: true });
@@ -108,7 +120,8 @@ test('global switches, browser detail and main tool configuration match the appr
   await expect(main.getByRole('region', { name: '工具组', exact: true })).toBeVisible();
   await expect(main.getByRole('region', { name: '额外单独工具', exact: true })).toBeVisible();
   await main.getByRole('button', { name: '选择工具组' }).click();
-  const groups = page.getByRole('dialog', { name: '工具组', exact: true });
+  const groups = main.getByRole('region', { name: '工具组', exact: true });
+  await expect(page.locator('dialog[open]')).toHaveCount(1);
   await groups.getByRole('checkbox', { name: '知识读取', exact: true }).check();
   await groups.getByRole('checkbox', { name: '材料读取', exact: true }).check();
   await groups.getByRole('button', { name: '完成', exact: true }).click();

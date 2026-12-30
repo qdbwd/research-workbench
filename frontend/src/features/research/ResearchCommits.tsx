@@ -187,7 +187,7 @@ function CompareCommits({ base, branches, branch, initial, refresh, onAdopt }: {
     const classes = 'min-w-0 w-full [&>button]:min-w-0 [&>button]:w-full [&>button]:rounded-[10px] [&>button]:text-[12.5px]';
     return <div className="grid min-w-0 gap-1.5">
       <span className="text-xs font-semibold text-muted">{label}（分支 / 提交）</span>
-      <div className="grid min-w-0 grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-2">
+      <div className="grid min-w-0 grid-cols-1 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-2">
         <Select className={classes} aria-label={label.slice(0, 2) + '分支'} value={selection.branchId}
           onValueChange={(branchId) => {
             const item = branches.find((entry) => entry.id === branchId);

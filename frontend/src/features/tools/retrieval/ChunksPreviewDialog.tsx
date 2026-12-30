@@ -53,7 +53,8 @@ export function ChunksPreviewDialog({ asset, revision, canEmbed, onChange, onClo
       <Link className="button button-secondary button-compact mr-auto" to={originalPath(asset)}>
         {asset.asset_kind === 'knowledge' ? '前往原文编辑 →' : '查看来源原文 →'}
       </Link>
-      <button className={secondaryClass} disabled={busy || !canEmbed || !data} onClick={() => void reindex()}>单篇重算向量</button>
+      {(busy || !canEmbed || !data) && <small id="chunk-index-reason" className="text-muted">{busy?'正在处理当前操作。':!data?'正在读取文档分块。':'需要先配置并启用可用的嵌入服务。'}</small>}
+      <button className={secondaryClass} aria-describedby={busy || !canEmbed || !data?'chunk-index-reason':undefined} disabled={busy || !canEmbed || !data} onClick={() => void reindex()}>单篇重算向量</button>
       <button className={primaryClass} disabled={busy} onClick={onClose}>关闭</button>
     </>}>
     <div className="shrink-0 border-b border-line bg-[#fafcfa] px-5 py-2.5 text-xs">
@@ -84,7 +85,7 @@ export function ChunksPreviewDialog({ asset, revision, canEmbed, onChange, onClo
             <strong className="text-ink">块 #{offset + idx + 1}</strong>
             <span className="font-mono">[{item.start}, {item.end})</span>
             <span>{item.char_count} 字符{item.page !== null ? ` · 第 ${item.page} 页` : ''}</span>
-            <span className={`rounded px-1.5 py-0.5 ${item.vector_status === 'ready' ? 'bg-[#e3f1e8] text-brand' : 'bg-canvas'}`}>
+            <span className={`rounded px-1.5 py-0.5 ${item.vector_status === 'ready' ? 'bg-[#eef5f2] text-brand' : 'bg-canvas'}`}>
               {vectorLabel[item.vector_status]}{item.dimensions ? ` · ${item.dimensions} 维` : ''}
             </span>
           </div>

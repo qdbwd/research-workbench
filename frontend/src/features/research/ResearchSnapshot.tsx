@@ -125,7 +125,7 @@ export function SnapshotContent({ snapshot, taskTitle, preview = false, accepted
       `${snapshot.experiments.filter((item) => item.status === 'completed').length} 项完成 · ${snapshot.experiments.filter((item) => item.status === 'awaiting_approval').length} 待审`,
       `${snapshot.material_refs.length} 份资料 · ${accepted.size} 已验收`,
     ]} />
-    <section className="grid gap-1.5 rounded-[10px] border border-line bg-canvas px-3 py-2.5 text-[12.5px]">
+    <section className="grid gap-1.5 border-l border-line pl-3 py-2.5 text-[12.5px]">
       <h3 className="m-0 font-semibold text-brand">{dimensions[0]}快照</h3>
       <dl className="m-0 grid gap-1">
         {snapshotFields(state).filter(({ field, value }) => briefValue(field, value) !== '').map(({ field, label, value }) =>
@@ -134,14 +134,14 @@ export function SnapshotContent({ snapshot, taskTitle, preview = false, accepted
           </div>)}
       </dl>
     </section>
-    <div className="rounded-[10px] border border-line bg-canvas px-3 py-2.5">
+    <div className="border-l border-line pl-3 py-2.5">
       <h3 className="mb-2 mt-0 text-[12.5px] font-semibold text-brand">{dimensions[1]}（{snapshot.map.nodes.length} 项）</h3>
       <ResearchCommitMap map={snapshot.map} taskTitle={taskTitle} nodeActions={onAdopt ? (_, node) => node &&
         <Button type="button" variant="secondary" compact onClick={() => onAdopt(node)}>从此快照采纳节点</Button> : undefined} />
     </div>
     <div className="grid gap-2.5 md:grid-cols-2">
       {([['experiments'], ['material_refs', 'knowledge_refs', 'deliveries']] as AssetKind[][]).map((kinds, index) =>
-        <section key={kinds[0]} className="grid content-start gap-2 rounded-[10px] border border-line bg-canvas px-3 py-2.5 text-[12.5px]">
+        <section key={kinds[0]} className="grid content-start gap-2 border-l border-line pl-3 py-2.5 text-[12.5px]">
           <h3 className="m-0 font-semibold text-brand">{dimensions[index + 2]}</h3>
           {kinds.map((kind) => snapshot[kind].length ? <ul key={kind} aria-label={`固定${assetLabels[kind]}`} className="m-0 grid gap-1 pl-4">
             {snapshot[kind].map((item) => <li key={assetIdentity(item)} className="min-w-0 [overflow-wrap:anywhere]">

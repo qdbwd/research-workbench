@@ -69,7 +69,7 @@ function statusBadgeClass(status: string) {
   if (status === 'awaiting_acceptance' || status === 'paused') {
     return 'bg-[#fef3c7] text-[#b45309] border-[#fde68a]';
   }
-  if (status === 'completed') return 'bg-[#e3f1e8] text-[#185940] border-[#b9d8c0]';
+  if (status === 'completed') return 'bg-[#eef5f2] text-[#185940] border-[#b9d8c0]';
   return 'bg-canvas text-control border-line';
 }
 
@@ -431,11 +431,13 @@ function RenameBranchDialog({
 
 function CurrentResearch({
   loaded,
+  refreshing,
   defaultTab = 'brief',
   onDeleted,
   onRefresh,
 }: {
   loaded: ResearchTask;
+  refreshing: boolean;
   defaultTab?: ResearchTab;
   onDeleted: (name: string) => void;
   onRefresh: () => void;
@@ -458,15 +460,27 @@ function CurrentResearch({
   const draftRequest = useRef<string | null>(null);
   const branchMenuRef = useRef<HTMLDivElement>(null);
   const branchTriggerRef = useRef<HTMLButtonElement>(null);
+  const switchingBranch = useRef<string | null>(null);
+  const [pendingBranch,setPendingBranch] = useState<string | null>(null);
+  useEffect(()=>{
+    if(switchingBranch.current===params.get('branch'))switchingBranch.current=null;
+    if(pendingBranch && pendingBranch===params.get('branch'))setPendingBranch(null);
+  },[params,pendingBranch]);
   const draftBusy = draftSubmitting || draftRun !== null;
+  const [settingsNotice, setSettingsNotice] = useState('');
   const [draftNotice, setDraftNotice] = useState('');
   const [draftError, setDraftError] = useState('');
 
   // 丢失旧响应后重放可能返回较早的回执；仅同分支按版本号比较，防止切换分支串态。
   const task = observed && isNewerResearchTask(observed, loaded) ? observed : loaded;
   const viewedBranchId = task.viewed_branch_id ?? task.head.branch_id ?? task.write_branch_id ?? task.main_branch_id;
-  const pilot=usePilot(task.id,viewedBranchId,task.head.id+':'+workspaceVersion);
-  useAutopilotUpdates(task.id, viewedBranchId, isCompanionWindow() ? undefined : onRefresh);
+  const requestedBranch=params.get('branch');
+  // 路由更新可能延后提交（例如删除当前分支后目录先刷新）。
+  // 从选择新分支的意图开始，就停止旧分支推进读取，而不等 URL 改变。
+  const targetBranch=pendingBranch ?? requestedBranch;
+  const pilotBranch=refreshing || (targetBranch && targetBranch!==viewedBranchId) ? undefined : viewedBranchId;
+  const pilot=usePilot(task.id,pilotBranch,task.head.id+':'+workspaceVersion);
+  useAutopilotUpdates(task.id, pilotBranch, isCompanionWindow() ? undefined : onRefresh);
   const ps=pilot.data?.plan_status??task.head.state.plan_status,ap=pilot.data?.active_session;
   const awaitingPlan = ps === 'planning' || ps === 'revision_pending';
   const ver = Math.max(pilot.data?.plan_version ?? 0, task.head.state.plan_version ?? 0);
@@ -521,6 +535,8 @@ function CurrentResearch({
   }
 
   function selectBranch(branchId: string) {
+    switchingBranch.current=branchId;
+    setPendingBranch(branchId);
     setBranchMenuOpen(false);
     setObserved(null);
     setParams(
@@ -660,7 +676,7 @@ function CurrentResearch({
             <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
               <BackLink to="/research" className="button-compact rounded-full">返回研发工作台</BackLink>
               <span role="status" className={`rounded-full border px-2.5 py-0.5 font-medium ${statusBadgeClass(task.status)}`}>
-                {task.status === 'open' ? '进行中' : researchStatuses[task.status] ?? task.status}
+                {researchStatuses[task.status] ?? '状态待确认'}
               </span>
               {(ps&&ps!=='legacy'||ap)&&<span className="rounded-full border border-line px-2 py-0.5 text-control">{planState}</span>}
               {/* 顶栏全局分支切换下拉（联动全部 5-Tab） */}
@@ -897,7 +913,7 @@ function CurrentResearch({
             <strong>{planState}</strong><span>计划基线：{planBaseline}</span>
             {pilot.data&&<span className="tabular-nums">必答议题：{pilot.data.required_progress.done} / {pilot.data.required_progress.total} 已解决</span>}
             {ap&&<><span>待拍板 {ap.pending_decisions.length} 项 · 待审草稿 {ap.async_ledger.filter(x=>x.kind==='knowledge_draft').length} 份</span><span>检查点档位：{profileNames[ap.checkpoint_profile]}</span></>}
-            {pilot.error&&<ErrorBox message={pilot.error}/>}<div className="flex flex-wrap items-center gap-2">{activeBranchConvId&&<Link to={'/chat/'+encodeURIComponent(activeBranchConvId)}>{awaitingPlan?'返回对话审阅提案':'管理待拍板与续跑'}</Link>}<DefaultPrompts/></div></div></WorkbenchPanel>
+            {pilot.error&&<ErrorBox message={pilot.error}/>}<div className="flex flex-wrap items-center gap-2">{activeBranchConvId&&<Link to={'/chat/'+encodeURIComponent(activeBranchConvId)}>{awaitingPlan?'返回对话审阅提案':'管理待拍板与续跑'}</Link>}<DefaultPrompts onNotice={setSettingsNotice}/>{settingsNotice&&<p role="status" className="text-xs text-brand">{settingsNotice}</p>}</div></div></WorkbenchPanel>
             <WorkbenchPanel title="工作区与提交状态">
               <dl className="m-0 grid gap-2 text-xs">
                 <div className="flex justify-between gap-2"><dt className="text-muted">查看分支</dt>
@@ -940,7 +956,12 @@ function CurrentResearch({
           onDeleted={onDeleted}
           onSelectBranch={selectBranch}
           startSave={params.get('action') === 'save'}
-          onRefresh={onRefresh}
+          onRefresh={() => {
+            // selectBranch 已发起 URL 切换时，由新地址的 useResource 自动读取。
+            // 不能在 router 提交前先递增旧地址的刷新版本，尤其是刚删除的分支。
+            if(switchingBranch.current && switchingBranch.current!==params.get('branch'))return;
+            onRefresh();
+          }}
           onChanged={(next) => {
             remember(next);
             onRefresh();
@@ -1063,6 +1084,7 @@ export function ResearchPage({ defaultTab = 'brief' }: { defaultTab?: ResearchTa
           onDeleted={(name) => setDeleted({ taskId: taskId!, name })}
           key={task.data.id}
           loaded={task.data}
+          refreshing={task.loading}
           defaultTab={defaultTab}
           onRefresh={refresh}
         />

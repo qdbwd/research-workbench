@@ -50,7 +50,7 @@ test('optional memory categories support manual management and retain text after
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: screenshotRoot + '/categories-mobile.png' });
   await renamed.getByRole('button', { name: '删除类别', exact: true }).click();
-  const confirm = page.getByRole('dialog', { name: '删除类别“技术讲解”？', exact: true });
+  const confirm = page.getByRole('alert').filter({ hasText: '删除类别“技术讲解”？' });
   await expect(confirm.getByText(/1 条记忆将移到“未分类”/)).toBeVisible();
   await confirm.getByRole('button', { name: '删除类别并保留记忆', exact: true }).click();
   await expect(confirm).toHaveCount(0);

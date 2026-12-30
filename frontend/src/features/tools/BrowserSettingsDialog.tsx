@@ -161,7 +161,7 @@ export function BrowserSettingsDialog({ initial, onClose, onSaved }: {
         </p>
         <fieldset className="m-0 min-w-0 border-0 p-0">
           <legend className="mb-2 font-semibold">默认浏览器模式</legend>
-          <div className="grid grid-cols-1 gap-3 min-[640px]:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             {modes.map((item) => (
               <label key={item.id}
                 className={`m-0 flex min-w-0 cursor-pointer flex-row items-start gap-2 rounded-xl border p-3.5 font-normal
@@ -214,8 +214,8 @@ export function BrowserSettingsDialog({ initial, onClose, onSaved }: {
             <strong>内置 7 个取证工具与使用边界</strong>
             <span className="rounded-full border border-[#cde0d8] bg-[#eef5f2] px-2 py-0.5 text-[11px] font-medium text-brand">仅主智能体可用 · 点击须来自最新观察</span>
           </div>
-          <ul className="m-0 grid list-none gap-2 p-0 text-xs min-[640px]:grid-cols-2">
-            {tools.map(([name, description]) => <li key={name} className={`rounded-lg border border-line bg-white px-3 py-2 ${name === 'browser_close' ? 'min-[640px]:col-span-2' : ''}`}>
+          <ul className="m-0 grid list-none gap-2 p-0 text-xs md:grid-cols-2">
+            {tools.map(([name, description]) => <li key={name} className={`rounded-lg border border-line bg-white px-3 py-2 ${name === 'browser_close' ? 'md:col-span-2' : ''}`}>
               <strong className="font-mono text-brand">{name}</strong>
               <div className="mt-0.5 text-muted">{description}</div>
             </li>)}

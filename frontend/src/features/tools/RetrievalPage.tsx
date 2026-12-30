@@ -83,12 +83,12 @@ export function RetrievalPage() {
           className={`rounded-lg px-3 py-1.5 ${tab === value ? 'bg-brand text-white' : 'text-control hover:bg-canvas'}`}
           onClick={() => setParams(value === 'docs' ? {} : { tab: value })}>{label}</button>)}
       </div>
-      {web ? guide.trigger : notice && <p role="status" className="m-0 rounded-lg bg-[#e3f1e8] px-3 py-1.5 text-xs text-brand">{notice}</p>}
+      {web ? guide.trigger : notice && <p role="status" className="m-0 rounded-lg bg-[#eef5f2] px-3 py-1.5 text-xs text-brand">{notice}</p>}
     </div>
     {web ? guide.panel : <>
     <ErrorBox message={status.error || groups.error || error} />
     {status.loading && !data && <Loading />}
-    {data && <section aria-label="向量索引概览" className="mb-4 grid gap-3 min-[640px]:grid-cols-2 lg:grid-cols-4">
+    {data && <section aria-label="向量索引概览" className="mb-4 grid gap-3 md:grid-cols-2 lg:grid-cols-4">
       <div className={statClass}>
         <div className="text-xs text-muted">当前生效模式</div>
         <div className="mt-1.5 break-words text-sm font-semibold">{modeLabel[data.effective_mode]}</div>
@@ -113,11 +113,12 @@ export function RetrievalPage() {
           <span>异步向量化队列</span>
           {((queue?.failed ?? 0) + (queue?.ephemeral_failed ?? 0)) > 0 && (
             <Button type="button" variant="danger" compact
-              disabled={busy || !canEmbed} onClick={() => void retryFailed()}>
+              aria-describedby={busy || !canEmbed?'failed-index-reason':undefined} disabled={busy || !canEmbed} onClick={() => void retryFailed()}>
               重试失败 ({(queue?.failed ?? 0) + (queue?.ephemeral_failed ?? 0)})
             </Button>
           )}
         </div>
+        {(busy || !canEmbed) && <small className="text-muted" id="failed-index-reason">{busy?'正在处理当前操作。':'需要先配置并启用可用的嵌入服务。'}</small>}
         <div className="mt-1.5 text-xs font-semibold">{queue?.pending ?? 0} 待索引 · {queue?.indexing ?? 0} 索引中 · {queue?.failed ?? 0} 失败</div>
         <div className="mt-0.5 text-[11px] text-muted">
           {queue?.ephemeral_failed

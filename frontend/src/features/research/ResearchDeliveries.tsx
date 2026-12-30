@@ -1,3 +1,4 @@
+import { formatDateTime } from '../../shared/utils/datetime';
 import { EvaluationHistory } from './EvaluationHistory';
 import { isCompanionWindow } from '../../shared/companion/bridge';
 import { useWorkspace } from '../../shared/state/workspace';
@@ -25,6 +26,8 @@ type Delivery = {
   status: string;
   drain_state: string;
   acceptance_commit_id?: string | null;
+  acceptance_commit_short_hash?: string | null;
+  acceptance_commit_number?: number | null;
   knowledge_draft_id?: string | null;
   evidence: MapEvidence[];
   blockers: { kind: string; id: string; status: string }[];
@@ -55,8 +58,8 @@ function exportMarkdown(delivery: Delivery) {
     .map(([label, value]) => '## ' + label + '\n\n' + value);
   const activeEvidence = delivery.evidence.filter((item) => item.available && Boolean(item.url));
   if (activeEvidence.length) {
-    body.push('## 固定证据\n\n' + activeEvidence.map((item) =>
-      '- [' + (item.title ?? '固定证据').replace(/[[\]]/g, '') + '](' + item.url + ')',
+    body.push('## 固定依据\n\n' + activeEvidence.map((item) =>
+      '- [' + (item.title ?? '固定依据').replace(/[[\]]/g, '') + '](' + item.url + ')',
     ).join('\n'));
   }
   return '# ' + delivery.content.title + '\n\n' + body.join('\n\n') + '\n';
@@ -255,20 +258,20 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, onSelectBranch, re
   const draftLink = effectiveDraftId ? '/knowledge/reviews/' + encodeURIComponent(effectiveDraftId) : null;
 
   const git = task.workbench?.git;
-  const milestone = git?.latest_commit_id === selected.acceptance_commit_id && git?.latest_commit_short_hash
+  const milestone = selected.acceptance_commit_short_hash ? "#"+selected.acceptance_commit_short_hash : selected.acceptance_commit_number != null ? "C"+selected.acceptance_commit_number : git?.latest_commit_id === selected.acceptance_commit_id && git?.latest_commit_short_hash
     ? `#${git.latest_commit_short_hash}`
     : git?.latest_commit_id === selected.acceptance_commit_id && git?.latest_commit_number
       ? 'C' + git.latest_commit_number
       : null;
 
-  // 按 source_version_id 严格去重锚定资料；仅保留活跃且可读的固定证据摘录并按标题归组，避免已退役旧项刷屏。
+  // 按 source_version_id 严格去重锚定资料；仅保留活跃且可读的固定依据摘录并按标题归组，避免已退役旧项刷屏。
   const uniqueMaterials = Array.from(
     new Map(selected.content.materials.map((item) => [item.source_version_id, item])).values(),
   );
   const activeEvidence = selected.evidence.filter((item) => item.available && Boolean(item.url));
   const evidenceGroups = Array.from(
     activeEvidence.reduce((map, item) => {
-      const title = item.title ?? '固定证据';
+      const title = item.title ?? '固定依据';
       const list = map.get(title) ?? [];
       list.push(item);
       map.set(title, list);
@@ -298,11 +301,11 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, onSelectBranch, re
           {draftLink ? <Link className="button button-secondary text-xs" to={draftLink}>审阅知识草稿 ↗</Link>
             : <Button className="button-secondary text-xs text-brand" disabled={!accepted || busy}
               onClick={() => void createDraft()}><Sparkles size={13} /> 转为知识库草稿</Button>}
-          {accepted && (
-            <Button className="text-xs" disabled={!canRestart} title={restartDisabledReason} onClick={() => { setError(''); setExit('restart'); }}>
+          {accepted && (<>
+            <Button variant="secondary" className="text-xs" aria-describedby={!canRestart?"restart-"+selected.id:undefined} disabled={!canRestart} title={restartDisabledReason} onClick={() => { setError(''); setExit('restart'); }}>
               <GitFork size={13} aria-hidden="true" /> 基于本次验收开启新一轮
-            </Button>
-          )}
+            </Button>{!canRestart && <small id={'restart-'+selected.id} className="text-muted">{restartDisabledReason}</small>}
+          </>)}
         </div>
       </div>
       <div className="flex flex-wrap gap-2">
@@ -332,7 +335,7 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, onSelectBranch, re
 
     {!exit && <ErrorBox message={error} />}
     {notice && <p role="status" className="m-0 rounded-xl border border-[#cde0d8] bg-[#eef5f2] p-3 text-xs text-brand">
-      {notice} {draftLink && <Link to={draftLink} className="button button-compact ml-2 text-xs">前往审阅草稿 ↗</Link>}
+      {notice} {draftLink && <Link to={draftLink} className="button button-secondary button-compact ml-2 text-xs">前往审阅草稿 ↗</Link>}
     </p>}
     <EvaluationHistory key={selected.id} task={task.id} branch={selected.branch_id} delivery={selected.id}/>
     {sections(selected).filter(([, value]) => value).map(([label, value]) => <section key={label}
@@ -343,7 +346,7 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, onSelectBranch, re
       </div>
     </section>)}
     {(evidenceGroups.length > 0 || uniqueMaterials.length > 0) && (
-      <section className="grid gap-3 rounded-xl border border-line p-3.5" aria-label="固定证据与资料">
+      <section className="grid gap-3 rounded-xl border border-line p-3.5" aria-label="固定依据与资料">
         {uniqueMaterials.length > 0 && (
           <div>
             <h3 className="m-0 mb-2 text-xs font-semibold text-brand">
@@ -362,7 +365,7 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, onSelectBranch, re
         {evidenceGroups.length > 0 && (
           <div className={uniqueMaterials.length > 0 ? 'border-t border-line pt-3' : ''}>
             <h3 className="m-0 mb-2 text-xs font-semibold text-ink">
-              固定证据摘录（按资料归组计数 · 点开看具体段落）
+              固定依据摘录（按资料归组计数 · 点开看具体段落）
             </h3>
             <div className="flex flex-wrap gap-1.5">
               {evidenceGroups.map(([title, items]) => {
@@ -375,6 +378,7 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, onSelectBranch, re
                     variant="secondary"
                     compact
                     aria-expanded={single ? undefined : isOpen}
+                    aria-describedby={single && !(single.available && single.url) ? "delivery-evidence-unavailable" : undefined}
                     disabled={single ? !(single.available && single.url) : false}
                     className={`rounded-full text-xs ${isOpen ? 'border-[#cde0d8] bg-[#eef5f2] text-brand' : ''}`}
                     onClick={event => {
@@ -393,6 +397,7 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, onSelectBranch, re
                 );
               })}
             </div>
+            {evidenceGroups.some(([, rows]) => rows.some(row => !(row.available && row.url))) && <p id="delivery-evidence-unavailable" className="m-0 mt-1 text-xs text-muted">部分摘录原文当前不可用。</p>}
             {expandedEvidenceGroup && (() => {
               const items = evidenceGroups.find(([title]) => title === expandedEvidenceGroup)?.[1] ?? [];
               if (!items.length) return null;
@@ -404,6 +409,7 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, onSelectBranch, re
                       type="button"
                       variant="secondary"
                       compact
+                      aria-describedby={!(item.available && item.url) ? "delivery-evidence-unavailable" : undefined}
                       disabled={!(item.available && item.url)}
                       className="justify-start text-left text-xs"
                       onClick={event => {
@@ -448,9 +454,10 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, onSelectBranch, re
         <label className="m-0 grid gap-1 text-xs font-semibold">修订要求
           <textarea rows={3} maxLength={1000} required value={reason} onChange={(event) => setReason(event.target.value)} />
         </label>
+        {!reason.trim() && <small id="delivery-revision-reason" className="text-muted">请先填写修订要求。</small>}
         <div className="flex flex-wrap justify-end gap-2">
           <Button type="button" className="button-secondary text-xs" onClick={() => setRevise(false)}>取消</Button>
-          <Button type="submit" className="button-secondary text-xs text-danger" disabled={busy || !reason.trim()}>提交修订要求并解锁研发</Button>
+          <Button type="submit" className="button-secondary text-xs text-danger" aria-describedby={!reason.trim() ? "delivery-revision-reason" : undefined} disabled={busy || !reason.trim()}>提交修订要求并解锁研发</Button>
         </div>
       </form>}
     </section>}
@@ -461,7 +468,7 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, onSelectBranch, re
         : <Button className="button-secondary text-xs text-brand" disabled={busy} onClick={() => void createDraft()}>
           <Sparkles size={14} aria-hidden="true" /> 一键转为知识库草稿
         </Button>}
-      <Button className="text-xs" disabled={!canRestart} title={restartDisabledReason} onClick={() => { setError(''); setExit('restart'); }}>
+      <Button variant="secondary" className="text-xs" aria-describedby={!canRestart?"restart-"+selected.id:undefined} disabled={!canRestart} title={restartDisabledReason} onClick={() => { setError(''); setExit('restart'); }}>
         <GitFork size={14} aria-hidden="true" /> 基于本次验收开启新一轮研发
       </Button>
       <Button className="button-secondary text-xs" onClick={() => downloadMarkdown(selected)}><Download size={13} /> 下载 .md</Button>
@@ -478,7 +485,7 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, onSelectBranch, re
     </Dialog>}
     {exit === 'restart' && canRestart && <Dialog title="基于本次验收开启新一轮研发" busy={busy} onClose={closeExit} footer={<>
       <Button className="button-secondary" onClick={closeExit} disabled={busy}>取消</Button>
-      <Button type="submit" form={formId} disabled={busy || !branchName.trim()}>
+      <Button type="submit" form={formId} aria-describedby={!branchName.trim() ? "delivery-restart-name" : undefined} disabled={busy || !branchName.trim()}>
         {busy ? '正在处理…' : branchCreated ? '重试开启新一轮' : '创建分支并开启新一轮'}
       </Button>
     </>}>
@@ -487,6 +494,7 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, onSelectBranch, re
           <input value={branchName} maxLength={100} required autoFocus disabled={busy || branchCreated}
             onChange={(event) => setBranchName(event.target.value)} />
         </label>
+        {!branchName.trim() && <small id="delivery-restart-name" className="text-muted">请填写新分支名称。</small>}
         {branchCreated && <p role="status" className="text-sm text-control">分支已创建，点击重试继续开启新一轮</p>}
       </form>
       <ErrorBox message={error} />
@@ -530,6 +538,7 @@ export function EmbeddedResearchDeliveries({ task, branchId, onSelectBranch, onC
         {!selected && <Select.Option value="">选择一份成果</Select.Option>}
         {items.map((row) => <Select.Option key={row.id} value={row.id}>
           {row.content.title} · {row.branch_name} · {statuses[row.status] ?? row.status}
+        {row.created_at && ' · '+formatDateTime(row.created_at)}
         </Select.Option>)}
       </Select>
     </div>}

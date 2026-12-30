@@ -1,3 +1,5 @@
+import { displayKind } from '../../shared/utils/labels';
+import { formatTime } from '../../shared/utils/datetime';
 import { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { ChevronDown, ChevronRight } from 'lucide-react';
@@ -238,7 +240,7 @@ export function TaskActivity({ run, refreshKey }: { run: Run; refreshKey: string
                           {source.title}
                         </Link>
                         <span className="ml-2 rounded bg-white px-1.5 py-0.5 text-[11px] text-muted">
-                          {source.kind}
+                          {displayKind(source.kind,'参考来源')}
                         </span>
                       </div>
                       <div className="flex shrink-0 items-center gap-2 text-xs">
@@ -253,7 +255,7 @@ export function TaskActivity({ run, refreshKey }: { run: Run; refreshKey: string
                   <div key={shot.id}
                     className="flex flex-wrap items-center justify-between gap-2 border-b border-line py-2 last:border-0 text-xs">
                     <span className="text-control">
-                      截图 #{idx + 1} · {new Date(shot.created_at).toLocaleTimeString()}
+                      截图 #{idx + 1} · {formatTime(shot.created_at)}
                     </span>
                     <BrowserScreenshotButton runId={run.id} artifactId={shot.id} />
                   </div>
@@ -288,9 +290,9 @@ export function TaskActivity({ run, refreshKey }: { run: Run; refreshKey: string
                 </div>
                 {tools.length > 0 && <div className="flex flex-wrap items-center gap-1.5">
                   {errors > 0 && <div role="group" aria-label="工具活动筛选" className="flex rounded-lg bg-canvas p-0.5">
-                    <Button className="small text-xs" variant={errorsOnly ? 'secondary' : 'primary'}
+                    <Button className="small text-xs" variant="secondary" data-segment=""
                       aria-pressed={!errorsOnly} onClick={() => setErrorsOnly(false)}>全部</Button>
-                    <Button className="small text-xs" variant={errorsOnly ? 'primary' : 'secondary'}
+                    <Button className="small text-xs" variant="secondary" data-segment=""
                       aria-pressed={errorsOnly} onClick={() => setErrorsOnly(true)}>仅出错</Button>
                   </div>}
                   <Button className="small button-secondary text-xs" onClick={() => setNewestFirst((value) => !value)}>
@@ -328,7 +330,7 @@ export function TaskActivity({ run, refreshKey }: { run: Run; refreshKey: string
                         </div>
                         <div className="col-start-3 flex flex-wrap gap-2 tabular-nums text-muted md:col-start-auto">
                           {tool.duration_ms != null && <span>{formatDuration(tool.duration_ms)}</span>}
-                          <time dateTime={tool.created_at}>{new Date(tool.created_at).toLocaleTimeString()}</time>
+                          <time className="tabular-nums" dateTime={tool.created_at}>{formatTime(tool.created_at)}</time>
                         </div>
                       </button>
                       {tool.error && !isOpen && (

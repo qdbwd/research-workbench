@@ -10,7 +10,7 @@ test('无消息的会话就地导入保留未发送输入并直接进入材料�
   const input = page.getByRole('textbox', { name: '发送给研发助手的消息' });
   await input.fill('这段文字尚未发送');
   await page.getByRole('button', { name: '更多设置与材料', exact: true }).click();
-  await page.getByRole('menuitem', { name: '文件和文件夹' }).click();
+  await page.getByRole('menuitem', { name: '关联材料' }).click();
   await page.getByRole('button', { name: '导入材料', exact: true }).click();
   const importer = page.getByRole('dialog', { name: '导入材料', exact: true });
   await importer.getByRole('button', { name: '粘贴文本', exact: true }).click();
@@ -32,7 +32,7 @@ test('无消息的会话就地导入保留未发送输入并直接进入材料�
   expect(libraryRow).toBeTruthy();
   expect(libraryRow.tags ?? []).not.toContain('聊天导入');
   expect(await (await request.get(`/api/conversations/${id}/messages`)).json()).toEqual([]);
-  const picker = page.getByRole('dialog', { name: '文件和文件夹' });
+  const picker = page.getByRole('dialog', { name: '关联材料' });
   await expect(picker.getByRole('checkbox', { name: /导入前尚未发送/ })).toBeChecked();
   await picker.getByRole('button', { name: '确定（1）' }).click();
   await expect(page).toHaveURL((url) => url.pathname === `/chat/${id}`);
@@ -66,7 +66,7 @@ test('会话导入材料直接归属材料库并跨会话立即可用，无冗�
   const other = await (await request.post('/api/conversations', { data: { title: '另一个会话可用' } })).json();
   await page.goto(`/chat/${other.id}`);
   await page.getByRole('button', { name: '更多设置与材料', exact: true }).click();
-  await page.getByRole('menuitem', { name: '文件和文件夹' }).click();
-  await expect(page.getByRole('dialog', { name: '文件和文件夹' })
+  await page.getByRole('menuitem', { name: '关联材料' }).click();
+  await expect(page.getByRole('dialog', { name: '关联材料' })
     .getByRole('checkbox', { name: /本次讨论附件/ })).toBeVisible();
 });

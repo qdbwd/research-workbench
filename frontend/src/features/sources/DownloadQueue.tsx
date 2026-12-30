@@ -10,6 +10,7 @@ import {
   active,
   bytes,
   categories,
+  downloadErrorLabel,
   ongoing,
   providers,
   queue,
@@ -226,6 +227,8 @@ type Props = {
 export function DownloadQueue({ data, download, tell, jump, sources }: Props) {
   const [domain, scope] = useState('all'),
     [status, filter] = useState('all');
+  const [clearing, setClearing] = useState(false);
+  const action = useAction();
   const { jobs, list, reason } = data;
   const rows = jobs.filter(
     (j) =>
@@ -239,18 +242,32 @@ export function DownloadQueue({ data, download, tell, jump, sources }: Props) {
   );
   return (
     <>
-      <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2.5">
-        <strong className="text-sm tabular-nums">下载队列与审批（{jobs.length}）</strong>
+      <section aria-label="下载队列操作" className="mb-3.5 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="min-w-0 space-y-1">
+          <strong className="block text-sm tabular-nums">下载队列与审批（{jobs.length}）</strong>
+          <p className="m-0 text-xs text-muted">
+            删除历史记录不会影响已入库的阅读材料或数据与模型资产。
+            {!jobs.some(j => !ongoing(j)) && <span id="download-terminal-reason"> 暂无已结束记录可清空。</span>}
+          </p>
+        </div>
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
         <Link
           className="button button-secondary button-compact max-md:min-h-9"
           to="/system?tab=integrations#download-policy"
         >
           白名单与配额策略 ↗
         </Link>
-        <span className="text-xs text-muted">
-          删除历史记录不会影响已入库的阅读材料或数据与模型资产
-        </span>
-      </div>
+        <Button compact variant="secondary" disabled={!jobs.some(j => !ongoing(j)) || action.busy}
+          aria-describedby={!jobs.some(j => !ongoing(j)) ? 'download-terminal-reason' : undefined}
+          onClick={()=>setClearing(true)}>清空已结束记录</Button>
+        </div>
+      </section>
+        {clearing && <Dialog title="清空已结束记录？" confirmation busy={action.busy} onClose={()=>setClearing(false)}
+          footer={<><Button variant="secondary" disabled={action.busy} onClick={()=>setClearing(false)}>取消</Button>
+            <Button variant="danger" disabled={action.busy} onClick={()=>void action.run(signal=>send<{deleted:number}>(queue+'/clear-terminal',undefined,'POST',signal), result=>{
+              setClearing(false); data.reload(); tell('已清空 '+result.deleted+' 条记录。');
+            })}>确认清空</Button></>}>
+          <p>此操作不可撤销。等待审批与进行中的任务、已保存的材料和计算资产均会保留。</p><ErrorBox message={action.error}/></Dialog>}
       <div className="mb-3.5 flex flex-wrap items-center gap-2">
         <Chips
           label="按目标分区筛选"
@@ -345,7 +362,7 @@ export function DownloadQueue({ data, download, tell, jump, sources }: Props) {
                   {active(j) && <Progress job={j} />}
                   {(j.error_message || j.error_code) && (
                     <div className="mt-1.5 text-xs text-danger">
-                      原因：{j.error_message || j.error_code}
+                      原因：{j.error_message && /[\u4e00-\u9fff]/.test(j.error_message) ? j.error_message : downloadErrorLabel(j.error_code)}
                     </div>
                   )}
                   {j.rejection_reason && (

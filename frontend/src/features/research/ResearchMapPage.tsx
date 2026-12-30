@@ -308,8 +308,8 @@ function ResearchMapScreen({ taskId, branchId, activeConversationId, activeConve
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex gap-0.5 rounded-lg border border-line bg-canvas p-0.5" role="group" aria-label="地图视图">
-            <Button type="button" className={view === 'tree' ? 'button-compact' : 'button-secondary button-compact'} aria-pressed={view === 'tree'} onClick={() => setView('tree')}>列表树</Button>
-            <Button type="button" className={view === 'graph' ? 'button-compact' : 'button-secondary button-compact'} aria-pressed={view === 'graph'} onClick={() => setView('graph')}>导图视图</Button>
+            <Button type="button" variant="secondary" compact className="segmented" aria-pressed={view === 'tree'} onClick={() => setView('tree')}>列表树</Button>
+            <Button type="button" variant="secondary" compact className="segmented" aria-pressed={view === 'graph'} onClick={() => setView('graph')}>导图视图</Button>
           </div>
           {fixed && <>
             {map.data?.branch_id &&
@@ -370,7 +370,7 @@ function ResearchMapScreen({ taskId, branchId, activeConversationId, activeConve
       </div>}
       {selected && <div className={preview.active && !preview.narrow ? 'min-w-0' : 'min-w-0 lg:max-h-[calc(100dvh-13rem)] lg:overflow-y-auto scrollbar-subtle'}>
       <WorkbenchPanel title="主题详情">
-          <div className="sticky top-0 z-10 mb-3 flex flex-wrap items-center gap-1.5 rounded-lg border border-line bg-white p-2">
+          <div className="lg:sticky lg:top-0 z-10 mb-3 flex flex-wrap items-center gap-1.5 rounded-lg border border-line bg-white p-2">
             {!fixed && !inline && <>
               {editable && <Select aria-label="快捷修改主题状态" value={selected.status} disabled={statusSaving || map.loading || task.loading}
                 onValueChange={(status) => void quickStatus(status as ResearchNode['status'])}>

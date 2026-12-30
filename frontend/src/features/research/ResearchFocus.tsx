@@ -17,19 +17,19 @@ const descriptions: Record<ResearchPhase, string> = {
 const stageNumbers = ['①', '②', '③', '④'];
 const promptInfo: Record<ResearchPhase, { meta: string; summary: string }> = {
   exploration: {
-    meta: '内置模板参考 open_deep_research clarify_with_user & write_research_brief',
+    meta: '澄清目标与约束',
     summary: '帮用户从模糊诉求重建真实目标、硬约束与验收标准；先查已有材料再提问（最多聚焦决定方向的 1–3 个问题）；简报成型且建好初始问题骨架后自动推进至调研拆解。',
   },
   investigation: {
-    meta: '内置模板参考 Anthropic Multi-Agent Effort Scaling / 委派纪律 + open_deep_research + deep-research',
-    summary: '将主目标拆为正交子议题写入研究地图；按复杂度执行 Effort Scaling 与精准子智能体并行委派；坚持先宽后深、一手原文优先，每获关键事实立即沉淀固定证据。',
+    meta: '按问题范围组织调研工作',
+    summary: '将主目标拆为正交子议题写入研究地图；按任务复杂度分配投入并精准委派子智能体；坚持先宽后深、一手原文优先，每获关键事实立即沉淀固定依据。',
   },
   validation: {
-    meta: '内置模板参考 Anthropic 核查原则 + DeerFlow Phase 3 + 本仓不可读片段与实验规范',
+    meta: '核查材料与实验结论',
     summary: '中立客观地对核心结论做交叉核对与边界检验（既可证实也可证伪）；主动排查反例、版本前提与代价风险；区分「不可读片段」与「原文未提及」；必要时发起最小可判别实验。',
   },
   synthesis: {
-    meta: '内置模板参考 open_deep_research final_report_generation + DeerFlow Phase 4 交付清单',
+    meta: '整理成果并核对验收条件',
     summary: '交付前逐项对账研究地图必答议题与证据覆盖度；输出面向决策的精炼结构化 Markdown 成果；严禁在综合期新增未查证事实；精准核对 来源版本与正文对象链接 后交卷。',
   },
 };
@@ -51,7 +51,7 @@ export function ResearchFocus({ task, branchId, initialPhase, onClose, onSaved, 
   const [pinned, setPinned] = useState(current.phase_pinned ?? false);
   const [instructions, setInstructions] = useState(current.custom_instructions ?? '');
   const [expanded, setExpanded] = useState(false);
-  const [help, setHelp] = useState(true);
+  const [help, setHelp] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [stale, setStale] = useState(false);
@@ -211,16 +211,16 @@ export function ResearchFocus({ task, branchId, initialPhase, onClose, onSaved, 
               </Button>}
       </>}>
       {help && <p className="mb-4 rounded-xl border border-[#cde0d8] bg-[#eef5f2] p-3.5 text-xs text-control">
-        <strong>职责分层</strong> · 助手默认按证据进度自动推进四个阶段。锁定后由你决定何时切换。领域研究方法在「智能体设置 → 技能管理」维护。
+        <strong>职责分层</strong> · 助手默认按依据进度自动推进四个阶段。锁定后由你决定何时切换。领域研究方法在「智能体设置 → 技能管理」维护。
       </p>}
       <form id={formId} className="grid gap-4" onSubmit={(event) => { event.preventDefault(); void save(); }}>
         <section className="grid gap-2.5" aria-label="研发阶段控制">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <strong className="text-[13px]">1. 研发阶段控制</strong>
             <div className="flex flex-wrap gap-1 rounded-lg border border-line bg-canvas p-0.5" role="group" aria-label="阶段模式">
-              <Button type="button" className={pinned ? 'button-secondary button-compact' : 'button-compact'} disabled={busy}
+              <Button type="button" variant="secondary" compact className="segmented" disabled={busy}
                 aria-pressed={!pinned} onClick={() => setPinned(false)}>由助手自动推进（默认）</Button>
-              <Button type="button" className={pinned ? 'button-compact' : 'button-secondary button-compact'} disabled={busy}
+              <Button type="button" variant="secondary" compact className="segmented" disabled={busy}
                 aria-pressed={pinned} onClick={() => setPinned(true)}>手动指定并锁定阶段</Button>
             </div>
           </div>
@@ -319,7 +319,7 @@ export function DefaultPrompts({ onNotice }: { onNotice?: (text: string) => void
       setOpen(true);
     }}>研发全局设置</Button>
     {notice && <p role="status" className="m-0 rounded-xl bg-[#eef5f2] px-3 py-2 text-xs text-brand">{notice}</p>}
-    {open && <SettingsDialog close={() => setOpen(false)}
+    {open && <SettingsDialog close={() => setOpen(false)} onMethodsSaved={()=>notify('默认阶段提示词已保存。')}
       onSaved={() => notify('长程推进偏好已保存（将应用于新开启或下次续跑的任务）')} />}
   </>;
 }
@@ -329,7 +329,7 @@ const settingsStageLabels: Record<ResearchPhase | 'common', string> = {
   common: '通用纪律',
 };
 
-function SettingsDialog({ close, onSaved }: { close: () => void; onSaved: () => void }) {
+function SettingsDialog({ close, onSaved, onMethodsSaved }: { close: () => void; onSaved: () => void; onMethodsSaved: () => void }) {
   const [tab,selectTab]=useState<'methods'|'execution'>('methods');
   const [executionBusy,setExecutionBusy]=useState(false);
   const [stale,setStale]=useState(false);
@@ -349,7 +349,7 @@ function SettingsDialog({ close, onSaved }: { close: () => void; onSaved: () => 
     if (stale || !values || !data || invalidStages.length > 0) return;
     setBusy(true);
     setFailure('');
-    try { await patchSettings(data.revision, values); close(); }
+    try { await patchSettings(data.revision, values); onMethodsSaved(); close(); }
     catch (e) { setFailure(messageOf(e));setStale(e instanceof ApiError&&e.status===409); }
     finally { setBusy(false); }
   }

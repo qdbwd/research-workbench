@@ -280,7 +280,7 @@ export function ResearchDockLip({
           <ResearchDeliveries task={task} branchId={currentBranchId} />
         )}
 
-        <div ref={menuBox} className="relative" onKeyDown={moveMenuFocus}>
+        <div ref={menuBox} className="md:relative" onKeyDown={moveMenuFocus}>
           <button
             ref={moreTrigger}
             type="button"
@@ -288,7 +288,7 @@ export function ResearchDockLip({
             aria-haspopup="menu"
             aria-expanded={openMenu === 'more'}
             onClick={() => setOpenMenu((open) => open === 'more' ? null : 'more')}
-            className="grid size-7 cursor-pointer place-items-center rounded-full border border-line bg-white text-control hover:bg-[#e5e7eb] hover:text-ink"
+            className="grid size-7 max-md:size-9 cursor-pointer place-items-center rounded-full border border-line bg-white text-control hover:bg-[#e5e7eb] hover:text-ink"
           >
             <MoreHorizontal size={15} aria-hidden="true" />
           </button>
@@ -296,7 +296,7 @@ export function ResearchDockLip({
             <div
               role="menu"
               aria-label="更多研发操作"
-              className={menuSurface + ' right-0 w-52'}
+              className={menuSurface + ' right-0 w-52 max-md:max-w-full'}
             >
               <div className="px-2.5 py-1 text-[11px] text-muted">工作台与成果</div>
               <Link

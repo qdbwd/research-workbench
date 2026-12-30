@@ -47,6 +47,7 @@ it('allows resuming a partial task from its list card', async () => {
     return Response.json(url === '/api/learning-tasks' ? [current] : []);
   });
   show('/learning');
+  fireEvent.click(await screen.findByRole('button',{name:'更多操作'}));
   fireEvent.click(await screen.findByRole('button', { name: '恢复' }));
   expect(await screen.findByRole('button', { name: '暂停' })).toBeVisible();
 });
@@ -78,6 +79,7 @@ it('uses the refreshed revision after 409 and confines the deletion error to its
     return Response.json(url === '/api/learning-tasks' && current ? [current] : []);
   });
   show('/learning');
+  fireEvent.click(await screen.findByRole('button',{name:'更多操作'}));
   fireEvent.click(await screen.findByRole('button', { name: '删除' }));
   const dialog = await screen.findByRole('dialog', { name: '删除学习任务' });
   fireEvent.click(within(dialog).getByRole('button', { name: '确认删除任务' }));

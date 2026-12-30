@@ -296,6 +296,16 @@ export function ToolGroupsPanel({ onChanged }: { onChanged?: () => void }) {
     null,
   );
   const [query, setQuery] = useState('');
+  const editorOpener = useRef<HTMLButtonElement | null>(null);
+  function editFrom(button: HTMLButtonElement, group: ToolGroup | null, deleting: boolean) {
+    editorOpener.current = button;
+    setEditing({group, deleting});
+  }
+  function closeEditor() {
+    setEditing(null);
+    const opener = editorOpener.current;
+    requestAnimationFrame(() => { if (opener?.isConnected) opener.focus(); });
+  }
   const tools = (catalog.data?.tools ?? []).filter((row) => row.source !== 'mcp');
   const shown = groups.data?.filter((row) =>
     `${row.name} ${row.description}`.toLowerCase().includes(query.trim().toLowerCase()),
@@ -307,7 +317,7 @@ export function ToolGroupsPanel({ onChanged }: { onChanged?: () => void }) {
           className="min-w-0 max-w-md flex-1 rounded-xl border-line px-3.5 py-2 text-[13px]"
           value={query} onChange={(event) => setQuery(event.target.value)} />
         <Button className="shrink-0" disabled={!catalog.data || Boolean(catalog.error)}
-          onClick={() => setEditing({ group: null, deleting: false })}>
+          onClick={event => editFrom(event.currentTarget, null, false)}>
           <Plus size={16} aria-hidden="true" />创建工具组
         </Button>
       </div>
@@ -330,9 +340,9 @@ export function ToolGroupsPanel({ onChanged }: { onChanged?: () => void }) {
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
                 <Button type="button" compact variant="secondary" aria-label={'编辑' + group.name}
-                  onClick={() => setEditing({ group, deleting: false })}>编辑</Button>
+                  onClick={event => editFrom(event.currentTarget, group, false)}>编辑</Button>
                 <Button type="button" compact variant="danger" aria-label={'删除' + group.name}
-                  onClick={() => setEditing({ group, deleting: true })}>删除</Button>
+                  onClick={event => editFrom(event.currentTarget, group, true)}>删除</Button>
               </div>
             </div>
             <div className="flex items-center justify-between gap-2 border-t border-line pt-2">
@@ -352,7 +362,7 @@ export function ToolGroupsPanel({ onChanged }: { onChanged?: () => void }) {
           key={`${editing.group?.id ?? 'new'}:${editing.deleting}`}
           {...editing}
           tools={tools}
-          onClose={() => setEditing(null)}
+          onClose={closeEditor}
           onSaved={() => {
             setEditing(null);
             setVersion((n) => n + 1);

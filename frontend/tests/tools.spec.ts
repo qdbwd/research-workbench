@@ -52,14 +52,14 @@ async function select(page: Page, button: string, option: string, checked: boole
 async function preview(page: Page, role = false) {
   await page.getByRole('button', { name: '查看有效工具', exact: true }).click();
   return page.getByRole('dialog', {
-    name: role ? '角色的有效工具' : '主 Agent 的有效工具',
+    name: role ? '角色的有效工具' : '主智能体的有效工具',
     exact: true,
   });
 }
 async function closePreview(page: Page, role = false) {
   await page
     .getByRole('button', {
-      name: role ? '关闭角色的有效工具' : '关闭主 Agent 的有效工具',
+      name: role ? '关闭角色的有效工具' : '关闭主智能体的有效工具',
       exact: true,
     })
     .click();
@@ -136,10 +136,11 @@ test('compact tool settings retain conflict edits, empty selections, groups, and
   await form.getByRole('button', { name: '配置选择' }).click();
   await page.getByRole('button', { name: '选择工具组' }).click();
   await page.getByRole('button', { name: '查看材料读取详情' }).click();
-  const group = page.getByRole('dialog', { name: '材料读取', exact: true });
+  const group = page.getByRole('region', { name: '材料读取', exact: true });
   await expect(group.getByRole('listitem')).toHaveCount(3);
   await expect(group).toContainText('读取材料正文');
-  await group.getByRole('button', { name: '关闭材料读取' }).click();
+  await expect(page.locator('dialog[open]')).toHaveCount(1);
+  await group.getByRole('button', { name: '← 返回' }).click();
   await page.getByRole('checkbox', { name: '材料读取', exact: true }).check();
   await page.getByRole('button', { name: '完成', exact: true }).click();
   await form.getByRole('button', { name: '完成配置' }).click();
@@ -266,54 +267,60 @@ test('skill full text and source resources are lazy, switches persist, and tool 
   const requests: string[] = [];
   page.on('request', (request) => requests.push(request.url()));
   await page.goto('/tools');
-  await page.getByRole('button', { name: '管理全部 Skills' }).click();
-  const picker = page.getByRole('dialog', { name: '全局 Skills 开关', exact: true });
-  await picker.getByRole('searchbox').fill('code-documentation');
+  await expect(page.getByRole('link',{name:/前往技能管理/})).toHaveAttribute('href','/skills');
+  expect(requests.some(url=>url.includes('/api/skills'))).toBe(false);
+  await page.getByRole('link',{name:/前往技能管理/}).click();
+  const search=page.getByRole('searchbox',{name:'搜索技能'});
+  await search.fill('code-documentation');
+  const skill=page.getByRole('article',{name:'代码文档',exact:true});
+  await expect(skill).toBeVisible();
   expect(requests.some((url) => url.includes('/api/skills/code-documentation'))).toBe(false);
-  await picker.getByRole('button', { name: '查看代码文档详情' }).click();
+  const opener=skill.getByRole('button',{name:'查看正文',exact:true});
+  await opener.click();
   const detail = page.getByRole('dialog', { name: '代码文档', exact: true });
   await expect(detail.getByRole('heading', { name: 'Code Documentation Skill' })).toBeVisible();
   await expect(detail.getByRole('heading', { name: '配套资源' })).toBeVisible();
-  await page.screenshot({ path: `${evidenceDir}/skill-detail-desktop.png`, fullPage: false });
-  await detail
-    .getByRole('listitem')
-    .filter({ hasText: 'SKILL.md' })
-    .getByRole('button', { name: '查看内容' })
-    .click();
-  const source = page.getByRole('dialog', { name: 'SKILL.md', exact: true });
+  await page.screenshot({ path: evidenceDir+'/skill-detail-desktop.png', fullPage: false });
+  await detail.getByRole('listitem').filter({hasText:'SKILL.md'}).getByRole('button',{name:'查看内容'}).click();
+  const source = detail.getByRole('region', { name: 'SKILL.md', exact: true });
   await expect(source.locator('pre')).toContainText('name: code-documentation');
+  await expect(page.locator('dialog[open]')).toHaveCount(1);
   await page.keyboard.press('Escape');
   await expect(source).toHaveCount(0);
+  await expect(detail).toBeVisible();
+  await expect(detail.getByRole('listitem').filter({hasText:'SKILL.md'}).getByRole('button',{name:'查看内容'})).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(detail).toHaveCount(0);
-  await expect(picker.getByRole('button', { name: '查看代码文档详情' })).toBeFocused();
-  await picker.getByRole('checkbox', { name: '代码文档', exact: true }).uncheck();
-  await picker.getByRole('button', { name: '完成', exact: true }).click();
-  const saved = page.waitForResponse(
-    (r) => r.url().endsWith('/api/tools/policy') && r.request().method() === 'PATCH',
-  );
-  await page.getByRole('button', { name: '保存工具配置' }).click();
-  expect((await (await saved).json()).skill_enabled['code-documentation']).toBe(false);
+  await expect(opener).toBeFocused();
+  const saved = page.waitForResponse(r=>r.url().endsWith('/api/tools/policy')&&r.request().method()==='PATCH');
+  await skill.getByRole('button',{name:'停用',exact:true}).click();
+  await page.getByRole('dialog',{name:'停用技能'}).getByRole('button',{name:'确认停用技能'}).click();
+  const disabledResponse=await saved;
+  expect(disabledResponse.request().postDataJSON()).toEqual({expected_revision:expect.any(Number),skill_enabled:{'code-documentation':false}});
+  expect((await disabledResponse.json()).skill_enabled['code-documentation']).toBe(false);
   await page.reload();
-  await page.getByRole('button', { name: '管理全部 Skills' }).click();
-  await picker.getByRole('searchbox').fill('code-documentation');
-  await expect(picker.getByRole('checkbox', { name: '代码文档', exact: true })).not.toBeChecked();
-  await picker.getByRole('searchbox').fill('image-generation');
-  await expect(
-    picker.getByRole('checkbox', { name: 'image-generation', exact: true }),
-  ).toHaveCount(0);
+  await search.fill('code-documentation');
+  await expect(skill.getByRole('button',{name:'启用',exact:true})).toBeVisible();
+  await search.fill('image-generation');
+  await expect(page.getByRole('article')).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.screenshot({ path: `${evidenceDir}/skill-removed-mobile.png`, fullPage: false });
-  await picker.getByRole('searchbox').fill('code-documentation');
-  await picker.getByRole('checkbox', { name: '代码文档', exact: true }).check();
-  await picker.getByRole('button', { name: '完成', exact: true }).click();
-  await page.getByRole('button', { name: '保存工具配置' }).click();
+  await page.screenshot({ path: evidenceDir+'/skill-removed-mobile.png', fullPage: false });
+  await search.fill('code-documentation');
+  const enabled=page.waitForResponse(r=>r.url().endsWith('/api/tools/policy')&&r.request().method()==='PATCH');
+  await skill.getByRole('button',{name:'启用',exact:true}).click();
+  const enabledResponse=await enabled;
+  expect(enabledResponse.request().postDataJSON()).toEqual({expected_revision:expect.any(Number),skill_enabled:{'code-documentation':true}});
+  expect((await enabledResponse.json()).skill_enabled['code-documentation']).toBe(true);
+  await page.reload();
+  await search.fill('code-documentation');
+  await expect(skill.getByRole('button',{name:'停用',exact:true})).toBeVisible();
+  await page.goto('/tools');
   await expect(page.getByRole('button', { name: '保存工具配置' })).toBeDisabled();
   await page.getByRole('button', { name: '管理全部工具' }).click();
   const tools = page.getByRole('dialog', { name: '全局工具开关', exact: true });
   await tools.getByRole('searchbox').fill('read_source');
   await tools.getByRole('button', { name: '查看读取材料正文详情' }).click();
-  const tool = page.getByRole('dialog', { name: '读取材料正文', exact: true });
+  const tool = page.getByRole('region', { name: '读取材料正文', exact: true });
   await expect(tool.getByRole('table')).toContainText('segment_id');
   await tool.getByRole('button', { name: '查看原始 Schema' }).click();
   await expect(tool.locator('pre')).toContainText('segment_id');

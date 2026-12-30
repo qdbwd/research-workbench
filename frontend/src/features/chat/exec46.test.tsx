@@ -538,7 +538,7 @@ it('R1 A-P0-1 队列编辑禁加图（菜单、缩略条、粘贴、拖入）仍
   fireEvent.click(screen.getByRole('button',{name:'更多设置与材料'}));
   expect(screen.getByRole('menuitem',{name:'添加图片'})).toBeDisabled();
   expect(document.querySelector('.staged-add-more')).toBeNull();
-  expect(screen.getByText(/编辑排队消息仅支持保留或移除已有图片/)).toBeVisible();
+  expect(screen.getByRole('menuitem',{name:'添加图片'})).toHaveAccessibleDescription('编辑排队消息仅支持保留或移除已有图片');
   fireEvent.paste(composer(),{clipboardData:{files:[png('paste')],items:[]}});
   fireEvent.drop(composer().closest('form')!,{dataTransfer:{files:[png('drop')]}});
   await act(async()=>{await new Promise(r=>setTimeout(r,15));});

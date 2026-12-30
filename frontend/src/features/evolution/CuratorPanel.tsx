@@ -1,3 +1,4 @@
+import { HistoryCleanupDialog } from '../../shared/ui/HistoryCleanupDialog';
 import { Play } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { messageOf, send, useResource } from '../../shared/api/api';
@@ -39,19 +40,29 @@ export function CuratorPanel({ version, refresh, records }: {
     due: boolean;
     curator_last_run_at: string | null;
   }>('/api/evolution/curator/preview', version);
+  const [cleanup, setCleanup] = useState(false);
   const [model, setModel] = useState(false);
   const [submitted, setSubmitted] = useState<Job>();
+  const [trackedId,setTrackedId] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [jobTick, setJobTick] = useState(0);
   const [filter, setFilter] = useState<ChangeFilter>('pending_review');
-  const jobs = useResource<Job[]>(submitted ? '/api/evolution/jobs?job_type=curator&limit=20' : null, version + ':' + jobTick);
-  const job = jobs.data?.find(entry => entry.id === submitted?.id) ?? submitted;
+  const jobs = useResource<Job[]>('/api/evolution/jobs?job_type=curator&limit=5', version + ':' + jobTick);
+  const inFlight = jobs.data?.find(entry => entry.status === 'pending' || entry.status === 'running');
+  const tracked = jobs.data?.find(entry => entry.id === (submitted?.id ?? trackedId));
+  const job = tracked ?? inFlight ?? submitted;
   const active = job?.status === 'pending' || job?.status === 'running';
   const key = useRef<{ model: boolean; id: string } | null>(null);
   const lastSettled = useRef<string | undefined>(undefined);
   const refreshRef = useRef(refresh);
   useEffect(() => { refreshRef.current = refresh; }, [refresh]);
+  useEffect(()=>{
+    if(!inFlight || inFlight.id===trackedId || (tracked && (tracked.status==='pending' || tracked.status==='running'))) return;
+    if(submitted && submitted.id!==inFlight.id && (submitted.status==='pending' || submitted.status==='running') && !tracked) return;
+    setTrackedId(inFlight.id);
+    if(submitted?.id!==inFlight.id)setSubmitted(undefined);
+  },[inFlight,trackedId,tracked,submitted]);
   useEffect(() => {
     if (!active) return;
     const timer = setInterval(() => setJobTick(value => value + 1), 1800);
@@ -74,6 +85,7 @@ export function CuratorPanel({ version, refresh, records }: {
       });
       key.current = null;
       setSubmitted(result);
+      setTrackedId(result.id);
       setJobTick(value => value + 1);
     } catch (failure) {
       setError(messageOf(failure));
@@ -97,20 +109,26 @@ export function CuratorPanel({ version, refresh, records }: {
             </span>}
           </div>
           <p className="m-0 text-[13px] text-control">
-            统一扫描长期记忆（相似度去重、长期未引用复核）与受管技能（失败率偏高、方法重叠、长期未用归档建议）。整理自动保护 Pin、Lock 与活跃任务引用，所有合并与归档建议均须人工确认。
+            统一扫描长期记忆（相似度去重、长期未引用复核）与受管技能（失败率偏高、方法重叠、长期未用归档建议）。整理自动保护固定与锁定 与活跃任务引用，所有合并与归档建议均须人工确认。
           </p>
           <Switch checked={model} disabled={busy || active} onChange={setModel}>
             启用模型生成语义合并草稿（默认关闭，离线确定性规则扫描零模型消耗）
           </Switch>
-          {active && <p role="status" className="m-0 text-[12.5px] text-brand">整理任务已入队，正在等待结果。</p>}
+          {active && <p id="curator-running" role="status" className="m-0 text-[12.5px] text-brand">整理任务已入队，正在等待结果。</p>}
           {job?.status === 'completed' && <p role="status" className="m-0 text-[12.5px] text-brand">
             整理完成，请在下方审阅全部待审核建议。
           </p>}
+          {job?.status === 'failed' && <p role="status" className="m-0 text-[12.5px] text-danger">整理失败，可手动重新运行。</p>}
           {(job?.status === 'interrupted' || job?.status === 'cancelled') && <p role="status" className="m-0 text-[12.5px] text-control">
             {job.status === 'interrupted' ? '整理任务已中断，可手动重新运行。' : '整理任务已取消。'}
           </p>}
         </div>
-        <Button type="button" disabled={busy || active} onClick={() => void scan()}>
+        {active && job?.run_id && <Button type="button" compact variant="secondary" disabled={busy} onClick={async()=>{
+          if(busy) return;setBusy(true);setError('');
+          try{await send('/api/runs/'+encodeURIComponent(job.run_id)+'/cancel');setJobTick(n=>n+1);}
+          catch(e){setError(messageOf(e));}finally{setBusy(false);}
+        }}>取消整理</Button>}
+        <Button type="button" aria-describedby={active ? 'curator-running':undefined} disabled={busy || active} onClick={() => void scan()}>
           <Play size={14} strokeWidth={1.8} aria-hidden="true" /> 运行整理扫描
         </Button>
       </div>
@@ -146,8 +164,13 @@ export function CuratorPanel({ version, refresh, records }: {
       </article>)}
     </ScrollPanel>
 
+    {cleanup && <HistoryCleanupDialog title="清理已驳回 / 无效变更记录" scopeKind="curator"
+      field="scope" url="/api/evolution/changes/cleanup" scopes={[{value:'non_applied',label:'未生效记录'}]}
+      description="仅清理整理历史，不会影响普通复盘、待审核或已生效记录。" confirmLabel="确认清理"
+      onClose={()=>setCleanup(false)} onDone={()=>{setCleanup(false);refresh();}}/>}
     <ScrollPanel compact title="周期整理建议与历史" count={visible.length} height="max-h-[480px]"
-      actions={<ChangeStateSelect curator items={records.items} value={filter} onChange={setFilter} />}>
+      actions={<><ChangeStateSelect curator items={records.items} value={filter} onChange={setFilter} />
+        <Button compact type="button" variant="subtleDanger" onClick={()=>setCleanup(true)}>清理已驳回 / 无效记录</Button></>}>
       {records.loading && visible.length === 0 ? <Loading /> : visible.length > 0
         ? <div className="grid min-w-0 gap-3 p-3.5">
           {visible.map(change => <ChangeCard key={change.id} change={change} refreshed={refresh} compactDiff />)}

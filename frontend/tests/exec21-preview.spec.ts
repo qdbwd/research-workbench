@@ -121,7 +121,7 @@ for (const width of [1440, 390]) {
     const { id } = await created.json();
     await page.goto(`/chat/${id}`);
     await page.getByRole('button', { name: '更多设置与材料', exact: true }).click();
-    await page.getByRole('menuitem', { name: '文件和文件夹' }).click();
+    await page.getByRole('menuitem', { name: '关联材料' }).click();
     await page.getByRole('button', { name: '导入材料', exact: true }).click();
     const importer = page.getByRole('dialog', { name: '导入材料', exact: true });
     await importer.getByRole('button', { name: '粘贴文本', exact: true }).click();

@@ -1,3 +1,5 @@
+import { displayKind } from '../../shared/utils/labels';
+import { formatDateTime, formatTime } from '../../shared/utils/datetime';
 import { useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useResource } from '../../shared/api/api';
@@ -44,6 +46,7 @@ type Selection = { title: string; event: RunEvent } | { title: string; model: Mo
 const modalPre = 'scrollbar-subtle m-0 max-h-72 overflow-auto rounded-xl border border-line bg-canvas p-3.5 font-mono text-xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]';
 const diagnosticCard = 'min-w-0 scroll-mt-4 rounded-2xl border border-line bg-white p-5 max-md:p-4';
 const purposeLabels: Record<string, string> = {
+  agent_step:'助手推理', conversation:'对话生成', main:'主助手推理', tool_selection:'工具选择', planning:'任务规划', summarization:'摘要生成', verifier:'独立验收', evaluation:'评估',
   skill_evolution_review: '技能复盘审阅',
   memory_evolution_review: '记忆复盘审阅',
   skill_review: '技能复盘审阅',
@@ -62,7 +65,7 @@ function DiagnosticKpis({ data, loading }: { data: Records | null; loading: bool
     ['状态流转事件', data && `${data.event_page.total} 条`, '', 'diag-events'],
     ['内部运行资料', data && `${data.artifacts.length} 项`, '', 'diag-artifacts'],
   ];
-  return <nav aria-label="诊断区块" className="grid gap-3 min-[640px]:grid-cols-2 lg:grid-cols-4">
+  return <nav aria-label="诊断区块" className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
     {entries.map(([label, value, note, target]) => <a key={label} href={`#${target}`}
       onClick={(event) => {
         // SPA 内页锚点留在本页，顺带把键盘焦点移到可定位的分区。
@@ -105,7 +108,7 @@ export function RunDiagnostics({ run, refreshKey }: { run: Run; refreshKey: stri
   if (run.details_available === false) return <p role="status">诊断详情已过期或正在清理。</p>;
   const query = search.trim().toLowerCase();
   const events = data?.events ?? [];
-  const eventsOpen = eventVisibility ?? (run.status !== 'completed' || (data?.event_page.total ?? 0) > 3);
+  const eventsOpen = eventVisibility ?? (run.status !== 'completed');
   const nonDeltaEvents = events.filter(event => !isDelta(event));
   const timeline = hideDelta ? nonDeltaEvents : events;
   const priorPage = boundaries[after];
@@ -125,7 +128,7 @@ export function RunDiagnostics({ run, refreshKey }: { run: Run; refreshKey: stri
         <div>
           <div className="flex flex-wrap items-center gap-2"><h2 className="m-0 text-lg font-semibold">诊断记录</h2>{guide.trigger}</div>
           {run.details_expires_at && <p className="mt-1 mb-0 text-xs text-muted">
-            详情保留至：{new Date(run.details_expires_at).toLocaleString()}
+            详情保留至：{formatDateTime(run.details_expires_at)}
           </p>}
         </div>
         <a className="button button-secondary button-compact" href={`/api/runs/${run.id}/export`}>
@@ -152,8 +155,8 @@ export function RunDiagnostics({ run, refreshKey }: { run: Run; refreshKey: stri
             <li key={record.id} className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-canvas px-4 py-3 text-[13px]">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <span className="font-mono text-muted">#{index + 1}</span>
-                <strong className="[overflow-wrap:anywhere]">{purposeLabels[record.purpose] ?? record.purpose}</strong>
-                {purposeLabels[record.purpose] && <code className="rounded border border-line bg-white px-1.5 py-0.5 text-[11px] text-muted">{record.purpose}</code>}
+                <strong className="[overflow-wrap:anywhere]">{purposeLabels[record.purpose] ?? '模型推理'}</strong>
+
                 <StatusPill tone={record.status === 'succeeded' ? 'success' : record.status === 'failed' ? 'danger' : 'neutral'}>
                   {modelStatuses[record.status] ?? record.status}
                 </StatusPill>
@@ -162,7 +165,7 @@ export function RunDiagnostics({ run, refreshKey }: { run: Run; refreshKey: stri
                 <span className="text-muted">首响应 {record.first_token_ms == null ? '未观测到' : formatDuration(record.first_token_ms)}</span>
               </div>
               <Button variant="secondary" compact aria-label={`查看第 ${index + 1} 次模型请求 / 响应`}
-                onClick={() => setSelected({ title: `模型调用 #${index + 1} · ${record.purpose}`, model: record })}>
+                onClick={() => setSelected({ title: `模型调用 #${index + 1} · ${purposeLabels[record.purpose] ?? '模型推理'}`, model: record })}>
                 查看请求 / 响应
               </Button>
             </li>
@@ -191,7 +194,7 @@ export function RunDiagnostics({ run, refreshKey }: { run: Run; refreshKey: stri
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-canvas p-2">
               <div role="group" aria-label="事件分类" className="flex flex-wrap gap-1.5">
                 {(Object.keys(categories) as Category[]).map(item => <Button key={item} type="button" compact
-                  aria-pressed={category === item} variant={category === item ? 'primary' : 'secondary'}
+                  aria-pressed={category === item} variant="secondary" data-segment=""
                   onClick={() => setCategory(item)}>{categories[item]} ({entries.filter(entry =>
                     (item === 'all' || entry.type === item) && (!hideDelta || !isDelta(entry.event))).length})</Button>)}
               </div>
@@ -211,8 +214,8 @@ export function RunDiagnostics({ run, refreshKey }: { run: Run; refreshKey: stri
                   {summary && <span title={summary} className="min-w-0 flex-1 truncate text-control">{summary}</span>}
                 </div>
                 <div className="flex flex-wrap items-center gap-3">
-                  <time className="font-mono text-[11px] text-muted" dateTime={event.created_at}>
-                    {duration} · {new Date(event.created_at).toLocaleTimeString()}
+                  <time className="tabular-nums font-mono text-[11px] text-muted" dateTime={event.created_at}>
+                    {duration} · {formatTime(event.created_at)}
                   </time>
                   <Button type="button" compact variant="secondary" aria-label={'查看事件 #' + event.sequence + ' 载荷'}
                     onClick={() => setSelected({ title: '事件 #' + event.sequence + ' 原始载荷', event })}>查看载荷</Button>
@@ -255,7 +258,7 @@ export function RunDiagnostics({ run, refreshKey }: { run: Run; refreshKey: stri
           {data.artifacts.map((artifact) => <li key={artifact.id}
             className="flex min-w-0 flex-wrap items-center justify-between gap-2 py-2 text-xs">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <span className="rounded bg-sidebar px-2 py-0.5 font-mono text-control [overflow-wrap:anywhere]">{artifact.kind}</span>
+              <span className="rounded bg-sidebar px-2 py-0.5 font-mono text-control [overflow-wrap:anywhere]">{displayKind(artifact.kind,'运行产物')}</span>
               {artifact.kind !== 'browser_screenshot' && <span className="text-muted">{artifact.length ?? '未知'} 字符</span>}
             </div>
             {artifact.available === false ? <span className="text-muted">正文已过期</span>

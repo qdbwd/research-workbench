@@ -19,7 +19,7 @@ import { ExportCard } from './ExperimentExport';
 export const panel='grid min-w-0 gap-3.5 rounded-2xl border border-line bg-white px-5 py-[18px] max-md:p-3.5';
 export const row='flex flex-wrap items-center gap-2';
 export const tableWrap='min-w-0 max-h-[360px] overflow-auto rounded-xl border border-line';
-export const table='w-full border-collapse text-left text-[12.5px] [&_th]:sticky [&_th]:top-0 [&_th]:bg-canvas [&_th]:text-muted [&_th]:whitespace-nowrap [&_th]:p-2.5 [&_td]:border-t [&_td]:border-line [&_td]:p-2.5 [&_td]:align-top';
+export const table='tabular-nums w-full border-collapse text-left text-[12.5px] [&_th]:sticky [&_th]:top-0 [&_th]:bg-canvas [&_th]:text-muted [&_th]:whitespace-nowrap [&_th]:p-2.5 [&_td]:border-t [&_td]:border-line [&_td]:p-2.5 [&_td]:align-top';
 export function Subtabs({names,current,select}:{names:string[];current:number;select:(index:number)=>void}){
   return <div className="flex flex-wrap gap-1.5" role="tablist">{names.map((name,i)=>
     <button type="button" role="tab" aria-selected={current===i} key={i} onClick={()=>select(i)}
@@ -27,7 +27,7 @@ export function Subtabs({names,current,select}:{names:string[];current:number;se
 }
 function Status({run:r}:{run:Attempt}){
   return <span className="flex flex-wrap gap-1"><StatusPill tone={r.status==='awaiting_approval'?'warning':'neutral'}>{labels[r.status]??'待核对'}</StatusPill>
-    {r.verdict && <StatusPill tone={r.verdict==='keep'?'success':r.verdict==='crash'?'danger':r.verdict==='needs_review'?'warning':'neutral'}>{verdicts[r.verdict]}</StatusPill>}
+    {r.verdict && verdicts[r.verdict] !== labels[r.status] && <StatusPill tone={r.verdict==='keep'?'success':r.verdict==='crash'?'danger':r.verdict==='needs_review'?'warning':'neutral'}>{verdicts[r.verdict]}</StatusPill>}
     {r.code_source==='git_commit'&&r.code_commit_sha&&<span className="text-xs text-muted font-mono tabular-nums">{agentLabel(r.coding_agent_label)} {r.code_commit_sha.slice(0,8)}</span>}
     {r.code_source!=='git_commit'&&<ExternalSource label={r.coding_agent_label} experiment/>}</span>
 }
@@ -102,7 +102,7 @@ export function RunCard({series:s,id,task,version,branchArchived,taskReadonly,un
   const archived=archiveReason(branchArchived,!r.legacy&&s?.status==='archived');
   const reason=(op:RunAction)=>archived||(['acknowledge_stop','cancel','reject'].includes(op)?''
     : (taskReadonly?taskReadonlyReason:'')||(['approve','reproduce'].includes(op)?unavailable:''));
-  const button=(op:RunAction,label:string)=><Button compact variant={op==='approve'||op==='acknowledge_stop'?'primary':'secondary'} title={reason(op)} disabled={!!reason(op)} onClick={()=>setAction(op)}>{label}</Button>;
+  const button=(op:RunAction,label:string)=><><Button compact variant={op==='approve'||op==='acknowledge_stop'?'primary':'secondary'} aria-describedby={reason(op)?'run-'+r.id+'-'+op:undefined} title={reason(op)} disabled={!!reason(op)} onClick={()=>setAction(op)}>{label}</Button>{reason(op)&&<small id={'run-'+r.id+'-'+op} className="text-muted">{reason(op)}</small>}</>;
   return <section ref={cardRef} className={panel} aria-busy={detail.loading}>
     <ErrorBox message={detail.error}/>
     <header className={row+' justify-between'}>

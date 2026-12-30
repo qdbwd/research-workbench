@@ -1,3 +1,4 @@
+import { MoreActions } from '../../shared/ui/ActionDisclosure';
 import { request } from '../../shared/auth/auth';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -219,46 +220,13 @@ export function SkillsPage() {
                 <StatusPill tone={skill.archived_at ? 'neutral' : !skill.available ? 'warning' : skill.enabled ? 'success' : 'neutral'}>
                   {skill.archived_at ? '已归档' : !skill.available ? '不可用' : skill.enabled ? '已启用' : '已停用'}
                 </StatusPill>
-                <StatusPill>修订 {skill.revision}</StatusPill>
+                <span className="text-xs text-muted tabular-nums">· 修订 {skill.revision}</span>
                 <ProtectionBadge level={skill.protection_level} />
               </div>
               <p className="m-0 mt-1 text-[12.5px] text-muted [overflow-wrap:anywhere]">
                 {skill.summary || skill.description}
               </p>
             </div>
-            {skill.managed && (
-              <div className="flex flex-wrap items-center gap-2">
-                <ProtectionControls
-                  level={skill.protection_level}
-                  noun="技能"
-                  compact
-                  disabled={busy || catalog.loading}
-                  onChange={(level) => void changeSkill(skill, 'protection', level)}
-                />
-                <Button
-                  type="button"
-                  variant="secondary" compact
-                  disabled={
-                    busy ||
-                    catalog.loading ||
-                    (!skill.archived_at &&
-                      Boolean(skill.protection_level && skill.protection_level !== 'normal'))
-                  }
-                  title={
-                    !skill.archived_at &&
-                    skill.protection_level &&
-                    skill.protection_level !== 'normal'
-                      ? '请先取消保护再归档'
-                      : undefined
-                  }
-                  onClick={() =>
-                    void changeSkill(skill, skill.archived_at ? 'unarchive' : 'archive')
-                  }
-                >
-                  {skill.archived_at ? '恢复归档' : '归档'}
-                </Button>
-              </div>
-            )}
             {skill.unavailable_reason && (
               <p
                 className="mb-3 truncate rounded-lg bg-[#fbf4e9] px-3 py-2 text-xs"
@@ -278,24 +246,67 @@ export function SkillsPage() {
               <div className="flex flex-wrap items-center gap-1.5">
                 <Button type="button" compact variant="secondary" onClick={() => setDetail(skill)}>查看正文</Button>
                 <Button type="button" compact variant="secondary"
+                  aria-describedby={skill.archived_at || !skill.available ? 'enable-reason-'+skill.name : undefined}
                   disabled={busy || catalog.loading || !skill.available || Boolean(skill.archived_at)}
                   onClick={() => {
                     setError('');
                     if (skill.enabled) setConfirm({ skill, action: 'disable' });
                     else void toggle(skill, true);
                   }}>{skill.enabled ? '停用' : '启用'}</Button>
-                <Button type="button" compact variant="secondary" disabled={busy || !skill.managed}
+                <MoreActions>
+                <Button type="button" compact variant="secondary" aria-describedby={!skill.managed ? 'skill-reason-'+skill.name : undefined}
+                  disabled={busy || !skill.managed}
                   onClick={() => void download(skill)}>导出</Button>
                 <Button type="button" compact variant="secondary"
+                  aria-describedby={!skill.managed || skill.protection_level === 'locked' ? 'skill-reason-'+skill.name : undefined}
                   disabled={busy || !skill.managed || skill.protection_level === 'locked'}
                   title={skill.protection_level === 'locked' ? '请先解锁' : undefined}
                   onClick={() => { setError(''); setEditor({ skill }); }}>更新</Button>
                 <Button type="button" compact variant="danger"
+                  aria-describedby={!skill.managed || skill.protection_level === 'locked' ? 'skill-reason-'+skill.name : undefined}
                   disabled={busy || !skill.managed || skill.protection_level === 'locked'}
                   title={skill.protection_level === 'locked' ? '请先解锁' : undefined}
                   onClick={() => { setError(''); setConfirm({ skill, action: 'remove' }); }}>移除</Button>
+            {skill.managed && (
+              <div className="flex flex-wrap items-center gap-2">
+                <ProtectionControls
+                  level={skill.protection_level}
+                  noun="技能"
+                  compact
+                  disabled={busy || catalog.loading}
+                  onChange={(level) => void changeSkill(skill, 'protection', level)}
+                />
+                <Button
+                  type="button"
+                  variant="secondary" compact
+                  disabled={
+                    busy ||
+                    catalog.loading ||
+                    (!skill.archived_at &&
+                      Boolean(skill.protection_level && skill.protection_level !== 'normal'))
+                  }
+                  aria-describedby={!skill.archived_at && skill.protection_level && skill.protection_level !== 'normal' ? 'skill-reason-'+skill.name : undefined}
+                  title={
+                    !skill.archived_at &&
+                    skill.protection_level &&
+                    skill.protection_level !== 'normal'
+                      ? '请先取消保护再归档'
+                      : undefined
+                  }
+                  onClick={() =>
+                    void changeSkill(skill, skill.archived_at ? 'unarchive' : 'archive')
+                  }
+                >
+                  {skill.archived_at ? '恢复归档' : '归档'}
+                </Button>
+              </div>
+            )}
+                  {(!skill.managed || skill.protection_level && skill.protection_level !== 'normal') && <p id={'skill-reason-'+skill.name} className="text-xs text-muted">
+                    {!skill.managed ? '部署尚未接管，无法管理此技能包。' : skill.protection_level==='locked' ? '请先解锁技能再更新、归档或移除。' : '请先取消保护再归档。'}</p>}
+                </MoreActions>
               </div>
             </div>
+            {(skill.archived_at || !skill.available) && <p className="text-xs text-muted" id={'enable-reason-'+skill.name}>{skill.archived_at ? '请先恢复归档再启用。' : '当前技能不可用，无法启停。'}</p>}
             {!skill.managed && (
               <p className="mb-0 text-xs text-muted">部署接管尚未完成，包更新与移除暂不可用。</p>
             )}

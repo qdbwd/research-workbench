@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef } from 'react';
-import type { ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { createContext, useContext, useLayoutEffect, useState, useEffect, useId, useRef } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import { X } from 'lucide-react';
 import { Button } from './Button';
 
@@ -7,7 +8,78 @@ let openDialogs = 0;
 let initialBodyOverflow = '';
 
 /** 原生模态层约束背景交互；React 卸载时显式返回触发按钮，避免焦点落到 body。 */
-export function Dialog({
+type DialogProps = {
+  title: string;
+  children: ReactNode;
+  footer?: ReactNode;
+  footerStart?: ReactNode;
+  onClose: () => void;
+  busy?: boolean;
+  placement?: 'center' | 'side' | 'side-left';
+  scrollBody?: boolean;
+  size?: 'small' | 'narrow' | 'compact' | 'medium' | 'wide' | 'large';
+  subtitle?: string;
+  icon?: ReactNode;
+  headerActions?: ReactNode;
+  neutralBackdrop?: boolean;
+  confirmation?: boolean;
+  returnFocusRef?: RefObject<HTMLElement | null>;
+};
+
+const StepHost = createContext<HTMLElement | null>(null);
+const stepOpeners = new WeakMap<HTMLElement, HTMLElement>();
+const stepClosers = new WeakMap<HTMLElement, () => void>();
+function activeDialogStep(dialog: HTMLDialogElement) {
+  const steps=Array.from(dialog.querySelectorAll<HTMLElement>('.dialog-step'));
+  return steps.filter(step=>step.offsetParent!==null).at(-1) ?? steps.at(-1);
+}
+function returnActiveStep(dialog: HTMLDialogElement) {
+  const step=activeDialogStep(dialog);
+  if(!step) return false;
+  stepClosers.get(step)?.();
+  return true;
+}
+export function useDialogStepHost() { return useContext(StepHost); }
+
+/** 子步骤复用当前对话框，旧表单留在原地，不新建第二个模态层。 */
+export function DialogSteps({children}:{children:ReactNode}) {
+  const [host,setHost] = useState<HTMLDivElement|null>(null);
+  return <div className="dialog-workflow"><div ref={setHost} className="dialog-step-host"/>
+    <div className="dialog-step-start"
+      onFocusCapture={event => { if(host && event.target instanceof HTMLElement) stepOpeners.set(host, event.target); }}
+      onPointerDownCapture={event => {
+        const opener = (event.target as HTMLElement).closest<HTMLElement>('button,a[href],input,textarea,[tabindex="0"]');
+        if(host && opener) stepOpeners.set(host, opener);
+      }}><StepHost.Provider value={host}>{children}</StepHost.Provider></div></div>;
+}
+function DialogStep({host, title, children, footer, footerStart, headerActions, onClose, busy}:DialogProps & {host:HTMLElement}){
+  const ref = useRef<HTMLElement>(null);
+  useLayoutEffect(()=>{
+    const prior=stepOpeners.get(host) ?? (document.activeElement instanceof HTMLElement ? document.activeElement:null);
+    const step=ref.current;
+    const scroll=step?.closest<HTMLElement>('.scrollbar-subtle');
+    if(scroll)scroll.scrollTop=0;
+    step?.focus({preventScroll:true});
+    return ()=>queueMicrotask(()=>{if(prior?.isConnected && prior.closest('dialog')?.open)prior.focus();});
+  },[host]);
+  useLayoutEffect(()=>{
+    const step=ref.current;
+    if(!step)return;
+    stepClosers.set(step,()=>{if(!busy)onClose();});
+    return ()=>{stepClosers.delete(step);};
+  },[busy,onClose]);
+  return createPortal(<section ref={ref} tabIndex={-1} aria-label={title} className="dialog-step min-w-0 space-y-3"
+    onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();e.preventDefault();if(e.nativeEvent.isComposing || e.keyCode===229)return;if(!busy)onClose();}}}>
+    <div className="dialog-step-title flex flex-wrap items-center gap-2"><Button type="button" variant="secondary" compact disabled={busy} onClick={onClose}>← 返回</Button>
+      <h3 className="m-0 text-base">{title}</h3>{headerActions}</div>{children}
+    {footer && <div className="dialog-step-actions flex flex-wrap items-center justify-end gap-2 border-t border-line bg-white py-2">{footerStart && <div className="mr-auto text-xs text-control">{footerStart}</div>}{footer}</div>}</section>,host);
+}
+export function Dialog(props:DialogProps){
+  const host=useContext(StepHost);
+  return host ? <DialogStep {...props} host={host}/> : <NativeDialog {...props}/>;
+}
+
+function NativeDialog({
   title,
   children,
   footer,
@@ -22,24 +94,12 @@ export function Dialog({
   headerActions,
   neutralBackdrop = false,
   confirmation = false,
-}: {
-  title: string;
-  children: ReactNode;
-  footer?: ReactNode;
-  footerStart?: ReactNode;
-  onClose: () => void;
-  busy?: boolean;
-  placement?: 'center' | 'side';
-  scrollBody?: boolean;
-  size?: 'small' | 'narrow' | 'compact' | 'medium' | 'wide' | 'large';
-  subtitle?: string;
-  icon?: ReactNode;
-  headerActions?: ReactNode;
-  neutralBackdrop?: boolean;
-  confirmation?: boolean;
-}) {
+  returnFocusRef,
+}: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  const explicitReturn=useRef(returnFocusRef);
+  explicitReturn.current=returnFocusRef;
   useEffect(() => {
     const dialog = ref.current!;
     const returnTo = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -54,7 +114,8 @@ export function Dialog({
       openDialogs -= 1;
       if (openDialogs === 0) document.body.style.overflow = initialBodyOverflow;
       queueMicrotask(() => {
-        if (!dialog.open && returnTo?.isConnected) returnTo.focus({ preventScroll: true });
+        const target=explicitReturn.current?.current ?? returnTo;
+        if (!dialog.open && openDialogs === 0 && target?.isConnected) target.focus({ preventScroll: true });
       });
     };
   }, []);
@@ -63,14 +124,14 @@ export function Dialog({
       ref={ref}
       aria-labelledby={titleId}
       onClick={event => {
-        if (neutralBackdrop && !busy && event.target === event.currentTarget) onClose();
+        if (neutralBackdrop && !busy && event.target === event.currentTarget && !returnActiveStep(event.currentTarget)) onClose();
       }}
       aria-describedby={subtitle ? `${titleId}-description` : undefined}
       onCancel={(event) => {
         // React 会把嵌套 dialog 的 cancel 冒泡给外层；Escape 每次只关闭当前层。
         event.stopPropagation();
         event.preventDefault();
-        if (!busy) onClose();
+        if (!returnActiveStep(event.currentTarget) && !busy) onClose();
       }}
       onKeyDown={(event) => {
         if ((event.target as Element).closest('dialog') !== event.currentTarget) return;
@@ -84,14 +145,16 @@ export function Dialog({
           }
           event.stopPropagation();
           event.preventDefault();
-          if (!busy) onClose();
+          if (!returnActiveStep(event.currentTarget) && !busy) onClose();
           return;
         }
         // 浏览器允许 Tab 从原生 dialog 暂时移向浏览器栏；管理表单在首尾循环。
         // 嵌套详情只由最上层 dialog 处理，避免父框抢走焦点。
         if (event.key !== 'Tab') return;
+        const activeStep = activeDialogStep(event.currentTarget);
+        const scope = activeStep ?? event.currentTarget;
         const focusable = Array.from(
-          event.currentTarget.querySelectorAll<HTMLElement>(
+          scope.querySelectorAll<HTMLElement>(
             'button:not(:disabled), input:not(:disabled):not([type="hidden"]):not([tabindex="-1"]), textarea:not(:disabled), a[href], [tabindex="0"]',
           ),
         ).filter((element) => element.offsetParent !== null && !element.closest('[inert]'));
@@ -100,7 +163,10 @@ export function Dialog({
         if (!first) {
           event.preventDefault();
           event.currentTarget.focus();
-        } else if (event.shiftKey && document.activeElement === first) {
+        } else if (activeStep && !scope.contains(document.activeElement)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first)?.focus();
+        } else if (event.shiftKey && (document.activeElement === first || document.activeElement === activeStep)) {
           event.preventDefault();
           last?.focus();
         } else if (!event.shiftKey && document.activeElement === last) {
@@ -112,7 +178,8 @@ export function Dialog({
         confirmation ? 'backdrop:bg-[#0f172a]/36 shadow-[0_20px_50px_rgba(15,23,42,0.2)]'
           : neutralBackdrop ? 'backdrop:bg-black/35 backdrop:backdrop-blur-[1px]' : 'backdrop:bg-[#102e27]/35'
       } ${
-        placement === 'side'
+        placement === 'side-left' ? 'inset-y-0 left-0 right-auto m-0 h-dvh max-h-none w-[min(304px,86vw)] rounded-r-2xl'
+        : placement === 'side'
           ? 'inset-y-0 right-0 left-auto m-0 h-dvh max-h-none w-[min(520px,100%)] rounded-l-2xl max-md:rounded-none'
           : `inset-0 m-auto max-h-[90dvh] rounded-2xl max-md:max-h-[94dvh] ${confirmation ? 'w-[min(440px,calc(100%_-_32px))]' : size === 'large' ? 'w-[min(720px,calc(100%_-_24px))]' : size === 'wide' ? 'w-[min(800px,calc(100%_-_24px))]' : size === 'small'
             ? 'w-[min(384px,calc(100%_-_20px))]' : size === 'compact'
@@ -146,7 +213,7 @@ export function Dialog({
         </Button>}
       </header>
       <div className={confirmation ? 'scrollbar-subtle flex min-h-0 flex-col gap-[9px] overflow-y-auto overscroll-contain px-5 text-[13px] leading-[1.65] text-control [&>p]:m-0' : scrollBody
-        ? `scrollbar-subtle min-h-0 overflow-y-auto overscroll-contain max-md:px-4 ${(size === 'medium' || size === 'wide') ? 'p-6' : size === 'narrow' ? 'p-5' : size ? 'px-5 py-4' : 'px-6 py-5'} ${placement === 'side' ? 'grow' : ''}`
+        ? `scrollbar-subtle min-h-0 overflow-y-auto overscroll-contain max-md:px-4 ${(size === 'medium' || size === 'wide') ? 'p-6' : size === 'narrow' ? 'p-5' : size ? 'px-5 py-4' : 'px-6 py-5'} ${placement !== 'center' ? 'grow' : ''}`
         : 'flex min-h-0 flex-1 flex-col overflow-hidden'}>
         {children}
       </div>

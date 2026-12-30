@@ -306,7 +306,8 @@ export function ActivityRunsPage({
   const view: View = views.some(([id]) => id === raw) ? (raw as View) : 'attention';
   const { data } = useApplicationActivity();
   const { refresh } = useWorkspace();
-  const [runType, setRunType] = useState<RunType>('all');
+  const kind = params.get('type');
+  const runType: RunType = kind === 'conversation' || kind === 'evolution' ? kind : 'all';
   const [cleanup, setCleanup] = useState(false);
   const [notice, setNotice] = useState('');
   function changeView(id: View) {
@@ -323,14 +324,16 @@ export function ActivityRunsPage({
         aria-label="运行类型"
         value={runType}
         onValueChange={(value) => {
-          setRunType(value as RunType);
-          if (value === 'evolution') changeView('all');
+          const next = new URLSearchParams(params);
+          if (value==='all') next.delete('type'); else next.set('type',value);
+          if (value==='evolution') next.set('view','all');setParams(next);
         }}
       >
         <Select.Option value="all">全部运行类型</Select.Option>
         <Select.Option value="conversation">仅对话与研发任务</Select.Option>
         <Select.Option value="evolution">仅后台复盘任务</Select.Option>
       </Select>
+      <small className="text-muted">分类数字为全部类型；列表按当前筛选显示。</small>
       <Button
         type="button"
         variant="danger"

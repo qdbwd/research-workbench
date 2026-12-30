@@ -129,7 +129,11 @@ test('E2 E3 mobile navigation, five controls, overlay isolation and article reco
   const { article: id, chat } = await (await request.post('/api/__offline/object-links')).json();
   await page.goto('/chat/' + chat);
   await expect(page.locator('.new-chat')).toBeVisible();
-  await expect(page.getByRole('navigation', { name: '主要功能' })).toBeVisible();
+  await page.getByRole('button',{name:'展开导航菜单'}).click();
+  const navigation = page.getByRole('dialog',{name:'导航菜单'});
+  await expect(navigation.getByRole('navigation', { name: '主要功能' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(navigation).not.toBeVisible();
   await button(page, '最近对话').click();
   await button(page, '关闭最近对话').click();
   await expect(page.locator('.resize-handle,.sidebar-toggle')).toHaveCount(0);

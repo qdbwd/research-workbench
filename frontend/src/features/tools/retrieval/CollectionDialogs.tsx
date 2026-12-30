@@ -1,3 +1,4 @@
+import { formatDate } from '../../../shared/utils/datetime';
 import { useEffect, useState } from 'react';
 import { api, messageOf, send, useResource } from '../../../shared/api/api';
 import { ErrorBox, Loading } from '../../../shared/ui/components';
@@ -104,7 +105,7 @@ export function MembersDialog({ group, onSave, onClose }: { group: Collection; o
         const key = assetKey(ref);
         const checked = selected?.has(key) ?? false;
         const shortId = asset_id.slice(0, 6);
-        const dateLabel = updated_at ? new Date(updated_at).toLocaleDateString() : '';
+        const dateLabel = updated_at ? formatDate(updated_at) : '';
         return <label key={key} className="check m-0 flex-row items-start gap-2.5 py-2.5 font-normal">
           <input type="checkbox" className="mt-0.5 accent-brand" checked={checked}
             disabled={!selected || busy || (!checked && selected.size >= 500)}

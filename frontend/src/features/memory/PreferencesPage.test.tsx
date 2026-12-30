@@ -120,6 +120,7 @@ it('shows eligible reader links and preserves pending replace, merge, undo and r
   await userEvent.click(card('待确认纠偏').getByRole('combobox', { name: '确认时取代' }));
   await userEvent.click(screen.getByRole('option', { name: '全球用户纠偏' }));
   await userEvent.click(card('待确认纠偏').getByRole('button', { name: '确认生效' }));
+  await openMore(card('合并过的记忆'));
   await userEvent.click(card('合并过的记忆').getByRole('button', { name: '撤销合并' }));
   await userEvent.click(card('分类失败的记忆').getByRole('button', { name: '重新分类' }));
   expect(writes).toEqual([
@@ -211,7 +212,8 @@ it('preserves the current form and displays a conflicting revision error', async
   const input = screen.getByRole('textbox', { name: '记忆正文 m2' });
   await userEvent.clear(input);
   await userEvent.type(input, '我现在做产品开发');
-  for (const name of ['停用', '固定 Pin', '锁定 Lock', '移入回收站']) {
+  await openMore(screen);
+  for (const name of ['停用', '固定', '锁定', '移入回收站']) {
     expect(screen.getByRole('button', { name })).toBeDisabled();
   }
   await userEvent.click(screen.getByRole('button', { name: '保存修改' }));
@@ -241,6 +243,7 @@ it('keeps a collapsed dirty card recoverable when another card opens', async () 
   expect(a.queryByRole('textbox')).not.toBeInTheDocument();
   expect(a.getByText(/未保存的修改/)).toBeVisible();
   expect(a.getByRole('button', { name: '放弃本地修改并重新加载' })).toBeEnabled();
+  await openMore(a);
   expect(a.getByRole('button', { name: '停用' })).toBeDisabled();
 
   first = { ...first, revision: 2, content: '服务器更新的第一条记忆' };
@@ -250,7 +253,8 @@ it('keeps a collapsed dirty card recoverable when another card opens', async () 
   await userEvent.click(a.getByRole('button', { name: '放弃本地修改并重新加载' }));
   expect(await a.findByText(first.content)).toBeVisible();
   expect(a.queryByRole('button', { name: '继续编辑' })).not.toBeInTheDocument();
-  for (const name of ['停用', '固定 Pin', '锁定 Lock', '移入回收站']) {
+  await openMore(a);
+  for (const name of ['停用', '固定', '锁定', '移入回收站']) {
     expect(a.getByRole('button', { name })).toBeEnabled();
   }
   expect(a.getByRole('checkbox', { name: '选择合并 a' })).toBeEnabled();
@@ -270,11 +274,13 @@ it('offers a revision refresh without a discard action after a quick write confl
   }));
   render(<MemoryRouter><PreferencesPage /></MemoryRouter>);
   const card = within((await screen.findByText(row.content)).closest('article')!);
+  await openMore(card);
   await userEvent.click(card.getByRole('button', { name: '停用' }));
   expect(await card.findByText('服务器已有新修订，请刷新后再操作')).toBeVisible();
   expect(card.queryByRole('button', { name: '放弃本地修改并重新加载' })).not.toBeInTheDocument();
   await userEvent.click(card.getByRole('button', { name: '重新加载最新修订' }));
   expect(await card.findByText(latest.content)).toBeVisible();
+  await openMore(card);
   expect(card.getByRole('button', { name: '停用' })).toBeEnabled();
 });
 
@@ -370,6 +376,7 @@ it('changes only the display category and never sends confirmation or semantic f
   expect(card.getByText(/模型调用已关闭/)).toBeInTheDocument();
   await userEvent.click(card.getByLabelText('展示类别'));
   await userEvent.click(screen.getByRole('option', { name: '编程' }));
+  await openMore(card);
   expect(card.getByRole('button', { name: '停用' })).toBeDisabled();
   await userEvent.click(card.getByRole('button', { name: '保存修改' }));
   expect(writes).toEqual([{ expected_revision: 3, display_category_id: 'coding' }]);
@@ -429,6 +436,10 @@ it('preserves a local draft when category management refreshes a newer memory re
   await waitFor(() => expect(field).toHaveValue('保留原文'));
 });
 
+async function openMore(container: Pick<typeof screen,'getByRole'>) {
+  const more=container.getByRole('button',{name:'更多操作'});
+  if(more.getAttribute('aria-expanded')!=='true') await userEvent.click(more);
+}
 const evolutionSettings = {
   revision: 2,
   auto_review_enabled: true,
@@ -496,12 +507,14 @@ it('filters the two slots, shows capacity and applies protection against display
   expect(screen.queryByText('先给示例')).not.toBeInTheDocument();
   expect(screen.getByText('测试使用隔离库')).toBeVisible();
   expect(screen.getByRole('button', { name: '编辑' })).toBeDisabled();
+  await openMore(screen);
   expect(screen.getByRole('button', { name: '移入回收站' })).toBeDisabled();
   expect(screen.getByText(/请先解锁/)).toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: '解锁记忆' }));
   await waitFor(() => expect(screen.getByRole('button', { name: '编辑' })).toBeEnabled());
-  await userEvent.click(screen.getByRole('button', { name: '固定 Pin' }));
-  expect(await screen.findByText(/已固定 Pin/)).toBeInTheDocument();
+  await openMore(screen);
+  await userEvent.click(screen.getByRole('button', { name: '固定' }));
+  expect(await screen.findByText(/已固定/)).toBeInTheDocument();
   expect(writes).toEqual([
     { expected_revision: 1, protection_level: 'normal' },
     { expected_revision: 2, protection_level: 'pinned' },
@@ -901,7 +914,7 @@ it('defaults to memory list, deep-links to skill review, and runs zero-model Cur
   );
   expect(screen.getByRole('button', { name: /复盘中心/ })).toHaveAttribute('aria-pressed', 'true');
   expect(screen.getByRole('button', { name: '技能补丁' })).toHaveAttribute('aria-pressed', 'true');
-  expect(await screen.findByText('+新的方法')).toHaveClass('bg-[#e3f1e8]');
+  expect(await screen.findByText('+新的方法')).toHaveClass('bg-[#eef5f2]');
   expect(screen.getByText('-原方法')).toHaveClass('bg-[#fbeae8]');
   expect(screen.getByRole('link', { name: '任务详情' })).toHaveAttribute(
     'href',

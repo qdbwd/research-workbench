@@ -1,5 +1,5 @@
 import { Select } from '../../shared/ui/Select';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { send, messageOf } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
 import { Dialog } from '../../shared/ui/Dialog';
@@ -114,10 +114,55 @@ export function CategoryManager({
 }) {
   const [name, setName] = useState('');
   const [deleting, setDeleting] = useState<MemoryCategory | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const categoryInput = useRef<HTMLInputElement>(null);
+  function keepCategory() {
+    setDeleting(null);
+    queueMicrotask(() => opener.current?.focus());
+  }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   return (
     <Dialog title="管理记忆类别" busy={busy} onClose={onClose}>
+      {deleting && <section key={deleting.id} role="alert" className="mb-4 rounded-xl border border-danger p-3">
+        <strong>删除类别“{deleting.name}”？</strong>
+          <p>该类别下的 {deleting.memory_count} 条记忆将移到“未分类”，记忆正文和历史修订保留。</p>
+        <div className="flex flex-wrap gap-2">              <Button
+                type="button"
+                className="button-secondary"
+                disabled={busy}
+                autoFocus
+                onClick={keepCategory}
+              >
+                保留类别
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  setError('');
+                  try {
+                    await send(
+                      `/api/memory-categories/${deleting.id}`,
+                      { expected_revision: deleting.revision },
+                      'DELETE',
+                    );
+                    setDeleting(null);
+                    categoryInput.current?.focus();
+                    onChanged();
+                  } catch (failure) {
+                    setError(messageOf(failure));
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                删除类别并保留记忆
+              </Button>
+</div>
+      </section>}
       <p className="text-sm text-muted">
         类别用来整理记忆。改名或删除类别不会改变记忆内容、生效状态或适用范围。
       </p>
@@ -140,7 +185,7 @@ export function CategoryManager({
       >
         <label>
           新类别名称
-          <input
+          <input ref={categoryInput}
             value={name}
             maxLength={100}
             disabled={busy}
@@ -157,58 +202,14 @@ export function CategoryManager({
             row={row}
             changed={onChanged}
             remove={() => {
+              opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
               setDeleting(row);
               setError('');
             }}
           />
         ))}
       </div>
-      {deleting && (
-        <Dialog
-          title={`删除类别“${deleting.name}”？`}
-          busy={busy}
-          onClose={() => setDeleting(null)}
-          footer={
-            <>
-              <Button
-                type="button"
-                className="button-secondary"
-                disabled={busy}
-                onClick={() => setDeleting(null)}
-              >
-                保留类别
-              </Button>
-              <Button
-                type="button"
-                variant="danger"
-                disabled={busy}
-                onClick={async () => {
-                  setBusy(true);
-                  setError('');
-                  try {
-                    await send(
-                      `/api/memory-categories/${deleting.id}`,
-                      { expected_revision: deleting.revision },
-                      'DELETE',
-                    );
-                    setDeleting(null);
-                    onChanged();
-                  } catch (failure) {
-                    setError(messageOf(failure));
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-              >
-                删除类别并保留记忆
-              </Button>
-            </>
-          }
-        >
-          <p>该类别下的 {deleting.memory_count} 条记忆将移到“未分类”，记忆正文和历史修订保留。</p>
-          <ErrorBox message={error} />
-        </Dialog>
-      )}
+
     </Dialog>
   );
 }

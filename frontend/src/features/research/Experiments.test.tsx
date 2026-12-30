@@ -682,7 +682,7 @@ it('EXEC57 手动收起可切换系列，预览自动收起不会覆盖手动选
   await click('展开系列列表');
   const list=screen.getByRole('complementary');
   expect(within(list).getByRole('button',{name:/第二系列/})).toHaveAttribute('aria-pressed','true');
-  expect(list.parentElement).toHaveClass('lg:grid-cols-[248px_minmax(0,1fr)]','xl:grid-cols-[264px_minmax(0,1fr)]',
+  expect(list.parentElement).toHaveClass('lg:grid-cols-[248px_minmax(0,1fr)]','min-[1280px]:grid-cols-[264px_minmax(0,1fr)]',
     'min-[1280px]:grid-cols-[264px_minmax(0,1fr)]');
   await click('在右侧分栏展开');
   expect(screen.queryByRole('complementary')).toBeNull();

@@ -343,7 +343,7 @@ it.each(['取消', 'Escape', '卸载'])('F03 %s 中止在途分片并释放预�
   );
 });
 it.each([
-  [{ columns: ['x', 'y'], rows: [[7, null]], row_count: 12 }, 'null'],
+  [{ columns: ['x', 'y'], rows: [[7, null]], row_count: 12 }, '—'],
   [{ columns: ['q'], rows: [{ q: '对象样本' }] }, '对象样本'],
   [{ files: [{ path: 'data/test.csv', size: 9 }], truncated: true }, 'data/test.csv'],
   [{ sample_unavailable: true }, /超出轻量抽样/],
@@ -430,7 +430,7 @@ it.each(['HuggingFace', 'ModelScope'])(
     click(provider);
     change(/子集过滤/, 'a,b' + '\n' + ' c');
     click('加入受控下载队列');
-    await screen.findByText(/403/);
+    await screen.findByText(/来源域名不在白名单内或不是公开地址/);
     expect(lastBody()).toMatchObject({
       uri: 'org/repo',
       allow_patterns: ['a', 'b', 'c'],
@@ -509,7 +509,7 @@ it('F08 策略纯域名与镜像校验、配额下限、冲突后主动重载', 
   change(/总磁盘配额/, '1');
   respond = (c) => (c.method === 'PATCH' ? failure('quota_exceeded') : undefined);
   click('保存策略');
-  await screen.findByText(/409.*配额/);
+  await screen.findByText(/磁盘配额不足/);
   expect(lastBody()).toMatchObject({ expected_revision: 2, vault_quota_bytes: 1073741824 });
   respond = (c) => (c.method === 'PATCH' ? failure('revision_conflict') : undefined);
   click('保存策略');
@@ -589,7 +589,7 @@ it.each([409, 422])('F06 阅读直链省略仓库配置，%i 不清空表单', a
   expect(writes()).toHaveLength(0);
   change(/仓库地址/, 'https://arxiv.org/a.pdf');
   click('加入受控下载队列');
-  expect(await screen.findByRole('alert')).toHaveTextContent(String(status));
+  expect(await screen.findByRole('alert')).toHaveTextContent(status === 409 ? /磁盘配额不足/ : /地址|来源|输入/);
   expect(lastBody()).toMatchObject({
     target_domain: 'reading_source',
     provider: 'direct_url',
@@ -787,7 +787,7 @@ it('F08 B-P1-3 低一字节拦截，恰好 100 MiB 放行，旧占用不拦 PATC
   click('保存策略');
   expect(writes()[0]?.method).toBe('PATCH');
   expect(lastBody().vault_quota_bytes).toBe(104857600);
-  await screen.findByText(/409.*配额/);
+  await screen.findByText(/磁盘配额不足/);
   await screen.findByText(/102.0 MB/);
   expect(inventoryReads()).toBeGreaterThan(reads);
 });
@@ -818,7 +818,7 @@ it.each(['/chat/c', '/sources?tab=assets'])(
     );
     expect(target).toBeDisabled();
     expect(
-      screen.getAllByRole('alert').some((el) => /429.*17\s*秒/.test(el.textContent ?? '')),
+      screen.getAllByRole('alert').some((el) => /请求过于频繁.*17\s*秒/.test(el.textContent ?? '')),
     ).toBe(true);
   },
 );
@@ -970,7 +970,7 @@ it('F04 详情 429 展示服务端给出的重试秒数', async () => {
   mount();
   await screen.findByText(base.name);
   click('查看抽样');
-  expect(await screen.findByRole('alert')).toHaveTextContent(/429.*12\s*秒/);
+  expect(await screen.findByRole('alert')).toHaveTextContent(/请求过于频繁.*12\s*秒/);
 });
 it.each(['编辑备注', '清理本地文件', '上传数据/模型'])(
   'F05 %s 遇到 404 或 409 后刷新列表与配额',
@@ -990,7 +990,7 @@ it.each(['编辑备注', '清理本地文件', '上传数据/模型'])(
           : '确认清理本地文件';
     await ready(submit);
     click(submit);
-    await screen.findByText(/40[49].*stale/);
+    await screen.findByText(name === '编辑备注' ? /记录已移除/ : /当前状态不允许此操作/);
     await waitFor(() => expect(inventoryReads()).toBeGreaterThan(before));
   },
 );
@@ -1012,7 +1012,7 @@ it('F08 B-P1-3 服务端拒绝当前配额时即使新值大于旧占用也刷�
   reserved = 7 * MB;
   respond = (c) => (c.method === 'PATCH' ? failure('quota_exceeded') : undefined);
   click('保存策略');
-  await screen.findByText(/409.*配额/);
+  await screen.findByText(/磁盘配额不足/);
   // 错误提示先渲染，重新获取配额的请求在下一轮 effect 中发起。
   await screen.findByText(/87.0 MB/);
   expect(inventoryReads()).toBeGreaterThan(reads);

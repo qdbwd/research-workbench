@@ -5,7 +5,7 @@ import { Dialog } from '../../../shared/ui/Dialog';
 import { Button } from '../../../shared/ui/Button';
 import { ErrorBox } from '../../../shared/ui/components';
 
-import { modeLabel, type EmbeddingProfileItem, type RagSettingsState, type RetrievalStatus } from './types';
+import { type EmbeddingProfileItem, type RagSettingsState, type RetrievalStatus } from './types';
 
 type RebuildSummary = {
   profile_id: string;
@@ -148,7 +148,6 @@ export function EngineConfigTab({ data, refresh }: { data: RetrievalStatus | nul
     }
   }
 
-  const coveragePercent = data ? Math.round(data.coverage.ratio * 100) : 0;
 
   return (
     <>
@@ -166,7 +165,7 @@ export function EngineConfigTab({ data, refresh }: { data: RetrievalStatus | nul
       {confirm === 'rebuild' && <Dialog confirmation title="强制全量重建向量索引？" busy={rebuilding}
         onClose={() => setConfirm(null)} footer={<>
           <Button variant="secondary" compact disabled={rebuilding} onClick={() => setConfirm(null)}>取消</Button>
-          <Button compact disabled={busy || rebuilding || rebuildBlocked}
+          <Button compact aria-describedby={busy || rebuilding || rebuildBlocked ? 'embedding-unavailable' : undefined} disabled={busy || rebuilding || rebuildBlocked}
             onClick={async () => { await runRebuild(true); setConfirm(null); }}>{rebuilding ? '重建中…' : '开始全量重建'}</Button>
         </>}>
         <p>将对当前全部知识文章与材料重新计算向量，耗时较长并会占用嵌入服务算力或模型额度。</p>
@@ -283,25 +282,26 @@ export function EngineConfigTab({ data, refresh }: { data: RetrievalStatus | nul
             </div>
 
             <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-4">
-              <Button disabled={busy || !dirty} onClick={() => saveSettings()}>
+              {!dirty && <small id="embedding-no-edits" className="text-muted">当前没有待保存的设置。</small>}<Button aria-describedby={!dirty?'embedding-no-edits':undefined} disabled={busy || !dirty} onClick={() => saveSettings()}>
                 {busy ? '保存中…' : '保存设置'}
               </Button>
               <Button
                 className="button-secondary"
-                disabled={busy || rebuilding || rebuildBlocked}
+                aria-describedby={busy || rebuilding || rebuildBlocked ? 'embedding-unavailable' : undefined} disabled={busy || rebuilding || rebuildBlocked}
                 onClick={() => runRebuild(false)}
               >
                 {rebuilding ? '构建中…' : '增量补建向量索引'}
               </Button>
               <Button
                 className="button-secondary"
-                disabled={busy || rebuilding || rebuildBlocked}
+                aria-describedby={busy || rebuilding || rebuildBlocked ? 'embedding-unavailable' : undefined} disabled={busy || rebuilding || rebuildBlocked}
                 onClick={() => setConfirm('rebuild')}
               >
                 强制全量重建
               </Button>
             </div>
 
+            {(busy || rebuilding || rebuildBlocked) && <p id="embedding-unavailable" className="text-xs text-muted">{busy||rebuilding?'正在处理当前请求。':data.embedding_provider.gated_by_model_calls?'模型调用已关闭，无法执行向量重建。':'请先配置嵌入服务。'}</p>}
             {lastRebuild && (
               <p className="mt-3 mb-0 text-xs text-muted">
                 最近一次构建：知识新增 {lastRebuild.knowledge_embedded}（跳过 {lastRebuild.knowledge_skipped}），
@@ -332,7 +332,7 @@ export function EngineConfigTab({ data, refresh }: { data: RetrievalStatus | nul
                           {profileStatusLabel[profile.status]}
                         </span>
                         {profile.active && (
-                          <span className="rounded bg-[#dceadf] px-1.5 py-0.5 text-[11px] text-brand">
+                          <span className="rounded bg-[#cde0d8] px-1.5 py-0.5 text-[11px] text-brand">
                             当前活跃
                           </span>
                         )}
@@ -376,25 +376,11 @@ export function EngineConfigTab({ data, refresh }: { data: RetrievalStatus | nul
                 <Database size={18} aria-hidden="true" />
                 pgvector 向量数据库状态
               </h2>
-              <span
-                className={
-                  data.effective_mode === 'bm25_only'
-                    ? 'rounded-full bg-[#eef2ee] px-2.5 py-1 text-xs font-medium text-control'
-                    : 'rounded-full bg-[#dceadf] px-2.5 py-1 text-xs font-medium text-brand'
-                }
-              >
-                {modeLabel[data.effective_mode]}
-              </span>
+
             </div>
             <p className="mt-2 mb-4 text-sm text-muted">{data.effective_reason}</p>
 
-            <div className="grid gap-3 md:grid-cols-3">
-              <div className="rounded-lg border border-line bg-[#fafcfa] p-3">
-                <div className="text-xs text-muted">pgvector 扩展</div>
-                <div className="mt-1 text-sm font-semibold">
-                  {data.pgvector.installed ? `已安装 (v${data.pgvector.version})` : '未安装'}
-                </div>
-              </div>
+            <div className="grid gap-3 md:grid-cols-2">
               <div className="rounded-lg border border-line bg-[#fafcfa] p-3">
                 <div className="text-xs text-muted">知识库片段覆盖</div>
                 <div className="mt-1 text-sm font-semibold">
@@ -407,22 +393,6 @@ export function EngineConfigTab({ data, refresh }: { data: RetrievalStatus | nul
                   {data.coverage.source_embedded_chunks} / {data.coverage.source_total_chunks}
                 </div>
               </div>
-            </div>
-
-            <div className="mt-4">
-              <div className="flex items-center justify-between text-xs text-muted">
-                <span>当前活跃档案总覆盖率</span>
-                <span>
-                  {data.coverage.embedded_chunks} / {data.coverage.total_chunks} ({coveragePercent}%)
-                </span>
-              </div>
-              <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-[#e6ece7]">
-                <div
-                  className="h-full rounded-full bg-brand transition-all"
-                  style={{ width: `${coveragePercent}%` }}
-                />
-              </div>
-              <p className="mt-1.5 mb-0 text-xs text-muted">口径：已发布知识 + 已入库材料</p>
             </div>
 
             <div className="mt-4 grid gap-3 border-t border-line pt-4 md:grid-cols-2">

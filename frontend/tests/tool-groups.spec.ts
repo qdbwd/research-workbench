@@ -25,17 +25,18 @@ test('editable tool groups show real role impact, preserve explicit tools, and w
   await page.getByRole('button', { name: '管理工具组' }).click();
   await expect(page.getByRole('dialog', { name: '管理工具组', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '创建工具组', exact: true }).click();
-  let editor = page.getByRole('dialog', { name: '创建工具组', exact: true });
+  let editor = page.getByRole('region', { name: '创建工具组', exact: true });
+  await expect(page.locator('dialog[open]')).toHaveCount(1);
   await editor.getByLabel('工具组名称', { exact: true }).fill('浏览器资料核对');
   await editor.getByLabel('用途说明', { exact: true }).fill('一起读取材料和知识正文。');
   await editor.getByRole('button', { name: '选择组内工具', exact: true }).click();
-  let picker = page.getByRole('dialog', { name: '组内工具', exact: true });
+  let picker = page.getByRole('region', { name: '组内工具', exact: true });
   await picker.getByRole('searchbox').fill('read_source');
   await picker.getByRole('checkbox', { name: '读取材料正文', exact: true }).check();
   await picker.getByRole('button', { name: '查看读取材料正文详情' }).click();
   await expect(
     page
-      .getByRole('dialog', { name: '读取材料正文', exact: true })
+      .getByRole('region', { name: '读取材料正文', exact: true })
       .getByText('read_source', { exact: true }),
   ).toBeVisible();
   await page.keyboard.press('Escape');
@@ -79,9 +80,9 @@ test('editable tool groups show real role impact, preserve explicit tools, and w
   ).toBe(200);
 
   await card.getByRole('button', { name: '编辑浏览器资料核对' }).click();
-  editor = page.getByRole('dialog', { name: '编辑工具组', exact: true });
+  editor = page.getByRole('region', { name: '编辑工具组', exact: true });
   await editor.getByRole('button', { name: '选择组内工具' }).click();
-  picker = page.getByRole('dialog', { name: '组内工具', exact: true });
+  picker = page.getByRole('region', { name: '组内工具', exact: true });
   await picker.getByRole('searchbox').fill('read_knowledge');
   await picker.getByRole('checkbox', { name: '读取知识正文', exact: true }).check();
   await picker.getByRole('button', { name: '完成', exact: true }).click();
@@ -121,10 +122,11 @@ test('editable tool groups show real role impact, preserve explicit tools, and w
   ).toEqual(['read_source', 'read_knowledge']);
 
   await card.getByRole('button', { name: '删除浏览器资料核对' }).click();
-  editor = page.getByRole('dialog', { name: '删除工具组', exact: true });
+  editor = page.getByRole('region', { name: '删除工具组', exact: true });
   await editor.getByRole('button', { name: '预览影响', exact: true }).click();
   await expect(editor.getByText('移除：读取知识正文')).toHaveCount(2);
   await editor.getByRole('button', { name: '确认删除工具组', exact: true }).click();
+  await expect(editor).toHaveCount(0);
   await expect(card).toHaveCount(0);
   const current = await (await page.request.get('/api/tools/policy')).json();
   expect(current.resolved_main_tools).toEqual(['builtin:read_source']);
@@ -143,7 +145,7 @@ test('closing an unsaved group keeps edits until explicitly discarded and keyboa
 }) => {
   await page.goto('/tools/groups');
   await page.getByRole('button', { name: '创建工具组', exact: true }).click();
-  const editor = page.getByRole('dialog', { name: '创建工具组', exact: true });
+  const editor = page.getByRole('region', { name: '创建工具组', exact: true });
   await editor.getByLabel('工具组名称', { exact: true }).fill('尚未保存');
   await page.keyboard.press('Escape');
   await expect(editor.getByRole('alert')).toContainText('尚未保存的修改');

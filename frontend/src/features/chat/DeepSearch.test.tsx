@@ -92,7 +92,7 @@ it('keeps four menu actions and blocks deep search in knowledge-only mode', () =
     </MemoryRouter>,
   );
   fireEvent.click(screen.getByLabelText('更多设置与材料'));
-  for (const name of ['文件和文件夹', '知识与学习', '研发模式', '本次任务设置'])
+  for (const name of ['关联材料', '知识与学习', '研发模式', '本次任务设置'])
     expect(screen.getByRole('menuitem', { name })).toBeEnabled();
   expect(screen.getByRole('menuitem', { name: /深度搜索/ })).toBeDisabled();
   fireEvent.click(screen.getByText(/深度搜索 ·/));

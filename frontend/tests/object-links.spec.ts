@@ -120,7 +120,7 @@ for (const width of [1440, 1280, 390]) {
     const submit = await request.post('/api/__offline/research-delivery/' + run.id + '?with_object=true');
     expect((await submit.json()).outcome?.kind).toBe('research_delivery');
     await page.goto('/research/' + research.id + '?tab=deliveries');
-    for (const section of ['.markdown', '[aria-label="固定证据与资料"]']) {
+    for (const section of ['.markdown', '[aria-label="固定依据与资料"]']) {
       await page.locator(section).getByRole('link',{name:'压测记录',exact:true}).click();
       await expect(pane.getByText('连接池峰值为八十。')).toBeVisible();
       await shot(page, section === '.markdown' ? 'delivery' : 'anchor');

@@ -108,7 +108,7 @@ export function WebSnapshotsSection({
         <strong>
           参考网页（默认临时快照，24 小时后自动清理，不污染材料库 · 可向下滚动查看全部）
         </strong>
-        <Button compact disabled={!available} onClick={() => setShow(true)}>
+        <Button compact variant="secondary" disabled={!available} onClick={() => setShow(true)}>
           精选保留到材料库…
         </Button>
       </div>
@@ -227,7 +227,7 @@ function WebSnapshotRetainModal({
   const groups = useResource<{ id: string; name: string }[]>('/api/retrieval/collections');
   const [ids, pick] = useState(() =>
     items
-      .filter((s) => s.can_retain && s.authority_tier === 'primary')
+      .filter((s) => s.status !== 'expired' && s.can_retain && s.authority_tier === 'primary')
       .slice(0, 50)
       .map((s) => s.id),
   );
@@ -353,9 +353,10 @@ function WebSnapshotRetainModal({
                     >
                       <input
                         type="checkbox"
+                        aria-describedby={s.status === 'expired' ? 'expired-'+s.id : undefined}
                         checked={ids.includes(s.id)}
                         disabled={
-                          (s.status === 'active' && !s.can_retain) ||
+                          s.status === 'expired' || (s.status === 'active' && !s.can_retain) ||
                           (!ids.includes(s.id) && ids.length >= 50)
                         }
                         onChange={() => pick(toggle(ids, s.id))}
@@ -363,7 +364,8 @@ function WebSnapshotRetainModal({
                       <span className="grid min-w-0 gap-1">
                         <strong>{s.title}</strong>
                         <Meta item={s} />
-                        {s.can_retain && s.authority_tier === 'primary' && (
+                        {s.status === 'expired' && <span className="text-xs text-muted" id={'expired-'+s.id}>已过期，无法保留到材料库</span>}
+                        {s.status !== 'expired' && s.can_retain && s.authority_tier === 'primary' && (
                           <span className="text-xs text-brand">推荐预选</span>
                         )}
                       </span>

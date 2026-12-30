@@ -247,3 +247,27 @@ it('P2 drag defers localStorage persistence until release, prevents pointerDown 
   fireEvent.click(button('甲'));
   expect(button('收起右侧分栏')).toHaveAttribute('title', '收起右侧分栏');
 });
+
+it('EXEC-63 R1 P1-5 未启用访问保护的移动导航无空页脚', async()=>{
+  vi.stubGlobal('innerWidth',390);
+  render(<App/>);
+  fireEvent.click(await screen.findByRole('button',{name:'展开导航菜单'}));
+  const drawer=screen.getByRole('dialog',{name:'导航菜单'});
+  expect(drawer.querySelector('footer')).toBeNull();
+});
+it('EXEC-63 R1 P1-6 退出取消回到移动导航触发器',async()=>{
+  vi.stubGlobal('innerWidth',390);
+  const prior=window.fetch;
+  vi.stubGlobal('fetch',(url:string,init?:RequestInit)=>url==='/api/auth/session'
+    ? Promise.resolve(Response.json({auth_enabled:true,authenticated:true,username:'admin'}))
+    : prior(url,init));
+  render(<App/>);
+  const opener=await screen.findByRole('button',{name:'展开导航菜单'});
+  opener.focus();
+  fireEvent.click(opener);
+  const exit=screen.getByRole('button',{name:'退出'});exit.focus();fireEvent.click(exit);
+  const confirm=screen.getByRole('dialog',{name:'确认退出登录？'});
+  expect(document.querySelectorAll('dialog[open]')).toHaveLength(1);
+  fireEvent.keyDown(confirm,{key:'Escape'});
+  await waitFor(()=>expect(opener).toHaveFocus());
+});

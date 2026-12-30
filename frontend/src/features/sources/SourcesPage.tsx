@@ -101,7 +101,7 @@ function SourcesScope({ scoped }: { scoped: boolean }) {
           />
         </label>}
         {importKind === 'text' && <form
-          className="card mb-5.5 rounded-[11px] border border-line bg-white p-6.5 max-md:p-4.5 text-import grid gap-2.5 [&>h2]:m-0 [&>h2]:text-base [&>button]:justify-self-end"
+          className="text-import grid gap-2.5 [&>button]:justify-self-end"
           onSubmit={async (e) => {
             e.preventDefault();
             setBusy(true);
@@ -118,8 +118,7 @@ function SourcesScope({ scoped }: { scoped: boolean }) {
             }
           }}
         >
-          <h2>粘贴文本</h2>
-          <label className="sr-only" htmlFor="material-title">
+          <label className="mb-0 text-sm" htmlFor="material-title">
             材料标题
           </label>
           <input
@@ -128,7 +127,7 @@ function SourcesScope({ scoped }: { scoped: boolean }) {
             value={title}
             onChange={(e) => setTitle(e.target.value)}
           />
-          <label className="sr-only" htmlFor="material-content">
+          <label className="mb-0 text-sm" htmlFor="material-content">
             材料内容
           </label>
           <textarea
@@ -141,7 +140,7 @@ function SourcesScope({ scoped }: { scoped: boolean }) {
           <Button disabled={busy || !title.trim() || !content.trim()}>保存材料</Button>
         </form>}
       {importKind === 'url' && <form
-        className="card mb-5.5 rounded-[11px] border border-line bg-white p-6.5 max-md:p-4.5 text-import grid gap-2.5 [&>h2]:m-0 [&>h2]:text-base [&>button]:justify-self-end"
+        className="text-import grid gap-2.5 [&>button]:justify-self-end"
         onSubmit={async (e) => {
           e.preventDefault();
           setBusy(true);
@@ -162,8 +161,7 @@ function SourcesScope({ scoped }: { scoped: boolean }) {
           }
         }}
       >
-        <h2>导入公开网页</h2>
-        <label className="sr-only" htmlFor="material-url">
+        <label className="mb-0 text-sm" htmlFor="material-url">
           网页地址
         </label>
         <input
@@ -198,7 +196,7 @@ function SourcesScope({ scoped }: { scoped: boolean }) {
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 className="m-0 text-sm font-semibold [overflow-wrap:anywhere]">{source.title}</h3>
                   <StatusPill>{source.kind === 'web' ? '网页' : source.kind === 'pdf' ? 'PDF 文档' :
-                    source.kind === 'text' ? '文本' : source.kind}</StatusPill>
+                    source.kind === 'text' ? '文本' : source.kind === 'file' ? '上传文档' : '其他来源'}</StatusPill>
                 </div>
                 <p className="m-0 mt-1 text-xs text-muted [overflow-wrap:anywhere]">{source.origin || '本项目导入材料'}</p>
               </div>
@@ -219,7 +217,8 @@ function SourcesScope({ scoped }: { scoped: boolean }) {
       ) : (
         <Empty title={query.trim() ? '没有匹配的材料' : '还没有来源材料'}>{query.trim() ? '试试其他关键词。' : '导入文件或文本后，可在对话中选择它们。'}</Empty>
       )}
-      {!conversationId && <DeliveredFiles />}
+      {!conversationId && <p className="my-2 text-xs text-muted">阅读材料数量仅统计已保存来源；已交付文件独立计数，共用上述搜索。</p>}
+      {!conversationId && <DeliveredFiles query={query} />}
       {removing && <AssetDeletionDialog kind="source" identity={removing.id} title={removing.title}
         conversationId={conversationId} onClose={() => setRemoving(null)} />}
     </>;
@@ -293,7 +292,19 @@ function SourceContent({ source, page }: { source: SourceDetail; page: string | 
 
 export function SourcePage() {
   const { sourceId } = useParams();
-  const { version: workspaceVersion } = useWorkspace();
+  const { version: workspaceVersion, refresh } = useWorkspace();
+  const navigate = useNavigate();
+  const [action, setAction] = useState<'rename'|'delete'>();
+  const [title, setTitle] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function rename(){
+    if(busy) return;
+    if(!title.trim()){setError('请输入材料名称。');return;}
+    setBusy(true);setError('');
+    try {await send('/api/sources/'+sourceId,{title:title.trim()},'PATCH');setAction(undefined);refresh();}
+    catch(failure){setError(messageOf(failure));} finally{setBusy(false);}
+  }
   const [params, setParams] = useSearchParams();
   const version = params.get('version');
   const conversationId = params.get('conversation_id');
@@ -320,10 +331,20 @@ export function SourcePage() {
       </BackLink>
       <PageTitle eyebrow={`版本 V${source.version}`} title={source.title}>
         <Badge status={source.status} />
+        {!source.deleted && <><Button compact variant="secondary" onClick={()=>{setError('');setTitle(source.title);setAction('rename');}}>重命名</Button>
+          <Button compact variant="subtleDanger" onClick={()=>setAction('delete')}>删除材料</Button></>}
         {!source.deleted && source.status === 'ready' &&
           <Link className="button button-secondary button-compact"
             to={`/retrieval?tab=docs&asset=source:${encodeURIComponent(source.id)}`}>查看分块与向量 ↗</Link>}
       </PageTitle>
+      {action==='rename' && <Dialog title="重命名材料" onClose={()=>setAction(undefined)} busy={busy} footer={<>
+        <Button variant="secondary" disabled={busy} onClick={()=>setAction(undefined)}>取消</Button><Button type="submit" form="source-rename" disabled={busy}>保存名称</Button></>}>
+        <form id="source-rename" noValidate onSubmit={e=>{e.preventDefault();void rename();}}>
+          <label>材料名称<input autoFocus required value={title} maxLength={500} disabled={busy} aria-invalid={Boolean(error && !title.trim())}
+            onChange={e=>setTitle(e.target.value)} /></label><ErrorBox message={error}/>
+        </form></Dialog>}
+      {action==='delete' && <AssetDeletionDialog kind="source" identity={source.id} title={source.title} conversationId={conversationId}
+        onClose={()=>setAction(undefined)} onDeleted={()=>navigate('/sources')}/>}
       <VersionNotice item={source} />
       {source.versions?.length ? <div className="mb-4 flex flex-wrap items-center gap-3">
         <label>材料版本
@@ -348,7 +369,7 @@ export function SourcePage() {
             }} />}
       </div> : null}
       {source.deleted && (
-        <p className="notice border-l-[3px] border-[#c0a76b] bg-[#f5f0e0] px-4 py-3 text-[13px] [overflow-wrap:anywhere]">
+        <p className="notice border-l-[3px] border-[#c0a76b] bg-[#fef3c7] px-4 py-3 text-[13px] [overflow-wrap:anywhere]">
           此材料已从材料库移除，后台正在完成清理。
         </p>
       )}

@@ -284,3 +284,34 @@ body:has(.resize-handle[data-dragging=true]), body:has(.resize-handle[data-dragg
   color: #b45309;
   font-size: 12px;
 }
+
+/* 同一视图内的分段筛选不与提交操作争主色。 */
+.button.segmented, .button[data-segment] { border-radius: 999px; }
+.button.segmented[aria-pressed="true"], .button[data-segment][aria-pressed="true"] { background: #eef5f2; border-color: #cde0d8; color: var(--color-brand); }
+@media (max-width: 759px) {
+  .button, button:not(.resize-handle):not(.inline-obj-link), [role="tab"], nav a { min-height: 36px; }
+  button[aria-label]:has(> svg:only-child):not(.inline-obj-link) { min-width: 36px; }
+  /* Merge targets stay easy to tap without enlarging the visible checkbox. */
+  .merge-hit { width: 36px; height: 36px; }
+}
+
+.dialog-step-host:has(> .dialog-step) + .dialog-step-start,
+.dialog-step-host > .dialog-step:not(:last-child),
+dialog:has(.dialog-step-host > .dialog-step) > footer,
+dialog:has(.dialog-step-host > .dialog-step) > header button,
+.dialog-step:has(.dialog-step-host > .dialog-step) > .dialog-step-actions,
+.dialog-step:has(.dialog-step-host > .dialog-step) > .dialog-step-title { display: none; }
+.dialog-step-actions { position: sticky; bottom: 0; z-index: 2; }
+
+/* Actions share one unobtrusive full-width row, preserving the existing states. */
+.action-menu button, .action-menu a.button {
+  width: 100%;
+  justify-content: flex-start;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.action-menu button:not(:disabled):hover, .action-menu a.button:hover { background: #f3f4f6; }
+.action-menu :is(.button-danger,.button-subtle-danger,.text-danger) { color: var(--color-danger); }
+.action-menu :is(.button-danger,.button-subtle-danger,.text-danger):not(:disabled):hover { background: #fef2f2; color: var(--color-danger); }
+@media (max-width: 759px) { .action-menu button, .action-menu a.button { min-height: 36px; } }

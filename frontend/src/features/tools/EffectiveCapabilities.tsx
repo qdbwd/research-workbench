@@ -2,7 +2,7 @@ import { Select } from '../../shared/ui/Select';
 import { useState } from 'react';
 import { useResource } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
-import { Dialog } from '../../shared/ui/Dialog';
+import { Dialog, DialogSteps } from '../../shared/ui/Dialog';
 import { StatusPill } from '../../shared/ui/StatusPill';
 import { ErrorBox, Loading } from '../../shared/ui/components';
 import { capabilityName, capabilitySummary, type CapabilityChoice } from './capabilities';
@@ -58,9 +58,10 @@ export function EffectiveCapabilities({
       </Button>
       {open && (
         <Dialog
-          title={roleId ? '角色的有效工具' : '主 Agent 的有效工具'}
+          title={roleId ? '角色的有效工具' : '主智能体的有效工具'}
           onClose={() => setOpen(false)}
         >
+          <DialogSteps>
           <p className="mt-0 text-sm text-muted">
             按已保存配置与下列任务选项计算；未保存的编辑不影响这里。实际任务仍会校验最新许可和操作条件。
           </p>
@@ -80,7 +81,7 @@ export function EffectiveCapabilities({
                   checked={delegation}
                   onChange={(e) => setDelegation(e.target.checked)}
                 />
-                允许子 Agent 分工
+                允许子智能体分工
               </label>
             )}
           </div>
@@ -116,7 +117,7 @@ export function EffectiveCapabilities({
                 Skills 按需读取：{result.data.skills.available ? '可用' : '不可用'}。
                 {result.data.skills.explanation}
               </p>
-              <ul className="grid list-none gap-3 p-0 min-[640px]:grid-cols-2 lg:grid-cols-3">
+              <ul className="grid list-none gap-3 p-0 md:grid-cols-2 lg:grid-cols-3">
                 {rows.map((item) => (
                   <li key={item.id} className="flex min-w-0 flex-col justify-between gap-2 rounded-xl border border-line bg-white p-3.5">
                     <div className="flex items-start justify-between gap-2">
@@ -150,9 +151,10 @@ export function EffectiveCapabilities({
               {!rows.length && <p>没有匹配的工具。</p>}
             </>
           )}
+          {detail && <CapabilityDetails choice={detail} onClose={() => setDetail(null)} />}
+          </DialogSteps>
         </Dialog>
       )}
-      {detail && <CapabilityDetails choice={detail} onClose={() => setDetail(null)} />}
     </>
   );
 }

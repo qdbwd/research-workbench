@@ -43,8 +43,10 @@ it.each([['deny', '不再被自动拦截'], ['allow', '不再自动放行'], ['a
     const deletes = () => requests.mock.calls.filter(([, options]) => options?.method === 'DELETE');
     expect(deletes()).toHaveLength(0);
     expect(screen.getByText(enabled ? '已启用' : '已停用')).toBeVisible();
-    expect(screen.getByRole('dialog', { name: '删除命令规则？' })).toHaveTextContent(warning);
+    expect(screen.getByRole('region', { name: '删除命令规则？' })).toHaveTextContent(warning);
+    expect(screen.getByRole('region', { name: '删除命令规则？' }).compareDocumentPosition(remove) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.click(screen.getByText('取消'));
+    await waitFor(()=>expect(remove).toHaveFocus());
     expect(deletes()).toHaveLength(0);
     fireEvent.click(remove);
     const confirm = screen.getByText('确认删除规则');

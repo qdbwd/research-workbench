@@ -194,7 +194,7 @@ export const statusText: Record<string, string> = {
   cancelled: '已取消',
   interrupted: '等待恢复',
   budget_exhausted: '预算已用尽',
-  draft: '待选择',
+  draft: '待审草稿',
   approved: '已审核',
   published: '已发布',
   rejected: '已拒绝',

@@ -1,3 +1,4 @@
+import { displayKind } from '../../shared/utils/labels';
 import { PageTabs } from '../../shared/ui/PageTabs';
 import { useApplicationActivity } from '../activity/ApplicationActivity';
 import { ActivityRunsPage } from '../activity/ActivityRunsPage';
@@ -659,9 +660,9 @@ export function SystemPage() {
                       </p>
                       {record.operations.map((operation) => (
                         <p key={operation.id} className="m-0 text-xs text-muted">
-                          操作 {operation.kind} · {operation.state}
+                          操作 {displayKind(operation.kind,'运维操作')} · {displayKind(operation.state,'待核对')}
                           {operation.phase && operation.phase !== operation.state
-                            ? ' · ' + operation.phase
+                            ? ' · ' + displayKind(operation.phase,'处理中')
                             : ''}
                           {operation.database ? ` · ${operation.database}` : ''}
                         </p>

@@ -16,6 +16,7 @@ from knowledgeops_agent.app.routes.assets import AssetDeletionInput, accept_dele
 from knowledgeops_agent.app.schemas import (
     DeletedVersion,
     SourceDetailView,
+    SourceRenameInput,
     TextInput,
     UrlInput,
 )
@@ -23,6 +24,11 @@ from knowledgeops_agent.sources.office import OFFICE_MIME_TYPES, extract_office_
 from knowledgeops_agent.sources.web import public_url
 
 router = APIRouter()
+
+
+@router.patch("/api/sources/{source_id}", response_model=SourceDetailView, response_model_exclude_unset=True)
+def rename_source(source_id: str, body: SourceRenameInput, request: Request):
+    return svc(request).sources.rename_source(source_id, body.title)
 
 
 @router.get("/api/sources")

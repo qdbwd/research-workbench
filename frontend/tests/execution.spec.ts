@@ -70,7 +70,7 @@ test('approval survives refresh and continues the original command once; modes a
   await page.getByText('手动添加规则', { exact: true }).click();
   await chooseSelect(page.getByRole('combobox', { name: '作用域' }), 'session');
   await page.getByRole('button', { name: '保存命令规则' }).click();
-  const rule = page.locator('article').filter({ hasText: '["git","status"]' });
+  const rule = page.locator('article').filter({ hasText: 'git status' });
   await expect(rule).toContainText('本会话');
   await chooseSelect(rule.getByRole('combobox'), 'deny');
   await expect(rule.getByRole('combobox')).toHaveText('拒绝');
@@ -79,7 +79,7 @@ test('approval survives refresh and continues the original command once; modes a
   await page.reload();
   await expect(rule.getByRole('button', { name: '启用规则' })).toBeVisible();
   await rule.getByRole('button', { name: '删除规则' }).click();
-  const confirmation = page.getByRole('dialog', { name: '删除命令规则？' });
+  const confirmation = page.getByRole('region', { name: '删除命令规则？' });
   await expect(confirmation).toContainText('不再被自动拦截');
   await expect(rule).toHaveCount(1);
   await confirmation.getByRole('button', { name: '确认删除规则' }).click();

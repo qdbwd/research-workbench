@@ -179,7 +179,7 @@ function ConfigurationReuse({ task, changed }: { task: LearningTask; changed: ()
       </label>
       {selected && (
         <>
-          <table>
+          <div className="max-w-full overflow-x-auto"><table>
             <thead>
               <tr>
                 <th>要求</th>
@@ -196,7 +196,7 @@ function ConfigurationReuse({ task, changed }: { task: LearningTask; changed: ()
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
           <Button
             disabled={busy}
             onClick={async () => {

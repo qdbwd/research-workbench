@@ -141,6 +141,11 @@ def create_download(request: Request, body: api.Download):
     return svc(request).downloads.create(body)
 
 
+@router.post("/api/downloads/clear-terminal", response_model=api.ClearedTerminalResponse)
+def clear_terminal_downloads(request: Request):
+    return svc(request).downloads.clear_terminal()
+
+
 @router.post("/api/downloads/{id}/approve", response_model=api.DownloadJobResponse)
 def approve_download(id: str, request: Request, body: api.Operation | None = None):
     return svc(request).downloads.transition(id, "approve", body.operation_id if body else None)
