@@ -91,7 +91,7 @@ def test_e01_nonempty_0073_0074_0073_0074_legacy_readback(_test_database_admin):
                     model.columns.keys()
                 ) - (
                     {"runtime_profile", "design_plan", "asset_mounts", "verifier_mode",
-                     "verifier_commit_sha", "code_repo_initialized_at"}
+                     "verifier_commit_sha", "code_repo_initialized_at", "verifier_precheck"}
                     if table == _SERIES
                     else {
                         "code_source", "code_commit_sha", "coding_delegation_id", "coding_agent_label",

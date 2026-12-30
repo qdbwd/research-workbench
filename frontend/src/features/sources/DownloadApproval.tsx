@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { StatusPill } from '../../shared/ui/StatusPill';
 import { useDownloads } from './assets';
@@ -16,6 +16,11 @@ export function DownloadApproval({
   const data = useDownloads(true, revision, conversationId);
   const [selected, select] = useState('');
   const { jobs, reason } = data;
+  const panel=useRef<HTMLElement>(null);
+  useEffect(()=>{
+    const focus=(e:Event)=>{const id=(e as CustomEvent).detail;if(typeof id==='string'&&jobs.some(j=>j.id===id)) select(id);panel.current?.scrollIntoView?.({block:'nearest'});panel.current?.focus({preventScroll:true})};
+    window.addEventListener('workbench:focus-download',focus);return()=>window.removeEventListener('workbench:focus-download',focus);
+  },[jobs]);
   const index = Math.max(
     0,
     jobs.findIndex((j) => j.id === selected),
@@ -28,7 +33,7 @@ export function DownloadApproval({
   const pending = job.status === 'awaiting_approval';
   return (
     <section
-      role="region"
+      ref={panel} tabIndex={-1} role="region"
       aria-label={pending ? '待批准操作' : '后台下载进行中'}
       className={
         'mb-2.5 max-h-[40dvh] min-w-0 space-y-2.5 overflow-auto rounded-2xl border bg-white px-[15px] py-[13px] shadow-[0_6px_22px_rgba(15,23,42,0.06)] ' +

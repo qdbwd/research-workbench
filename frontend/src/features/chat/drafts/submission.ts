@@ -136,7 +136,7 @@ export async function dispatchSubmission(store: SubmissionStore, scope: string, 
       delete preferences.replace_paused_run_id;
       delete preferences.replace_paused_generation;
       const task = await http.post<ResearchStart>(`/api/conversations/${row.conversationId}/research-task`,
-        { operation_id: request_key, goal: content, ...preferences, expected_runtime_revision: pending.expectedRuntimeRevision });
+        { operation_id: request_key, goal: content, ...preferences, plan_mode: pending.data.researchPlanMode ?? 'plan', expected_runtime_revision: pending.expectedRuntimeRevision });
       if (!task.id) throw new Error('研发启动响应缺少任务身份。');
       return store.complete(scope, id, task.initial_run_id);
     }
@@ -147,7 +147,7 @@ export async function dispatchSubmission(store: SubmissionStore, scope: string, 
       const instruction = pending.body.content.trim();
       const accepted = await http.post<{ run_id: string }>(`/api/runs/${encodeURIComponent(runId)}/${action}`, {
         request_key: pending.body.request_key, expected_generation: generation,
-        ...(direct ? { content: instruction } : { message: instruction }),
+        ...(direct ? { content: instruction, ...(pending.guidance.resume !== undefined && { resume: pending.guidance.resume }) } : { message: instruction }),
       });
       if (accepted.run_id !== runId) throw new Error('引导响应缺少任务身份。');
       return store.complete(scope, id, runId);

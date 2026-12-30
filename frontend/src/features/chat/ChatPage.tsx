@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { notifyConversationDirectory, useWorkspace } from '../../shared/state/workspace';
 import { useKnowledgeChat } from '../knowledge/chatPlugin';
@@ -6,11 +6,15 @@ import { CodingLiveStrip } from '../research/CodingLiveStrip';
 import { ExperimentLiveStrip } from '../research/ExperimentLiveStrip';
 import { DownloadApproval } from '../sources/DownloadApproval';
 import { useLearningChat } from '../learning/chatPlugin';
+import { AutopilotNotice, AutopilotResumeBar, AutopilotSummaryCard } from '../research/AutopilotLiveStrip';
+import { ResearchPlanApproveBar, ResearchPlanInlineCard } from '../research/ResearchPlanProposal';
+import { isAutopilotEvent, isAutopilotUpdate, pausedStatus, publishAutopilot, useScopedCommand } from '../research/autopilotApi';
 import { useResearchChat } from '../research/chatPlugin';
 import { isExperimentEvent, isExperimentUpdate, publishExperiment } from '../research/experimentApi';
 import { RunOutputSummaryCard } from './RunOutputSummaryCard';
 import { ChatShell, chatActivity } from './ChatShell';
-import { useThreadStore } from './thread/threadStore';
+import { api } from '../../shared/api/api';
+import { useThreadStore, type ThreadSnapshot } from './thread/threadStore';
 import { useComposerDraft } from './useComposerDraft';
 import { conversationPreferences } from './drafts/preferences';
 import type { PreviewTabSpec } from './preview/spec';
@@ -24,10 +28,11 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
     conversationId?: string; revision: number; experimentEvent?: Record<string, unknown>;
   }>();
   const thread = useThreadStore(conversationId, params.get('message'), (event) => {
-    if (event.kind === 'research_state_changed' || isExperimentUpdate(event.kind)) {
+    if (event.kind === 'research_state_changed' || isExperimentUpdate(event.kind) || isAutopilotUpdate(event.kind)) {
       setResearchEvent({ conversationId, revision: event.sequence,
         experimentEvent: isExperimentUpdate(event.kind) && isExperimentEvent(event.data) ? event.data : undefined });
     }
+    if(isAutopilotUpdate(event.kind) && isAutopilotEvent(event.data)) publishAutopilot(event.data);
     if (isExperimentUpdate(event.kind) && isExperimentEvent(event.data)) publishExperiment(event.data);
   });
   const { domainRevision, active } = chatActivity(thread.snapshot);
@@ -48,7 +53,7 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
   const research = useResearchChat({
     conversationId, archived: Boolean(thread.snapshot?.conversation.archived_at),
     checkingArchive: Boolean(conversationId && !thread.snapshot?.conversation), domainRevision, active,
-    eventRevision: event?.revision,
+    planPending:thread.snapshot?.active_question?.kind==='research_plan', eventRevision: event?.revision,
     openCompanion: spec => setRequest({ conversationId, spec }),
     composerState: composer.state, composerSession: composer.session,
   });
@@ -60,6 +65,27 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
         {learning.topBannerSlot && <div className="border-t border-line pt-1.5">{learning.topBannerSlot}</div>}
       </div>
     : learning.topBannerSlot;
+  const question = thread.snapshot?.active_question?.kind==='research_plan' ? thread.snapshot.active_question : null;
+  const conflictRead = useRef<AbortController | null>(null);
+  useEffect(() => () => conflictRead.current?.abort(), [conversationId, question?.id, question?.revision]);
+  const sameQuestion = (s: ThreadSnapshot) => !!question && s.active_question?.id === question.id && s.active_question.revision === question.revision;
+  function refreshPlan() {
+    research.refreshResearch();
+    if (!conversationId || !question) return;
+    conflictRead.current?.abort();
+    const controller = new AbortController();
+    conflictRead.current = controller;
+    void api<ThreadSnapshot>('/api/conversations/' + encodeURIComponent(conversationId) + '/snapshot', { signal: controller.signal })
+      .then(latest => { if (!controller.signal.aborted) thread.patch(s => sameQuestion(s) ? { ...s, active_question: latest.active_question } : s); })
+      .catch(() => { /* 保留原提案与文字；下次重试或现有事件流仍可刷新。 */ });
+  }
+  const live=research.liveTask&&research.liveBranch&&research.pilot.data?{task:research.liveTask,branch:research.liveBranch,view:research.pilot.data,
+    readOnly:research.liveReadonly||research.liveTask.status!=='open',refresh:research.refreshResearch,open:(spec:PreviewTabSpec)=>setRequest({conversationId,spec})}:null;
+  const scope=[conversationId,live?.task.id,live?.branch,live?.view.active_session?.id].join(':');
+  const pauseScope = scope + ':' + (live?.view.active_session?.segment_index ?? 0);
+  const paused = live && pausedStatus(live.view.active_session?.status);
+  // 两处入口共用在途锁和重试身份，离开本段停顿时取消旧请求。
+  const pauseCommand = useScopedCommand(paused ? pauseScope : '');
   return <ChatShell conversationId={conversationId} thread={thread} composer={composer}
     model={model} modelEnabled={modelEnabled}
     topBannerSlot={topBanner}
@@ -95,7 +121,16 @@ export function ChatPage({ model, modelEnabled }: { model?: string; modelEnabled
         openCompanion={spec=>setRequest({conversationId,spec})}/>}
       {research.liveTask&&research.liveBranch&&<ExperimentLiveStrip key={conversationId+':'+research.liveBranch} task={research.liveTask} branch={research.liveBranch} readonly={research.liveReadonly}
         revision={[domainRevision,event?.revision,version,research.researchRevision].join(':')} openCompanion={spec=>setRequest({conversationId,spec})}/>}
+      {live&&<AutopilotNotice key={scope} {...live}/>}
       {research.composerContextSlot}
+      {research.pilot.error&&<p className="m-0 text-xs text-control">无法读取推进状态。 <button type="button" onClick={research.pilot.refresh}>重试</button></p>}
     </div>}
+    planSlots={question ? {card:<ResearchPlanInlineCard key={question.id+':'+question.revision} question={question}/>,
+      bar:<ResearchPlanApproveBar key={question.id+':'+question.revision} question={question} view={research.pilot.data} readOnly={research.liveReadonly || research.liveTask?.status !== 'open'}
+        refresh={refreshPlan} accepted={()=>{thread.patch(s=>sameQuestion(s)?{...s,active_question:null}:s);research.refreshResearch()}}/>}:undefined}
+    autopilotSlots={paused ? {
+      card: <AutopilotSummaryCard key={pauseScope} {...live} cmd={pauseCommand} />,
+      bar: <AutopilotResumeBar key={pauseScope} {...live} cmd={pauseCommand} />,
+    } : undefined}
     submission={research.submission} />;
 }

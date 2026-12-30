@@ -87,3 +87,7 @@ Tailwind 通过官方 `@tailwindcss/vite` 插件参与开发与生产构建，�
 ### 工作台外部接入服务
 
 `features/system/SystemPage.tsx` 让摘要行和 `ExternalMcpPanel.tsx` 共用一次总览请求。总览在进入页面、重新检查、写入成功或冲突、失败重试时更新，不参与基础依赖的轮询。`externalMcpApi.ts` 维护管理接口、写操作幂等与中文提示。`ExternalMcpDialog.tsx` 处理权限、限流和一次性签发回执，关闭即卸载。`ExternalMcpAudit.tsx` 展开后按游标读取审计。实验榜单、运行详情与知识草稿审阅通过 `shared/ui/components.tsx` 的 `ExternalSource` 展示提交时的客户端名称。离线联调入口为 `e2e/external-mcp.config.ts`。
+
+### 研发标准计划模式与长程持续推进
+
+`features/research/autopilotApi.ts` 维护持续推进状态查询、控制指令、就地裁决、全局偏好、锁前科学性预审与评审历史契约，并复用既有会话事件流同步跨页更新（不新增 `EventSource`）。对话页采用对称双槽：`ResearchPlanProposal.tsx` 在主聊天流自然展开 4 区块提案与 `<Markdown>` 渲染的 `PLAN.md`，底部保留单行批准条同时保持原生聊天框畅通；`AutopilotLiveStrip.tsx` 在停顿态于主聊天流自然展开「待你拍板汇总卡」（`DockQuestion` 风格竖排编号多行裁决、`evaluation_dispute` 专属缺口区与「查看交接单 ↗」）并在输入框上方保留单行续跑条，运行态仅留 `AutopilotNotice` 轻提示。工作台在 `ResearchFocus.tsx` / `ExecutionSettings.tsx` 提供双分区全局推进偏好，`VerifierPrecheck.tsx` 与 `EvaluationHistory.tsx` 分别承接锁裁判前科学性预审与 Tab 5 多轮语义色独立评审摘要。离线联调入口为 `e2e/research-autopilot.config.ts`。

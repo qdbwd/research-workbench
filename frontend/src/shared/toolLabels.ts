@@ -1,5 +1,8 @@
 /** 对齐后端内建工具目录，保留历史稳定名称。 */
 const TOOL_LABELS: Record<string, string> = {
+  submit_research_plan:'提交研究计划提案',
+  propose_research_knowledge_draft:'提交待审知识草稿',
+  record_autopilot_blocker:'登记推进待拍板项',
   list_runtime_profiles: '查看可用实验环境',
   promote_experiment_export: '保存实验产出为资产',
   list_compute_assets: '查看数据与模型',

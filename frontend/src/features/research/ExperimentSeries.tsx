@@ -1,3 +1,5 @@
+import { VerifierPrecheck } from './VerifierPrecheck';
+import { activeStatus, usePilot, type Precheck } from './autopilotApi';
 import { CodingCard, CodingHistory, applied, pendingQuestion } from './CodingCard';
 import { CodingDialog } from './CodingDialog';
 import { active, blocked, useCoding, type Delegation } from './codingBridgeApi';
@@ -43,6 +45,16 @@ export function Budget({series:s}:{series:Detail}){
 export function SeriesDetail({series:s,attempt,...controls}:Controls & {series:Detail;attempt?:string}){
   const {task,unavailable,branchArchived,taskReadonly,open,refresh,choose}=controls;
   const [params,setParams]=useSearchParams();
+  const viewedBranch = task.viewed_branch_id ?? task.head.branch_id ?? task.write_branch_id ?? task.main_branch_id;
+  const otherBranch = Boolean(viewedBranch && viewedBranch !== s.branch_id);
+  const checkPilot = s.status === 'locked' && !branchArchived && !taskReadonly && viewedBranch === s.branch_id;
+  const pilot = usePilot(checkPilot ? task.id : undefined, s.branch_id, String(controls.version));
+  const [checked,setChecked]=useState<Precheck|null>(null);
+  const review=checked&&checked.verifier_sha256===s.verifier_sha256&&(!s.verifier_precheck||checked.checked_at>=s.verifier_precheck.checked_at)?checked:s.verifier_precheck;
+  const pilotReason = otherBranch ? '实验不属于当前分支，请回到对应分支后再开启。'
+    : checkPilot && pilot.error ? '未能核对当前分支的推进状态，请刷新后再开启。'
+    : checkPilot && pilot.loading && !pilot.data ? '正在核对当前分支的推进状态。'
+    : activeStatus(pilot.data?.active_session?.status) ? '本分支正由持续推进统一安排实验。请先切回逐轮协作，再开启单系列自动迭代。' : '';
   const location=useLocation();
   const [localTab,setLocalTab]=useState(s.status==='draft'?1:0);
   const verifierView=params.get('view')==='verifier';
@@ -94,7 +106,7 @@ export function SeriesDetail({series:s,attempt,...controls}:Controls & {series:D
   const runBlock=hasUnknown?'存在未知状态的实验。请核对执行器是否已停止，并确认已停后再开启自动迭代。'
     :count(s,inFlight)>0?'有在途实验，请等待运行结束或取消后再开启自动迭代。'
     :count(s,['awaiting_approval'])>0?'有待审批的实验，请先处理提案再开启自动迭代。':'';
-  const start=locked||unavailable||(draft?'请先锁定评测裁判':loop.enabled?'自动迭代已在运行中':runBlock);
+  const start=pilotReason||locked||unavailable||(draft?'请先锁定评测裁判':loop.enabled?'自动迭代已在运行中':runBlock);
   const showRunBlock=hasUnknown||Boolean(runBlock&&start===runBlock);
   const unknownLabel=unknown?.iteration_no==null?'未知运行':'第 #'+unknown.iteration_no+' 轮';
   function showUnknown(){
@@ -121,10 +133,11 @@ export function SeriesDetail({series:s,attempt,...controls}:Controls & {series:D
         {!!judge&&<StatusPill tone="warning"><LockKeyhole size={12}/> {judge} 份仅裁判可见真值</StatusPill>}
       </div>
       <div className={row+' justify-between'}><h2 className="m-0 text-[15.5px] font-semibold">{s.title}</h2>
-        <div className={row}>{!draft&&entry}<Button compact variant={urgent||draft?'secondary':'primary'} aria-describedby={described} disabled={!!start} title={start} onClick={()=>setAction('start')}>{loop.enabled?'自动迭代运行中':'开启有界自动迭代'}</Button>
+        <div className={row}>{!draft&&entry}<Button compact variant={urgent||draft?'secondary':'primary'} aria-describedby={pilotReason?codingId+'-pilot':described} disabled={!!start} title={start} onClick={()=>setAction('start')}>{loop.enabled?'自动迭代运行中':'开启有界自动迭代'}</Button>
           <Button compact variant="secondary" title={archive} aria-describedby={described} disabled={!!archive} onClick={()=>setAction('archive')}>归档系列</Button>
           <Link className="text-xs" to={nodeLink}>前往研究地图节点 ↗</Link></div>
       </div>
+      {pilotReason&&<p id={codingId+'-pilot'} className="m-0 text-xs text-muted">{pilotReason}</p>}
       {!draft&&codingHint}
       {coding.error&&(!create||!enabled||locked)&&<div id={loadErrorId} role="alert" className="text-xs text-control">{coding.error} <Button compact variant="secondary" onClick={coding.refresh}>重试</Button></div>}
       {showRunBlock&&<div className={warning+' '+row}>
@@ -143,6 +156,7 @@ export function SeriesDetail({series:s,attempt,...controls}:Controls & {series:D
           {!count(s)&&!s.leaderboard.length&&<Button compact variant="danger" aria-describedby={described} disabled={!!locked} title={locked} onClick={()=>setAction('delete')}>删除空草稿</Button>}
           <Button compact variant={urgent?'secondary':'primary'} aria-describedby={described} disabled={!!locked} title={locked} onClick={()=>setAction('lock')}>锁定评测裁判</Button>
         </div>{codingHint}</div>}
+      {draft&&<VerifierPrecheck key={s.id+':'+s.verifier_sha256} task={task.id} series={s} disabled={readonly} onChecked={v=>{setChecked(v);refresh()}}/>}
       {archived && <div className={neutral}>该实验系列已归档（严格只读）。可查看和导出历史记录，不能再提交、复现或开启自动迭代。</div>}
       {(loop.enabled||loop.stop_reason)&&<div className={loop.enabled?green:neutral}>
         {loop.enabled?<><div className={row}><strong>有界自动迭代运行中</strong>
@@ -198,7 +212,7 @@ export function SeriesDetail({series:s,attempt,...controls}:Controls & {series:D
     </div>}
     {create&&enabled&&coding.status&&<CodingDialog task={task} series={s} status={coding.status}
       previous={create.previous} close={()=>showCreate(undefined)} reason={codingReason} reasonId={coding.error&&!locked?loadErrorId:undefined} onConflict={refresh} refresh={coding.refresh}/>}
-    {action&&<ExperimentDialog codingError={coding.error} codingStatus={coding.error?undefined:coding.status} series={s} task={task} action={action} focusSection={dialog?.focusSection} disabled={action==='start'?start:action==='archive'?archive:action==='stop'?stop:locked} onConflict={refresh}
+    {action&&<ExperimentDialog codingError={coding.error} codingStatus={coding.error?undefined:coding.status} series={{...s,verifier_precheck:review}} task={task} action={action} focusSection={dialog?.focusSection} disabled={action==='start'?start:action==='archive'?archive:action==='stop'?stop:locked} onConflict={refresh}
       onClose={()=>setAction(undefined)} onSuccess={()=>{
         setAction(undefined);
         if(action==='lock') setTab(0);

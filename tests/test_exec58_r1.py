@@ -812,3 +812,55 @@ def test_r2_stop_cancels_only_waiting_approval_not_unknown(client, services, kin
             False,
             "execution_unknown",
         )
+
+@pytest.mark.parametrize(
+    "plan_status,sustained,hide",
+    [
+        ("legacy", False, False),
+        ("skipped", False, False),
+        ("approved", False, False),
+        ("planning", False, True),
+        ("revision_pending", False, True),
+        ("approved", True, True),
+    ],
+)
+def test_ci_3084189_research_model_controls_follow_current_plan_and_authority(
+    client, services, plan_status, sustained, hide
+):
+    """逐轮/跳过计划恢复终轮保护；计划模式与本轮获持续推进授权时不暴露倒计时。"""
+    from fixtures.prompt_layout import runtime_background
+
+    b, task = start(client, "skip")
+    with services.sessions.begin() as s:
+        branch = s.get(db.ResearchBranch, task["main_branch_id"])
+        head = s.get(db.ResearchRevision, branch.head_revision_id)
+        head.state = {
+            **head.state,
+            "plan_status": plan_status,
+            "plan_md": PLAN["plan_md"] if plan_status in ("approved", "revision_pending") else "",
+            "plan_version": int(plan_status in ("approved", "revision_pending")),
+        }
+    if sustained:
+        rid = ok(ctl(client, b, "start"))["active_session"]["current_run_id"]
+    else:
+        rid = ok(
+            client.post(
+                f"/api/conversations/{task['home_conversation_id']}/messages",
+                json=dict(content="核对证据", request_key="ci-budget"),
+            )
+        )["id"]
+    with services.sessions.begin() as s:
+        row = s.get(db.Run, rid)
+        assert bool(row.input_data.get("autopilot_session_id")) is sustained
+        row.budgets = {**row.budgets, "model_requests": 2}
+    provider = Script("已经核对离线样本。")
+    services.gateway.enabled, services.gateway.client = True, provider
+    execute(services, rid, InMemorySaver())
+    assert provider.requests, "未实际进入模型控制环"
+    controls = runtime_background(provider.requests[0])["controls"]
+    if hide:
+        assert not {"models_remaining", "tools_remaining", "finalize_now"} & controls.keys()
+    else:
+        assert controls["models_remaining"] == 2
+        assert controls["tools_remaining"] > 0
+        assert controls["finalize_now"] is True

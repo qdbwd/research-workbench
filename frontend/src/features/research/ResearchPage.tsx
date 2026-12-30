@@ -1,5 +1,7 @@
 import { isCompanionWindow } from '../../shared/companion/bridge';
 import { useWorkspace } from '../../shared/state/workspace';
+import { planLabel, statusLabels, usePilot, useAutopilotUpdates } from './autopilotApi';
+import { profileNames } from './PlanPreferences';
 import { useExperimentStream, useExperimentUpdates } from './experimentApi';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -27,7 +29,7 @@ import { EmbeddedResearchDeliveries } from './ResearchDeliveries';
 import { EmbeddedResearchExperiments } from './ResearchExperimentsPage';
 import { DefaultPrompts, ResearchFocus } from './ResearchFocus';
 import { EmbeddedResearchMap } from './ResearchMapPage';
-import { ResearchFixedDocuments, ResearchZipLink } from './ResearchDocuments';
+import { planBaselineLabel, ResearchFixedDocuments, ResearchZipLink } from './ResearchDocuments';
 import { ResearchConversationControl } from './ResearchConversation';
 import {
   displayResearchTitle,
@@ -115,7 +117,7 @@ export function ResearchList() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <DefaultPrompts />
+          <DefaultPrompts onNotice={setNotice} />
           <Link to="/?draft=new" className="button button-compact rounded-full text-xs">
             <Plus size={15} aria-hidden="true" /> 在新对话启动研发
           </Link>
@@ -463,6 +465,14 @@ function CurrentResearch({
   // 丢失旧响应后重放可能返回较早的回执；仅同分支按版本号比较，防止切换分支串态。
   const task = observed && isNewerResearchTask(observed, loaded) ? observed : loaded;
   const viewedBranchId = task.viewed_branch_id ?? task.head.branch_id ?? task.write_branch_id ?? task.main_branch_id;
+  const pilot=usePilot(task.id,viewedBranchId,task.head.id+':'+workspaceVersion);
+  useAutopilotUpdates(task.id, viewedBranchId, isCompanionWindow() ? undefined : onRefresh);
+  const ps=pilot.data?.plan_status??task.head.state.plan_status,ap=pilot.data?.active_session;
+  const awaitingPlan = ps === 'planning' || ps === 'revision_pending';
+  const ver = Math.max(pilot.data?.plan_version ?? 0, task.head.state.plan_version ?? 0);
+  const hasPlan = Boolean(pilot.data?.plan_md_present || (pilot.data?.plan_version ?? 0) > 0 || task.head.state.plan_md?.trim());
+  const planState = !awaitingPlan && ap ? statusLabels[ap.status] ?? '等待核对' : planLabel(ps, hasPlan);
+  const planBaseline = planBaselineLabel(ps, ver, hasPlan || Boolean(task.workbench?.documents?.plan_md?.trim()));
   const viewedBranchName = task.viewed_branch_name ?? task.workbench?.git.branch_name ?? task.write_branch_name ?? 'main';
   const viewedBranchArchived = Boolean(task.viewed_branch_archived);
   const isMainBranch = viewedBranchId === task.main_branch_id;
@@ -648,6 +658,7 @@ function CurrentResearch({
               <span role="status" className={`rounded-full border px-2.5 py-0.5 font-medium ${statusBadgeClass(task.status)}`}>
                 {task.status === 'open' ? '进行中' : researchStatuses[task.status] ?? task.status}
               </span>
+              {(ps&&ps!=='legacy'||ap)&&<span className="rounded-full border border-line px-2 py-0.5 text-control">{planState}</span>}
               {/* 顶栏全局分支切换下拉（联动全部 5-Tab） */}
               <div ref={branchMenuRef} className="relative inline-block max-w-full">
                 <button
@@ -807,9 +818,9 @@ function CurrentResearch({
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <strong>研发阶段进展</strong>
               <span className="rounded-full border border-[#cde0d8] bg-[#eef5f2] px-2 py-0.5 font-semibold text-brand">
-                {task.head.state.phase_pinned ? '阶段已锁定' : '自动推进'}
+                {ps==='planning'||ps==='revision_pending'||ap ? planState : task.head.state.phase_pinned ? '阶段已锁定' : '自动推进'}
               </span>
-              <span className="text-muted">助手根据证据收敛情况推进阶段</span>
+              <span className="text-muted">{ps==='planning'||ps==='revision_pending'?'等待核对研究计划，当前仅可勘察与澄清。':'助手根据证据收敛情况推进阶段'}</span>
             </div>
           </div>
           <div className="grid gap-2 md:grid-cols-4">
@@ -868,15 +879,21 @@ function CurrentResearch({
         <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_18rem]">
           <div className="grid min-w-0 gap-4">
           <ResearchBrief brief={task.head.state.brief} initialGoal={task.initial_goal}
+            autopilotBlocked={ap?.status === 'blocked_user'} autopilotBlockedCount={ap?.pending_decisions.length ?? 0}
             phase={researchPhases[task.head.state.phase]} topic={task.current_topic}
             onOpenTopic={(node) => setParams({ tab: 'map', node, ...(params.get('branch') ? { branch: viewedBranchId } : {}) }, { state: location.state })}
             onAutoDraft={!isReadonly && chat ? () => void requestAutoDraftBrief() : undefined}
             autoDraftBusy={draftBusy} autoDraftNotice={draftNotice} autoDraftChat={chat} />
-          <ResearchFixedDocuments task={{ ...task, workbench }} onRefresh={onRefresh}
+          <ResearchFixedDocuments key={task.id+':'+viewedBranchId} task={{ ...task, workbench }} onRefresh={onRefresh} planStatus={ps} planBaseline={planBaseline}
             onChanged={(snapshot) => { remember(snapshot); onRefresh(); }} />
           </div>
 
           <aside className="grid gap-4 lg:sticky lg:top-4">
+            <WorkbenchPanel title="推进与计划态势"><div className="grid min-w-0 gap-2 text-xs">
+            <strong>{planState}</strong><span>计划基线：{planBaseline}</span>
+            {pilot.data&&<span className="tabular-nums">必答议题：{pilot.data.required_progress.done} / {pilot.data.required_progress.total} 已解决</span>}
+            {ap&&<><span>待拍板 {ap.pending_decisions.length} 项 · 待审草稿 {ap.async_ledger.filter(x=>x.kind==='knowledge_draft').length} 份</span><span>检查点档位：{profileNames[ap.checkpoint_profile]}</span></>}
+            {pilot.error&&<ErrorBox message={pilot.error}/>}<div className="flex flex-wrap items-center gap-2">{activeBranchConvId&&<Link to={'/chat/'+encodeURIComponent(activeBranchConvId)}>{awaitingPlan?'返回对话审阅提案':'管理待拍板与续跑'}</Link>}<DefaultPrompts/></div></div></WorkbenchPanel>
             <WorkbenchPanel title="工作区与提交状态">
               <dl className="m-0 grid gap-2 text-xs">
                 <div className="flex justify-between gap-2"><dt className="text-muted">查看分支</dt>
@@ -895,7 +912,7 @@ function CurrentResearch({
                     : <Link to={`?tab=commits&action=save${branchParamSuffix}`} className="button button-compact flex-1 text-xs">提交当前变更</Link>}
                 </div>
                 <ResearchZipLink task={task.id} branch={viewedBranchId}>导出当前分支 Markdown (.zip)</ResearchZipLink>
-                <p className="m-0 break-words text-[11.5px] text-muted">只读打包 RESEARCH_RULES.md、HANDOFF.md、BRIEF.md、MAP.md、材料索引、研发成果和实验回执。</p>
+                <p className="m-0 break-words text-[11.5px] text-muted">只读打包 RESEARCH_RULES.md、PLAN.md、HANDOFF.md、BRIEF.md、MAP.md、材料索引、研发成果和实验回执。</p>
               </div>
             </WorkbenchPanel>
           </aside>

@@ -572,8 +572,6 @@ class RuntimeControlMiddleware(AgentMiddleware):
         model_limit = root["budgets"]["model_requests"]
         effective_limit = min(model_limit, used["root_limit"] or model_limit)
         remaining = max(0, effective_limit - used["root_used"])
-        hide_budget = bool(root["input"].get("research")) and not root["input"]["research"].get("experiment_series_id")
-        finalize = remaining <= 2 and not hide_budget
         feedback = request.state.get("final_response_feedback", [])
         from knowledgeops_agent.harness.models.validation import is_protocol_repair_feedback
 
@@ -590,6 +588,22 @@ class RuntimeControlMiddleware(AgentMiddleware):
                     ),
                 )
             )
+        research = root["input"].get("research")
+        research_bg = None
+        if research:
+            from knowledgeops_agent.research.execution import background as research_background
+
+            with context.jobs.sessions() as session:
+                research_bg = research_background(session, research)
+        hide_budget = (
+            bool(research)
+            and not research.get("experiment_series_id")
+            and (
+                bool(root["input"].get("autopilot_session_id"))
+                or (research_bg or {}).get("plan_status") in {"planning", "revision_pending"}
+            )
+        )
+        finalize = remaining <= 2 and not hide_budget
         limit = current_length_limit(context)
         from knowledgeops_agent.learning.intent import current_learning
 
@@ -794,12 +808,10 @@ class RuntimeControlMiddleware(AgentMiddleware):
                 m for m in background["preferences"] if m["id"] not in used_memory
             ]
             system += "\n" + (context.resources or {})["prompts"].get("learning", "")
-        if research := root["input"].get("research"):
-            from knowledgeops_agent.research.execution import background as research_background
+        if research:
             from knowledgeops_agent.research.methods import RESEARCH_DUTIES
 
-            with context.jobs.sessions() as session:
-                background["research"] = research_background(session, research)
+            background["research"] = research_bg
             system += "\n" + RESEARCH_DUTIES
             if research.get("review_only"):
                 system += "\n本轮仅核对固定的简报、来源和已有结果。继续研究需要用户重开或要求修订。"

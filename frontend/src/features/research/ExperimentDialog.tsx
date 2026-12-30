@@ -1,3 +1,4 @@
+import { checkLabel } from './VerifierPrecheck';
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../shared/api/api';
 import { Dialog } from '../../shared/ui/Dialog';
@@ -104,6 +105,7 @@ export function ExperimentDialog({codingStatus,codingError,task,series:s,run:r,a
       {action==='delete' && '此草稿没有运行记录。删除后无法恢复，其他窗口的列表和节点统计也会同步更新。'}
       {action==='archive' && '归档后系列移入已归档实验系列。设计框架、裁判、指标榜单、图表和导出能力完整保留，无法再提交、复现或开启自动迭代。'}
       {action==='lock' && s && <>
+        <p className="m-0 text-xs text-control">科学性预审：{checkLabel(s.verifier_precheck,s.verifier_sha256)}。这不阻断人工审阅与锁定。</p>
         设计框架、输入可见性、指标护栏与裁判源码将永久只读。如需更换评测标准请新建实验系列。
         {s.design_plan?designKeys.map(k=><div key={k}>{designLabels[k]} · {s.design_plan?.[k]}</div>):'早期存量系列未记录结构化设计框架'}
         <span>{s.input_manifest.length-judge} 份公开输入 · {judge} 份仅裁判可见</span>

@@ -1,0 +1,6 @@
+/* 仅扩大手机上计划、拍板相关控件的触控区，不改动普通聊天或实验页布局。 */
+@media (width < 760px) {
+  [data-research-controls] :is(button, a.button, [role='combobox'], [role='switch']) {
+    min-height: 34px;
+  }
+}

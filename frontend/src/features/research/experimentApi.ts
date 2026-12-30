@@ -1,3 +1,4 @@
+import { isAutopilotUpdate, isAutopilotEvent, publishAutopilot } from './autopilotApi';
 import { probeSessionOnStreamError } from '../../shared/auth/auth';
 import { useEffect } from 'react';
 import { api, send } from '../../shared/api/api';
@@ -32,7 +33,7 @@ export type Series = {
   run_counts:Record<string,number>; best_summary:{id:string; iteration_no:number; metrics:Metrics|null}|null;
   locked_at:string|null; created_at:string;
 };
-export type Detail = Series & {ruled_out:string; verifier_script:string; leaderboard:Attempt[]};
+export type Detail = Series & {verifier_precheck?:import('./autopilotApi').Precheck|null;ruled_out:string; verifier_script:string; leaderboard:Attempt[]};
 export type Attempt = {
   code_source?: 'pg_inline' | 'git_commit'; code_commit_sha?: string | null;
   coding_delegation_id?: string | null; coding_agent_label?: string | null;
@@ -164,6 +165,7 @@ export function useExperimentStream(chat?:string|null) {
       stream.addEventListener('conversation',event=>{
         if(controller.signal.aborted) return;
         const item=JSON.parse(event.data);
+        if(isAutopilotUpdate(item.kind) && isAutopilotEvent(item.data)) publishAutopilot(item.data);
         if(isExperimentUpdate(item.kind) && isExperimentEvent(item.data)) publishExperiment(item.data);
       });
       stream.addEventListener('closed',()=>stream?.close());

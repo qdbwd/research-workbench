@@ -20,7 +20,7 @@ export function resolveBranchConversation(branchId: string | undefined, resource
   return { id, blocked };
 }
 export type HistoryConversation = BranchConversation & { created_at: string; superseded_at: string | null };
-export type ResearchDocuments = { research_rules_md: string; handoff_md: string };
+export type ResearchDocuments = { research_rules_md: string; plan_md?:string; handoff_md: string };
 export type MaterialCategory = 'raw' | 'note' | 'experiment' | 'reference';
 export type ResearchMaterial = {
   source_id: string; source_version_id: string; title: string; category: MaterialCategory; note: string;
@@ -65,6 +65,7 @@ export type ResearchRevision = RevisionSummary & {
     capability_override?: ResearchCapability[] | null;
     material_refs?: (Pick<ResearchMaterial, 'source_id' | 'source_version_id' | 'title'> &
       Partial<Pick<ResearchMaterial, 'category' | 'note'>>)[];
+    plan_md?:string; plan_status?:string; plan_version?:number; plan_meta?:Record<string,unknown>;
     research_rules_md?: string;
     handoff_md?: string;
   };

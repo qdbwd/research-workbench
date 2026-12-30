@@ -57,6 +57,8 @@ export type ChatSlots = {
   turnFooterSlot?: (turn: TurnContent, openPreview: OpenPreview) => ReactNode;
   previewSlot?: (spec: PreviewTabSpec, actions?: PreviewActions) => ReactNode;
   composerContextSlot?: ReactNode;
+  planSlots?: { card: ReactNode; bar: ReactNode };
+  autopilotSlots?: { card: ReactNode; bar: ReactNode };
 };
 
 type Submission = {
@@ -86,7 +88,7 @@ export function chatActivity(snapshot?: ThreadSnapshot | null) {
 
 export function ChatShell({
   conversationId, thread, composer, model, modelEnabled, submission,
-  topBannerSlot, composerAddonSlot, workbenchCatalog, companionRequest, companionRefresh, onWorkspaceChanged, turnFooterSlot, composerContextSlot, previewSlot,
+  topBannerSlot, composerAddonSlot, workbenchCatalog, companionRequest, companionRefresh, onWorkspaceChanged, turnFooterSlot, composerContextSlot, previewSlot, planSlots, autopilotSlots,
 }: ChatSlots & {
   conversationId?: string;
   thread: ReturnType<typeof useThreadStore>;
@@ -431,9 +433,11 @@ export function ChatShell({
     }
   }
   const [queueEdit, setQueueEdit] = useState<{ thread: string | undefined; itemId: string; draft: string; images:DraftImage[]; originalIds:string[] }>();
-  const editing = queueEdit?.thread === conversationId ? queueEdit : undefined;
+  const editing = snapshot?.active_question?.kind !== 'research_plan' && queueEdit?.thread === conversationId ? queueEdit : undefined;
   const queueEditPosition = editing ? snapshot?.queue.items.findIndex(({ id }) => id === editing.itemId) ?? -1 : -1;
-  const waitingPrompt = snapshot?.active_question || snapshot?.active_approval;
+  const planQuestion = snapshot?.active_question?.kind === 'research_plan' ? snapshot.active_question : null;
+  const planTurn = planQuestion && snapshot?.turns.find(t => t.id === (planQuestion.root_id ?? planQuestion.run_id));
+  const waitingPrompt = (!planQuestion && snapshot?.active_question) || snapshot?.active_approval;
   const [notice, setNotice] = useState('');
   const currentDraft = editing?.draft ?? content;
   const draftImages=editing?.images??composerState.data.attachments??[];
@@ -441,7 +445,7 @@ export function ChatShell({
   const queueImageNotice = '编辑排队消息仅支持保留或移除已有图片';
   const researchImageNotice = '发起研发专题仅支持文字，请移除待发图片或关闭研发模式';
   const imageEditor=useImageEditor({value:draftImages,scope:(composerState.record?.scope??conversationId??'new')+':'+(editing?.itemId??''),
-    canAdd: !editing && !researchStart, addDisabledReason: editing ? queueImageNotice : researchStart ? researchImageNotice : undefined,
+    canAdd: !editing && !researchStart && !planQuestion, addDisabledReason: planQuestion ? '修改计划请发送文字意见。' : editing ? queueImageNotice : researchStart ? researchImageNotice : undefined,
     limits:capabilities.data,owner:conversationId??composerState.record?.conversationId,keepIds:editing?.originalIds,
     locked:busy||archived||checkingArchive||!composerState.ready||!!composerState.record?.pending||!!submission?.readOnly,
     history:displayedTurns.some(t=>t.user_message?.attachments?.length||t.items.some(i=>i.attachments?.length)),
@@ -553,7 +557,7 @@ export function ChatShell({
 
   const cooldown = useWriteCooldown();
   const submitDisabled = (!editing && cooldown > 0) || busy || archived || checkingArchive || settingBusy ||
-    noInput || imageEditor.busy || (draftImages.length>0 && (!imageEditor.supported || !!(editing?.images.some(i=>i.file)) || (!editing && submission?.intent==='research'))) || !composerState.ready || !composerState.record ||
+    (!!planQuestion && (!planTurn || draftImages.length > 0 || Array.from(currentDraft.trim()).length > 20000)) || noInput || imageEditor.busy || (draftImages.length>0 && (!imageEditor.supported || !!(editing?.images.some(i=>i.file)) || (!editing && submission?.intent==='research'))) || !composerState.ready || !composerState.record ||
     (!composerState.persisted && !composerState.saving) ||
     Boolean(composerState.record?.pending || composerState.record?.deleted) ||
     Boolean(submission?.readOnly || (!editing && submission?.blocked));
@@ -566,6 +570,9 @@ export function ChatShell({
     setNotice('');
     try {
       following.current = true;
+      if (planQuestion && planTurn) {
+        await composerSession.submit('guidance', '', undefined, { runId:planTurn.id, generation:planTurn.generation, direct:true, resume:planTurn.status === 'paused' }); return;
+      }
       if (steer && running) {
         await composerSession.submit('guidance', '', undefined, { runId: running.id, generation: running.generation, direct: true });
         return;
@@ -670,6 +677,8 @@ export function ChatShell({
               onOpenPreview={openPreview} vision={capabilities.data??undefined}
               onEdit={archived || submission?.readOnly ? undefined : forkFromMessage} onFork={forkFromMessage}
               forkBusy={forking} forkError={forkError} detailsState={returnToChat} footer={turnFooterSlot?.(turn, openPreview)} />)}
+            {planQuestion && planSlots?.card}
+            {!snapshot?.newer_cursor && autopilotSlots?.card}
             {snapshot?.newer_cursor && <div className="text-center"><Button className="button-quiet text-xs" disabled={thread.loading}
               onClick={() => loadHistory('newer')}>加载更新的消息</Button></div>}
           </div>
@@ -717,6 +726,8 @@ export function ChatShell({
         {!checkingArchive && !waitingPrompt && !recoveringReceipt && !composerState.busy &&
           <ComposerRecovery state={composerState} session={composerSession} />}
         {composerContextSlot}
+        {autopilotSlots?.bar}
+        {planQuestion && planSlots?.bar}
         {waitingPrompt ? snapshot?.active_question ? <DockQuestion
           key={snapshot.active_question.id + ':' + snapshot.active_question.revision} question={snapshot.active_question}
           generation={snapshot.turns.find(turn => turn.id === (snapshot.active_question?.root_id ?? snapshot.active_question?.run_id))?.generation}
@@ -763,7 +774,7 @@ export function ChatShell({
                 queueEditPosition={queueEditPosition}
                 editing={Boolean(editing)}
                 placeholder={editing ? '修改排队消息后按 Enter 原地保存…'
-                  : running ? 'Enter 加入排队；点右侧「插话」立即引导…'
+                  : planQuestion ? '直接告诉我想怎样修改计划…' : running ? 'Enter 加入排队；点右侧「插话」立即引导…'
                   : resumable ? '输入新要求，或点击右下角继续任务…'
                   : submission?.placeholder ?? '提出问题，或描述你想研究的目标…'}
                 beforeInput={!checkingArchive && (composerAddonSlot?.beforeInput || knowledgeOnly || deepSearch || browserMode ||
@@ -801,7 +812,7 @@ export function ChatShell({
                     ...addon, activate: () => { activate(); messageInput.current?.focus(); },
                   })),
                   toolbarAddon: composerAddonSlot?.toolbar,
-                  submitLabel: submission?.label,
+                  submitLabel: planQuestion ? '发送修改意见' : submission?.label,
                   onManageMaterials: () => void manageMaterials(),
                   composerReady: composerState.ready && !composerState.record?.deleted,
                   permission: chosenPermission,
@@ -828,14 +839,14 @@ export function ChatShell({
                   setSelected,
                   busy,
                   disabled: submitDisabled,
-                  queueing: !stoppedOptimistically && Boolean(active || queuedTurn || queue?.total),
+                  queueing: !planQuestion && !stoppedOptimistically && Boolean(active || queuedTurn || queue?.total),
                   editingQueued: Boolean(editing),
-                  primary: !editing && noInput ? running ? {
+                  primary: !planQuestion && !editing && noInput ? running ? {
                     kind: 'stop', activate: () => void stop(running),
                   } : resumable ? {
                     kind: 'resume', activate: () => void resume(resumable), disabled: busy,
                   } : undefined : undefined,
-                  steer: !editing && !draftImages.length && running && currentDraft.trim() ? {
+                  steer: !planQuestion && !editing && !draftImages.length && running && currentDraft.trim() ? {
                     activate: () => void submit(true),
                     disabled: submitDisabled || Array.from(currentDraft.trim()).length > 20000,
                   } : undefined,

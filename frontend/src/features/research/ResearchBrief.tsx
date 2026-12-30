@@ -34,6 +34,7 @@ const briefValue = 'm-0 whitespace-pre-wrap text-[13px] leading-relaxed text-ink
 export function ResearchBrief({
   brief, title, materials, initialGoal, phase, topic, onOpenTopic, onAutoDraft,
   autoDraftBusy = false, autoDraftNotice, autoDraftChat,
+  autopilotBlocked = false, autopilotBlockedCount = 0,
 }: {
   brief: Brief;
   title?: string;
@@ -46,6 +47,8 @@ export function ResearchBrief({
   autoDraftBusy?: boolean;
   autoDraftNotice?: string;
   autoDraftChat?: string | null;
+  autopilotBlocked?: boolean;
+  autopilotBlockedCount?: number;
 }) {
   const location = useLocation();
   const [initial, showInitial] = useState(false);
@@ -88,7 +91,13 @@ export function ResearchBrief({
           <span className="rounded-full border border-[#eed7ab] px-2 py-0.5 text-[11px] font-medium text-[#8a5a18]">待核实缺口 / 阻塞</span>
           <p className="m-0 min-w-0 flex-1 text-ink [overflow-wrap:anywhere]">{brief.blockers}</p>
         </div>
-          : <span className="ml-2 text-xs text-muted">（当前无阻塞）</span>}
+          : autopilotBlocked || autopilotBlockedCount > 0
+            ? <div className="mt-2 rounded-[10px] border border-[#eed7ab] bg-[#fef8ec] px-3 py-2 text-[#8a5a18]">
+                {autopilotBlockedCount > 0
+                  ? `推进受阻 · 有 ${autopilotBlockedCount} 项待你拍板（请返回对话末尾汇总卡处理）`
+                  : '推进受阻 · 已无待拍板项（请返回对话末尾继续推进）'}
+              </div>
+            : <span className="ml-2 text-xs text-muted">（当前无阻塞）</span>}
       </dd></div>
     </dl>
     <div className="border-t border-[#f1f3f5] pt-2.5">

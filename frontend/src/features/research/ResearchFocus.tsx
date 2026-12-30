@@ -1,3 +1,4 @@
+import { ExecutionSettings } from './ExecutionSettings';
 import { useId, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { ApiError, api, messageOf, send, useResource } from '../../shared/api/api';
@@ -308,11 +309,18 @@ function patchSettings(revision: number, methods: Record<string, string>) {
   return send<Settings>(settingsUrl, { expected_revision: revision, methods }, 'PATCH');
 }
 
-export function DefaultPrompts() {
+export function DefaultPrompts({ onNotice }: { onNotice?: (text: string) => void } = {}) {
   const [open, setOpen] = useState(false);
+  const [notice, setNotice] = useState('');
+  const notify = onNotice ?? setNotice;
   return <>
-    <Button type="button" variant="secondary" compact className="rounded-full text-xs" onClick={() => setOpen(true)}>默认阶段提示词</Button>
-    {open && <SettingsDialog close={() => setOpen(false)} />}
+    <Button type="button" variant="secondary" compact className="rounded-full text-xs" onClick={() => {
+      notify('');
+      setOpen(true);
+    }}>研发全局设置</Button>
+    {notice && <p role="status" className="m-0 rounded-xl bg-[#eef5f2] px-3 py-2 text-xs text-brand">{notice}</p>}
+    {open && <SettingsDialog close={() => setOpen(false)}
+      onSaved={() => notify('长程推进偏好已保存（将应用于新开启或下次续跑的任务）')} />}
   </>;
 }
 
@@ -321,9 +329,12 @@ const settingsStageLabels: Record<ResearchPhase | 'common', string> = {
   common: '通用纪律',
 };
 
-function SettingsDialog({ close }: { close: () => void }) {
+function SettingsDialog({ close, onSaved }: { close: () => void; onSaved: () => void }) {
+  const [tab,selectTab]=useState<'methods'|'execution'>('methods');
+  const [executionBusy,setExecutionBusy]=useState(false);
+  const [stale,setStale]=useState(false);
   const [reload, setReload] = useState(0);
-  const { data, error, loading } = useResource<Settings>(settingsUrl, reload);
+  const { data, error, loading } = useResource<Settings>(tab==='methods'?settingsUrl:null, reload);
   const [phase, setPhase] = useState<ResearchPhase | 'common'>('exploration');
   const [draft, setDraft] = useState<Settings['methods']>();
   const [failure, setFailure] = useState('');
@@ -335,22 +346,24 @@ function SettingsDialog({ close }: { close: () => void }) {
       )
     : [];
   async function save() {
-    if (!values || !data || invalidStages.length > 0) return;
+    if (stale || !values || !data || invalidStages.length > 0) return;
     setBusy(true);
     setFailure('');
     try { await patchSettings(data.revision, values); close(); }
-    catch (e) { setFailure(messageOf(e)); }
+    catch (e) { setFailure(messageOf(e));setStale(e instanceof ApiError&&e.status===409); }
     finally { setBusy(false); }
   }
-  return <Dialog title="默认阶段提示词" size="wide" busy={busy} onClose={close} footer={<>
+  return <Dialog title="研发全局设置" size="wide" busy={busy || executionBusy} onClose={close} footer={tab==='methods'&&<>
     <Button variant="secondary" disabled={busy || !data || loading} onClick={() => setDraft(data?.defaults)}>恢复全部内置默认</Button>
-    <Button disabled={busy || loading || !values || invalidStages.length > 0}
+    <Button disabled={busy || stale || loading || !values || invalidStages.length > 0}
       onClick={() => void save()}>保存全局默认</Button>
   </>}>
+    <div data-research-controls className="mb-4 flex flex-wrap gap-1 rounded-xl bg-canvas p-1" role="group" aria-label="研发全局设置分区">{(['methods','execution'] as const).map(t=><Button key={t} variant="secondary" compact aria-pressed={tab===t} disabled={busy || executionBusy} className="aria-pressed:!bg-[#eef5f2] aria-pressed:!text-brand" onClick={()=>selectTab(t)}>{t==='methods'?'默认阶段提示词':'长程推进偏好'}</Button>)}</div>
+    {tab==='execution'?<ExecutionSettings close={close} onBusyChange={setExecutionBusy} onSaved={onSaved}/>:<>
     <p className="text-sm text-muted">保存后仅影响新建研发任务。已创建的任务继续使用各自固定的提示词。</p>
     <div className="mb-3 flex flex-wrap gap-2">
       {([...Object.keys(researchPhases), 'common'] as (ResearchPhase | 'common')[]).map(key =>
-        <Button key={key} compact variant={phase === key ? 'primary' : 'secondary'} aria-pressed={phase === key}
+        <Button key={key} compact variant="secondary" className="aria-pressed:!bg-[#eef5f2] aria-pressed:!text-brand" aria-pressed={phase === key}
           onClick={() => setPhase(key)}>{settingsStageLabels[key]}</Button>)}
     </div>
     {values && !loading && <>
@@ -365,7 +378,7 @@ function SettingsDialog({ close }: { close: () => void }) {
     </>}
     <ErrorBox message={failure || error} />
     {(failure || error) && <Button variant="secondary" onClick={() => {
-      setDraft(undefined); setFailure(''); setReload(reload + 1);
-    }}>放弃修改并重新加载</Button>}
+      setDraft(undefined); setStale(false);setFailure(''); setReload(reload + 1);
+    }}>放弃修改并重新加载</Button>}</>}
   </Dialog>;
 }

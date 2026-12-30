@@ -53,6 +53,10 @@ export type QueueItem = { attachments?: ChatAttachmentView[]; id: string; conten
 export type ThreadQuestion = {
   id: string; run_id: string; root_id?: string; revision: number; kind?: string;
   request: { question: string; focus?: SearchFocus; ttl_hours?: number; max_read_pages?: number;
+    plan_md?: string; goal?: string; scope?: string; constraints?: string; acceptance_criteria?: string;
+    expected_capabilities?: string[]; human_redlines?: string[]; is_revision?: boolean; revision_reason?: string;
+    required_nodes?: {question:string;criteria:string;parent_index?:number|null}[];
+    optional_nodes?: {question:string;criteria:string;parent_index?:number|null}[];
     plan_id?: string; dimensions?: string[]; time_range?: 'day' | 'week' | 'month' | 'year' | null; options?: string[]; context?: string; requests?: MCPInputRequest[] };
 };
 export type ThreadApproval = {

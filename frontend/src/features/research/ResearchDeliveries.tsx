@@ -1,3 +1,4 @@
+import { EvaluationHistory } from './EvaluationHistory';
 import { isCompanionWindow } from '../../shared/companion/bridge';
 import { useWorkspace } from '../../shared/state/workspace';
 import { useEffect, useId, useRef, useState, type RefObject } from 'react';
@@ -333,6 +334,7 @@ function DeliveryBody({ selected, task, onChanged, onRefresh, onSelectBranch, re
     {notice && <p role="status" className="m-0 rounded-xl border border-[#cde0d8] bg-[#eef5f2] p-3 text-xs text-brand">
       {notice} {draftLink && <Link to={draftLink} className="button button-compact ml-2 text-xs">前往审阅草稿 ↗</Link>}
     </p>}
+    <EvaluationHistory key={selected.id} task={task.id} branch={selected.branch_id} delivery={selected.id}/>
     {sections(selected).filter(([, value]) => value).map(([label, value]) => <section key={label}
       className="min-w-0 rounded-xl border border-line bg-canvas p-3.5 md:p-4">
       <h3 className="m-0 flex items-center gap-2 text-[13.5px] font-semibold text-brand"><span className="size-2 rounded-full bg-brand" />{label}</h3>
@@ -511,6 +513,8 @@ export function EmbeddedResearchDeliveries({ task, branchId, onSelectBranch, onC
   const items = result.data?.items ?? [];
   const selectedId = params.get('delivery');
   const selected = selectedId ? items.find(({ id }) => id === selectedId) : items[0];
+  // 列表按交付时间倒序。即使用户在看较早的报告，也要保留当前分支最新未绑定的评审现场。
+  const latestDelivery = selected && items.find(d => d.branch_id === selected.branch_id);
 
   return <div className="grid min-w-0 gap-4">
     <ErrorBox message={result.error} />
@@ -529,10 +533,13 @@ export function EmbeddedResearchDeliveries({ task, branchId, onSelectBranch, onC
         </Select.Option>)}
       </Select>
     </div>}
+    {selected && latestDelivery?.created_at && <EvaluationHistory
+      key={task.id+':'+selected.branch_id+':pending'} task={task.id} branch={selected.branch_id}
+      unboundAfter={latestDelivery.created_at}/>}
     {selected ? <DeliveryBody key={selected.id} selected={selected} task={task} restartAttempts={restartAttempts}
       onSelectBranch={onSelectBranch}
       onRefresh={() => { setVersion((revision) => revision + 1); onRefresh?.(); }}
-      onChanged={(value) => { onChanged(value); setVersion((revision) => revision + 1); }} /> : <div className="grid min-h-40 place-content-center rounded-xl border border-dashed border-line bg-canvas p-5 text-sm text-muted">
+      onChanged={(value) => { onChanged(value); setVersion((revision) => revision + 1); }} /> : !result.loading&&!result.error&&!selectedId&&!items.length?<EvaluationHistory key={effectiveBranch??task.main_branch_id} task={task.id} branch={effectiveBranch??task.viewed_branch_id??task.main_branch_id} empty/>:<div className="grid min-h-40 place-content-center rounded-xl border border-dashed border-line bg-canvas p-5 text-sm text-muted">
       {result.loading ? '正在读取成果…' : selectedId ? '无法找到这个研发成果。' : '等待阶段研发成果提交'}
     </div>}
   </div>;

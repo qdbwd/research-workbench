@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { activeStatus,controlAutopilot,planLabel,publishResult,statusLabels,useScopedCommand,type Action as PilotAction,type Pilot } from './autopilotApi';
+import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Check, ChevronDown, ExternalLink, GitBranch, MoreHorizontal, Package, Pause, Play, Plus, Sparkles, X } from 'lucide-react';
 import { ApiError, api, messageOf, send, useResource } from '../../shared/api/api';
@@ -47,9 +48,10 @@ function moveMenuFocus(event: ReactKeyboardEvent<HTMLDivElement>) {
 
 /** 输入框托盘顶行的研发状态和快捷操作，窄屏允许随可用空间换行。 */
 export function ResearchDockLip({
-  task, isRunning = false, workingElsewhereBranch, onOpenWorkbench, onOpenTopic, onChanged,
+  task, pilot, planPending, refresh, isRunning = false, workingElsewhereBranch, onOpenWorkbench, onOpenTopic, onChanged,
 }: {
   task: ResearchTask;
+  pilot?:Pilot|null; planPending?:boolean; refresh?:()=>void;
   isRunning?: boolean;
   workingElsewhereBranch?: string | null;
   onOpenWorkbench: (view: 'brief') => void;
@@ -76,6 +78,15 @@ export function ResearchDockLip({
   const base = researchApi(task.id);
   const currentBranchId = task.conversation_branch_id ?? task.viewed_branch_id ?? task.head.branch_id ?? task.write_branch_id ?? task.main_branch_id;
   const currentBranchName = task.conversation_branch_name ?? task.viewed_branch_name ?? task.write_branch_name ?? 'main';
+  const pilotCmd=useScopedCommand(task.id+':'+currentBranchId);
+  const [takeover,confirmTakeover]=useState(false),disabledId=useId();
+  const ap=pilot?.active_session,planning=pilot?.plan_status==='planning',operable=task.status==='open'&&!task.viewed_branch_archived;
+  function changePilot(action:PilotAction){
+    const body={action,expected_control_version:task.control_version,branch_id:currentBranchId};
+    void pilotCmd.execute(body,(operation_id,sig)=>controlAutopilot(task.id,{...body,operation_id},sig),v=>{
+      setOpenMenu(null);confirmTakeover(false);publishResult(task.id,currentBranchId,v);refresh?.();
+    },e=>{if(e instanceof ApiError&&e.status===409){if(action==='start'&&e.code==='auto_loop_active'){confirmTakeover(true);return true}refresh?.()}});
+  }
   const branchQuery = `?branch=${encodeURIComponent(currentBranchId)}`;
   const branches = useResource<{ items: ResearchBranch[] }>(openMenu === 'branch' ? base + '/branches' : null,
     `${task.control_version}:${task.write_version}:${task.head.id}:${branchRefresh}`);
@@ -87,7 +98,7 @@ export function ResearchDockLip({
       if (!(openMenu === 'branch' ? branchBox : menuBox).current?.contains(event.target as Node)) setOpenMenu(null);
     };
     const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (!event.isComposing && event.keyCode!==229 && event.key === 'Escape') {
         setOpenMenu(null);
         (openMenu === 'branch' ? branchTrigger : moreTrigger).current?.focus();
       }
@@ -161,6 +172,7 @@ export function ResearchDockLip({
   const canCancel = task.status === 'completed' || open || paused || task.status === 'awaiting_acceptance';
   const phaseLabel = researchPhases[task.head.state.phase] ?? task.head.state.phase;
   const statusLabel = researchStatuses[task.status] ?? task.status;
+  const hasPlan = Boolean(pilot?.plan_md_present || (pilot?.plan_version ?? 0) > 0 || task.head.state.plan_md?.trim());
   const shortTitle = displayResearchTitle(task.title, 28);
   const dotClass =
     isRunning
@@ -172,7 +184,7 @@ export function ResearchDockLip({
           : 'bg-brand';
 
   return (
-    <section
+    <section data-research-controls
       aria-label="当前研发任务"
       className="relative flex min-w-0 flex-1 flex-wrap items-center justify-between gap-1.5 text-xs text-control"
     >
@@ -187,8 +199,10 @@ export function ResearchDockLip({
           ·
         </span>
         <span className="truncate text-muted" role="status">
-          {statusLabel} · {phaseLabel}
+          {pilot && task.status === 'open' ? phaseLabel : statusLabel + ' · ' + phaseLabel}
         </span>
+        {pilot&&<><StatusPill tone={ap&&activeStatus(ap.status)?'success':'neutral'}>{ap?statusLabels[ap.status]??'等待核对':planLabel(pilot.plan_status, hasPlan)}</StatusPill>
+        {ap&&<span className="tabular-nums">必答 {pilot.required_progress.done}/{pilot.required_progress.total}</span>}</>}
         <div ref={branchBox} className="min-w-0 md:relative" onKeyDown={moveMenuFocus}>
           <button ref={branchTrigger} type="button" aria-label={`切换写入分支 · ${currentBranchName}`}
             aria-haspopup="menu" aria-expanded={openMenu === 'branch'}
@@ -236,8 +250,11 @@ export function ResearchDockLip({
         {workingElsewhereBranch && <span className="text-muted">存量 {workingElsewhereBranch}</span>}
       </div>
 
-      <div className="flex shrink-0 items-center gap-1">
-        {open && isRunning && (
+      <div className="flex max-w-full flex-wrap items-center gap-1">
+        {operable&&pilot&&(planning&&!ap&&!planPending?<Button compact variant="secondary" disabled={pilotCmd.busy} onClick={()=>changePilot('skip_plan')}>跳过计划</Button>:
+         ap&&activeStatus(ap.status)?<Button compact variant="secondary" disabled={pilotCmd.busy} onClick={()=>changePilot('pause')}>暂停推进</Button>:
+         !ap&&['approved','skipped'].includes(pilot.plan_status)?<Button compact variant="secondary" disabled={!pilot.feature_enabled||pilotCmd.busy} aria-describedby={!pilot.feature_enabled?disabledId:undefined} onClick={()=>changePilot('start')}>开启持续推进</Button>:null)}
+        {open && isRunning && !ap && !planning && (
           <button
             type="button"
             disabled={busy}
@@ -281,6 +298,7 @@ export function ResearchDockLip({
               aria-label="更多研发操作"
               className={menuSurface + ' right-0 w-52'}
             >
+              <div className="px-2.5 py-1 text-[11px] text-muted">工作台与成果</div>
               <Link
                 role="menuitem"
                 to={researchPath(task.id) + branchQuery}
@@ -296,7 +314,10 @@ export function ResearchDockLip({
                 <Package size={14} aria-hidden="true" /> 研发成果
                 {task.status === 'awaiting_acceptance' && <span className="ml-auto"><StatusPill tone="warning">1</StatusPill></span>}
               </Link>
-              {open && !isRunning && (
+              {ap&&operable&&<><div className="border-t border-line px-2.5 pt-1 text-[11px] text-muted">持续推进控制</div>
+               <button type="button" role="menuitem" className={menuRowDefault} disabled={pilotCmd.busy} onClick={()=>changePilot('switch_step')}>结束推进，切回逐轮协作</button></>}
+              <div className="border-t border-line px-2.5 pt-1 text-[11px] text-muted">研发任务控制</div>
+              {open && (!isRunning||ap||planning) && (
                 <button
                   role="menuitem"
                   type="button"
@@ -404,6 +425,9 @@ export function ResearchDockLip({
             navigate('/chat/' + encodeURIComponent(created.conversation.id));
           } else { setOpenMenu('branch'); setBranchRefresh((value) => value + 1); }
         }} />}
+      {pilot?.feature_enabled===false&&!ap&&operable&&['approved','skipped'].includes(pilot.plan_status)&&<span id={disabledId}>当前部署已停用持续推进，请使用逐轮协作。</span>}
+      <ErrorBox message={pilotCmd.error}/>
+      {takeover&&<Dialog title="由持续推进统一接管？" onClose={()=>confirmTakeover(false)} busy={pilotCmd.busy} footer={<><Button variant="secondary" disabled={pilotCmd.busy} onClick={()=>confirmTakeover(false)}>取消</Button><Button disabled={pilotCmd.busy} onClick={()=>changePilot('takeover_auto_loop')}>确认接管</Button></>}><p>此分支正在自动迭代实验。确认后，后续实验将由持续推进统一安排。</p><ErrorBox message={pilotCmd.error}/></Dialog>}
       {writeTarget && <WriteBranchDialog task={task} branch={writeTarget}
         onClose={() => setWriteTarget(null)} onChanged={onChanged} onRefresh={() => setBranchRefresh((value) => value + 1)} />}
       {newConversation && <ResearchConversationDialog task={task} branchId={currentBranchId} branchName={currentBranchName}

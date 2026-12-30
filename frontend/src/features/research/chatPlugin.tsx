@@ -1,3 +1,4 @@
+import { usePilot } from './autopilotApi';
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { FlaskConical, X } from 'lucide-react';
@@ -15,7 +16,7 @@ import { nodeStatuses, type ResearchMap } from './mapApi';
 
 export function useResearchChat({
   conversationId, archived, checkingArchive, domainRevision, eventRevision,
-  composerState, composerSession, active, openCompanion,
+  composerState, composerSession, active, openCompanion, planPending,
 }: {
   conversationId?: string;
   archived: boolean;
@@ -25,6 +26,7 @@ export function useResearchChat({
   composerState: ComposerState;
   composerSession: ComposerSession;
   active?: ThreadTurn;
+  planPending?: boolean;
   openCompanion?: (spec: PreviewTabSpec) => void;
 }) {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -54,6 +56,7 @@ export function useResearchChat({
     ?? researchTask?.head.branch_id
     ?? researchTask?.write_branch_id
     ?? researchTask?.main_branch_id;
+  const pilot=usePilot(researchTask?.id,conversationBranchId,[domainRevision,eventRevision,researchRevision].join(':'));
   const branchName = researchTask?.conversation_branch_name ?? researchTask?.viewed_branch_name ?? researchTask?.write_branch_name ?? 'main';
   const routes = { map: '研究地图', brief: '简报与方法', experiments: '独立实验', deliveries: '研发成果' };
   function shortcut(task: ResearchTask, tab: keyof typeof routes, node?: string) {
@@ -125,7 +128,7 @@ export function useResearchChat({
 
   const topBannerSlot = researchTask && readOnly && conversationId && !archived
     ? <ResearchReadOnlyBanner key={conversationId} task={researchTask} conversationId={conversationId} onChanged={researchChanged} onRefresh={refreshResearch} />
-    : researchTask && !readOnly && <ResearchDockLip key={researchTask.id} task={researchTask}
+    : researchTask && !readOnly && <ResearchDockLip key={researchTask.id+':'+conversationBranchId} task={researchTask} pilot={pilot.data} planPending={planPending} refresh={refreshResearch}
     isRunning={active?.status === 'running'}
     workingElsewhereBranch={workingElsewhere ? (activeResearch?.branch_name ?? '原分支') : null}
     onOpenWorkbench={tab => openCompanion?.(shortcut(researchTask, tab))}
@@ -145,11 +148,14 @@ export function useResearchChat({
   else if (!researchMode) menu.push({ label: '研发模式', description: '以研究目标启动深度调研与地图验证', icon: FlaskConical,
     disabled: research.loading || !composerState.ready || Boolean(composerState.record?.pending),
     activate: () => composerSession.edit({ researchMode: true }) });
-  const researchChip = researchMode && !researchTask ? <Button type="button" variant="secondary" compact
+  const researchChip = researchMode && !researchTask ? <><Button type="button" variant="secondary" compact
     className="shrink-0 !rounded-full !bg-[#eef5f2] !text-brand"
-    aria-label="关闭研发模式" onClick={() => composerSession.edit({ researchMode: undefined })}>
+    aria-label="关闭研发模式" onClick={() => composerSession.edit({ researchMode: undefined, researchPlanMode: undefined })}>
     <span>研发模式</span> <X size={13} aria-hidden="true" />
-  </Button> : null;
+  </Button><div role="group" aria-label="研发计划模式" className="inline-flex min-w-0 flex-wrap gap-0.5 rounded-xl border border-line bg-canvas p-0.5">
+    {(['plan','skip'] as const).map((m)=><button key={m} type="button" aria-pressed={(composerState.data.researchPlanMode??'plan')===m} disabled={!!pending}
+      className="min-h-[34px] rounded-lg px-2 text-xs text-control aria-pressed:bg-white aria-pressed:font-semibold aria-pressed:text-brand"
+      onClick={()=>composerSession.edit({researchPlanMode:m})}>{m==='plan'?'先对齐计划（默认）':'跳过计划直进'}</button>)}</div></> : null;
 
   const context = followupNode ? [
     experiment?'【针对节点《'+followupNode.question+'》起草或推进独立实验】请补齐五项实验设计，区分公开输入与仅裁判可见的留出真值，提交评测裁判草稿供我审阅。':'【追问地图议题】', '节点 ID：' + followupNode.id, '主题：' + followupNode.question,
@@ -158,7 +164,7 @@ export function useResearchChat({
   ].join('\n') : undefined;
 
   return {
-    liveTask:researchTask, liveBranch:conversationBranchId, liveReadonly:readOnly||archived||checkingArchive,
+    pilot, liveTask:researchTask, liveBranch:conversationBranchId, liveReadonly:readOnly||archived||checkingArchive,
     snapshotBranch: researchTask?.conversation_branch_id ? {
       taskId: researchTask.id, branchId: researchTask.conversation_branch_id,
       branchName: researchTask.conversation_branch_name ?? researchTask.viewed_branch_name ?? '当前分支',

@@ -16,6 +16,7 @@ export type DraftData = {
   reasoning: string;
   permission: string;
   researchMode?: true;
+  researchPlanMode?: 'plan' | 'skip';
   deepSearch?: boolean;
   // 每次手动开启生成新标记，迟到的发送回执只能消费它自己那一次。
   deepSearchKey?: string;
@@ -40,7 +41,7 @@ export type MessageBody = {
   replace_paused_run_id?: string; replace_paused_generation?: number;
 };
 export type FollowupAnchor = { nodeId: string; revisionId: string | null };
-export type GuidanceTarget = { runId: string; generation: number; direct?: true };
+export type GuidanceTarget = { runId: string; generation: number; direct?: true; resume?: boolean };
 
 export type PendingSubmission = {
   id: string;
@@ -87,6 +88,7 @@ export function normalizeDraft(raw: unknown): DraftData {
   if (['ask', 'auto_review'].includes(String(value.permission))) result.permission = value.permission as string;
   if (!result.knowledgeOnly && (value.browserMode === 'attach' || value.browserMode === 'launch')) result.browserMode = value.browserMode;
   if (focusKeys.includes(value.searchFocus as SearchFocus)) result.searchFocus = value.searchFocus as SearchFocus;
+  if (value.researchPlanMode === 'plan' || value.researchPlanMode === 'skip') result.researchPlanMode = value.researchPlanMode;
   if (value.researchMode === true) result.researchMode = true;
   if (value.knowledgeMode === true) result.knowledgeMode = true;
   if (Array.isArray(value.staleCollectionIds)) {
@@ -416,7 +418,7 @@ export class DraftStore {
           selected: [],
           attachments: undefined,
           ...(sent.intent === 'send' ? { deepSearch: false, deepSearchKey: undefined } : {}),
-          researchMode: undefined,
+          researchMode: undefined, researchPlanMode: undefined,
         };
         row.revision += 1;
       }
