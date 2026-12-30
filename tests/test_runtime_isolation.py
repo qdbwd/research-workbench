@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import json
+import logging
 import os
 import socketserver
 import struct
@@ -151,6 +152,7 @@ H = {"X-Provisioner-Token": "local-test"}
 def test_gpu_startup_hint(tmp_path, monkeypatch, caplog, available, info, warn):
     from provisioner import server as prov
 
+    caplog.set_level(logging.WARNING)
     monkeypatch.setattr(prov, "gpu_info", lambda: {"available": available})
     with engine(tmp_path, info=info) as (client, calls):
         assert client.get("/health", headers=H).json()["gpu"]["available"] is available
@@ -168,6 +170,7 @@ def test_gpu_startup_info_timeout_is_optional(tmp_path, monkeypatch, caplog):
 
     from provisioner import server as prov
 
+    caplog.set_level(logging.WARNING)
     original = httpx.Client.get
 
     def get(client, url, **kwargs):

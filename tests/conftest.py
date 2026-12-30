@@ -1,5 +1,6 @@
 """业务测试各自使用临时 schema，避免互相清表，更不能触碰真实模型账本。"""
 
+import logging
 import os
 from pathlib import Path
 from uuid import uuid4
@@ -46,6 +47,18 @@ def pytest_collection_modifyitems(items):
         if ((pos % total) if (pos // total) % 2 == 0 else (total - 1 - (pos % total))) == target
     }
     items[:] = [item for item in items if item.path in selected]
+
+
+@pytest.fixture(autouse=True)
+def restore_root_log_level():
+    """恢复 Celery 测试 worker 等修改的全局日志阈值，避免影响后续 caplog。"""
+    root = logging.getLogger()
+    level, disabled = root.level, root.manager.disable
+    try:
+        yield
+    finally:
+        root.setLevel(level)
+        logging.disable(disabled)
 
 
 @pytest.fixture(autouse=True)

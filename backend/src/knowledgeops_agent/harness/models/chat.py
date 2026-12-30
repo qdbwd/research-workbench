@@ -113,7 +113,7 @@ class LedgerChatModel(BaseChatModel):
 
         evaluating = (
             context.run_id != context.root_id
-            and context.jobs.get_run(context.run_id)["input"].get("system_role")
+            and (context.jobs.get_run(context.run_id).get("input") or {}).get("system_role")
             == "builtin-research-evaluator"
         )
         context.jobs.append_event(context.run_id, "model_started", event_scope)
@@ -128,7 +128,7 @@ class LedgerChatModel(BaseChatModel):
                 if context.run_id != context.root_id
                 else "agent",
                 root_limit=1000
-                if root["input"].get("autopilot_session_id")
+                if (root.get("input") or {}).get("autopilot_session_id")
                 else root["budgets"]["model_requests"],
                 root_reserve=1 if context.run_id != context.root_id else 0,
                 tools=tools,

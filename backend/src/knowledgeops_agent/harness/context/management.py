@@ -214,7 +214,9 @@ def summarize(context, prefix: list, artifact_id: str) -> str:
     while start < len(content):
         root = context.jobs.guard(context.run_id, worker_id=context.worker_id)
         if (
-            1000 if root["input"].get("autopilot_session_id") else root["budgets"]["model_requests"]
+            1000
+            if (root.get("input") or {}).get("autopilot_session_id")
+            else root["budgets"]["model_requests"]
         ) - context.gateway.ledger.summary(context.gateway.budget_root_id or context.root_id)[
             "root_used"
         ] <= 2:
@@ -238,7 +240,7 @@ def summarize(context, prefix: list, artifact_id: str) -> str:
             run_id=context.run_id,
             purpose="context_summary",
             root_limit=1000
-            if root["input"].get("autopilot_session_id")
+            if (root.get("input") or {}).get("autopilot_session_id")
             else root["budgets"]["model_requests"],
             root_reserve=1 if context.run_id != context.root_id else 0,
             call_id=f"summary:{artifact_id}:{batch}",
