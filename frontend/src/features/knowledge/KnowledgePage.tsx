@@ -22,7 +22,7 @@ import {
 import type { ChangeSet, Knowledge } from '../../shared/types/types';
 import { useWorkspace } from '../../shared/state/workspace';
 import { KnowledgeTabs } from './KnowledgeTabs';
-import { AssetDeletionDialog, AssetDeletionHistory } from '../sources/AssetDeletion';
+import { AssetDeletionDialog } from '../sources/AssetDeletion';
 
 export function KnowledgePage() {
   const { version } = useWorkspace();
@@ -129,7 +129,6 @@ export function KnowledgePage() {
           )}
         </Empty>
       )}
-      <AssetDeletionHistory kind="knowledge" />
       {deleting && (
         <AssetDeletionDialog
           kind="knowledge"

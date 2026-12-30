@@ -259,7 +259,7 @@ export function ResearchConversationControl({ task, branchId, readonly = false, 
 
   return <div ref={wrapper} className="min-w-0 md:relative" onKeyDown={menuKeys}>
     <button ref={trigger} type="button" aria-haspopup="menu" aria-expanded={open}
-      className="button button-secondary button-compact inline-flex max-w-full items-center gap-1.5 rounded-lg border-[#cde0d8] bg-[#eef5f2] text-xs text-brand"
+      className="button button-secondary button-compact inline-flex max-w-full items-center gap-1.5 text-xs"
       onClick={() => setMenuOpen(!open)}>
       <MessageSquare size={14} className="shrink-0" aria-hidden="true" /> 分支会话
       <ChevronDown size={13} className="shrink-0" aria-hidden="true" />

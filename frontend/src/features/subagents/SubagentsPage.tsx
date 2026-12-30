@@ -89,7 +89,7 @@ function RoleCard({ row, changed }: { row: Role; changed: () => void }) {
                 取消删除
               </Button>
               <Button
-                className="button-secondary text-danger"
+                variant="danger"
                 disabled={busy}
                 onClick={() => void act({ deleted: true })}
               >

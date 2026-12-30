@@ -602,6 +602,7 @@ export function MCPRemoveDialog({
             取消
           </Button>
           <Button
+            variant="danger"
             disabled={busy || preview.loading || !preview.data}
             onClick={async () => {
               setBusy(true);

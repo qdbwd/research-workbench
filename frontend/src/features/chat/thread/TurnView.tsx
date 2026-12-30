@@ -162,7 +162,7 @@ function TraceItem({ item,onOpenPreview }: { item: ThreadItem;onOpenPreview?:Ope
       <Icon size={14} className="shrink-0 text-muted" aria-hidden="true" />
       <span className="min-w-0 truncate font-medium">{name}</span>
       <span className="min-w-0 flex-1 truncate text-muted">{item.summary}</span>
-      <span className={`inline-flex shrink-0 items-center gap-1 text-[11.5px] tabular-nums ${failed ? 'font-medium text-danger' : running ? 'text-brand' : 'text-[#9ca3af]'}`}>
+      <span className={`inline-flex shrink-0 items-center gap-1 text-[11.5px] tabular-nums ${failed ? 'font-medium text-danger' : running ? 'text-brand' : 'text-muted'}`}>
         {running && <span className="size-1.5 animate-pulse rounded-full bg-current motion-reduce:animate-none" />}
         {itemStatus[item.status ?? ''] ?? '完成'}{time}<Arrow size={14} aria-hidden="true" />
       </span>

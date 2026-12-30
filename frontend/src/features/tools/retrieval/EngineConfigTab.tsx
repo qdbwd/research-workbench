@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Database, Sparkles, Trash2 } from 'lucide-react';
 import { messageOf, send } from '../../../shared/api/api';
+import { Dialog } from '../../../shared/ui/Dialog';
 import { Button } from '../../../shared/ui/Button';
 import { ErrorBox } from '../../../shared/ui/components';
 
@@ -30,6 +31,10 @@ const providerLabel: Record<string, string> = {
 };
 
 export function EngineConfigTab({ data, refresh }: { data: RetrievalStatus | null; refresh: () => void }) {
+  const [confirm, setConfirm] = useState<'rebuild' | EmbeddingProfileItem | null>(null);
+  const profile = confirm && confirm !== 'rebuild'
+    ? data?.profiles.find(row => row.profile_id === confirm.profile_id) : null;
+  const rebuildBlocked = !data?.embedding_provider.configured || Boolean(data.embedding_provider.gated_by_model_calls);
   const [draft, setDraft] = useState<RagSettingsState | null>(null);
   const [savedRevision, setSavedRevision] = useState<number>(-1);
   const [busy, setBusy] = useState(false);
@@ -91,6 +96,7 @@ export function EngineConfigTab({ data, refresh }: { data: RetrievalStatus | nul
   }
 
   async function runRebuild(force: boolean) {
+    if (busy || rebuilding) return;
     setRebuilding(true);
     setActionError('');
     setNotice('');
@@ -119,6 +125,7 @@ export function EngineConfigTab({ data, refresh }: { data: RetrievalStatus | nul
   }
 
   async function removeProfile(profileId: string) {
+    if (busy || rebuilding) return;
     setBusy(true);
     setActionError('');
     setNotice('');
@@ -145,6 +152,28 @@ export function EngineConfigTab({ data, refresh }: { data: RetrievalStatus | nul
 
   return (
     <>
+      {profile && data && <Dialog confirmation title="删除向量档案？" busy={busy}
+        onClose={() => setConfirm(null)} footer={<>
+          <Button variant="secondary" compact disabled={busy} onClick={() => setConfirm(null)}>取消</Button>
+          <Button variant="danger" compact disabled={busy || rebuilding || (profile.active && data.settings.hybrid_enabled)}
+            onClick={async () => { await removeProfile(profile.profile_id); setConfirm(null); }}>{busy ? '删除中…' : '确认删除档案'}</Button>
+        </>}>
+        <p className="break-all">确认删除向量档案「{profile.profile_id}」？</p>
+        <p className="rounded-lg border border-line bg-canvas px-3 py-2">
+          包含知识片段 {profile.knowledge_chunks} 条、材料片段 {profile.source_chunks} 条。删除后不可恢复，{profile.active ? '知识原文不受影响。' : '但不影响知识原文与当前活跃检索档案。'}
+        </p>
+      </Dialog>}
+      {confirm === 'rebuild' && <Dialog confirmation title="强制全量重建向量索引？" busy={rebuilding}
+        onClose={() => setConfirm(null)} footer={<>
+          <Button variant="secondary" compact disabled={rebuilding} onClick={() => setConfirm(null)}>取消</Button>
+          <Button compact disabled={busy || rebuilding || rebuildBlocked}
+            onClick={async () => { await runRebuild(true); setConfirm(null); }}>{rebuilding ? '重建中…' : '开始全量重建'}</Button>
+        </>}>
+        <p>将对当前全部知识文章与材料重新计算向量，耗时较长并会占用嵌入服务算力或模型额度。</p>
+        <p className="rounded-lg border border-line bg-canvas px-3 py-2">
+          日常新增文档推荐使用「增量补建向量索引」。仅在切换模型或索引异常时执行全量重建。
+        </p>
+      </Dialog>}
       <ErrorBox message={actionError} />
       {notice && (
         <p className="mb-4 rounded-lg border border-[#b9d8c0] bg-[#edf6ef] px-3.5 py-2.5 text-sm text-[#245932]">
@@ -259,23 +288,15 @@ export function EngineConfigTab({ data, refresh }: { data: RetrievalStatus | nul
               </Button>
               <Button
                 className="button-secondary"
-                disabled={
-                  rebuilding ||
-                  !data.embedding_provider.configured ||
-                  Boolean(data.embedding_provider.gated_by_model_calls)
-                }
+                disabled={busy || rebuilding || rebuildBlocked}
                 onClick={() => runRebuild(false)}
               >
                 {rebuilding ? '构建中…' : '增量补建向量索引'}
               </Button>
               <Button
                 className="button-secondary"
-                disabled={
-                  rebuilding ||
-                  !data.embedding_provider.configured ||
-                  Boolean(data.embedding_provider.gated_by_model_calls)
-                }
-                onClick={() => runRebuild(true)}
+                disabled={busy || rebuilding || rebuildBlocked}
+                onClick={() => setConfirm('rebuild')}
               >
                 强制全量重建
               </Button>
@@ -299,7 +320,7 @@ export function EngineConfigTab({ data, refresh }: { data: RetrievalStatus | nul
               </p>
             ) : (
               <div className="grid gap-2">
-                {data.profiles.map((profile) => (
+                {data.profiles.map((profile, index) => (
                   <div
                     key={profile.profile_id}
                     className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line p-3"
@@ -321,8 +342,12 @@ export function EngineConfigTab({ data, refresh }: { data: RetrievalStatus | nul
                         {profile.contextual ? '是' : '否'} · 知识 {profile.knowledge_chunks} 片段 · 材料{' '}
                         {profile.source_chunks} 片段
                       </div>
+                      {profile.active && data.settings.hybrid_enabled &&
+                        <p className="mt-1 mb-0 text-xs text-muted" id={'active-profile-' + index}>
+                          当前活跃档案不可删除，请先切换其他档案或关闭混合检索
+                        </p>}
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       {!profile.active && profile.status === 'ready' && (
                         <Button
                           className="button-secondary"
@@ -332,16 +357,12 @@ export function EngineConfigTab({ data, refresh }: { data: RetrievalStatus | nul
                           设为当前档案
                         </Button>
                       )}
-                      {(!profile.active || !data.settings.hybrid_enabled) && (
-                        <Button
-                          className="button-quiet text-[#a44b40]"
-                          disabled={busy}
-                          onClick={() => removeProfile(profile.profile_id)}
-                        >
-                          <Trash2 size={14} />
-                          删除
-                        </Button>
-                      )}
+                      <Button variant="subtleDanger" compact
+                        aria-describedby={profile.active && data.settings.hybrid_enabled ? 'active-profile-' + index : undefined}
+                        disabled={busy || rebuilding || (profile.active && data.settings.hybrid_enabled)}
+                        onClick={() => setConfirm(profile)}>
+                        <Trash2 size={14} aria-hidden="true" />删除
+                      </Button>
                     </div>
                   </div>
                 ))}

@@ -1,3 +1,4 @@
+import { Trash2 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { messageOf, send, useResource } from '../../shared/api/api';
@@ -448,10 +449,13 @@ export function LearningJourneyList({
               {['pending', 'running', 'interrupted'].includes(job.status) && <Button
                 type="button" variant="secondary" compact className="min-h-8" disabled={Boolean(cancelId)}
                 onClick={() => void cancel(job)}>取消复盘</Button>}
-              <Button type="button" variant="danger" compact className="min-h-8" disabled={!removable}
-                title={!removable ? '仅已结束且无待审核变更的任务可删除' : undefined}
-                onClick={() => { setDeleteError(''); setDeleting(job); }}>删除</Button>
+              <Button type="button" variant="subtleDanger" compact disabled={!removable}
+                aria-describedby={!removable ? 'delete-reason-' + job.id : undefined}
+                onClick={() => { setDeleteError(''); setDeleting(job); }}><Trash2 size={14} aria-hidden="true" />删除</Button>
             </div>
+            {!removable && <p className="mt-1 mb-0 text-xs text-muted" id={'delete-reason-' + job.id}>
+              仅已结束且无待审核变更的任务可删除
+            </p>}
           </div>;
         })}
       </ScrollPanel>

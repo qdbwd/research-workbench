@@ -29,7 +29,7 @@
 - **阴影**：常规静态内容卡片**零投影**（靠留白与 `1px` 细线分层）；仅浮层（菜单、Popover、抽屉、弹窗）以及极少数页面核心交互主锚点（如聊天输入框、登录主卡）允许低透明度柔和漫反射微影（核心锚点透明度 ≤ 6%）。
 
 ### 3. 现网 `shared/ui` 优先复用速查（画预览与落地 1:1 对齐）
-- **按钮与开关**：`Button` 常规只用 **`primary`（深墨绿，单屏 ≤1）、`secondary`（白底细灰边主流次按钮）、`danger`（白底红框）**三档，外加紧凑白底细灰边 `.button-quiet`（**注意 `.button-quiet` 有细灰边，不是无边框纯文字按钮**）；极低频/工具栏轻量操作采用**无边框透明底 Ghost 按钮**（原生 `<button>` + `bg-transparent text-control hover:bg-canvas hover:text-ink rounded-lg`，如输入框底栏）；*注：`Button` 虽保留历史变体 `brand`（`.button-brand-outline`，全站仅存 2 处），**新页面严禁将普通按钮画成绿色描边***。其余优先复用 `Switch`、`Select`（严禁原生 `<select>`/`<details>`）。
+- **按钮与开关**：`Button` 常规只用 **`primary`（深墨绿，单屏 ≤1）、`secondary`（白底细灰边主流次按钮）、`danger`（白底红框）**三档，外加紧凑白底细灰边 `.button-quiet`（**注意 `.button-quiet` 有细灰边，不是无边框纯文字按钮**）；高频列表行删除使用常态无框中性灰「图标 + 短文字」`.button-subtle-danger`（仅 `hover`/`focus-visible` 显浅红底红字，消除满屏红框墙同时保持零歧义与触屏大热区）；极低频/工具栏轻量操作采用**无边框透明底 Ghost 按钮**（原生 `<button>` + `bg-transparent text-control hover:bg-canvas hover:text-ink rounded-lg`，如输入框底栏）；历史绿色描边变体 `brand`（`.button-brand-outline`）已于 `EXEC-61` 彻底退役，**严禁将普通按钮画成绿色描边**。其余优先复用 `Switch`、`Select`（严禁原生 `<select>`/`<details>`）。
 - **状态与反馈**：`StatusPill`、`ErrorBox`、`Empty`、`Loading`、`FeatureGuide`（全站统一可收起使用说明）。
 - **结构容器**：`PageTitle`、`WorkbenchPanel`、`SettingsRow`、`Dialog`（原生焦点循环与背景锁滚）、`PreviewSplit`（位于 `features/chat/preview`）。
 

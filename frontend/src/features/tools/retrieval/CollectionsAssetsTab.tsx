@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Plus } from 'lucide-react';
 import { messageOf, send, useResource } from '../../../shared/api/api';
 import { ErrorBox, Loading } from '../../../shared/ui/components';
+import { Button } from '../../../shared/ui/Button';
 import { Dialog } from '../../../shared/ui/Dialog';
 import { CollectionDialog, MembersDialog } from './CollectionDialogs';
 import { assetKey, assetPath, basePath, inputClass, primaryClass, secondaryClass, stateLabel,
@@ -140,9 +141,9 @@ export function CollectionsAssetsTab({ groups, revision, canEmbed, onChange, onP
     {dialog?.kind === 'members' && <MembersDialog group={dialog.group} onSave={saved} onClose={() => setDialog(null)} />}
     {dialog?.kind === 'delete' && <Dialog title="删除向量知识库" busy={Boolean(busy)} onClose={() => setDialog(null)}
       footer={<><button className={secondaryClass} disabled={Boolean(busy)} onClick={() => setDialog(null)}>取消</button>
-        <button className={primaryClass} disabled={Boolean(busy)}
+        <Button variant="danger" compact disabled={Boolean(busy)}
           onClick={() => void act(dialog.group.id, `${basePath}/collections/${dialog.group.id}?expected_revision=${dialog.group.revision}`, '已删除向量知识库。', 'DELETE')}>
-          确认删除</button></>}>
+          确认删除</Button></>}>
       <p className="break-words text-sm">删除「{dialog.group.name}」的分组和成员关系。原文、版本和向量仍可使用。</p>
       <ErrorBox message={error} />
     </Dialog>}

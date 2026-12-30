@@ -171,6 +171,7 @@ it('shows layered readiness, refreshes on a bounded interval and lists backup re
   expect(screen.getByText('未完成')).toHaveClass('text-[#a03e36]');
   expect(screen.queryByRole('link', { name: '长期记忆' })).not.toBeInTheDocument();
   const calls = (path: string) => fetcher.mock.calls.filter(([url]) => url.includes(path)).length;
+  expect(screen.queryByLabelText('后台清理异常')).toBeNull();
   expect(fetcher).toHaveBeenCalledTimes(6);
   expect(calls(overviewPath)).toBe(1);
   expect(calls('/api/coding-bridge')).toBe(1);

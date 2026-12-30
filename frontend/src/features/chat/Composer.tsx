@@ -58,7 +58,7 @@ export function Composer({
     {images&&<EditorImages editor={images} queueEdit={editing} researchStart={researchStart}/>}
     <label className="sr-only" htmlFor="message">发送给研发助手的消息</label>
     <textarea onPaste={images?.paste} ref={input} id="message" rows={2} value={value} placeholder={placeholder} disabled={readOnly}
-      className="scrollbar-subtle min-h-[44px] max-h-[min(36dvh,280px)] resize-none border-0 p-0 text-[14.5px] leading-relaxed placeholder:text-[#9ca3af] focus:outline-none"
+      className="scrollbar-subtle min-h-[44px] max-h-[min(36dvh,280px)] resize-none border-0 p-0 text-[14.5px] leading-relaxed placeholder:text-muted focus:outline-none"
       onChange={(event) => onEdit(event.target.value)}
       onKeyDown={(event) => {
         // 中文输入法选字期间不要把 Enter 当作发送。

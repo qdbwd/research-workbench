@@ -94,8 +94,9 @@ test('forks a visible answer and restores the branch from the archived drawer', 
   const archived = sidebar.getByRole('region', { name: '已归档会话' });
   await expect(archived.getByRole('link', { name: title, exact: true })).toBeVisible();
   await page.screenshot({ path: info.outputPath('archived-branch-desktop.png'), fullPage: true });
-  await archived.getByRole('link', { name: title, exact: true }).locator('..')
-    .getByRole('button', { name: '恢复', exact: true }).click();
+  const archivedRow = archived.getByRole('link', { name: title, exact: true }).locator('..');
+  await archivedRow.hover();
+  await archivedRow.getByRole('button', { name: '恢复会话', exact: true }).click();
   await expect(page.getByRole('textbox', { name: '发送给研发助手的消息' })).toBeEditable();
   await expect(archived.getByRole('link', { name: title, exact: true })).toHaveCount(0);
 });

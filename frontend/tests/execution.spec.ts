@@ -79,6 +79,10 @@ test('approval survives refresh and continues the original command once; modes a
   await page.reload();
   await expect(rule.getByRole('button', { name: '启用规则' })).toBeVisible();
   await rule.getByRole('button', { name: '删除规则' }).click();
+  const confirmation = page.getByRole('dialog', { name: '删除命令规则？' });
+  await expect(confirmation).toContainText('不再被自动拦截');
+  await expect(rule).toHaveCount(1);
+  await confirmation.getByRole('button', { name: '确认删除规则' }).click();
   await expect(rule).toHaveCount(0);
   expect(errors).toEqual([]);
 });

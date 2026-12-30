@@ -1,4 +1,5 @@
-import { request } from '../../shared/auth/auth';
+import { Dialog } from '../../shared/ui/Dialog';
+import { StatusPill } from '../../shared/ui/StatusPill';
 import { Select } from '../../shared/ui/Select';
 import { Button } from '../../shared/ui/Button';
 import { useState } from 'react';
@@ -31,11 +32,26 @@ export function ExecutionRules() {
   const root = useResource<{ workspace: string; cwd: string }>('/api/execution-rules/context');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [deleting, setDeleting] = useState<Rule | null>(null);
   const [argv, setArgv] = useState('git status');
   const [cwd, setCwd] = useState('');
   const [match, setMatch] = useState('exact');
   const [effect, setEffect] = useState('ask');
   const [scope, setScope] = useState('persistent');
+  async function remove(row: Rule) {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await send(`/api/execution-rules/${row.id}?expected_revision=${row.revision}`, undefined, 'DELETE');
+    } catch (failure) {
+      setError(messageOf(failure));
+    } finally {
+      setBusy(false);
+      setDeleting(null);
+      setVersion(value => value + 1);
+    }
+  }
   async function update(row: Rule, fields: Record<string, unknown>) {
     setBusy(true);
     setError('');
@@ -76,7 +92,13 @@ export function ExecutionRules() {
           key={row.id}
         >
           <div>
-            <pre>{JSON.stringify(row.argv)}</pre>
+            <div className="flex flex-wrap items-center gap-2">
+              <code className="min-w-0">{JSON.stringify(row.argv)}</code>
+              <StatusPill tone={row.effect === 'deny' ? 'danger' : 'neutral'}>
+                {row.effect === 'deny' ? '拒绝' : row.effect === 'allow' ? '允许' : '询问'}
+              </StatusPill>
+              <StatusPill tone={row.enabled ? 'success' : 'neutral'}>{row.enabled ? '已启用' : '已停用'}</StatusPill>
+            </div>
             <p className="muted text-muted small text-xs">
               {row.conversation_id ? '本会话' : '跨会话'} · 工作目录 {row.cwd} ·{' '}
               {row.match === 'prefix' ? '参数前缀匹配，允许追加参数' : '全部参数相同'}
@@ -102,35 +124,28 @@ export function ExecutionRules() {
               >
                 {row.enabled ? '停用规则' : '启用规则'}
               </Button>
-              <Button
-                type="button" variant="danger"
-                disabled={busy}
-                onClick={async () => {
-                  setBusy(true);
-                  setError('');
-                  try {
-                    const response = await request(
-                      `/api/execution-rules/${row.id}?expected_revision=${row.revision}`,
-                      { method: 'DELETE' },
-                    );
-                    if (!response.ok) {
-                      const body = await response.json();
-                      throw new Error(body.detail ?? '删除失败');
-                    }
-                  } catch (failure) {
-                    setError(messageOf(failure));
-                  } finally {
-                    setBusy(false);
-                    setVersion((value) => value + 1);
-                  }
-                }}
-              >
-                删除规则
-              </Button>
+              <Button type="button" variant="subtleDanger" compact disabled={busy}
+                onClick={() => setDeleting(row)}>删除规则</Button>
             </div>
           </div>
         </article>
       ))}
+      {deleting && result.data?.includes(deleting) && <Dialog title="删除命令规则？" confirmation
+        busy={busy} onClose={() => setDeleting(null)} footer={<>
+          <Button variant="secondary" compact disabled={busy} onClick={() => setDeleting(null)}>取消</Button>
+          <Button variant="danger" compact disabled={busy} onClick={() => void remove(deleting)}>确认删除规则</Button>
+        </>}>
+        <p className="break-words">确认删除命令规则 <code>{JSON.stringify(deleting.argv)}</code>？</p>
+        <p className={deleting.effect === 'deny'
+          ? 'rounded-lg border border-[#fde68a] bg-[#fef3c7] px-3 py-2 text-[#b45309]'
+          : 'rounded-lg border border-line bg-canvas px-3 py-2'}>
+          {deleting.effect === 'deny'
+            ? '这是一条「拒绝」规则，删除后该命令将不再被自动拦截。若无其他规则或授权，将回到默认人工审批流程。'
+            : deleting.effect === 'allow'
+              ? '这是一条「允许」规则，删除后该命令将不再自动放行。若无其他授权，后续执行时需由你重新确认。'
+              : '删除「询问」规则后，将按其他匹配规则或默认行为处理。'}
+        </p>
+      </Dialog>}
       {result.data?.length === 0 && <p className="muted text-muted">暂无命令规则。</p>}
       <section className="mt-5 border-t border-line pt-4">
         <h3 className="text-sm font-semibold">手动添加规则</h3>

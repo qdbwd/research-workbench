@@ -245,7 +245,10 @@ test('knowledge review and sources keep full-width rows with bordered actions', 
   const source = page.getByRole('article').filter({ has: page.getByRole('heading', { name: '生命周期独立资料' }) });
   const original = source.getByRole('link', { name: '查看原文' });
   await bordered(original);
-  await bordered(source.getByRole('button', { name: '删除材料 生命周期独立资料' }));
+  const removeSource = source.getByRole('button', { name: '删除材料 生命周期独立资料' });
+  await expect(removeSource).toHaveCSS('border-top-width', '1px');
+  await expect(removeSource).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
+  await expect(removeSource.locator('svg')).toBeVisible();
   await capture(page, 'sources');
   await original.click();
   await bordered(page.getByRole('link', { name: '查看分块与向量 ↗' }));

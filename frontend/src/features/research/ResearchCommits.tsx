@@ -500,7 +500,7 @@ export function ResearchCommits({ task, onChanged, onRefresh, onSelectBranch, on
                 <ResearchZipLink task={task.id} branch={viewBranch} commit={fixed.data.id}>导出此提交 (.zip)</ResearchZipLink>
                 {viewed && canRestore && <Button type="button" variant="secondary" className={compact}
                   onClick={() => setRestore({ branch: viewed, commit: fixed.data })}><RotateCcw size={13} aria-hidden="true" /> 恢复工作区到此提交</Button>}
-                <Button type="button" variant="secondary" className={`${compact} border-[#cde0d8] bg-[#eef5f2] text-brand`} onClick={() => setAction('fork')}>
+                <Button type="button" variant="secondary" className={compact} onClick={() => setAction('fork')}>
                   <GitBranch size={13} aria-hidden="true" /> 从此提交创建分支
                 </Button>
               </div>

@@ -10,9 +10,7 @@ import { HistoryCleanupDialog } from '../../shared/ui/HistoryCleanupDialog';
 import { Select } from '../../shared/ui/Select';
 import { StatusPill } from '../../shared/ui/StatusPill';
 import { Badge, Empty, ErrorBox, Loading, PageTitle } from '../../shared/ui/components';
-import { DeleteRunButton } from '../runs/DeleteRun';
 import { runTitle } from '../runs/runPresentation';
-import { AssetDeletionHistory } from '../sources/AssetDeletion';
 import { ManagementActivity, useApplicationActivity } from './ApplicationActivity';
 
 type View = 'attention' | 'active' | 'unread' | 'all';
@@ -232,7 +230,6 @@ function RunList({ view, runType }: { view: View; runType: RunType }) {
                         ? '查看并处理 →'
                         : '查看任务详情'}
                   </Link>
-                  <DeleteRunButton run={run} />
                 </div>
               </div>
               {run.attention && (
@@ -338,7 +335,6 @@ export function ActivityRunsPage() {
         </p>
       )}
       <RunList key={view + runType} view={view} runType={runType} />
-      <AssetDeletionHistory kind="run" />
       {cleanup && (
         <HistoryCleanupDialog
           title="清理已结束的旧运行记录"

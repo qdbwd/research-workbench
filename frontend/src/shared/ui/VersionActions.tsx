@@ -1,3 +1,4 @@
+import { Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { messageOf, send } from '../api/api';
 import { useWorkspace } from '../state/workspace';
@@ -13,8 +14,8 @@ export function VersionNotice({ item }: { item: VersionFallback & { version: num
   </p> : null;
 }
 
-export function DeleteRecord({ path, review, onDeleted, disabled }: {
-  path: string; review?: boolean; onDeleted?: () => void; disabled?: boolean;
+export function DeleteRecord({ path, review, subtle = false, onDeleted, disabled }: {
+  path: string; review?: boolean; subtle?: boolean; onDeleted?: () => void; disabled?: boolean;
 }) {
   const { refresh } = useWorkspace();
   const [open, setOpen] = useState(false);
@@ -35,8 +36,8 @@ export function DeleteRecord({ path, review, onDeleted, disabled }: {
     finally { setBusy(false); }
   }
   return <>
-    <Button type="button" variant="danger" compact disabled={disabled || busy}
-      onClick={() => { setError(''); setOpen(true); }}>{review ? '删除' : '删除此版本'}</Button>
+    <Button type="button" variant={subtle ? 'subtleDanger' : 'danger'} compact disabled={disabled || busy}
+      onClick={() => { setError(''); setOpen(true); }}>{subtle && <Trash2 size={14} aria-hidden="true" />}{review ? '删除' : '删除此版本'}</Button>
     {open && <Dialog title={review ? '删除审阅记录？' : '删除此版本？'} busy={busy}
       onClose={() => setOpen(false)} footer={<>
         <Button variant="secondary" disabled={busy} onClick={() => setOpen(false)}>取消</Button>

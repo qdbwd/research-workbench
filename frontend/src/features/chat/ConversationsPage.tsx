@@ -7,7 +7,6 @@ import { stripMarkdownSummary } from '../../shared/ui/stripMarkdownSummary';
 import { Button } from '../../shared/ui/Button';
 import { Empty, ErrorBox, Loading, PageTitle } from '../../shared/ui/components';
 import type { Conversation } from '../../shared/types/types';
-import { ConversationDeletionHistory } from './ConversationDeletionHistory';
 
 type ConversationResult = Conversation & { activity_at: string | null; excerpt: string; match_message_id: string | null };
 
@@ -31,7 +30,6 @@ export function ConversationsPage() {
       <PageTitle title="全部会话">
         <Link className="button button-secondary" to="/">开始新对话</Link>
       </PageTitle>
-      <ConversationDeletionHistory />
       <form className="mb-6 flex items-center gap-3 rounded-xl border border-line bg-white px-4 py-2" onSubmit={(event) => { event.preventDefault(); setQuery(input.trim()); }}>
         <Search size={18} className="shrink-0 text-muted" />
         <input aria-label="搜索会话标题和正文" type="search" value={input} maxLength={200}

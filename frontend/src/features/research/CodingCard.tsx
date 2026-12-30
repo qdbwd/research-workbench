@@ -157,6 +157,7 @@ function Card({
   const [expanded, expand] = useState(false),
     [override, take] = useState(false);
   const [hypothesis, setHypothesis] = useState('');
+  const [confirm, setConfirm] = useState<'cancel' | 'discard' | null>(null);
   const [steering, steer] = useState(false),
     [notice, setNotice] = useState('');
   const [invalid, check] = useState(false);
@@ -290,7 +291,7 @@ function Card({
       : (approval ? '研发主助手提议' : '外部协同编码') + ' · ' + role + '（' + agent + '）';
   const noSteer = !canSteer(d) ? '准备目录、建立会话与收卷期间暂不可发补充指示。' : '';
   const stop = (
-    <Button compact variant="danger" {...disable} onClick={() => act('cancel')}>
+    <Button compact variant="danger" {...disable} onClick={() => setConfirm('cancel')}>
       停止编码
     </Button>
   );
@@ -619,14 +620,8 @@ function Card({
               )}
               {startAgain(passed ? '补充意见再改' : '说明问题重新委派')}
               {canDiscard && (
-                <button
-                  type="button"
-                  className="min-h-8 cursor-pointer rounded-lg bg-transparent px-2 text-control hover:bg-canvas disabled:cursor-not-allowed"
-                  {...disable}
-                  onClick={() => act('discard')}
-                >
-                  作废本次交卷
-                </button>
+                <Button type="button" variant="subtleDanger" compact {...disable}
+                  onClick={() => setConfirm('discard')}>作废本次交卷</Button>
               )}
             </div>
             {passed && adoptionBlock && !reason && <span id={id + '-adopt'}>{adoptionBlock}</span>}
@@ -659,6 +654,27 @@ function Card({
         </span>
       )}
       {notice && running && <span role="status">{notice}</span>}
+      {confirm && (confirm === 'cancel' ? working : canDiscard) && (
+        <Dialog confirmation title={confirm === 'cancel' ? '停止外部协同编码？' : '作废本次交卷？'}
+          busy={busy} onClose={() => setConfirm(null)} footer={<>
+            <Button compact variant="secondary" disabled={busy} onClick={() => setConfirm(null)}>取消</Button>
+            <Button compact variant="danger" {...disable} onClick={async () => {
+              await act(confirm);
+              setConfirm(null);
+            }}>{confirm === 'cancel'
+              ? (busy ? '停止中…' : '确认停止编码')
+              : (busy ? '作废中…' : '确认作废交卷')}</Button>
+          </>}>
+          {confirm === 'cancel' ? <p>确认中止正在进行的外部编程任务？</p>
+            : <p>确认作废改动快照 <code>{d.result_commit_sha?.slice(0, 8) || '当前交卷'}</code>？</p>}
+          {d.goal?.trim() && <div className="max-h-28 shrink-0 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]">{d.goal}</div>}
+          <p className="rounded-lg border border-line bg-canvas px-3 py-2">
+            {confirm === 'cancel' ? '本轮尚未交卷的代码改动将会丢失。历史榜单记录与已保存快照不受影响。'
+              : '作废后本次交卷将不再提交评测或采纳。历史实验榜单与已有工作区快照保持不变。'}
+          </p>
+          {reason && <p className="text-danger">{reason}</p>}
+        </Dialog>
+      )}
       {steering && running && (
         <SteerDialog
           path={path}

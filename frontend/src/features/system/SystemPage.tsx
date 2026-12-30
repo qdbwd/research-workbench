@@ -1,3 +1,4 @@
+import { FailedDeletionsCard } from './FailedDeletionsCard';
 import { ExternalMcpPanel, externalSummary } from './ExternalMcpPanel';
 import { base as externalBase, type Overview } from './externalMcpApi';
 import { bridgeSummary, CodingBridgePanel } from './CodingBridgePanel';
@@ -282,6 +283,7 @@ export function SystemPage() {
             </div>
           </section>
 
+          <FailedDeletionsCard />
           <ModelHealth refresh={refresh} />
           <div className="grid gap-[18px] md:grid-cols-2">
             <section

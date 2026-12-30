@@ -169,6 +169,7 @@ function GroupEditor({
           )}
           <Button
             type="button"
+            variant={deleting ? 'danger' : 'primary'}
             disabled={busy || !valid || (Boolean(base) && !impact)}
             onClick={() => void save()}
           >

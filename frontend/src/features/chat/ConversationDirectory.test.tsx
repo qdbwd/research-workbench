@@ -107,7 +107,7 @@ it('filters titles in collapsed projects and loads the archived drawer only when
   await user.click(screen.getByRole('button', { name: '筛选项目或会话' }));
   await user.click(screen.getByRole('button', { name: /^已归档/ }));
   expect(await screen.findByRole('link', { name: archived.title })).toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: '恢复' }));
+  await user.click(screen.getByRole('button', { name: '恢复会话' }));
   await waitFor(() => expect(screen.queryByRole('link', { name: archived.title })).not.toBeInTheDocument());
   expect(requests).toHaveBeenCalledWith('/api/conversations/history', expect.objectContaining({
     method: 'PATCH', body: '{"archived":false}',
@@ -118,7 +118,8 @@ it('requires the normal deletion preview when permanently deleting an archived c
   const { requests, user } = setup();
   await user.click(screen.getByRole('button', { name: /^已归档/ }));
   await screen.findByRole('link', { name: archived.title });
-  await user.click(within(screen.getByRole('group', { name: archived.title })).getByRole('button', { name: '删除' }));
+  await user.click(within(screen.getByRole('group', { name: archived.title })).getByRole('button', { name: `会话“${archived.title}”的选项` }));
+  await user.click(screen.getByRole('menuitem', { name: '永久删除' }));
   const confirmation = screen.getByRole('dialog', { name: '删除会话' });
   await within(confirmation).findByText(/聊天记录和执行过程无法恢复/);
   expect(requests.mock.calls.some(([, options]) => options?.method === 'DELETE')).toBe(false);
@@ -148,6 +149,7 @@ it('uses the compact project context menu for pin, edit, batch archive and confi
   await user.click(screen.getByRole('menuitem', { name: '移除项目' }));
   const confirmation = screen.getByRole('dialog', { name: '移除项目' });
   expect(requests.mock.calls.some(([, options]) => options?.method === 'DELETE')).toBe(false);
+  expect(within(confirmation).getByRole('button', { name: '确认移除' })).toHaveClass('button-danger');
   await user.click(within(confirmation).getByRole('button', { name: '确认移除' }));
   await waitFor(() => expect(screen.queryByRole('button', { name: '更新后的项目' })).not.toBeInTheDocument());
 });

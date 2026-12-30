@@ -5,7 +5,7 @@ import { useFeatureGuide } from '../../shared/ui/FeatureGuide';
 import { Button } from '../../shared/ui/Button';
 import { useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { FileUp, FileText, ExternalLink, Search } from 'lucide-react';
+import { FileUp, FileText, ExternalLink, Search, Trash2 } from 'lucide-react';
 import { api, messageOf, send, useResource } from '../../shared/api/api';
 import { Badge, Empty, ErrorBox, Loading, PageTitle, ResourceUnavailable } from '../../shared/ui/components';
 import { Dialog } from '../../shared/ui/Dialog';
@@ -14,7 +14,7 @@ import type { Run, Source, SourceDetail } from '../../shared/types/types';
 import { useWorkspace } from '../../shared/state/workspace';
 import { DocumentReader } from '../../shared/ui/DocumentReader';
 import { DeliveredFiles } from './DeliveredFiles';
-import { AssetDeletionDialog, AssetDeletionHistory } from './AssetDeletion';
+import { AssetDeletionDialog } from './AssetDeletion';
 import { SourceLibrary } from './SourceLibrary';
 
 export function SourcesPage() {
@@ -210,8 +210,8 @@ function SourcesScope({ scoped }: { scoped: boolean }) {
                   <a className="button button-secondary button-compact" href={source.origin} target="_blank" rel="noreferrer noopener">
                     打开原网页 ↗
                   </a>}
-                <Button type="button" compact variant="danger" aria-label={`删除材料 ${source.title}`}
-                  onClick={() => setRemoving(source)}>删除</Button>
+                <Button type="button" compact variant="subtleDanger" aria-label={`删除材料 ${source.title}`}
+                  onClick={() => setRemoving(source)}><Trash2 size={14} aria-hidden="true" />删除</Button>
               </div>
             </article>
           ))}
@@ -220,7 +220,6 @@ function SourcesScope({ scoped }: { scoped: boolean }) {
         <Empty title={query.trim() ? '没有匹配的材料' : '还没有来源材料'}>{query.trim() ? '试试其他关键词。' : '导入文件或文本后，可在对话中选择它们。'}</Empty>
       )}
       {!conversationId && <DeliveredFiles />}
-      <AssetDeletionHistory />
       {removing && <AssetDeletionDialog kind="source" identity={removing.id} title={removing.title}
         conversationId={conversationId} onClose={() => setRemoving(null)} />}
     </>;

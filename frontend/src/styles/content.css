@@ -107,7 +107,7 @@
     }
     & .line-number {
       user-select: none;
-      color: #9ca3af;
+      color: var(--color-muted);
       text-align: right;
       min-width: 4em;
       padding: 0 1em 0 0.5em;

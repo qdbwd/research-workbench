@@ -6,7 +6,16 @@ import { Button } from '../../shared/ui/Button';
 import { ErrorBox, Loading } from '../../shared/ui/components';
 
 export type ActivityFlags = { attention: boolean; active: boolean; unread: boolean; manual_unread?: boolean; run_unread?: boolean };
-export type ManagementNotice = { id: string; kind: string; status: string; label: string; href: string; attention: boolean; target_id?: string };
+export type ManagementNotice = {
+  id: string;
+  kind: string;
+  status: string;
+  label: string;
+  href: string;
+  attention: boolean;
+  target_id?: string | null;
+  target_kind?: 'conversation' | 'source' | 'delivery' | 'draft' | 'knowledge' | 'run';
+};
 export type ActivitySummary = {
   revision: number;
   counts: { all: number; attention: number; active: number; unread: number };
@@ -142,8 +151,8 @@ export function ConversationActivity({ id, manualUnread }: { id: string; manualU
   const { data } = useApplicationActivity();
   const item = data?.conversations[id];
   const unread = item?.unread ?? manualUnread;
-  const state = item?.attention ? { label: '待处理', color: 'bg-amber-600' }
-    : item?.active ? { label: '进行中', color: 'bg-green-600 motion-safe:animate-pulse' }
+  const state = item?.attention ? { label: '待处理', color: 'bg-[#b47720]' }
+    : item?.active ? { label: '进行中', color: 'bg-brand motion-safe:animate-pulse' }
       : unread ? { label: '有新结果', color: 'bg-brand' } : null;
   if (!state) return null;
   const label = state.label + (unread && state.label !== '有新结果' ? ' · 未读' : '');
@@ -167,7 +176,7 @@ function ManagementList({ kind }: { kind: 'mcp' | 'deletion' }) {
 function Notice({ item }: { item: ManagementNotice }) {
   return <div className="my-2 flex flex-wrap items-center gap-2 text-sm">
     <span className="break-words">{item.label}</span><span className="text-muted">{item.attention ? '需要处理' : item.status === 'waiting' ? '等待依赖解除' : '进行中'}</span>
-    <Link className="button button-secondary button-compact" to={item.href}>查看并处理 →</Link>
+    <Link className="button button-secondary button-compact" to={item.kind === 'deletion' && !item.href.startsWith('/system') ? '/system' : item.href}>查看并处理 →</Link>
   </div>;
 }
 

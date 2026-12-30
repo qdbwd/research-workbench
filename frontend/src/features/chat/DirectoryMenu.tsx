@@ -18,7 +18,7 @@ export type DirectoryMenuItem = {
 };
 
 const itemStyle = 'flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left leading-5 hover:bg-canvas focus:bg-canvas disabled:opacity-50';
-export const directoryIconButton = 'grid size-5 shrink-0 place-items-center rounded text-muted hover:bg-[#dde2e6] hover:text-ink focus-visible:text-ink disabled:opacity-50';
+export const directoryIconButton = 'grid size-5 max-md:size-8 max-md:rounded-lg shrink-0 place-items-center rounded text-muted hover:bg-[#dde2e6] hover:text-ink focus-visible:text-ink disabled:opacity-50';
 const buttons = (menu?: HTMLDivElement | null) =>
   Array.from(menu?.querySelectorAll<HTMLButtonElement>(':scope > [role="menuitem"]:not(:disabled), :scope > div > [role="menuitem"]:not(:disabled)') ?? []);
 

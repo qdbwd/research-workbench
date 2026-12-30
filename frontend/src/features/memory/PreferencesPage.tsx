@@ -669,7 +669,7 @@ export function PreferencesPage() {
       <header className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <h1 className="m-0 text-[22px] font-bold tracking-[-0.01em]">记忆与进化</h1>
         <div className="flex flex-wrap items-center gap-2">
-          <Link to="/learning-profiles" className="button button-brand-outline button-compact min-h-8">
+          <Link to="/learning-profiles" className="button button-secondary button-compact min-h-8">
             <UserRound size={14} strokeWidth={1.8} aria-hidden="true" /> 学习风格与偏好 ↗
           </Link>
           <Button type="button" variant="secondary" compact className="min-h-8" onClick={() => setDialog('review')}>立即复盘</Button>

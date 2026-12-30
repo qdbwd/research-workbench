@@ -180,6 +180,7 @@ export function CategoryManager({
               </Button>
               <Button
                 type="button"
+                variant="danger"
                 disabled={busy}
                 onClick={async () => {
                   setBusy(true);

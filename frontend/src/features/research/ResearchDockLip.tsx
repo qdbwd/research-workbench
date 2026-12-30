@@ -180,7 +180,7 @@ export function ResearchDockLip({
       : paused || task.status === 'awaiting_acceptance'
         ? 'bg-[#d97706]'
         : task.status === 'closed'
-          ? 'bg-[#9ca3af]'
+          ? 'bg-muted'
           : 'bg-brand';
 
   return (

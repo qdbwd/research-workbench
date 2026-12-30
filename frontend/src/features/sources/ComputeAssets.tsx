@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Search } from 'lucide-react';
+import { Search, Trash2 } from 'lucide-react';
 import { send } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
 import { StatusPill } from '../../shared/ui/StatusPill';
@@ -420,11 +420,11 @@ export function ComputeAssets({
                     </Button>
                   )}
                   <Button
-                    variant="danger"
+                    variant="subtleDanger"
                     compact
                     onClick={() => open({ asset: a, mode: 'delete' })}
                   >
-                    彻底删除
+                    <Trash2 size={14} aria-hidden="true" />彻底删除
                   </Button>
                 </div>
                 {expanded === a.id && (

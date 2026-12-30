@@ -22,13 +22,21 @@ test('evolution scroll panel, diff and protected cleanup follow the approved int
   expect(await panel.evaluate(node => node.scrollHeight > node.clientHeight && node.clientHeight === 480)).toBe(true);
   expect(await panel.evaluate(node => getComputedStyle(node, '::-webkit-scrollbar').width)).toBe('6px');
   const remove = panel.getByRole('button', { name: '删除', exact: true }).first();
-  await expect(remove).toHaveCSS('border-top-color', 'rgb(245, 194, 192)');
+  await expect(remove).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
+  await expect(remove).toHaveCSS('color', 'rgb(107, 114, 128)');
+  await remove.hover();
+  await expect(remove).toHaveCSS('color', 'rgb(160, 62, 54)');
   await expect(remove).toHaveCSS('border-top-width', '1px');
-  await page.getByRole('button', { name: '功能说明' }).click();
-  await expect(page.getByText('复盘怎么工作？')).toBeVisible();
+  const guide = page.getByRole('region', { name: '复盘记录' }).getByRole('button', { name: '使用说明' });
+  await expect(guide).toHaveAttribute('aria-expanded', 'false');
+  await guide.click();
+  await expect(guide).toHaveAttribute('aria-expanded', 'true');
   await page.setViewportSize({ width: 1440, height: 1000 });
-  expect(await page.getByText('复盘怎么工作？').evaluate(node =>
-    getComputedStyle(node.parentElement!.parentElement!).gridTemplateColumns.split(' ').length)).toBe(3);
+  // 当前统一使用说明按用途和两个操作步骤排版。
+  const purpose = page.getByText(/查看后台复盘从对话纠正与已验收成果中提炼/);
+  await expect(purpose).toBeVisible();
+  await expect(purpose.locator('..').getByRole('listitem')).toHaveCount(2);
+  await expect(page.getByText(/清理历史任务或无效记录不会影响已生效的记忆与技能/)).toBeVisible();
   await expect(page.getByText('SKILL.md · 第 115 行附近')).toBeVisible();
   await expect(page.getByText('请附原文引用并标明缺失证据。').first()).toBeVisible();
   await saveLayout(page, 'evolution');
@@ -36,6 +44,7 @@ test('evolution scroll panel, diff and protected cleanup follow the approved int
 
   await remove.click();
   const single = page.getByRole('dialog', { name: '删除复盘任务记录？' });
+  await expect(single.getByRole('button', { name: '确认删除' })).toHaveCSS('border-top-color', 'rgb(245, 194, 192)');
   await single.getByRole('button', { name: '确认删除' }).click();
   await expect(panel.getByText('批次 A · 支付网关证据核对')).toHaveCount(5);
   await expect(page.getByText('SKILL.md · 第 115 行附近')).toBeVisible();
@@ -46,7 +55,10 @@ test('evolution scroll panel, diff and protected cleanup follow the approved int
   await saveLayout(page, 'evolution-cleanup', 390);
   await bulk.getByRole('button', { name: '确认清理' }).click();
   await expect(panel.getByText('批次 A · 支付网关证据核对')).toHaveCount(1);
-  await expect(panel.getByRole('button', { name: '删除', exact: true })).toBeDisabled();
+  const protectedJob = panel.getByRole('button', { name: '删除', exact: true });
+  await expect(protectedJob).toBeDisabled();
+  await expect(protectedJob).toHaveAccessibleDescription('仅已结束且无待审核变更的任务可删除');
+  await expect(panel.getByText('仅已结束且无待审核变更的任务可删除')).toBeVisible();
 });
 
 test('diagnostics collapses simple runs and shows translated events, adjacent durations and payload', async ({ page }) => {
@@ -79,14 +91,15 @@ test('tool and command guides and animated select work on desktop and mobile wit
   await page.getByRole('button', { name: '配置浏览器' }).click();
   const browser = page.getByRole('dialog', { name: '动态浏览器取证配置' });
   await browser.getByRole('button', { name: '使用说明' }).click();
-  await expect(browser.getByRole('listitem')).toHaveCount(7);
-  await expect(browser.getByText('仅主智能体可用 · 点击须来自最新观察')).toBeVisible();
+  const tools = browser.getByRole('region', { name: '内置 7 个取证工具与使用边界' });
+  await expect(tools.getByRole('listitem')).toHaveCount(7);
+  await expect(tools.getByText('仅主智能体可用 · 点击须来自最新观察')).toBeVisible();
   await saveLayout(page, 'browser-tools');
   await saveLayout(page, 'browser-tools', 390);
   await browser.getByText('browser_capture', { exact: true }).scrollIntoViewIfNeeded();
   await saveLayout(page, 'browser-tool-cards', 390);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  expect(await browser.getByRole('list').evaluate(node =>
+  expect(await tools.getByRole('list').evaluate(node =>
     getComputedStyle(node).gridTemplateColumns.split(' ').length)).toBe(2);
   await browser.getByText('browser_close', { exact: true }).scrollIntoViewIfNeeded();
   await saveLayout(page, 'browser-tool-cards');
@@ -96,8 +109,8 @@ test('tool and command guides and animated select work on desktop and mobile wit
 
   await page.getByRole('button', { name: '命令执行规则' }).click();
   const rules = page.getByRole('dialog', { name: '命令执行规则' });
-  await rules.getByRole('button', { name: '与「替我审批」的关系' }).click();
-  await expect(rules.getByText(/没有匹配规则时每条命令都要审批/)).toBeVisible();
+  await rules.getByRole('button', { name: '审批规则说明' }).click();
+  await expect(rules.getByText(/开启「替我审批」时仍遵守拒绝与强制询问规则/)).toBeVisible();
   const select = rules.getByRole('combobox', { name: '动作', exact: true });
   await select.click();
   const options = rules.getByRole('listbox');

@@ -350,7 +350,7 @@ export function ConversationDirectory({ onOpen }: { onOpen?: () => void }) {
         <ErrorBox message={error} />
         <div className="flex justify-end gap-2">
           <Button type="button" className="button-secondary" disabled={busy} onClick={() => { setRemoving(undefined); setError(''); }}>取消</Button>
-          <Button type="button" disabled={busy} onClick={() => void perform(async () => {
+          <Button type="button" variant="danger" disabled={busy} onClick={() => void perform(async () => {
             await send(conversationProjectPath(removing.id), undefined, 'DELETE');
             const current = readExpansion(expanded);
             saveExpansion({ ...current, projects: current.projects.filter(id => id !== removing.id) });

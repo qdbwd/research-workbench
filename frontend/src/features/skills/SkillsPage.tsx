@@ -338,6 +338,7 @@ export function SkillsPage() {
                 取消
               </Button>
               <Button
+                variant={confirm.action === 'remove' ? 'danger' : 'primary'}
                 disabled={busy}
                 onClick={() =>
                   void (confirm.action === 'remove'

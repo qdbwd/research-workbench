@@ -105,11 +105,18 @@ def test_management_operations_link_original_pages_and_do_not_copy_sensitive_det
     with services.sessions.begin() as session:
         session.add(db.ExtensionOperation(kind="mcp_candidate", target="local-tool", status="failed",
             parameters={"credential": "must-not-leak"}, result={"log": "private log"}, error_code="prepare_failed"))
-        session.add(db.CleanupJob(target_kind="source", target_id="old-source", status="failed", last_error="secret path"))
+        job_id = db.new_id()
+        session.add(db.CleanupJob(id=job_id, target_kind="source", target_id="old-source", status="failed", last_error="secret path"))
     reply = client.get("/api/activity")
     assert reply.status_code == 200
     notices = reply.json()["management"]["items"]
-    assert {item["href"].split("?")[0] for item in notices} == {"/mcp", "/sources"}
+    assert {item["href"].split("?")[0] for item in notices} == {"/mcp", "/system"}
+    asset = next(item for item in notices if item["kind"] == "deletion")
+    assert asset == {
+        "id": job_id, "target_kind": "source", "target_id": None, "kind": "deletion",
+        "status": "failed", "attention": True, "label": "后台删除未完成：已移除的内容",
+        "href": f"/system?deletion={job_id}",
+    }
     assert reply.json()["management"]["attention"] == 2
     assert "must-not-leak" not in reply.text and "private log" not in reply.text and "secret path" not in reply.text
 
@@ -153,7 +160,8 @@ def test_management_overflow_is_reachable_and_cleanup_links_target_the_existing_
         if cursor is None:
             break
     assert len({item["id"] for item in found}) == len(found) == 23
-    assert all(item["href"] == f"/conversations?deletion={item['target_id']}" for item in found)
+    assert all(item["href"] == f"/system?deletion={item['target_id']}" for item in found)
+    assert all(item["target_kind"] == "conversation" and item["target_id"] for item in found)
 
 
 def test_conversation_attention_clears_after_reading_historical_failure_but_keeps_active_blocker(client, services):

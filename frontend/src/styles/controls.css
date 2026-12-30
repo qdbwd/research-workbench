@@ -22,12 +22,6 @@
   .button-quiet {
     @apply px-[9px] py-[5px];
   }
-  .button-brand-outline {
-    @apply border border-[#cde0d8] bg-[#eef5f2] text-brand;
-    &:hover:not(:disabled) {
-      @apply border-[#b4d2c5] bg-[#e2efe9];
-    }
-  }
   .button-danger {
     @apply border border-[#f5c2c0] bg-white text-[#a03e36];
     &:hover:not(:disabled) {
@@ -35,6 +29,12 @@
     }
   }
   .button-compact { @apply rounded-[7px] px-2.5 py-[5px] text-xs leading-[1.25]; }
+  .button-subtle-danger {
+    @apply min-h-8 border-transparent bg-transparent px-[9px] text-muted max-md:min-h-9 max-md:px-2.5 max-md:py-1.5;
+    &:hover:not(:disabled), &:focus-visible:not(:disabled) {
+      @apply border-transparent bg-[#fef2f2] text-[#a03e36];
+    }
+  }
   .button-pill { @apply rounded-full; }
 
   .file-picker {

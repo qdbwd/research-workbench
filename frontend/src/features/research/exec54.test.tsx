@@ -600,6 +600,22 @@ const chat = (branch = 'b', onRefreshTask = vi.fn()) => (
     />
   </MemoryRouter>
 );
+it('聊天卡停止编码可取消，明确确认才提交且不携带控制版本', async () => {
+  const { writes } = stub(status, [job]);
+  render(chat());
+  await act(async () => {});
+  click('停止编码');
+  expect(screen.getByRole('dialog')).toHaveTextContent(/尚未交卷.*丢失.*历史榜单.*快照不受影响/);
+  fireEvent.click(within(screen.getByRole('dialog')).getByText('取消'));
+  expect(writes).toHaveLength(0);
+  click('停止编码');
+  click('确认停止编码');
+  await act(async () => {});
+  expect(writes).toHaveLength(1);
+  expect(writes[0].body.action).toBe('cancel');
+  expect(writes[0].body).not.toHaveProperty('expected_control_version');
+});
+
 it.each(['cancel', 'reject', 'discard', 'steer', 'approve', 'apply_verifier', 'submit_experiment'])(
   'P1-1 %s 仅批准和采纳送评绑定任务控制版本',
   async (action) => {
@@ -629,6 +645,13 @@ it.each(['cancel', 'reject', 'discard', 'steer', 'approve', 'apply_verifier', 's
         } as Record<string, string | RegExp>
       )[action],
     );
+    if (action === 'cancel' || action === 'discard') {
+      expect(writes).toHaveLength(0);
+      const label = action === 'cancel' ? '确认停止编码' : '确认作废交卷';
+      if (action === 'discard') expect(screen.getByRole('dialog')).toHaveTextContent('12345678');
+      expect(button(label)).toHaveClass('button-danger');
+      click(label);
+    }
     await act(async () => {});
     expect(writes[0].body.action).toBe(action);
     if (['approve', 'apply_verifier', 'submit_experiment'].includes(action))

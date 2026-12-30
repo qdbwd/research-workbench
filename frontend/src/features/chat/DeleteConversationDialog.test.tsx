@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { DeleteConversationDialog } from './DeleteConversationDialog';
 import { BackgroundDeletions } from './BackgroundDeletions';
 import { ApplicationActivity } from '../activity/ApplicationActivity';
-import { ConversationDeletionHistory } from './ConversationDeletionHistory';
+import { FailedDeletionsCard } from '../system/FailedDeletionsCard';
 
 afterEach(() => {
   cleanup();
@@ -153,7 +153,7 @@ it('automatically refreshes the dialog into the hard blocker state after stoppin
 it('finds failure from the global feed and retries only from its original conversation handler', async () => {
   localStorage.setItem('knowledgeops:pending-conversation-deletions', '["chat"]');
   let completed = false;
-  const notice = { id: 'cleanup', target_id: 'chat', kind: 'deletion', status: 'failed', label: '未完成的会话清理', attention: true, href: '/conversations?deletion=chat' };
+  const notice = { id: 'cleanup', target_id: 'chat', kind: 'deletion', status: 'failed', label: '未完成的会话清理', attention: true, href: '/system?deletion=chat' };
   const requests = vi.fn(async (url: string, options?: RequestInit) => {
     if (options?.method === 'POST') completed = true;
     if (url.startsWith('/api/activity?')) return Response.json({ revision: 1,
@@ -164,13 +164,16 @@ it('finds failure from the global feed and retries only from its original conver
   });
   vi.stubGlobal('fetch', requests);
   render(
-    <MemoryRouter initialEntries={['/conversations?deletion=chat']}>
+    <MemoryRouter initialEntries={['/system?deletion=chat']}>
       <ApplicationActivity conversationIds={[]} version={0}><BackgroundDeletions>
-        <ConversationDeletionHistory />
+        <FailedDeletionsCard />
       </BackgroundDeletions></ApplicationActivity>
     </MemoryRouter>,
   );
-  fireEvent.click(await screen.findByRole('button', { name: '重试后台清理' }));
+  const retry = await screen.findByRole('button', { name: '重试清理' });
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(requests.mock.calls.every(([, options]) => !options?.method)).toBe(true);
+  fireEvent.click(retry);
   await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
   await waitFor(() =>
     expect(
@@ -181,5 +184,6 @@ it('finds failure from the global feed and retries only from its original conver
     '/api/conversations/chat/deletion/retry',
   );
   expect(requests.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1);
-  expect(await screen.findByText('清理已完成，仍有依赖的内容已保留。')).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByLabelText('后台清理异常')).toBeNull());
+  expect(requests.mock.calls.filter(([url]) => url.startsWith('/api/activity?')).length).toBeGreaterThan(1);
 });

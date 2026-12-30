@@ -125,6 +125,7 @@ test('F11 真实连接器配对与协同编码、抢答、权限、送评入榜'
       const frame = page.locator('iframe').last();
       await expect(frame).toHaveAttribute('src', new RegExp('series=' + m.series));
       await frame.contentFrame().getByRole('button', { name: action, exact: true }).click();
+      if (!judge) await frame.contentFrame().getByRole('button', { name: '确认作废交卷' }).click();
       await expect(card).toHaveCount(0);
       await page.goto(route);
     }
@@ -146,7 +147,10 @@ test('F11 真实连接器配对与协同编码、抢答、权限、送评入榜'
       await expect.poll(() => existsSync(m.root + '/proposed-' + i)).toBe(true);
       await page.goto('/chat/' + m.chat);
       await b(i ? '批准委派' : '驳回').click();
-      if (i) await b('停止编码').click();
+      if (i) {
+        await b('停止编码').click();
+        await b('确认停止编码').click();
+      }
       await expect
         .poll(async () => (await get(series + '/coding-delegations')).items[0].status)
         .toBe('cancelled');
@@ -242,6 +246,7 @@ test('F11 真实连接器配对与协同编码、抢答、权限、送评入榜'
     await shot('dual', 1440, live);
     await page.goto(route);
     await b('停止编码').click();
+    await b('确认停止编码').click();
     await expect
       .poll(async () => (await get(series + '/coding-delegations')).items[0].status)
       .toBe('cancelled');

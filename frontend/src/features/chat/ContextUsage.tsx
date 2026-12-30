@@ -55,7 +55,7 @@ const COMPONENT_META = [
   { key: 'system_rules', label: '系统规则', color: 'bg-[#ea580c]' },
   { key: 'required_background', label: '必需任务背景', color: 'bg-[#6366f1]' },
   { key: 'optional_background', label: '可补读背景', color: 'bg-[#8b5cf6]' },
-  { key: 'protocol_base', label: '协议基础量', color: 'bg-[#9ca3af]' },
+  { key: 'protocol_base', label: '协议基础量', color: 'bg-muted' },
 ] as const;
 
 function formatCompactTokens(value: number): string {

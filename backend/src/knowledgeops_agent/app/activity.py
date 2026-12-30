@@ -278,12 +278,11 @@ class ApplicationActivity:
                 "label": "工具服务清理" if cleanup else "工具服务准备",
                 "href": f"/mcp?{'cleanup' if cleanup else 'operation'}={row.id}",
                 "attention": row.status in {"failed", "interrupted"}}
-        paths = {"conversation": "/conversations", "knowledge": "/knowledge", "run": "/runs"}
         identity = row.target_id if row.target_kind == "conversation" else row.id
         return {"id": row.id, "target_id": row.target_id if row.target_kind == "conversation" else None,
             "kind": "deletion", "status": row.status, "attention": True,
             "label": f"后台删除未完成：{str(row.summary.get('title') or '已移除的内容')[:160]}",
-            "href": paths.get(row.target_kind, "/sources") + f"?deletion={identity}"}
+            "target_kind": row.target_kind, "href": f"/system?deletion={identity}"}
 
     def _management(self, session):
         items, attention, total = [], 0, 0

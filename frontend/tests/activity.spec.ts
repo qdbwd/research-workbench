@@ -60,13 +60,14 @@ test.describe('后台失败入口', () => {
     await expect(group.getByText(`aggregate_child_2-${seed.token}`)).toHaveCount(0);
     await expect(group.getByText('查看全部 5 个子任务 →')).toBeVisible();
 
-    // 后台删除失败展示原作业，并链接回会话管理入口；不在此页自动重试。
+    // 后台删除失败展示原作业，并链接到系统与维护；不在此页自动重试。
     const management = page.getByRole('region', { name: '其他后台操作' });
     await expect(management).toContainText(`后台删除未完成-${seed.token}`);
     await expect(management.locator(`a[href="/mcp?operation=${seed.failed_mcp}"]`)).toBeVisible();
     // 同类提示可能同时有 MCP 和删除两条，按链接目标区分，避免误点另一入口。
     await management.locator('a[href*="deletion="]').first().click();
-    await expect(page).toHaveURL(/\?deletion=/);
+    await expect(page).toHaveURL(/\/system\?deletion=/);
+    await expect(page.getByLabel('选中的删除记录')).toContainText(seed.token);
     await page.screenshot({ path: info.outputPath('activity-attention-desktop.png') });
   });
 });

@@ -3,7 +3,7 @@ import type { ComponentProps } from 'react';
 const variants = {
   primary: '',
   secondary: 'button-secondary',
-  brand: 'button-brand-outline',
+  subtleDanger: 'button-subtle-danger',
   danger: 'button-danger',
 };
 

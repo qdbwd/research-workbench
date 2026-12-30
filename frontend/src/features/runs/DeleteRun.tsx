@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Trash2 } from 'lucide-react';
 import type { Run } from '../../shared/types/types';
 import { Button } from '../../shared/ui/Button';
-import { AssetDeletionDialog, AssetDeletionHistory } from '../sources/AssetDeletion';
+import { AssetDeletionDialog } from '../sources/AssetDeletion';
 import { runTitle } from './runPresentation';
 
 export function DeleteRunButton({ run, leave = false }: {
@@ -49,7 +49,6 @@ export function RemovedRun({ run }: { run: Run }) {
         <Link className="button button-secondary" to="/knowledge">查看知识库</Link>
         <Link className="button button-secondary" to="/sources">查看材料与交付文件</Link>
       </div>
-      <AssetDeletionHistory kind="run" />
     </section>
   );
 }

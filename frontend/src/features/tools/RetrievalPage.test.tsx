@@ -1,3 +1,5 @@
+import '@testing-library/jest-dom/vitest';
+import { EngineConfigTab } from './retrieval/EngineConfigTab';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -69,6 +71,36 @@ function makeStatus(overrides: Partial<RetrievalStatus> = {}): RetrievalStatus {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+});
+
+it('shows active profile protection and confirms both removal and forced rebuild before writing', async () => {
+  const data = makeStatus();
+  data.settings.hybrid_enabled = true;
+  data.profiles.push({ ...data.profiles[0], profile_id: 'legacy:1', active: false });
+  const requests = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+    Response.json({ summary: { profile_id: 'legacy:1', elapsed_ms: 1 }, status: data }));
+  render(<EngineConfigTab data={data} refresh={vi.fn()} />);
+  const [active, old] = screen.getAllByRole('button', { name: '删除' });
+  expect(active).toBeDisabled();
+  expect(active).toHaveAccessibleDescription('当前活跃档案不可删除，请先切换其他档案或关闭混合检索');
+  fireEvent.click(old);
+  const dialog = screen.getByRole('dialog', { name: '删除向量档案？' });
+  expect(dialog).toHaveTextContent(/legacy:1.*知识片段 8 条.*材料片段 5 条/);
+  expect(requests).not.toHaveBeenCalled();
+  const confirm = screen.getByText('确认删除档案');
+  expect(confirm).toHaveClass('button-danger');
+  fireEvent.click(confirm);
+  await screen.findByText(/已删除向量档案/);
+  expect(requests.mock.calls[0][0]).toBe('/api/retrieval/profiles/legacy%3A1');
+  expect(requests.mock.calls[0][1]?.method).toBe('DELETE');
+  fireEvent.click(screen.getByText('强制全量重建'));
+  expect(screen.getByRole('dialog')).toHaveTextContent(/耗时.*模型.*增量补建向量索引/);
+  expect(requests).toHaveBeenCalledOnce();
+  const start = screen.getByText('开始全量重建');
+  expect(start).not.toHaveClass('button-danger');
+  fireEvent.click(start);
+  await screen.findByText(/向量索引全量重建完成/);
+  expect(JSON.parse(String(requests.mock.calls[1][1]?.body))).toMatchObject({ force: true, activate: true });
 });
 
 describe('RetrievalPage', () => {

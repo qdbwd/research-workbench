@@ -78,10 +78,10 @@ export function ChangesPage() {
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
-                  <DeleteRecord review path={`/api/changesets/${draft.id}`} />
                   <Link className="button button-secondary button-compact shrink-0" to={`/knowledge/reviews/${draft.id}`}>
                     {pending ? '审阅草稿 ↗' : '查看记录 ↗'}
                   </Link>
+                  <DeleteRecord review subtle path={`/api/changesets/${draft.id}`} />
                 </div>
               </article>
             );

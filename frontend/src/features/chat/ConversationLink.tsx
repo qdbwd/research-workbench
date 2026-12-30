@@ -50,6 +50,7 @@ export function ConversationLink({ chat, onOpen, contained = false, projects = [
   const unread = data?.conversations[chat.id]?.unread ?? chat.manual_unread;
   const path = `/chat/${encodeURIComponent(chat.id)}`;
   const chatUrl = () => new URL(path, window.location.origin).href;
+  const ArchiveIcon = archived ? ArchiveRestore : Archive;
   const archiveLabel = archived ? '恢复' : '归档';
   const pinLabel = chat.pinned ? '取消置顶' : '置顶';
   const PinIcon = chat.pinned ? PinOff : Pin;
@@ -147,7 +148,7 @@ export function ConversationLink({ chat, onOpen, contained = false, projects = [
   return (
     <>
       <div role="group" aria-label={chat.title}
-        className={`group/row flex min-w-0 items-center gap-1 rounded-lg px-1.5 hover:bg-[#eceef0] ${currentChat?.params.conversationId === chat.id ? 'bg-[#e6f0ec] text-brand' : 'text-control'}`}
+        className={`group/row flex min-w-0 items-center gap-1 rounded-lg px-1.5 hover:bg-[#eceef0] ${menu ? 'bg-[#eceef0]' : ''} ${currentChat?.params.conversationId === chat.id ? 'bg-[#e6f0ec] text-brand' : 'text-control'}`}
         onContextMenu={(event) => {
           event.preventDefault();
           if (!inFlight.current) openMenu({ x: event.clientX, y: event.clientY }, link.current);
@@ -176,34 +177,29 @@ export function ConversationLink({ chat, onOpen, contained = false, projects = [
         >
           {chat.title}
         </NavLink>
-        {archived ? <div className="flex shrink-0 items-center gap-1.5 text-[11px]">
-          <button type="button" className="button button-secondary button-compact" disabled={busy} onClick={archiveAction}>恢复</button>
-          <button type="button" className="button button-danger button-compact" disabled={busy} onClick={() => setDeleting(true)}>删除</button>
-        </div> : <>
-          <span className="flex shrink-0 items-center gap-1 md:group-hover/row:hidden md:group-focus-within/row:hidden">
-            {chat.pinned && <Pin size={12} strokeWidth={1.7} className="text-muted" aria-label="已置顶" />}
-            <ConversationActivity id={chat.id} manualUnread={chat.manual_unread} />
-          </span>
-          <div className="hidden shrink-0 items-center gap-0.5 group-hover/row:flex group-focus-within/row:flex max-md:flex">
-            <button type="button" className={directoryIconButton} disabled={busy}
-              aria-label="归档会话" title="归档会话" onClick={archiveAction}>
-              <Archive size={13} strokeWidth={1.7} aria-hidden="true" />
-            </button>
-            <button type="button" className={directoryIconButton} disabled={busy}
-              aria-label={pinLabel + '会话'} title={pinLabel + '会话'} aria-pressed={Boolean(chat.pinned)}
-              onClick={() => patch({ pinned: !chat.pinned })}>
-              <PinIcon size={13} strokeWidth={1.7} aria-hidden="true" />
-            </button>
-            <button type="button" className={directoryIconButton} disabled={busy}
-              aria-label={`会话“${chat.title}”的选项`} title="更多操作" aria-haspopup="menu" aria-expanded={Boolean(menu)}
-              onClick={(event) => {
-                const rect = event.currentTarget.getBoundingClientRect();
-                openMenu({ x: rect.left, y: rect.bottom + 3 }, event.currentTarget);
-              }}>
-              <MoreHorizontal size={14} strokeWidth={1.7} aria-hidden="true" />
-            </button>
-          </div>
-        </>}
+        {!archived && <span className={`${menu ? 'hidden' : 'flex'} shrink-0 items-center gap-1 max-md:hidden md:group-hover/row:hidden md:group-focus-within/row:hidden`}>
+          {chat.pinned && <Pin size={12} strokeWidth={1.7} className="text-muted" aria-label="已置顶" />}
+          <ConversationActivity id={chat.id} manualUnread={chat.manual_unread} />
+        </span>}
+        <div className={`${menu ? 'flex' : 'hidden'} shrink-0 items-center gap-0.5 group-hover/row:flex group-focus-within/row:flex max-md:flex max-md:gap-1`}>
+          <button type="button" className={directoryIconButton} disabled={busy}
+            aria-label={archiveLabel + '会话'} title={archiveLabel + '会话'} onClick={archiveAction}>
+            <ArchiveIcon size={13} strokeWidth={1.7} aria-hidden="true" />
+          </button>
+          {!archived && <button type="button" className={directoryIconButton} disabled={busy}
+            aria-label={pinLabel + '会话'} title={pinLabel + '会话'} aria-pressed={Boolean(chat.pinned)}
+            onClick={() => patch({ pinned: !chat.pinned })}>
+            <PinIcon size={13} strokeWidth={1.7} aria-hidden="true" />
+          </button>}
+          <button type="button" className={directoryIconButton} disabled={busy}
+            aria-label={`会话“${chat.title}”的选项`} title="更多操作" aria-haspopup="menu" aria-expanded={Boolean(menu)}
+            onClick={(event) => {
+              const rect = event.currentTarget.getBoundingClientRect();
+              openMenu({ x: rect.left, y: rect.bottom + 3 }, event.currentTarget);
+            }}>
+            <MoreHorizontal size={14} strokeWidth={1.7} aria-hidden="true" />
+          </button>
+        </div>
       </div>
       {menu && <DirectoryMenu point={menu} label="会话选项" items={menuItems} contained={contained} onClose={closeMenu} />}
       {notice && <p className="mx-2 mb-1 text-[11px] text-brand" role="status">{notice}</p>}
