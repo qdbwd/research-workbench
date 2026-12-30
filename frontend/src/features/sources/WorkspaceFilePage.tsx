@@ -26,7 +26,11 @@ export function WorkspaceFilePage() {
     markdown?: boolean;
     reason?: string;
   }>(spec?.kind==='image' ? null : endpoint);
-  if (spec?.kind === 'image') return <GenericPreview spec={spec}/>;
+  if (spec?.kind === 'image') return <>
+    <BackLink to="/sources">返回材料与来源</BackLink>
+    <PageTitle eyebrow="工作区文件" title={trimmedPath} />
+    <GenericPreview spec={spec}/>
+  </>;
   if (!endpoint) {
     return (
       <>
@@ -48,12 +52,13 @@ export function WorkspaceFilePage() {
   }
   return (
     <>
+      <BackLink to="/sources">返回材料与来源</BackLink>
       <PageTitle
-        eyebrow={deliveryId ? 'DELIVERED FILE' : 'WORKSPACE FILE'}
+        eyebrow={deliveryId ? '已交付文件' : '工作区文件'}
         title={result.data.name}
       >
         <a
-          className="button secondary button-secondary"
+          className="button secondary button-secondary max-md:min-h-9"
           href={
             deliveryId
               ? `/api/deliveries/${deliveryId}/download`

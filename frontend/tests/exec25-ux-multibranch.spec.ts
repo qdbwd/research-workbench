@@ -220,7 +220,7 @@ test('EXEC-25 记忆回收站、复盘清理、焕新自进化设置与学习风
 
   // 学习风格与偏好 + 新版 FeatureGuide + 更多操作菜单
   await page.goto('/learning-profiles');
-  await expect(page.getByRole('heading', { name: '学习风格与偏好' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: '风格与偏好', selected: true })).toBeVisible();
   const guideBtn = page.getByRole('button', { name: '使用说明' });
   await expect(guideBtn).toHaveAttribute('aria-expanded', 'false');
   await guideBtn.click();

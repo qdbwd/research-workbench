@@ -135,6 +135,15 @@ beforeEach(() => {
       vault_quota_bytes: 100 * MB,
       available_bytes: 20 * MB - reserved,
     };
+    if (p === '/api/coding-bridge')
+      return ok({ feature_enabled: false, configured: false, active_delegations: [] });
+    if (p === '/api/external-mcp/overview')
+      return ok({
+        feature_enabled: false,
+        clients: [],
+        settings: { enabled: false },
+        stats_24h: { active_clients: 0, total_calls: 0 },
+      });
     if (p === root) return ok({ items: assets, total: assets.length, quota });
     if (p === policy)
       return ok({
@@ -439,7 +448,9 @@ it('F07 分区和状态筛选，预检、指纹变更、跳转、删除与离线
   expect(screen.getByText(/上游指纹已变更.*恢复/)).toBeVisible();
   for (const name of ['受控下载', '批准下载', '重试']) {
     expect(button(name)).toBeDisabled();
-    expect(button(name)).toHaveAccessibleDescription(offlineNotice + '本地上传、查看和清理仍可用。');
+    expect(button(name)).toHaveAccessibleDescription(
+      offlineNotice + '本地上传、查看和清理仍可用。',
+    );
   }
   click('阅读材料');
   expect(screen.queryByText('申请一')).toBeNull();
@@ -481,8 +492,7 @@ it('F07 队列批准、驳回理由、取消、重试和终态删除分开请求
 });
 it('F08 策略纯域名与镜像校验、配额下限、冲突后主动重载', async () => {
   mount('/sources?tab=downloads');
-  await screen.findByText(/白名单、镜像与配额设置/);
-  click(/白名单、镜像与配额设置/);
+  fireEvent.click(await screen.findByRole('link', { name: /白名单与配额策略/ }));
   await screen.findByLabelText(/允许域名/);
   change(/允许域名/, 'https://example.org');
   click('保存策略');
@@ -691,7 +701,7 @@ it.each(['上传数据/模型', '编辑备注', '受控下载', '保存策略'])
       .getByLabelText(name === '保存策略' ? /允许域名/ : /展示名称/)
       .closest('fieldset');
     expect(group).toHaveClass('m-0', '[&_label]:m-0');
-    if (name !== '保存策略') expect(group).toHaveClass('border-0', 'p-0');
+    expect(group).toHaveClass('border-0', 'p-0');
   },
 );
 it('F07 B-P1-1 最近百条与补查重叠时按时间倒序且保留新状态', async () => {
@@ -899,6 +909,11 @@ it('F01 空会话参数仍为全局，离线且配额不可读时说明上传限
   expect(screen.queryByText(/本地上传、查看和清理仍可用/)).toBeNull();
   for (const name of [/^数据与模型/, /^阅读材料/, /^下载管理/]) {
     fireEvent.click(tab(name));
+    if (name.test('阅读材料')) {
+      expect(screen.queryByText(offlineNotice)).toBeNull();
+      expect(screen.queryByRole('button', { name: '受控下载' })).toBeNull();
+      continue;
+    }
     expect(
       tab(name).compareDocumentPosition(screen.getByText(offlineNotice)) &
         Node.DOCUMENT_POSITION_FOLLOWING,
@@ -1009,4 +1024,39 @@ it('F10 未知探测异常不误报挂载权限', async () => {
   const section = await screen.findByRole('region', { name: '基础依赖' });
   expect(section).toHaveTextContent('状态探测失败');
   expect(section).not.toHaveTextContent('检查挂载权限');
+});
+
+it('下载策略旧链接定位轻量面板，只轮询连接器', async () => {
+  vi.useFakeTimers();
+  const { router } = mount(settingsPage);
+  await act(async () => {});
+  expect(screen.getByLabelText(/允许域名/)).toBeVisible();
+  expect(router.state.location).toMatchObject({
+    pathname: '/system',
+    search: '?tab=integrations',
+    hash: '#download-policy',
+  });
+  expect(
+    calls
+      .filter((c) => c.path.startsWith(queue) || c.path.startsWith(root))
+      .map((c) => c.path)
+      .sort(),
+  ).toEqual([root + '?limit=1', policy]);
+  expect(screen.getByRole('region', { name: '受控下载策略' })).toContainElement(button('保存策略'));
+  expect(button('保存策略')).toHaveClass('button-secondary');
+  const count = calls.length;
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+  expect(calls.slice(count).map((c) => c.path)).toEqual([
+    '/api/coding-bridge',
+    '/api/coding-bridge',
+  ]);
+  fireEvent.click(button('重新检查'));
+  await act(async () => {});
+  expect(
+    calls
+      .slice(count + 2)
+      .map((c) => c.path)
+      .sort(),
+  ).toEqual(['/api/coding-bridge', '/api/external-mcp/overview', root + '?limit=1', policy].sort());
 });

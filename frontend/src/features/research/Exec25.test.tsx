@@ -8,11 +8,10 @@ import { notifyConversationDirectory } from '../../shared/state/workspace';
 import { Composer } from '../chat/Composer';
 import { ConversationDirectory } from '../chat/ConversationDirectory';
 import { LearningJourneyList, type Change, type Job } from '../evolution/LearningJourneyList';
-import { LearningProfilesPage } from '../learning/LearningProfilesPage';
+import { LearningPage } from '../learning/LearningPage';
 import { PreferencesPage } from '../memory/PreferencesPage';
 import { CapabilitySelector } from '../tools/CapabilitySelector';
 import { isNewerResearchTask, type ResearchTask } from './api';
-import { RunProcessTrace } from '../chat/RunProcessTrace';
 import { RunPauseControl } from '../runs/RunPauseControl';
 import { testTurn } from '../chat/thread/testSnapshot';
 import { ResearchCommits } from './ResearchCommits';
@@ -152,7 +151,7 @@ describe('EXEC-25 F1–F2: 聊天体验、侧栏联动与内嵌面板', () => {
     );
   });
 
-  it('F2: dock keeps research pause independent from run pause and tool progress', async () => {
+  it('F2: dock keeps research pause independent from run pause', async () => {
     const task = sampleTask();
     const open = vi.fn();
     const run = testTurn({ id: 'run-9', status: 'running', tool_calls: 4 });
@@ -171,12 +170,10 @@ describe('EXEC-25 F1–F2: 聊天体验、侧栏联动与内嵌面板', () => {
     const user = userEvent.setup();
     render(<MemoryRouter>
       <ResearchDockLip task={task} isRunning onOpenWorkbench={open} onChanged={vi.fn()} />
-      <RunProcessTrace runId={run.id} run={run} />
       <RunPauseControl run={run} onChanged={vi.fn()} />
     </MemoryRouter>);
     const strip = within(screen.getByRole('region', { name: '当前研发任务' }));
     expect(strip.getByRole('button', { name: '暂停' })).toBeEnabled();
-    expect(screen.getByText(/4 步工具/)).toBeVisible();
     await user.click(strip.getByRole('button', { name: /在右侧查看研发任务/ }));
     expect(open).toHaveBeenCalledWith('brief');
     await user.click(screen.getByRole('button', { name: '暂停任务' }));
@@ -559,20 +556,20 @@ describe('EXEC-25 F5–F6: 记忆回收站、复盘清理、Toggle 弹窗、学�
         if (url.includes('/effective')) {
           return Response.json({ default: '默认职责', profiles: [profile], automatic: [{ id: 'm1', revision: 1, content: '重证据', category: 'preference' }] });
         }
-        return Response.json(profile);
+        return Response.json(url.includes('learning-tasks')?[]:profile);
       }),
     );
     const user = userEvent.setup();
     render(
-      <MemoryRouter>
-        <LearningProfilesPage />
+      <MemoryRouter initialEntries={['/learning?tab=profiles']}>
+        <LearningPage />
       </MemoryRouter>,
     );
-    expect(await screen.findByRole('heading', { name: '学习风格与偏好' })).toBeVisible();
+    expect(await screen.findByRole('tab', { name: '风格与偏好',selected:true })).toBeVisible();
     const guideBtn = screen.getByRole('button', { name: '使用说明' });
     expect(guideBtn).toHaveAttribute('aria-expanded', 'false');
 
-    await user.click(screen.getByRole('button', { name: '更多操作' }));
+    await user.click(await screen.findByRole('button', { name: '更多操作' }));
     const menu = screen.getByRole('menu', { name: '学习风格更多操作' });
     expect(within(menu).getByRole('menuitem', { name: '导入 Markdown 配置…' })).toBeVisible();
     expect(within(menu).getByRole('menuitem', { name: '导出当前配置' })).toBeVisible();

@@ -29,6 +29,26 @@ async function assertDropdown(trigger: Locator, width: number) {
   return list;
 }
 
+// 两种宽度的真实空态先运行，随后才写入复盘与记忆夹具。
+for (const width of [1440, 390]) {
+  test('EXEC-14 empty memory, review and curator layouts at ' + width + 'px', async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+    // 在专用隔离服务中先验证无任何业务数据时的真实空态。
+    await page.goto('/memories');
+    await expect(page.getByText('还没有长期记忆')).toBeVisible();
+    await capture(page, 'empty-memory', width);
+    await page.getByRole('button', { name: '复盘中心' }).click();
+    await expect(page.getByText('暂无近期复盘任务')).toBeVisible();
+    await expect(page.getByRole('combobox', { name: '变更状态' })).toBeDisabled();
+    await expect(page.getByText(/可切换上方状态筛选/)).toHaveCount(0);
+    await capture(page, 'empty-review', width);
+    await page.getByRole('button', { name: '周期整理' }).click();
+    await expect(page.getByText('暂无符合规则的整理候选')).toBeVisible();
+    await expect(page.getByText('暂无周期整理建议或历史记录')).toBeVisible();
+    await capture(page, 'empty-curator', width);
+  });
+}
+
 for (const width of [1440, 390]) {
   test('EXEC-14 three tabs, slot links, and concurrent revision at ' + width + 'px', async ({ page }) => {
     test.setTimeout(60000);
@@ -49,20 +69,30 @@ for (const width of [1440, 390]) {
     await expect(memory).toHaveCount(0);
     await page.getByRole('button', { name: '全部槽位' }).click();
     await expect(memory.getByRole('textbox')).toHaveCount(0);
-    const profileLink = page.getByRole('link', { name: /读者角色画像/ });
+    const profileLink = page.getByRole('link', { name: /学习风格与偏好/ });
     await expect(profileLink).toHaveCSS('border-top-width', '1px');
     await expect(page.getByRole('button', { name: '新增记忆' })).toHaveCSS('border-top-width', '1px');
-    for (const label of ['固定 Pin', '锁定 Lock', '停用', '删除记忆']) {
+    for (const label of ['固定 Pin', '锁定 Lock', '停用', '移入回收站']) {
       await expect(memory.getByRole('button', { name: label })).toHaveCSS('height', '32px');
     }
     const query = await page.getByRole('textbox', { name: '查找相关记忆' }).boundingBox();
     const topic = await page.getByRole('textbox', { name: '适用主题（可选）' }).boundingBox();
     if (width === 1440) {
-      expect(query?.width).toBe(220);
-      expect(topic?.width).toBe(148);
+      expect(query?.width).toBe(200);
+      expect(topic?.width).toBe(140);
       expect(query?.y).toBe(topic?.y);
     } else {
       expect(topic!.y).toBeGreaterThan(query!.y);
+      const injection = memory.getByRole('link', { name: /自动注入读者画像/ });
+      expect.soft(await injection.evaluate((el) => getComputedStyle(el).alignItems)).toBe('center');
+      const controls = [profileLink, ...['立即复盘', '自进化设置', '管理类别'].map(
+        (name) => page.getByRole('button', { name, exact: true }),
+      )];
+      const heights = await Promise.all(controls.map((control) =>
+        control.evaluate((el) => el.getBoundingClientRect().height),
+      ));
+      expect(heights[0]).toBeGreaterThanOrEqual(36);
+      expect(heights).toEqual(Array(4).fill(heights[0]));
     }
     await capture(page, 'memory', width);
 
@@ -105,12 +135,12 @@ for (const width of [1440, 390]) {
     await expect(updated.getByRole('textbox', { name: /记忆正文/ })).toHaveValue(fixture.user.content + '。');
 
     await profileLink.click();
-    await expect(page).toHaveURL('/learning-profiles');
+    await expect(page).toHaveURL('/learning?tab=profiles');
     await expect(page.getByText(/只从「用户画像（user）」槽位选择/)).toBeVisible();
     await expect(page.getByText(fixture.user.content + '。', { exact: false })).toBeVisible();
     await expect(page.getByText(fixture.system.content, { exact: false })).toHaveCount(0);
     await capture(page, 'reader-profile', width);
-    await page.getByRole('link', { name: '维护自动部分的记忆来源' }).click();
+    await page.getByRole('link', { name: /去维护/ }).click();
     await expect(page).toHaveURL('/memories');
 
     const [reviewPending, curatorPending] = await Promise.all([
@@ -167,26 +197,5 @@ for (const width of [1440, 390]) {
     await expect(curatorConflict.getByRole('alert')).toContainText('目标记忆修订已变化');
     await capture(page, 'curator-conflict', width);
     await expect(page.locator('select, details')).toHaveCount(0);
-  });
-
-  test('EXEC-14 empty memory, review and curator layouts at ' + width + 'px', async ({ page }) => {
-    await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
-    // 只替换本页空态的读取结果，让同一浏览器验收库保留其它用例夹具。
-    await page.route(/\/api\/(memories\?|evolution\/(jobs\?|changes\?|curator\/preview))/, route => {
-      return route.fulfill({ json: route.request().url().endsWith('/preview')
-        ? { items: [], due: false, curator_last_run_at: null } : [] });
-    });
-    await page.goto('/memories');
-    await expect(page.getByText('还没有长期记忆')).toBeVisible();
-    await capture(page, 'empty-memory', width);
-    await page.getByRole('button', { name: '复盘中心' }).click();
-    await expect(page.getByText('暂无近期复盘任务')).toBeVisible();
-    await expect(page.getByRole('combobox', { name: '变更状态' })).toBeDisabled();
-    await expect(page.getByText(/可切换上方状态筛选/)).toHaveCount(0);
-    await capture(page, 'empty-review', width);
-    await page.getByRole('button', { name: '周期整理' }).click();
-    await expect(page.getByText('暂无符合规则的整理候选')).toBeVisible();
-    await expect(page.getByText('暂无周期整理建议或历史记录')).toBeVisible();
-    await capture(page, 'empty-curator', width);
   });
 }

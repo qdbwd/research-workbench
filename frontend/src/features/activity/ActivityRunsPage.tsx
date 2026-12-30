@@ -2,7 +2,8 @@ import { Users, AlertTriangle, RefreshCw } from 'lucide-react';
 import { statusText } from '../../shared/api/api';
 import { stripMarkdownSummary } from '../../shared/ui/stripMarkdownSummary';
 import { useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { returnLinkState } from '../../shared/ui/Workbench';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { messageOf, send, usePagedResource } from '../../shared/api/api';
 import { useWorkspace } from '../../shared/state/workspace';
 import { Button } from '../../shared/ui/Button';
@@ -15,7 +16,11 @@ import { ManagementActivity, useApplicationActivity } from './ApplicationActivit
 
 type View = 'attention' | 'active' | 'unread' | 'all';
 type RunType = 'all' | 'conversation' | 'evolution';
-const rowButton = 'button button-secondary button-compact';
+const rowButton = 'button button-secondary button-compact max-md:min-h-9';
+function useRunReturn() {
+  const location = useLocation();
+  return location.pathname === '/system' ? returnLinkState(location, '返回运行记录') : undefined;
+}
 type ActivityRun = {
   id: string;
   parent_id: null;
@@ -58,6 +63,7 @@ const kinds: Record<string, string> = {
 };
 
 function ChildSummary({ run }: { run: ActivityRun }) {
+  const back = useRunReturn();
   const [open, toggle] = useState(false);
   const counts = new Map<string, number>();
   for (const child of run.children) counts.set(child.status, (counts.get(child.status) ?? 0) + 1);
@@ -94,13 +100,13 @@ function ChildSummary({ run }: { run: ActivityRun }) {
               <span className="min-w-0 flex-1 truncate" title={child.task}>
                 {child.task}
               </span>
-              <Link className="shrink-0 text-brand" to={'/runs/' + child.id}>
+              <Link state={back} className="shrink-0 text-brand" to={'/runs/' + child.id}>
                 详情 ↗
               </Link>
             </div>
           ))}
           {partial && (
-            <Link className="text-brand" to={run.href}>
+            <Link state={back} className="text-brand" to={run.href}>
               查看全部 {run.child_count} 个子任务 →
             </Link>
           )}
@@ -110,29 +116,40 @@ function ChildSummary({ run }: { run: ActivityRun }) {
   );
 }
 
-function RunList({ view, runType }: { view: View; runType: RunType }) {
+function RunList({
+  view,
+  runType,
+  refreshSignal,
+}: {
+  view: View;
+  runType: RunType;
+  refreshSignal: number;
+}) {
+  const back = useRunReturn();
   const activity = useApplicationActivity();
   const { version } = useWorkspace();
   const [refresh, setRefresh] = useState(0);
   const [expanded, setExpanded] = useState(false);
-  const [seen, setSeen] = useState({ activity: activity.change, workspace: version });
+  const [seen, setSeen] = useState({ activity: activity.change, workspace: version, signal: refreshSignal });
   const [error, setError] = useState('');
   const [reading, setReading] = useState<string | null>(null);
   const changed = seen.activity !== activity.change || seen.workspace !== version;
   useEffect(() => {
-    if (!expanded && changed) {
-      setSeen({ activity: activity.change, workspace: version });
-      setRefresh((value) => value + 1);
+    const externalRefresh = seen.signal !== refreshSignal;
+    if (externalRefresh || (!expanded && changed)) {
+      setSeen({ activity: activity.change, workspace: version, signal: refreshSignal });
+      if (externalRefresh) setExpanded(false);
+      else setRefresh((value) => value + 1);
     }
-  }, [expanded, changed, activity.change, version]);
+  }, [expanded, changed, activity.change, version, seen.signal, refreshSignal]);
   const rows = usePagedResource<ActivityRun>(
     `/api/activity/runs?view=${view}${runType === 'all' ? '' : `&run_type=${runType}`}`,
-    refresh,
+    refresh + refreshSignal,
     true,
   );
   function reload() {
     setExpanded(false);
-    setSeen({ activity: activity.change, workspace: version });
+    setSeen({ activity: activity.change, workspace: version, signal: refreshSignal });
     setRefresh((value) => value + 1);
     activity.refresh();
   }
@@ -222,7 +239,10 @@ function RunList({ view, runType }: { view: View; runType: RunType }) {
                   )}
                   <Link
                     className={rowButton}
-                    to={run.kind === 'evolution_review' ? `/runs/${run.id}/diagnostics` : run.href}
+                    state={back}
+                    to={
+                      run.kind === 'evolution_review' ? `/runs/${run.id}?tab=diagnostics` : run.href
+                    }
                   >
                     {run.kind === 'evolution_review'
                       ? '深度诊断'
@@ -250,7 +270,11 @@ function RunList({ view, runType }: { view: View; runType: RunType }) {
       </div>
       {rows.loading && !rows.data.length && <Loading />}
       {!rows.loading && !rows.error && !rows.data.length && (
-        <Empty title={runType === 'all' ? `暂无${views.find(([id]) => id === view)?.[1]}任务` : '暂无匹配记录'}>
+        <Empty
+          title={
+            runType === 'all' ? `暂无${views.find(([id]) => id === view)?.[1]}任务` : '暂无匹配记录'
+          }
+        >
           可以通过上方分类查看其他任务。{view === 'attention' && '已读不会隐藏仍需处理的事项。'}
         </Empty>
       )}
@@ -270,7 +294,13 @@ function RunList({ view, runType }: { view: View; runType: RunType }) {
   );
 }
 
-export function ActivityRunsPage() {
+export function ActivityRunsPage({
+  embedded = false,
+  refreshSignal = 0,
+}: {
+  embedded?: boolean;
+  refreshSignal?: number;
+}) {
   const [params, setParams] = useSearchParams();
   const raw = params.get('view');
   const view: View = views.some(([id]) => id === raw) ? (raw as View) : 'attention';
@@ -279,62 +309,96 @@ export function ActivityRunsPage() {
   const [runType, setRunType] = useState<RunType>('all');
   const [cleanup, setCleanup] = useState(false);
   const [notice, setNotice] = useState('');
-  return (
-    <>
-      <PageTitle title="运行记录">
-        <div className="flex flex-wrap items-center gap-2">
-          <Select
-            className="w-44"
-            aria-label="运行类型"
-            value={runType}
-            onValueChange={(value) => {
-              setRunType(value as RunType);
-              if (value === 'evolution') setParams({ view: 'all' });
-            }}
-          >
-            <Select.Option value="all">全部运行类型</Select.Option>
-            <Select.Option value="conversation">仅对话与研发任务</Select.Option>
-            <Select.Option value="evolution">仅后台复盘任务</Select.Option>
-          </Select>
-          <Button type="button" variant="danger" compact onClick={() => setCleanup(true)}>
-            清理已结束旧记录
-          </Button>
-          <Link className="button button-secondary button-compact" to="/knowledge/reviews">
-            查看知识变更 →
-          </Link>
-        </div>
-      </PageTitle>
-      <p className="mt-0 mb-4 text-[13px] text-muted">
-        列表展示纯文本摘要与子任务状态概览。完整正文、子任务指令与深度诊断请查看「任务详情」。
-      </p>
-      <nav
-        className="mb-4 flex gap-5 overflow-x-auto border-b border-line max-md:gap-3"
-        aria-label="任务分类"
+  function changeView(id: View) {
+    setParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set('view', id);
+      return next;
+    });
+  }
+  const controls = (
+    <div className="flex flex-wrap items-center gap-2">
+      <Select
+        className="w-44"
+        aria-label="运行类型"
+        value={runType}
+        onValueChange={(value) => {
+          setRunType(value as RunType);
+          if (value === 'evolution') changeView('all');
+        }}
       >
-        {views.map(([id, label]) => (
-          <button
-            type="button"
-            key={id}
-            className="group inline-flex min-h-[38px] shrink-0 items-center gap-1.5 border-b-2 border-transparent px-0.5 py-2 text-[13.5px] font-medium text-muted hover:text-ink aria-pressed:border-brand aria-pressed:font-semibold aria-pressed:text-brand"
-            aria-label={data ? label + ' ' + data.counts[id] : label}
-            aria-pressed={id === view}
-            onClick={() => setParams({ view: id })}
-          >
-            {label}
-            {data && (
+        <Select.Option value="all">全部运行类型</Select.Option>
+        <Select.Option value="conversation">仅对话与研发任务</Select.Option>
+        <Select.Option value="evolution">仅后台复盘任务</Select.Option>
+      </Select>
+      <Button
+        type="button"
+        variant="danger"
+        className="max-md:min-h-9"
+        compact
+        onClick={() => setCleanup(true)}
+      >
+        清理已结束旧记录
+      </Button>
+    </div>
+  );
+  const navigation = (
+    <nav
+      className={
+        embedded
+          ? 'flex flex-wrap gap-0.5 rounded-lg border border-line bg-canvas p-0.5'
+          : 'mb-4 flex gap-5 overflow-x-auto border-b border-line max-md:gap-3'
+      }
+      aria-label="任务分类"
+    >
+      {views.map(([id, label]) => (
+        <button
+          type="button"
+          key={id}
+          className={
+            embedded
+              ? 'group button button-compact button-secondary min-h-8 tabular-nums aria-pressed:border-[#cde0d8] aria-pressed:bg-[#eef5f2] aria-pressed:font-semibold aria-pressed:text-brand max-md:min-h-9'
+              : 'group inline-flex min-h-[38px] shrink-0 items-center gap-1.5 border-b-2 border-transparent px-0.5 py-2 text-[13.5px] font-medium text-muted hover:text-ink aria-pressed:border-brand aria-pressed:font-semibold aria-pressed:text-brand'
+          }
+          aria-label={data ? label + ' ' + data.counts[id] : label}
+          aria-pressed={id === view}
+          onClick={() => changeView(id)}
+        >
+          {label}
+          {data &&
+            (embedded ? (
+              <span>{data.counts[id]}</span>
+            ) : (
               <span className="rounded-full border border-line bg-canvas px-1.5 text-[11px] leading-normal font-medium tabular-nums group-aria-pressed:border-[#cde0d8] group-aria-pressed:bg-[#eef5f2]">
                 {data.counts[id]}
               </span>
-            )}
-          </button>
-        ))}
-      </nav>
+            ))}
+        </button>
+      ))}
+    </nav>
+  );
+  return (
+    <>
+      {embedded ? (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          {navigation}
+          {controls}
+        </div>
+      ) : (
+        <>
+          <PageTitle title="运行记录">{controls}</PageTitle>
+          {navigation}
+        </>
+      )}
+      <p className="mt-0 mb-4 text-[13px] text-muted">
+        列表展示纯文本摘要与子任务状态概览。完整正文、子任务指令与深度诊断请查看「任务详情」。
+      </p>
       {notice && (
         <p className="text-xs text-brand" role="status">
           {notice}
         </p>
       )}
-      <RunList key={view + runType} view={view} runType={runType} />
+      <RunList key={view + runType} view={view} runType={runType} refreshSignal={refreshSignal} />
       {cleanup && (
         <HistoryCleanupDialog
           title="清理已结束的旧运行记录"

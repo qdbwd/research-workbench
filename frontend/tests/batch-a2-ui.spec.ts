@@ -132,7 +132,7 @@ test('management toolbars, guides and single-column cards match the approved lay
   expect((await members.boundingBox())!.height).toBe((await groupCard.getByRole('button', { name: /^编辑/ }).boundingBox())!.height);
   await capture(page, 'tool-groups');
   await page.goto('/tools/groups');
-  await openGuide(page, '使用说明');
+  await openGuide(groups, '使用说明');
 
   await page.goto('/skills');
   await openGuide(page, '使用说明');
@@ -193,8 +193,8 @@ test('management toolbars, guides and single-column cards match the approved lay
   await page.goto('/learning');
   await openGuide(page, '使用说明');
   await expect(page.getByText('把长篇资料或专题拆成有序学习单元，通过整理、读者追问和审读沉淀为知识文章。')).toBeVisible();
-  const configuration = page.getByRole('link', { name: '编辑通用学习配置' });
-  await bordered(configuration);
+  const configuration = page.getByRole('tab', { name: '风格与偏好' });
+  await expect(configuration).toHaveCSS('border-bottom-width','2px');
   const taskDetails = page.getByRole('link', { name: '查看详情' })
     .and(page.locator('a[href="/learning/' + taskId + '"]'));
   await bordered(taskDetails);
@@ -203,6 +203,7 @@ test('management toolbars, guides and single-column cards match the approved lay
   await expect(page.getByRole('button', { name: '使用说明', exact: true })).toHaveAttribute('aria-expanded', 'false');
   await page.getByRole('link', { name: '返回学习与整理' }).click();
   await configuration.click();
+  await bordered(page.getByRole("link",{name:/管理读者替身/}));
   await openGuide(page, '使用说明');
   // 保存保留在卡片，其余操作已经移入菜单。分别核验触发器和同组菜单项的高度。
   const more = page.getByRole('button', { name: '更多操作', exact: true });

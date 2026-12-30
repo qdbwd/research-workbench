@@ -1,3 +1,5 @@
+import { GlobalLearningProfilesPanel, TaskLearningProfilesPanel, useProfilesGuide } from './LearningProfilesPage';
+import { PageTabs } from '../../shared/ui/PageTabs';
 import { Select } from '../../shared/ui/Select';
 import { ExternalLink, Plus, Trash2 } from 'lucide-react';
 import { Dialog } from '../../shared/ui/Dialog';
@@ -5,7 +7,7 @@ import { useFeatureGuide } from '../../shared/ui/FeatureGuide';
 import { StatusPill } from '../../shared/ui/StatusPill';
 import { Button } from '../../shared/ui/Button';
 import { useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { messageOf, send, useResource } from '../../shared/api/api';
 import { Empty, ErrorBox, Loading, PageTitle } from '../../shared/ui/components';
 import { BackLink } from '../../shared/ui/Workbench';
@@ -264,7 +266,7 @@ function ConversationLearning({ conversationId }: { conversationId: string }) {
               {statuses[current.status] ?? current.status}
             </span>
             <Link className="button button-secondary button-compact" to={`/learning/${current.id}`}>框架、进展与运行控制</Link>
-            <Link className="button button-secondary button-compact" to={`/learning-profiles?task_id=${current.id}`}>学习配置</Link>
+            <Link className="button button-secondary button-compact" to={`/learning/${current.id}?tab=profiles`}>学习配置</Link>
           </div>
           {(rows.data?.length ?? 0) > 1 && (
             <label>
@@ -369,7 +371,6 @@ function TaskEditor({ task, changed }: { task: LearningTask; changed: () => void
         >
           切换到此任务并进入对话
         </Button>
-        <Link className="button button-secondary button-compact" to={`/learning-profiles?task_id=${task.id}`}>学习风格与偏好</Link>
       </div>
       <section className="card mb-5.5 rounded-[11px] border border-line bg-white p-6.5 max-md:p-4.5">
         <h2>任务要求与初始框架</h2>
@@ -625,6 +626,10 @@ function LearningTaskCard({ task, changed, confirmDelete }: {
 function LearningPageContent({ taskId }: { taskId?: string }) {
   const guide = useLearningGuide();
   const [searchParams, setSearchParams] = useSearchParams();
+  const profiles = searchParams.get('tab') === 'profiles';
+  const profilesGuide = useProfilesGuide();
+  const currentGuide = profiles ? profilesGuide : guide;
+  const { state } = useLocation();
   // 从聊天进入时直接打开创建表单，并保留原会话绑定。
   const [creating, setCreating] = useState(() => searchParams.has('conversation_id'));
   const navigate = useNavigate();
@@ -632,7 +637,7 @@ function LearningPageContent({ taskId }: { taskId?: string }) {
   const [tick, setTick] = useState(0);
   const tasks = useResource<LearningTask[]>(taskId ? null : '/api/learning-tasks', tick);
   const detail = useResource<LearningTask>(taskId ? `/api/learning-tasks/${taskId}` : null, tick);
-  const conversations = useResource<Conversation[]>(taskId ? null : '/api/conversations', version);
+  const conversations = useResource<Conversation[]>(taskId || profiles ? null : '/api/conversations', version);
   const conversationId = searchParams.get('conversation_id') ?? '';
   const listedConversation = conversations.data?.some((row) => row.id === conversationId);
   const [title, setTitle] = useState('');
@@ -665,19 +670,30 @@ function LearningPageContent({ taskId }: { taskId?: string }) {
   return (
     <>
       {taskId && <BackLink to="/learning">返回学习与整理</BackLink>}
-      <PageTitle title={detail.data?.title ?? '知识与学习任务'} titleActions={guide.trigger}>
-        {!taskId && <>
-          <Button compact onClick={() => navigate('/?draft=' + crypto.randomUUID() + '&mode=learning')}>
+      <PageTitle title={detail.data?.title ?? '学习与整理'} titleActions={<span className="contents max-md:[&_button]:min-h-9">{currentGuide.trigger}</span>}>
+        {profiles && (taskId ?
+          <Link className="inline-flex items-center text-sm text-brand max-md:min-h-9" to="/learning?tab=profiles">编辑通用学习偏好 ↗</Link> :
+          <Link className="button button-secondary button-compact min-h-8 max-md:min-h-9" to="/subagents">管理读者替身 ↗</Link>)}
+        {!taskId && !profiles && <>
+          <Button className="max-md:min-h-9" compact onClick={() => navigate('/?draft=' + crypto.randomUUID() + '&mode=learning')}>
             <Plus size={16} aria-hidden="true" />在对话中新建学习
           </Button>
-          <Link className="button button-secondary button-compact" to="/learning-profiles">编辑通用学习配置</Link>
-          <Button variant="secondary" compact onClick={() => { setError(''); setCreating(true); }}>
+          <Button variant="secondary" compact className="max-md:min-h-9" onClick={() => { setError(''); setCreating(true); }}>
             <Plus size={16} aria-hidden="true" />新建学习整理任务
           </Button>
         </>}
       </PageTitle>
-      {!taskId && <p className="mb-4 text-sm text-muted">新建学习可以从对话的「知识与学习」开始。在这里查看进度、读者追问记录与已结束的任务。</p>}
-      {guide.panel}
+      <PageTabs label={taskId?'学习任务详情':'学习与整理'} active={profiles?'profiles':'tasks'}
+        tabs={[{id:'tasks',title:taskId?'框架与进展':'学习任务',badge:!taskId && tasks.data && <StatusPill>{tasks.data.length}</StatusPill>},
+          {id:'profiles',title:taskId?'风格与要求':'风格与偏好'}]}
+        select={id=>{
+          const next=new URLSearchParams(searchParams);
+          if(id==='profiles') next.set('tab',id);
+          else next.delete('tab');
+          setSearchParams(next, { state });
+        }} />
+      {!profiles && !taskId && <p className="mb-4 text-sm text-muted">新建学习可以从对话的「知识与学习」开始。在这里查看进度、读者追问记录与已结束的任务。</p>}
+      {currentGuide.panel}
       <ErrorBox message={(!creating && !deleting ? error : '') || tasks.error || detail.error || conversations.error} />
       {(tasks.loading || detail.loading) && <Loading />}
       {deleting && <Dialog title="删除学习任务" confirmation busy={busy} onClose={closeDeletion} footer={<>
@@ -704,7 +720,7 @@ function LearningPageContent({ taskId }: { taskId?: string }) {
         <p>将删除该任务的私有配置和学习进度。已发布知识、草稿、原聊天和全局读者画像会保留。</p>
         <ErrorBox message={deletionError} />
       </Dialog>}
-      {taskId ? (
+      {profiles ? (taskId ? detail.data && <TaskLearningProfilesPanel taskId={taskId} onChanged={()=>setTick(v=>v+1)}/> : <GlobalLearningProfilesPanel/>) : taskId ? (
         detail.data && (
           <>
             {detail.data.status !== 'active' && <Button type="button" compact variant="secondary" className="mb-2 text-danger"

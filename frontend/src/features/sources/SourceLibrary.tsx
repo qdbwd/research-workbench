@@ -1,6 +1,6 @@
 import { Database, Download, FileText } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import { Button } from '../../shared/ui/Button';
 import { StatusPill } from '../../shared/ui/StatusPill';
 import { PageTitle, ErrorBox } from '../../shared/ui/components';
@@ -32,7 +32,7 @@ export function SourceLibrary({
     downloads = tab === 'downloads',
     reading = !assets && !downloads;
   const settings = downloads && params.get('view') === 'settings';
-  const data = useDownloads(true);
+  const data = useDownloads(!settings);
   const { list, vault, reason, full, offline, quota, changed } = data;
   const actionsBlocked = !!reason;
   const blocked = !!data.uploadReason;
@@ -64,18 +64,22 @@ export function SourceLibrary({
   const download = () => open('download');
   const pending = list.data?.pending_approval_count,
     active = list.data?.active_count;
+  if (settings) return <Navigate to="/system?tab=integrations#download-policy" replace />;
   const banner = (
     <>
-      {reason && (
+      {reason && (!reading || !offline || full || blocked) && (
         <div id="library-limit" className="mb-3">
-          {offline && (
+          {offline && !reading && (
             <div className={warning}>
               当前服务未开启外部下载，暂不可新建下载、批准、重试或重新拉取。
               {!blocked && '本地上传、查看和清理仍可用。'}
             </div>
           )}
           {full && (
-            <ErrorBox message="磁盘配额已达 100%，已拦截新上传与下载。请清理闲置文件或在下载管理中调高配额。" />
+            <>
+              <ErrorBox message="磁盘配额已达 100%，已拦截新上传与下载。请清理闲置文件或前往「系统与维护 → 外部接入与策略」调高配额。" />
+              <Link className="inline-flex items-center text-sm text-brand max-md:min-h-9" to="/system?tab=integrations#download-policy">调整配额 ↗</Link>
+            </>
           )}
           {!offline && !full && (
             <span role="status" className="text-xs text-muted">
@@ -103,14 +107,14 @@ export function SourceLibrary({
         title="材料与来源"
         titleActions={reading ? guide.trigger : assets ? help.trigger : null}
       >
-        <Button
-          variant={downloads && !settings ? 'primary' : 'secondary'}
+        {!(reading && offline) && <Button className="max-md:min-h-9"
+          variant={downloads ? 'primary' : 'secondary'}
           onClick={download}
           disabled={actionsBlocked}
           aria-describedby={actionsBlocked ? 'library-limit' : undefined}
         >
           受控下载
-        </Button>
+        </Button>}
         {reading
           ? importButton
           : assets && (
@@ -175,7 +179,6 @@ export function SourceLibrary({
         <DownloadQueue
           data={data}
           sources={sources}
-          settings={settings}
           download={download}
           tell={tell}
           jump={(id) => go('assets', id)}

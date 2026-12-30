@@ -1,3 +1,4 @@
+import { BackLink } from '../../shared/ui/Workbench';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Trash2 } from 'lucide-react';
@@ -29,7 +30,7 @@ export function DeleteRunButton({ run, leave = false }: {
           identity={run.id}
           title={runTitle(run)}
           onClose={() => setOpen(false)}
-          onDeleted={leave ? () => navigate('/runs') : undefined}
+          onDeleted={leave ? () => navigate('/system?tab=runs') : undefined}
         />
       )}
     </>
@@ -44,7 +45,7 @@ export function RemovedRun({ run }: { run: Run }) {
         执行详情已从日常记录中移除。聊天、已发布文章和独立交付文件仍可在各自页面查看。
       </p>
       <div className="flex flex-wrap gap-4 text-sm">
-        <Link className="button button-secondary" to="/runs">返回运行记录</Link>
+        <BackLink className="rounded-full" to="/system?tab=runs">返回运行记录</BackLink>
         {run.conversation_id && <Link className="button button-secondary" to={`/chat/${run.conversation_id}`}>回到对话</Link>}
         <Link className="button button-secondary" to="/knowledge">查看知识库</Link>
         <Link className="button button-secondary" to="/sources">查看材料与交付文件</Link>

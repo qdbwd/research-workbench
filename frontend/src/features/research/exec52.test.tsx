@@ -386,6 +386,8 @@ it('E09 系统页从既有就绪响应观测多环境；保留基础、备份与
   expect(await screen.findByText('多环境实验引擎')).toBeVisible();
   expect(screen.getByText(/多环境执行器未启用/)).toBeVisible();
   expect(screen.getByText('排队与投递积压')).toBeVisible();
+  fireEvent.click(screen.getByRole('tab',{name:/备份与恢复/}));
+  expect(screen.getByRole('region',{name:'备份与恢复'})).toBeVisible();
 });
 it('E10 工具名不用后端枚举', () => {
   expect(toolLabel('list_runtime_profiles')).toBe('查看可用实验环境');

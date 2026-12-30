@@ -75,13 +75,13 @@ test('two units, genuine feedback, manual role document, review and pause resume
   await page.goto(`/learning-profiles?task_id=${taskId}`);
   const taskProfile = page
     .locator('section')
-    .filter({ has: page.getByRole('heading', { name: '任务个性化配置', exact: true }) })
+    .filter({ has: page.getByRole('heading', { name: '本任务个性化偏好', exact: true }) })
     .first();
   await taskProfile.getByLabel('人工配置正文').fill('每篇先说明用途，最后讨论失败边界。');
   const savedProfile = page.waitForResponse(
     (r) => r.url().includes('/api/learning-profiles/') && r.request().method() === 'PATCH',
   );
-  await taskProfile.getByRole('button', { name: '保存配置', exact: true }).click();
+  await taskProfile.getByRole('button', { name: '保存偏好', exact: true }).click();
   expect((await savedProfile).ok()).toBeTruthy();
   await page.reload();
   await expect(taskProfile.getByLabel('人工配置正文')).toHaveValue(

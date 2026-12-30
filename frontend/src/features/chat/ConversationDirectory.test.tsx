@@ -95,6 +95,7 @@ it('offers inline new chat, shows five rows initially and restores a project exp
 it('filters titles in collapsed projects and loads the archived drawer only when opened', async () => {
   const { requests, user } = setup();
   expect(requests.mock.calls.some(([url]) => url.includes('archived=only'))).toBe(false);
+  expect(screen.queryByRole('link',{name:'查看全部会话'})).toBeNull();
   await user.click(screen.getByRole('button', { name: '筛选项目或会话' }));
   const search = screen.getByRole('searchbox', { name: '筛选项目或会话' });
   await user.type(search, rows[5].title);

@@ -377,7 +377,7 @@ export function TaskActivity({ run, refreshKey }: { run: Run; refreshKey: string
                 </Button>
               )}
               {data.tools_truncated && (
-                <p className="mb-0 text-xs text-muted">显示最近 50 项工具活动 · <Link to={`/runs/${run.id}/diagnostics`}>查看完整事件诊断 →</Link></p>
+                <p className="mb-0 text-xs text-muted">显示最近 50 项工具活动 · <Link to={`/runs/${run.id}?tab=diagnostics`}>查看完整事件诊断 →</Link></p>
               )}
             </>
           )}

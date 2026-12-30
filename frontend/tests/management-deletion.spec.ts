@@ -69,7 +69,7 @@ test('removing a settled run preserves chat and delivery without a cleanup resul
   );
   await dialog.getByRole('button', { name: '确认删除运行记录' }).click();
   const job = await (await accepted).json();
-  await expect(page).toHaveURL('/runs');
+  await expect(page).toHaveURL('/system?tab=runs');
   await expect(page.locator(`a[href="/runs/${seeded.run_id}"]`)).toHaveCount(0);
   expect((await (await request.post(`/api/__offline/asset-cleanup/${job.id}`)).json()).status).toBe(
     'completed',

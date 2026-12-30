@@ -154,7 +154,6 @@ for (const width of widths)
     await expect(page.getByText(/未开启（仅本机免登）/)).toBeVisible();
     const severe = page.getByRole('switch', { name: '仅看严重失败' });
     await expect(severe).toBeVisible();
-    await expect(page.getByText('fixture000001')).toBeVisible();
     const table = page.getByRole('table').filter({ hasText: '渠道与模型' });
     for (const cell of await table.locator('th:not(:first-child),td:not(:first-child)').all()) {
       await expect(cell).toHaveCSS('white-space', 'nowrap');
@@ -164,6 +163,8 @@ for (const width of widths)
     await shot(page, 'system', true);
     await severe.click();
     await expect(page.getByText(/近期失败记录/)).toContainText('1/2');
+    await page.getByRole('tab', { name: /备份与恢复/ }).click();
+    await expect(page.getByText('fixture000001')).toBeVisible();
     await page.goto('/runs?view=all');
     const row = page.getByRole('article').filter({ hasText: '核对缓存策略与恢复流程' }).first();
     const excerpt = row.locator('p.line-clamp-2');
@@ -182,6 +183,10 @@ for (const width of widths)
       'true',
     );
     await expect(page.getByRole('group', { name: '运行操作' })).toBeVisible();
+    await expect(page.getByRole('link', { name: '返回运行记录' })).toHaveAttribute(
+      'href',
+      '/system?tab=runs&view=all',
+    );
     const child = page.locator('.child-run').first();
     const task = child.getByRole('region', { name: '委派任务说明' });
     const answer = child.getByRole('region', { name: '子任务产出' });

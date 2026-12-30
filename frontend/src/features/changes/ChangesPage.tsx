@@ -32,11 +32,7 @@ export function ChangesPage() {
   const result = usePagedResource<ChangeSet>(`/api/changesets/page?status=${status}`, version);
   return (
     <>
-      <PageTitle title="知识库">
-        <Link className="button secondary button-secondary" to="/runs">
-          查看运行记录 →
-        </Link>
-      </PageTitle>
+      <PageTitle title="知识库" />
       <KnowledgeTabs />
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <h2 className="m-0 text-[15px] font-semibold">知识变更审阅</h2>

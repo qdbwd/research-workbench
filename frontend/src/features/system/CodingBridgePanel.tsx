@@ -33,7 +33,7 @@ const seen = (stamp: string | null) => (stamp ? new Date(stamp).toLocaleString('
 export function bridgeSummary(data: BridgeStatus | null, error: string) {
   const b = data?.bridge;
   if (error)
-    return { tone: 'error', stateLabel: '状态读取失败', detail: '请查看下方卡片并重试' } as const;
+    return { tone: 'error', stateLabel: '状态读取失败', detail: '请前往「外部接入与策略」重试' } as const;
   if (!data) return { tone: 'idle', stateLabel: '检查中', detail: '正在获取连接状态…' } as const;
   if (!data.feature_enabled)
     return {
@@ -338,7 +338,7 @@ export function CodingBridgePanel({
             参与实验裁判与候选代码编写。
           </div>
           <div className={row}>
-            <Button compact onClick={() => show('pair')}>
+            <Button compact variant="secondary" className="max-md:min-h-9" onClick={() => show('pair')}>
               <Link2 aria-hidden="true" size={15} />
               生成配对凭证
             </Button>

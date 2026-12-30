@@ -19,7 +19,7 @@ import {
   type Job,
   type Settings,
 } from './assets';
-import { Chips, dialogFields, fields, pair } from './AssetControls';
+import { Chips, dialogFields, pair } from './AssetControls';
 
 const domainPattern = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
 const hint = 'text-xs text-muted';
@@ -223,7 +223,7 @@ export function PolicyForm({
   tell,
 }: {
   initial: Settings;
-  data: Downloads;
+  data: Pick<Downloads, 'offline' | 'quota' | 'reload' | 'changed'>;
   tell: (s: string) => void;
 }) {
   const [current, set] = useState(initial);
@@ -243,6 +243,7 @@ export function PolicyForm({
     flag(false);
   }
   function save() {
+    tell('');
     const allowed_domains = [
       ...new Set(
         domains
@@ -297,7 +298,7 @@ export function PolicyForm({
   return (
     <fieldset
       disabled={action.busy}
-      className={fields + ' m-0 max-w-[700px] rounded-xl border border-line p-[18px]'}
+      className={dialogFields}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <strong>受控下载策略与配额设置</strong>
@@ -369,13 +370,14 @@ export function PolicyForm({
             />
           </label>
           <span className={hint}>
-            下限 100 MiB（约 0.1 GB），且不得低于当前已用 + 预占（{bytes(used)}）。
+            下限 100 MiB（约 0.1 GB），且不得低于当前已用 + 预占（{data.quota ? bytes(used) : '—'}）。
           </span>
         </div>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className={hint}>配置版本 {current.revision}</span>
         <Button
+          variant="secondary" className="max-md:min-h-9"
           onClick={save}
           disabled={conflict}
           aria-describedby={conflict ? 'policy-conflict' : undefined}

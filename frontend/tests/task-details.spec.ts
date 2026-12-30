@@ -38,7 +38,7 @@ test('task detail loads diagnostics on demand and independent files survive real
   const diagnosticTab = page.getByRole('tab', { name: '深度诊断', exact: true });
   await diagnosticTab.click();
   await expect(diagnosticTab).toHaveAttribute('aria-selected', 'true');
-  await expect(page).toHaveURL(`/runs/${seeded.run_id}`);
+  await expect(page).toHaveURL(`/runs/${seeded.run_id}?tab=diagnostics`);
   await expect(page.getByRole('region', { name: '任务产出与活动' })).toHaveCount(0);
   await expect(page.getByRole('heading', { name: '模型调用 1 次' })).toBeVisible();
   // 开发态StrictMode会立即取消首次挂载请求；核对真正完成的响应和关闭后的新增请求。
@@ -96,7 +96,7 @@ test('diagnostic navigation never duplicates task activity or leaks it into chat
     await expect(activity).toHaveCount(1);
     await diagnosticTab.click();
     await expect(diagnosticTab).toHaveAttribute('aria-selected', 'true');
-    await expect(page).toHaveURL(taskPath);
+    await expect(page).toHaveURL(taskPath+'?tab=diagnostics');
     await expect(page.getByRole('heading', { name: '模型调用 1 次' })).toBeVisible();
     await expect(activity).toHaveCount(0);
     await overviewTab.click();
@@ -112,6 +112,7 @@ test('diagnostic navigation never duplicates task activity or leaks it into chat
   await expect(overviewTab).toHaveAttribute('aria-selected', 'true');
   // 独立地址仍兼容原链接和浏览器历史。
   await page.goto(diagnosticPath);
+  await expect(page).toHaveURL(taskPath+'?tab=diagnostics');
   await expect(page.getByRole('heading', { name: '模型调用 1 次' })).toBeVisible();
   await page.goBack();
   await expect(activity).toHaveCount(1);

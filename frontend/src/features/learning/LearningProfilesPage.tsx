@@ -1,12 +1,12 @@
 import { ChevronDown } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { api, messageOf, send, useResource } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
 import { useFeatureGuide } from '../../shared/ui/FeatureGuide';
 import { Select } from '../../shared/ui/Select';
 import { StatusPill } from '../../shared/ui/StatusPill';
-import { ErrorBox, Loading, Markdown, PageTitle } from '../../shared/ui/components';
+import { ErrorBox, Loading, Markdown } from '../../shared/ui/components';
 import { DetailDialog } from '../../shared/ui/Workbench';
 import type { LearningTask } from './LearningPage';
 
@@ -63,9 +63,17 @@ function TaskConfigurationEditor({ task, changed }: { task: LearningTask; change
             rows={2}
             onChange={(event) => setValues({ ...values, [key]: event.target.value })}
           />
-          {task.configuration?.[key]?.source.message_id && (
-            <Link className="button button-secondary button-compact" to={`/chat/${task.conversation_id}`}>查看真实对话来源</Link>
-          )}
+          {task.configuration?.[key]?.source.message_id &&
+            (task.conversation_id && task.conversation_available !== false ? (
+              <Link
+                className="button button-secondary button-compact max-md:min-h-9"
+                to={`/chat/${task.conversation_id}`}
+              >
+                查看真实对话来源
+              </Link>
+            ) : (
+              <span className="text-xs text-muted">原对话已删除</span>
+            ))}
         </label>
       ))}
       <Button
@@ -330,7 +338,9 @@ function ProfileEditor({
                 onClick={async () => {
                   setMenuOpen(false);
                   try {
-                    const rows = await api<Profile[]>(`/api/learning-profiles/${profile.id}/history`);
+                    const rows = await api<Profile[]>(
+                      `/api/learning-profiles/${profile.id}/history`,
+                    );
                     setHistory(rows);
                     setCompareRevision(rows[0]?.revision ?? null);
                   } catch (failure) {
@@ -400,7 +410,8 @@ function ProfileEditor({
         </span>
         <Button
           compact
-          className="min-h-8"
+          className="min-h-8 max-md:min-h-9"
+          variant={profile.task_id ? 'secondary' : 'primary'}
           disabled={busy}
           onClick={() => void change('', { expected_revision: profile.revision, content }, 'PATCH')}
         >
@@ -490,11 +501,15 @@ function ProfileEditor({
           {previous && (
             <div className="grid gap-3 md:grid-cols-2">
               <section className="rounded-lg border border-line bg-white p-3.5">
-                <h3 className="mt-0 mb-2 text-xs font-semibold text-muted">历史修订 {previous.revision}</h3>
+                <h3 className="mt-0 mb-2 text-xs font-semibold text-muted">
+                  历史修订 {previous.revision}
+                </h3>
                 <Markdown text={previous.content || '（无手写偏好）'} />
               </section>
               <section className="rounded-lg border border-line bg-white p-3.5">
-                <h3 className="mt-0 mb-2 text-xs font-semibold text-brand">当前修订 {profile.revision}</h3>
+                <h3 className="mt-0 mb-2 text-xs font-semibold text-brand">
+                  当前修订 {profile.revision}
+                </h3>
                 <Markdown text={profile.content || '（无手写偏好）'} />
               </section>
             </div>
@@ -546,16 +561,32 @@ function ProfilePanel({ taskId, onChanged }: { taskId?: string; onChanged: () =>
   );
 }
 
-export function LearningProfilesPage() {
-  const guide = useFeatureGuide('使用说明', {
-    purpose: '配置你的个人讲解与追问偏好，会自动传给学习助手和「读者替身」子智能体（后者启停在「智能体设置 → 子智能体」管理）。',
+export function useProfilesGuide() {
+  return useFeatureGuide('使用说明', {
+    purpose:
+      '配置你的个人讲解与追问偏好，会自动传给学习助手和「读者替身」子智能体（后者启停在「智能体设置 → 子智能体」管理）。',
     steps: [
       '在左侧写明偏好的讲解顺序、举例方式或追问深度，保存后下一次学习运行生效。',
       '右侧自动汇总「记忆清单」中的用户画像记忆，无需重复填写；低频的导入、导出与历史版本恢复已收进卡片右上角「更多操作」。',
     ],
   });
-  const [params] = useSearchParams();
-  const taskId = params.get('task_id') ?? undefined;
+}
+
+export function GlobalLearningProfilesPanel() {
+  return <ProfilesPanel />;
+}
+
+export function TaskLearningProfilesPanel({
+  taskId,
+  onChanged,
+}: {
+  taskId: string;
+  onChanged?: () => void;
+}) {
+  return <ProfilesPanel key={taskId} taskId={taskId} onChanged={onChanged} />;
+}
+
+function ProfilesPanel({ taskId, onChanged }: { taskId?: string; onChanged?: () => void }) {
   const [tick, setTick] = useState(0);
   const effective = useResource<Effective>(
     `/api/learning-profiles/effective${taskId ? `?task_id=${encodeURIComponent(taskId)}` : ''}`,
@@ -564,24 +595,17 @@ export function LearningProfilesPage() {
   const refresh = () => setTick((value) => value + 1);
   return (
     <>
-      <PageTitle title="学习风格与偏好" titleActions={guide.trigger}>
-        <Link className="button button-secondary button-compact min-h-8" to={taskId ? `/learning/${taskId}` : '/learning'}>
-          返回学习任务
-        </Link>
-        <Link className="button button-secondary button-compact min-h-8" to="/subagents">
-          管理读者替身 ↗
-        </Link>
-      </PageTitle>
-      {guide.panel}
-      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
+      <div className="grid items-start gap-4 [overflow-wrap:anywhere] lg:grid-cols-[minmax(0,1fr)_320px] max-md:[&_.button]:min-h-9 max-md:[&_button]:min-h-9">
         <div className="min-w-0">
-          <ProfilePanel onChanged={refresh} />
-          {taskId && <ProfilePanel key={taskId} taskId={taskId} onChanged={refresh} />}
+          <ProfilePanel taskId={taskId} onChanged={refresh} />
           {taskId && (
             <TaskConfigurationPanel
               key={`requirements-${taskId}`}
               taskId={taskId}
-              onChanged={refresh}
+              onChanged={() => {
+                refresh();
+                onChanged?.();
+              }}
             />
           )}
           <section className="mb-4 grid gap-3 rounded-xl border border-line bg-white p-5 max-md:p-4">
@@ -638,17 +662,24 @@ export function LearningProfilesPage() {
               </Link>
             </div>
             <p className="m-0 text-xs leading-relaxed text-muted">
-              只从「用户画像（user）」槽位选择有效长期记忆，全局或按主题注入学习助手与读者替身。「环境与系统知识（system）」仅用于 Agent 工作经验。
+              只从「用户画像（user）」槽位选择有效长期记忆，全局或按主题注入学习助手与读者替身。「环境与系统知识（system）」仅用于
+              Agent 工作经验。
             </p>
             {effective.loading && !effective.data && <Loading />}
-            {effective.data && (
-              effective.data.automatic.length > 0 ? (
+            {effective.data &&
+              (effective.data.automatic.length > 0 ? (
                 <ul className="m-0 grid list-none gap-2 p-0">
                   {effective.data.automatic.map((row) => (
-                    <li key={row.id} className="rounded-[10px] border border-line bg-canvas p-2.5 text-xs leading-relaxed text-ink">
+                    <li
+                      key={row.id}
+                      className="rounded-[10px] border border-line bg-canvas p-2.5 text-xs leading-relaxed text-ink"
+                    >
                       <div>{row.content}</div>
                       <div className="mt-1.5">
-                        <Link className="text-[11.5px] font-medium text-brand hover:underline" to="/memories">
+                        <Link
+                          className="text-[11.5px] font-medium text-brand hover:underline"
+                          to="/memories"
+                        >
                           来源记忆 · 修订 {row.revision} ↗
                         </Link>
                       </div>
@@ -659,8 +690,7 @@ export function LearningProfilesPage() {
                 <p className="m-0 rounded-[10px] border border-dashed border-line bg-canvas p-3 text-xs text-muted">
                   当前没有自动关联的用户画像记忆，可前往「记忆与进化」添加。
                 </p>
-              )
-            )}
+              ))}
           </section>
         </aside>
       </div>

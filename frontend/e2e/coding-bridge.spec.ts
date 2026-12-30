@@ -39,7 +39,7 @@ test('F11 真实连接器配对与协同编码、抢答、权限、送评入榜'
     await page.screenshot({
       path: fileURLToPath(
         new URL(
-          '../../artifacts/verification/current/exec54-' + name + '-' + width + '.png',
+          '../../artifacts/verification/current/screenshots/exec54-' + name + '-' + width + '.png',
           import.meta.url,
         ),
       ),
@@ -88,10 +88,13 @@ test('F11 真实连接器配对与协同编码、抢答、权限、送评入榜'
     await expect.poll(async () => (await get('/api/coding-bridge')).bridge.online).toBe(true);
     await b('重新检查').click();
     await expect(panel.getByText('在线', { exact: true })).toBeVisible();
-    const link = page.locator('a[href="#coding-bridge"]');
+    await page.getByRole('tab',{name:/运行与模型健康/}).click();
+    const link = page.locator('a[href="/system?tab=integrations#coding-bridge"]');
     await expect(link).toHaveText('管理设置 ↓');
     await expect(link.locator('..')).toHaveClass(/text-muted/);
     await expect(link.locator('..')).toContainText('并行编码');
+    await link.click();
+    await expect(panel).toBeVisible();
     await shot('system', 1440);
     await shot('system', 390);
     await page.setViewportSize({ width: 1440, height: 960 });

@@ -1,10 +1,13 @@
 import { expect, test } from '@playwright/test';
 
-test('all chats remain reachable and body search opens the exact historical message on desktop and mobile', async ({ page, request }, info) => {
+test('all chats remain reachable and body search opens the exact historical message on desktop and mobile', async ({
+  page,
+  request,
+}, info) => {
   const seed = await (await request.post('/api/__offline/conversation-browsing-seed')).json();
   await page.goto('/');
-  await page.locator('.recent').getByRole('link', { name: '查看全部会话' }).click();
-  await expect(page.getByRole('heading', { name: '全部会话' })).toBeVisible();
+  await page.getByRole('button', { name: '搜索全部会话' }).click();
+  await expect(page.getByRole('dialog', { name: '搜索全部会话' })).toBeVisible();
   await page.getByRole('searchbox').fill(seed.token);
   await page.getByRole('button', { name: '搜索', exact: true }).click();
   await expect(page.getByRole('article')).toHaveCount(18);
@@ -31,20 +34,28 @@ test('all chats remain reachable and body search opens the exact historical mess
   await page.screenshot({ path: info.outputPath('search-anchor-mobile.png') });
 });
 
-test('long histories load older pages without moving the visible message and can return to the latest window', async ({ page, request }, info) => {
+test('long histories load older pages without moving the visible message and can return to the latest window', async ({
+  page,
+  request,
+}, info) => {
   const seed = await (await request.post('/api/__offline/conversation-browsing-seed')).json();
-  await page.goto(`/chat/${seed.conversation_id}`);
+  // 当前快照按轮次分页。真实服务每页取 20 轮（40 条消息），保留两次跨页与滚动锚点验收。
+  const snapshot = '/api/conversations/' + seed.conversation_id + '/snapshot';
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**' + snapshot + '*', async (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.has('cursor')) await gate;
+    url.searchParams.set('limit', '20');
+    await route.continue({ url: url.href });
+  });
+  await page.goto('/chat/' + seed.conversation_id);
   const messages = page.locator('[data-message-id]');
   await expect(messages).toHaveCount(40);
   const firstId = await messages.first().getAttribute('data-message-id');
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => { release = resolve; });
-  await page.route(`**/api/conversations/${seed.conversation_id}/messages/page?cursor=*`, async (route) => {
-    const response = await route.fetch();
-    await gate;
-    await route.fulfill({ response });
-  });
-  const loading = page.waitForRequest((request) => request.url().includes('/messages/page?cursor='));
+  const loading = page.waitForRequest((r) => r.url().includes(snapshot + '?cursor='));
   await page.getByRole('button', { name: '加载更早的消息' }).click();
   await loading;
   const oldPosition = (await page.locator(`[data-message-id="${firstId}"]`).boundingBox())!.y;
@@ -52,10 +63,15 @@ test('long histories load older pages without moving the visible message and can
   await expect(messages).toHaveCount(80);
   const newPosition = (await page.locator(`[data-message-id="${firstId}"]`).boundingBox())!.y;
   expect(Math.abs(newPosition - oldPosition)).toBeLessThan(4);
-  await page.unroute(`**/api/conversations/${seed.conversation_id}/messages/page?cursor=*`);
   await page.getByRole('button', { name: '加载更早的消息' }).click();
   await expect(messages).toHaveCount(92);
-  expect(new Set(await messages.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-message-id')))).size).toBe(92);
+  expect(
+    new Set(
+      await messages.evaluateAll((nodes) =>
+        nodes.map((node) => node.getAttribute('data-message-id')),
+      ),
+    ).size,
+  ).toBe(92);
   await page.getByRole('button', { name: '回到最新消息' }).click();
   await expect(messages.last()).toBeInViewport();
   await page.screenshot({ path: info.outputPath('history-pagination.png') });

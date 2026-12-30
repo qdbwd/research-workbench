@@ -289,7 +289,17 @@ function PolicyEditor({
 function ToolsManagement() {
   const location = useLocation();
   const [rules, setRules] = useState(false);
-  const [groups, setGroups] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const [openedGroups, setGroups] = useState(false);
+  const groups = openedGroups || params.get('panel') === 'groups';
+  function closeGroups() {
+    setGroups(false);
+    if (params.get('panel') === 'groups') {
+      const next = new URLSearchParams(params);
+      next.delete('panel');
+      setParams(next, { replace: true });
+    }
+  }
   const groupsGuide = useToolGroupsGuide();
   const [catalogVersion, setCatalogVersion] = useState(0);
   const [dismissedFor, setDismissedFor] = useState<string>();
@@ -330,13 +340,13 @@ function ToolsManagement() {
         />
       )}
       {groups && (
-        <Dialog title="管理工具组" size="wide" headerActions={groupsGuide.trigger} onClose={() => setGroups(false)}
-          footer={<Button type="button" className="button-secondary" onClick={() => setGroups(false)}>关闭工具组</Button>}>
+        <Dialog title="管理工具组" size="wide" headerActions={groupsGuide.trigger} onClose={closeGroups}
+          footer={<Button type="button" className="button-secondary" onClick={closeGroups}>关闭工具组</Button>}>
           {groupsGuide.panel}
           <ToolGroupsPanel onChanged={() => setCatalogVersion((n) => n + 1)} />
         </Dialog>
       )}
-      {(rules || (directRules && dismissedFor !== location.key)) &&
+      {!groups && (rules || (directRules && dismissedFor !== location.key)) &&
         <Dialog title="命令执行规则" onClose={closeRules}><ExecutionRules /></Dialog>}
     </>
   );

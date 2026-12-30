@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { Plus } from 'lucide-react';
 import { api, messageOf, send, useResource } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
 import { useFeatureGuide } from '../../shared/ui/FeatureGuide';
 import { StatusPill } from '../../shared/ui/StatusPill';
 import { Dialog } from '../../shared/ui/Dialog';
-import { Empty, ErrorBox, Loading, PageTitle } from '../../shared/ui/components';
+import { Empty, ErrorBox, Loading } from '../../shared/ui/components';
 import { CapabilitySelector, capabilityName } from './CapabilitySelector';
 import type { CapabilityChoice } from './CapabilitySelector';
 
@@ -361,19 +360,6 @@ export function ToolGroupsPanel({ onChanged }: { onChanged?: () => void }) {
           }}
         />
       )}
-    </>
-  );
-}
-
-/** 旧的直达地址保留，常规入口在智能体设置的弹窗。 */
-export function ToolGroupsPage() {
-  const guide = useToolGroupsGuide();
-  return (
-    <>
-      <Link to="/tools" className="button button-secondary mb-4">← 返回智能体设置</Link>
-      <PageTitle title="工具组" titleActions={guide.trigger} />
-      {guide.panel}
-      <ToolGroupsPanel />
     </>
   );
 }

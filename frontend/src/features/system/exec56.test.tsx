@@ -101,13 +101,17 @@ async function mount(
     return json({ available: false });
   });
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={["/system?tab=integrations"]}>
       <SystemPage />
     </MemoryRouter>,
   );
   await settle();
 }
 const panel = () => within(screen.getByRole('region', { name: '工作台外部接入服务' }));
+async function switchPanel(name:RegExp){
+  fireEvent.click(screen.getByRole('tab',{name}));
+  await settle();
+}
 const summary = () =>
   within(screen.getByRole('region', { name: '执行器与队列' })).getByText('工作台外部接入服务')
     .parentElement!;
@@ -302,18 +306,24 @@ it('G01 G02 摘要、面板顺序、初始加载、失败重试与空态', async
         })
       : undefined,
   );
+  await switchPanel(/运行与模型健康/);
   expect(summary()).toHaveTextContent('检查中');
+  await switchPanel(/外部接入与策略/);
   expect(
-    document.querySelector('#coding-bridge + #external-mcp + [aria-label="备份与恢复"]'),
+    document.querySelector('#coding-bridge + #external-mcp + #download-policy'),
   ).toBeTruthy();
   expect(panel().getByText(/正在读取外部接入/)).toBeVisible();
   fail(json({ detail: 'bad_response' }, 503));
   await settle();
+  await switchPanel(/运行与模型健康/);
   expect(summary()).toHaveTextContent('状态读取失败');
+  await switchPanel(/外部接入与策略/);
   expect(panel().getByRole('alert')).not.toHaveTextContent('bad_response');
   await click('重试');
+  await switchPanel(/运行与模型健康/);
   expect(summary()).toHaveTextContent('已开启');
-  expect(within(summary()).getByRole('link')).toHaveAttribute('href', '#external-mcp');
+  expect(within(summary()).getByRole('link')).toHaveAttribute('href', '/system?tab=integrations#external-mcp');
+  await switchPanel(/外部接入与策略/);
   expect(panel().getByText('尚未签发外部接入客户端')).toBeVisible();
   expect(paths).toEqual(['overview', 'overview']);
 });
@@ -321,7 +331,9 @@ it('G02 G08 部署关闭保留遗留客户端、撤销、限流与委派记录',
   await mount({ ...overview, feature_enabled: false }, (p) =>
     p.startsWith('audit') ? json({ ...page, items: [{ ...log, mode: 'delegation' }] }) : undefined,
   );
+  await switchPanel(/运行与模型健康/);
   expect(summary()).toHaveTextContent('未启用');
+  await switchPanel(/外部接入与策略/);
   for (const el of [
     toggle(/部署未启用/),
     ...['复制地址', '签发客户端凭证', '编辑权限', '暂停'].map(button),
@@ -356,7 +368,9 @@ it('G03 G08 关闸签发、嵌套权限、宽容校验、四片段、输入法�
   await mount({ ...overview, settings: { ...settings, enabled: false } }, (p) =>
     p === 'clients' ? json({ client, access_token: secret, snippets }) : undefined,
   );
+  await switchPanel(/运行与模型健康/);
   expect(summary()).toHaveTextContent('已暂停');
+  await switchPanel(/外部接入与策略/);
   expect(panel().getByText('总闸已关')).toHaveClass('text-control');
   await click('签发客户端凭证');
   const name = input(/客户端名称/);
@@ -388,8 +402,8 @@ it('G03 G08 关闸签发、嵌套权限、宽容校验、四片段、输入法�
   expect(screen.getByText(secret)).toBeVisible();
   await click('复制凭证');
   expect(copy).toHaveBeenCalledWith(secret);
-  expect(screen.getByRole('tab', { selected: true })).toHaveTextContent('通用配置 JSON');
-  const tabs = screen.getAllByRole('tab');
+  expect(within(screen.getByRole('dialog')).getByRole('tab', { selected: true })).toHaveTextContent('通用配置 JSON');
+  const tabs = within(screen.getByRole('dialog')).getAllByRole('tab');
   expect(tabs.map((tab) => tab.textContent)).toEqual([
     '通用配置 JSON（dot）', 'Antigravity CLI', 'Codex CLI', '本地桥接 JSON',
   ]);

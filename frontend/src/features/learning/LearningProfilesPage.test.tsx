@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import { LearningProfilesPage } from './LearningProfilesPage';
+import { GlobalLearningProfilesPanel } from './LearningProfilesPage';
 
 afterEach(() => {
   cleanup();
@@ -34,7 +34,7 @@ it('keeps human-edited profile text when the displayed version conflicts', async
   );
   render(
     <MemoryRouter>
-      <LearningProfilesPage />
+      <GlobalLearningProfilesPanel />
     </MemoryRouter>,
   );
   const input = await screen.findByRole('textbox', { name: '人工配置正文' });
@@ -79,7 +79,7 @@ it('previews an imported Skill as text before applying its exact hash', async ()
   );
   render(
     <MemoryRouter>
-      <LearningProfilesPage />
+      <GlobalLearningProfilesPanel />
     </MemoryRouter>,
   );
   const upload = await screen.findByLabelText('导入 Markdown / SKILL.md');

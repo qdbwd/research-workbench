@@ -62,7 +62,12 @@ test('G08 G09 真实桌面接入、受控送评与撤销后的静态来源', asy
       ),
     ).toBe(true);
     await page.screenshot({
-      path: '/workspace/artifacts/verification/current/exec56-' + name + '-' + width + '.png',
+      path:
+        '/workspace/artifacts/verification/current/screenshots/exec56-' +
+        name +
+        '-' +
+        width +
+        '.png',
       animations: 'disabled',
       mask: [panel.locator('code').filter({ hasText: /rwm_/ })],
       maskColor: '#e5e7eb',
@@ -71,6 +76,7 @@ test('G08 G09 真实桌面接入、受控送评与撤销后的静态来源', asy
   const label = 'dot 桌面端';
   await viewport(390);
   await page.goto('/system#external-mcp');
+  await expect(page.getByRole('tab', { name: '外部接入与策略', selected: true })).toBeVisible();
   await toggle(/已关闭/).click();
   await expect(toggle(/已开启/)).toBeChecked();
   await button('复制地址').click();
@@ -199,9 +205,11 @@ test('G08 G09 真实桌面接入、受控送评与撤销后的静态来源', asy
   // 真实读取超过一页，验证翻页使用的是服务端游标。
   for (let n = 0; n < 26; n++) await call('list_research_tasks', { limit: 1 });
   await page.getByRole('button', { name: '重新检查' }).click();
-  await expect(page.locator('a[href="#external-mcp"]').locator('..')).toContainText(
-    '近 24h 调用 31 / 拦截 1',
-  );
+  await page.getByRole('tab', { name: /运行与模型健康/ }).click();
+  const summaryLink = page.locator('a[href="/system?tab=integrations#external-mcp"]');
+  await expect(summaryLink.locator('..')).toContainText('近 24h 调用 31 / 拦截 1');
+  await summaryLink.click();
+  await expect(panel).toBeInViewport();
   await button(/立即筛查异常/).click();
   const audit = panel.getByRole('table');
   await expect(audit).toContainText('防作弊拦截：评测裁判已锁定');

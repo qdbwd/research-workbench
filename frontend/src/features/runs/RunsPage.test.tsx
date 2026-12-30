@@ -4,7 +4,6 @@ import { act, cleanup, render, screen, waitFor, within } from '@testing-library/
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { RunPage } from './RunsPage';
-import { RunDiagnosticsPage } from './RunDiagnosticsPage';
 
 afterEach(() => {
   cleanup();
@@ -61,7 +60,6 @@ function renderRun(path = '/runs/root') {
     <MemoryRouter initialEntries={[path]}>
       <Routes>
         <Route path="/runs/:runId" element={<RunPage />} />
-        <Route path="/runs/:runId/diagnostics" element={<RunDiagnosticsPage />} />
         <Route path="/chat/:conversationId" element={<h1>会话正文</h1>} />
       </Routes>
     </MemoryRouter>,
@@ -252,9 +250,9 @@ it('opens diagnostics directly and does not load task activity or approval contr
     Response.json(url === '/api/runs/root' ? completedRun : finalRecords),
   );
   vi.stubGlobal('fetch', fetcher);
-  renderRun('/runs/root/diagnostics');
+  renderRun('/runs/root?tab=diagnostics');
   await screen.findByRole('heading', { name: '模型调用 4 次' });
-  expect(screen.getByRole('heading', { name: '任务诊断' })).toBeInTheDocument();
+  expect(screen.getByRole('tab', { name: '深度诊断', selected: true })).toBeInTheDocument();
   expect(screen.getByRole('link', { name: '回到对话' })).toHaveAttribute(
     'href',
     '/chat/conversation',
@@ -273,7 +271,7 @@ it('opens diagnostics directly and does not load task activity or approval contr
 it('does not fetch expired diagnostics even when visiting a saved diagnostic URL', async () => {
   const fetcher = vi.fn(async () => Response.json({ ...completedRun, details_available: false }));
   vi.stubGlobal('fetch', fetcher);
-  renderRun('/runs/root/diagnostics');
+  renderRun('/runs/root?tab=diagnostics');
   await screen.findByText('诊断详情已过期或正在清理。');
   expect(screen.getByRole('status')).toHaveTextContent('诊断详情已过期或正在清理');
   expect(screen.queryByRole('link', { name: '导出诊断记录' })).not.toBeInTheDocument();
@@ -354,7 +352,7 @@ it('filters only the displayed event page and leaves diagnostics export intact',
   };
   const fetcher = vi.fn(async (url: string) => Response.json(url === '/api/runs/root' ? completedRun : records));
   vi.stubGlobal('fetch', fetcher);
-  renderRun('/runs/root/diagnostics');
+  renderRun('/runs/root?tab=diagnostics');
   await screen.findByText('事件 1–5 / 300');
   expect(screen.queryByText('模型输出片段')).not.toBeInTheDocument();
   expect(screen.queryByText('推理输出片段')).not.toBeInTheDocument();

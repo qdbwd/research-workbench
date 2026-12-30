@@ -136,17 +136,6 @@ export function ApplicationActivity({ conversationIds = [], version, children }:
   </ActivityDirectoryContext.Provider>;
 }
 
-export function ActivityIndicator() {
-  const { data, error } = useApplicationActivity();
-  if (error) return <span className="text-xs text-amber-200" title={error} aria-label="任务状态暂未更新">!</span>;
-  if (!data) return null;
-  const attention = data.counts.attention + data.management.attention;
-  return <span className="ml-auto flex gap-1 text-[10px]" aria-label={`${attention} 项待处理，${data.counts.unread} 项新结果`}>
-    {attention > 0 && <span className="rounded bg-amber-100 px-1.5 text-amber-900">{attention}</span>}
-    {data.counts.unread > 0 && <span className="rounded bg-[#d9ebe1] px-1.5 text-[#214e3c]">{data.counts.unread}</span>}
-  </span>;
-}
-
 export function ConversationActivity({ id, manualUnread }: { id: string; manualUnread?: boolean }) {
   const { data } = useApplicationActivity();
   const item = data?.conversations[id];

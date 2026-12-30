@@ -1,6 +1,6 @@
 import { Button } from '../../shared/ui/Button';
 import { useEffect, useRef, useState } from 'react';
-import { Link, Navigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { RefreshCw, ArrowUpRight, RotateCcw, Square } from 'lucide-react';
 import { messageOf, send, statusText, terminal, useResource } from '../../shared/api/api';
 import { RunPauseControl } from './RunPauseControl';
@@ -18,6 +18,7 @@ import type { Budgets, Run } from '../../shared/types/types';
 import { ExecutionApprovals } from '../permissions/ExecutionApprovals';
 import { RunQuestions } from './RunQuestions';
 import { RunChildren } from './RunChildren';
+import { PageTabs } from '../../shared/ui/PageTabs';
 import { TaskActivity } from './TaskActivity';
 import { RunDiagnostics } from './RunDiagnostics';
 import { useRunDetails } from './useRunDetails';
@@ -83,7 +84,7 @@ function ResumeControls({ run, onChanged }: { run: Run; onChanged: () => void })
   if (run.kind === 'memory_classification' && !['paused', 'interrupted'].includes(run.status))
     return (
       <p>
-        原文已保留。<Link to="/preferences">返回长期记忆选择类别或重新分类</Link>。
+        原文已保留。<Link to="/memories">返回长期记忆选择类别或重新分类</Link>。
       </p>
     );
   return (
@@ -139,25 +140,39 @@ export function RunPage() {
   const { result, refresh, key, detailsKey } = useRunDetails(runId);
   const [error, setError] = useState('');
   const [stopping, setStopping] = useState(false);
-  const [viewTab, setViewTab] = useState<'overview' | 'diagnostics'>('overview');
-  useEffect(() => {
-    setViewTab('overview');
-  }, [runId]);
+  const [params, setParams] = useSearchParams();
+  const { state } = useLocation();
+  const viewTab = params.get('tab') === 'diagnostics' ? 'diagnostics' : 'overview';
+  const tabs = <PageTabs label="任务视图" active={viewTab}
+    tabs={[{id:'overview', title:'概览与产出'}, {id:'diagnostics', title:'深度诊断'}]}
+    select={id => {
+      const next = new URLSearchParams(params);
+      if (id === 'diagnostics') next.set('tab', id);
+      else next.delete('tab');
+      setParams(next, { state });
+    }} />;
   if (result.loading && result.data?.id !== runId) return <Loading />;
   if (!result.data) {
     return (
       <>
-        <BackLink to="/runs">返回运行记录</BackLink>
+        <BackLink to="/system?tab=runs">返回运行记录</BackLink>
         <ResourceUnavailable status={result.errorStatus} message={result.error} />
       </>
     );
   }
   const run = result.data;
   if (run.user_deleted_at) return <RemovedRun run={run} />;
-  if (run.kind === 'research_start')
+  if (run.details_available === false && viewTab === 'diagnostics')
+    return <>
+      <BackLink to="/system?tab=runs">返回运行记录</BackLink>
+      <PageTitle title="运行结果摘要" />
+      {tabs}
+      <p role="status" className="text-sm text-muted">诊断详情已过期或正在清理。</p>
+    </>;
+  if (run.kind === 'research_start' && viewTab === 'overview')
     return (
       <>
-        <BackLink to="/runs">返回运行记录</BackLink>
+        <BackLink to="/system?tab=runs">返回运行记录</BackLink>
         <PageTitle title="研发任务登记">
           {run.outcome.research_task_id && (
             <Link
@@ -181,7 +196,7 @@ export function RunPage() {
   if (run.details_available === false)
     return (
       <>
-        <BackLink to="/runs">返回运行记录</BackLink>
+        <BackLink to="/system?tab=runs">返回运行记录</BackLink>
         <PageTitle title="运行结果摘要">
           <DeleteRunButton run={run} leave />
         </PageTitle>
@@ -211,7 +226,7 @@ export function RunPage() {
         : 'neutral';
   return (
     <>
-      <BackLink to="/runs">返回运行记录</BackLink>
+      <BackLink to="/system?tab=runs">返回运行记录</BackLink>
       <div role="group" aria-label="运行操作">
         <PageTitle title="任务详情">
           <div className="flex flex-wrap items-center gap-2">
@@ -340,30 +355,7 @@ export function RunPage() {
           )}
         </section>
       </div>
-      <div
-        className="mb-4 flex gap-5 border-b border-line text-[13px] font-medium"
-        role="tablist"
-        aria-label="任务视图"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={viewTab === 'overview'}
-          className="-mb-px border-b-2 border-transparent px-1 py-2.5 text-control hover:text-brand aria-selected:border-brand aria-selected:text-brand"
-          onClick={() => setViewTab('overview')}
-        >
-          概览与产出
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={viewTab === 'diagnostics'}
-          className="-mb-px border-b-2 border-transparent px-1 py-2.5 text-control hover:text-brand aria-selected:border-brand aria-selected:text-brand"
-          onClick={() => setViewTab('diagnostics')}
-        >
-          深度诊断
-        </button>
-      </div>
+      {tabs}
       {viewTab === 'diagnostics' ? (
         <RunDiagnostics key={`inline-diagnostics:${run.id}`} run={run} refreshKey={detailsKey} />
       ) : (

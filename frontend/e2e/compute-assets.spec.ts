@@ -25,7 +25,7 @@ test('F11 F12 真实分片、抽样、配额、队列、策略、对话驳回与
       .toBeLessThanOrEqual(0);
     await page.screenshot({
       path: fileURLToPath(
-        new URL('../../artifacts/verification/current/exec49-' + name + '.png', import.meta.url),
+        new URL('../../artifacts/verification/current/screenshots/exec49-' + name + '.png', import.meta.url),
       ),
       animations: 'disabled',
     });
@@ -130,7 +130,8 @@ test('F11 F12 真实分片、抽样、配额、队列、策略、对话驳回与
   expect(remaining.items).toHaveLength(1);
   const job = remaining.items[0];
   expect(job.status).toBe('awaiting_approval');
-  await button('白名单、镜像与配额设置').click();
+  await page.getByRole('link',{name:/白名单与配额策略/}).click();
+  await expect(page).toHaveURL('/system?tab=integrations#download-policy');
   const before = await settings();
   expect(before.downloads_enabled).toBe(false);
   await page.getByLabel(/免审阈值/).fill('17');

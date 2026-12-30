@@ -270,7 +270,7 @@ function PreferenceCard({
       </blockquote>}
       <div className="mb-2.5 flex flex-wrap items-center gap-1.5 [&>span]:max-w-full [&>span]:whitespace-normal">
         <StatusPill>{row.scope === 'global' ? '适用范围：全局' : '适用主题：' + row.topic}</StatusPill>
-        {feedsReader && <Link to="/learning-profiles" className="inline-flex rounded-full border border-[#cde0d8] bg-[#eef5f2] px-2 py-0.5 text-[11px] font-medium text-brand hover:bg-[#dff0e8]">
+        {feedsReader && <Link to="/learning?tab=profiles" className="inline-flex items-center max-md:min-h-9 max-md:px-2.5 rounded-full border border-[#cde0d8] bg-[#eef5f2] px-2 py-0.5 text-[11px] font-medium text-brand hover:bg-[#dff0e8]">
           {row.scope === 'global' ? '自动注入读者画像' : '按主题注入读者画像'} ↗
         </Link>}
         {currentSlot === 'system' && row.status === 'active' && <StatusPill>仅 Agent 系统经验（不注入读者画像）</StatusPill>}
@@ -669,13 +669,13 @@ export function PreferencesPage() {
       <header className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <h1 className="m-0 text-[22px] font-bold tracking-[-0.01em]">记忆与进化</h1>
         <div className="flex flex-wrap items-center gap-2">
-          <Link to="/learning-profiles" className="button button-secondary button-compact min-h-8">
+          <Link to="/learning?tab=profiles" className="max-md:min-h-9 button button-secondary button-compact min-h-8">
             <UserRound size={14} strokeWidth={1.8} aria-hidden="true" /> 学习风格与偏好 ↗
           </Link>
-          <Button type="button" variant="secondary" compact className="min-h-8" onClick={() => setDialog('review')}>立即复盘</Button>
-          <Button type="button" variant="secondary" compact className="min-h-8" disabled={!settings.data?.slots}
+          <Button type="button" variant="secondary" compact className="min-h-8 max-md:min-h-9" onClick={() => setDialog('review')}>立即复盘</Button>
+          <Button type="button" variant="secondary" compact className="min-h-8 max-md:min-h-9" disabled={!settings.data?.slots}
             onClick={() => setDialog('settings')}>自进化设置</Button>
-          <Button type="button" variant="secondary" compact className="min-h-8" onClick={() => setDialog('categories')}>管理类别</Button>
+          <Button type="button" variant="secondary" compact className="min-h-8 max-md:min-h-9" onClick={() => setDialog('categories')}>管理类别</Button>
         </div>
       </header>
       <section aria-label="记忆槽位与自进化状态" className="mb-4 rounded-xl border border-line bg-white p-3.5">

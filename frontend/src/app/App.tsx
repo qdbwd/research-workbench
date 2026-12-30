@@ -17,24 +17,22 @@ import {
   useLocation,
   useOutletContext,
   useParams,
+  useSearchParams,
 } from 'react-router-dom';
-import { BookOpen, Brain, Compass, PanelLeftClose, PanelLeftOpen, Files, FlaskConical, GraduationCap, List, Plus, Settings, SlidersHorizontal } from 'lucide-react';
+import { BookOpen, Brain, Compass, PanelLeftClose, PanelLeftOpen, Files, FlaskConical, GraduationCap, List, Plus, Search, Settings, SlidersHorizontal } from 'lucide-react';
 import { useResource } from '../shared/api/api';
 import { ChatPage } from '../features/chat/ChatPage';
 import { BackgroundDeletions } from '../features/chat/BackgroundDeletions';
 import { ConversationDirectory } from '../features/chat/ConversationDirectory';
-import { ConversationsPage } from '../features/chat/ConversationsPage';
+import { ConversationSearchDialog } from '../features/chat/ConversationSearchDialog';
 import { ArticlePage, KnowledgePage } from '../features/knowledge/KnowledgePage';
 import { ChangesPage, ChangePage } from '../features/changes/ChangesPage';
 import { SourcesPage, SourcePage } from '../features/sources/SourcesPage';
 import { ScriptReaderPage } from '../features/chat/preview/ScriptReaderPage';
 import { WorkspaceFilePage } from '../features/sources/WorkspaceFilePage';
 import { RunPage, RunArtifactPage } from '../features/runs/RunsPage';
-import { ActivityRunsPage } from '../features/activity/ActivityRunsPage';
-import { RunDiagnosticsPage } from '../features/runs/RunDiagnosticsPage';
 import { PreferencesPage } from '../features/memory/PreferencesPage';
 import { LearningPage } from '../features/learning/LearningPage';
-import { LearningProfilesPage } from '../features/learning/LearningProfilesPage';
 import { MCPPage } from '../features/mcp/MCPPage';
 import { SubagentsPage } from '../features/subagents/SubagentsPage';
 import { SubagentEditorPage } from '../features/subagents/SubagentEditorPage';
@@ -42,11 +40,9 @@ import { ToolsPage } from '../features/tools/ToolsPage';
 import { RetrievalPage } from '../features/tools/RetrievalPage';
 import { ApplicationActivity } from '../features/activity/ApplicationActivity';
 import { SkillsPage } from '../features/skills/SkillsPage';
-import { ToolGroupsPage } from '../features/tools/ToolGroupsPage';
 import { SystemPage } from '../features/system/SystemPage';
 import { ResearchList, ResearchPage } from '../features/research/ResearchPage';
 import { ResearchExcerptPage } from '../features/research/ResearchExcerptPage';
-import { WorkbenchPreview } from '../features/research/WorkbenchPreview';
 import { ErrorBox } from '../shared/ui/components';
 import { Button } from '../shared/ui/Button';
 import { Dialog } from '../shared/ui/Dialog';
@@ -68,6 +64,17 @@ function CompanionShell() {
 function FullWorkspaceLayout() {
   const layout = useWorkspaceLayout();
   const { pathname } = useLocation();
+  const [params, setParams] = useSearchParams();
+  const [searchOpen, setSearchOpen] = useState(false);
+  const linkedSearch = params.get('search') === '1';
+  function closeSearch() {
+    setSearchOpen(false);
+    if (linkedSearch) {
+      const next = new URLSearchParams(params);
+      next.delete('search');
+      setParams(next, { replace: true });
+    }
+  }
   const [showRecent, setShowRecent] = useState(false);
   const configuringAgent = /^\/(tools|skills|mcp|subagents|retrieval)(\/|$)/.test(pathname);
   const viewingMemories = /^\/(memories|preferences)(\/|$)/.test(pathname);
@@ -110,13 +117,15 @@ function FullWorkspaceLayout() {
               <PanelLeftClose size={16} />
             </button>}
             </div>
-            <Link
-              className="new-chat button button-secondary justify-start"
-              to="/?draft=new"
-            >
-              <Plus size={17} />
-              新对话
-            </Link>
+            <div className="flex min-w-0 items-center gap-1.5">
+              <Link className="new-chat button button-secondary min-w-0 flex-1 justify-start whitespace-nowrap max-md:min-h-9" to="/?draft=new">
+                <Plus size={17} /> 新对话
+              </Link>
+              <Button type="button" variant="secondary" aria-label="搜索全部会话" title="搜索全部会话"
+                className="size-9 shrink-0 p-0 max-md:min-h-9" onClick={() => setSearchOpen(true)}>
+                <Search size={16} aria-hidden="true" />
+              </Button>
+            </div>
             <nav
               aria-label="主要功能"
               className="grid gap-0.5 max-md:col-span-2 max-md:flex max-md:flex-wrap max-md:[&_svg]:w-3.5"
@@ -162,13 +171,17 @@ function FullWorkspaceLayout() {
                 type="button" onClick={() => setShowRecent(true)}><List size={16} /> 最近对话</Button>
             </nav>
             <AccountBar />
-            {showRecent && <Dialog title="最近对话" onClose={() => setShowRecent(false)}
-              footer={<Link to="/conversations" className="button button-secondary" onClick={() => setShowRecent(false)}>查看全部会话</Link>}>
+            {showRecent && !linkedSearch && <Dialog title="最近对话" onClose={() => setShowRecent(false)}
+              footer={<Button variant="secondary" className="max-md:min-h-9" onClick={() => {
+                setShowRecent(false);
+                setSearchOpen(true);
+              }}>搜索全部会话</Button>}>
               <div className="mobile-conversations">
                 <ConversationDirectory onOpen={() => setShowRecent(false)} />
               </div>
             </Dialog>}
           </aside>
+          {(searchOpen || linkedSearch) && <ConversationSearchDialog onClose={closeSearch} />}
           {!layout.overlay && <ResizeHandle side="left" />}
           <main className="main ml-[var(--sidebar-effective-width)] min-w-0 flex-1 px-11 pt-[35px] pb-[42px] max-lg:p-7 max-md:ml-0 max-md:px-4 max-md:py-6 has-[.chat-page]:flex has-[.chat-page]:min-h-0 has-[.chat-page]:flex-col has-[.chat-page]:px-0 has-[.chat-page]:pt-0 has-[.chat-page]:pb-0 max-md:has-[.chat-page]:pb-[env(safe-area-inset-bottom)]">
             <div className="main-content mx-auto w-full max-w-[1160px] has-[.chat-page]:flex has-[.chat-page]:min-h-0 has-[.chat-page]:max-w-none has-[.chat-page]:flex-1 has-[.chat-page]:flex-col">
@@ -185,6 +198,26 @@ function FullWorkspaceLayout() {
 }
 
 type ChatSettings = { model: string; model_calls_enabled: boolean } | null;
+function LegacyRunsRedirect({ diagnostics = false }: { diagnostics?: boolean }) {
+  const { runId } = useParams();
+  const { search, hash, state } = useLocation();
+  const next = new URLSearchParams({ tab: diagnostics ? 'diagnostics' : 'runs' });
+  new URLSearchParams(search).forEach((value, key) => {
+    if (key !== 'tab') next.append(key, value);
+  });
+  const path = diagnostics ? '/runs/' + encodeURIComponent(runId!) : '/system';
+  return <Navigate to={path + '?' + next + hash} state={state} replace />;
+}
+function LegacyLearningRedirect() {
+  const [params] = useSearchParams();
+  const task = params.get('task_id');
+  const path = task ? '/learning/' + encodeURIComponent(task) : '/learning';
+  return <Navigate to={path + '?tab=profiles'} replace />;
+}
+function LegacyPreferencesRedirect() {
+  const { search, hash } = useLocation();
+  return <Navigate to={'/memories' + search + hash} replace />;
+}
 function LegacyReviewRedirect() {
   const { changesetId } = useParams();
   return <Navigate to={`/knowledge/reviews/${changesetId}`} replace />;
@@ -203,8 +236,7 @@ export default function App() {
         <Route path="/login" element={<LoginPage />} />
         <Route element={<WorkspaceLayout />}>
           <Route path="/" element={<ConfiguredChatPage />} />
-          {import.meta.env.DEV && <Route path="/dev/ui" element={<WorkbenchPreview />} />}
-          <Route path="/conversations" element={<ConversationsPage />} />
+          <Route path="/conversations" element={<Navigate to="/?search=1" replace />} />
           <Route path="/chat/:conversationId" element={<ConfiguredChatPage />} />
           <Route path="/chat/:conversationId/deletion" element={<Navigate to="/" replace />} />
           <Route path="/research" element={<ResearchList />} />
@@ -226,15 +258,15 @@ export default function App() {
           <Route path="/knowledge/reviews/:changesetId" element={<ChangePage />} />
           <Route path="/changes" element={<Navigate to="/knowledge/reviews" replace />} />
           <Route path="/changes/:changesetId" element={<LegacyReviewRedirect />} />
-          <Route path="/runs" element={<ActivityRunsPage />} />
+          <Route path="/runs" element={<LegacyRunsRedirect />} />
           <Route path="/runs/:runId" element={<RunPage />} />
-          <Route path="/runs/:runId/diagnostics" element={<RunDiagnosticsPage />} />
+          <Route path="/runs/:runId/diagnostics" element={<LegacyRunsRedirect diagnostics />} />
           <Route path="/runs/:runId/artifacts/:artifactId" element={<RunArtifactPage />} />
-          <Route path="/preferences" element={<PreferencesPage />} />
+          <Route path="/preferences" element={<LegacyPreferencesRedirect />} />
           <Route path="/memories" element={<PreferencesPage />} />
           <Route path="/learning" element={<LearningPage />} />
           <Route path="/learning/:taskId" element={<LearningPage />} />
-          <Route path="/learning-profiles" element={<LearningProfilesPage />} />
+          <Route path="/learning-profiles" element={<LegacyLearningRedirect />} />
           <Route path="/mcp" element={<MCPPage />} />
           <Route path="/subagents" element={<SubagentsPage />} />
           <Route path="/subagents/new" element={<SubagentEditorPage />} />
@@ -242,7 +274,7 @@ export default function App() {
           <Route path="/tools" element={<ToolsPage />} />
           <Route path="/retrieval" element={<RetrievalPage />} />
           <Route path="/skills" element={<SkillsPage />} />
-          <Route path="/tools/groups" element={<ToolGroupsPage />} />
+          <Route path="/tools/groups" element={<Navigate to="/tools?panel=groups" replace />} />
           <Route path="/system" element={<SystemPage />} />
           <Route
             path="*"

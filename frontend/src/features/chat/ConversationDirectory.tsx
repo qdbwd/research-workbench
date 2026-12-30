@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { Archive, ChevronDown, Folder, FolderOpen, FolderPlus, List, MoreHorizontal, Pencil, Pin, PinOff, Plus, Search, X } from 'lucide-react';
+import { Archive, ChevronDown, Folder, FolderOpen, FolderPlus, ListFilter, MoreHorizontal, Pencil, Pin, PinOff, Plus, X } from 'lucide-react';
 import { api, messageOf, send, usePagedResource, useResource } from '../../shared/api/api';
 import { DIRECTORY_REFRESH_EVENT, useWorkspace, type DirectoryRefreshDetail } from '../../shared/state/workspace';
 import type { Conversation, ConversationProject } from '../../shared/types/types';
@@ -287,15 +287,12 @@ export function ConversationDirectory({ onOpen }: { onOpen?: () => void }) {
               setSearchOpen(!searchOpen);
               if (searchOpen) { setSearch(''); setQuery(''); }
             }}>
-            <Search size={14} strokeWidth={1.7} aria-hidden="true" />
+            <ListFilter size={14} strokeWidth={1.7} aria-hidden="true" />
           </button>
           <button type="button" title="新建项目" aria-label="新建项目"
             className={directoryIconButton} onClick={() => { setError(''); setEditor({}); }}>
             <FolderPlus size={15} strokeWidth={1.7} aria-hidden="true" />
           </button>
-          {!onOpen && <Link to="/conversations" className={directoryIconButton} aria-label="查看全部会话" title="查看全部会话">
-            <List size={15} strokeWidth={1.7} aria-hidden="true" />
-          </Link>}
         </div>
       </div>
       {searchOpen && <div className="mb-2 px-1">

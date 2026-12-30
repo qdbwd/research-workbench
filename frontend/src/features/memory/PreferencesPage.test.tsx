@@ -104,8 +104,8 @@ it('shows eligible reader links and preserves pending replace, merge, undo and r
   render(<MemoryRouter><PreferencesPage /></MemoryRouter>);
   const card = (text: string) => within(screen.getByText(text).closest('article')!);
   await screen.findByText('全球用户纠偏');
-  expect(screen.getByRole('link', { name: /学习风格与偏好/ })).toHaveAttribute('href', '/learning-profiles');
-  expect(card('全球用户纠偏').getByRole('link', { name: /自动注入读者画像/ })).toHaveAttribute('href', '/learning-profiles');
+  expect(screen.getByRole('link', { name: /学习风格与偏好/ })).toHaveAttribute('href', '/learning?tab=profiles');
+  expect(card('全球用户纠偏').getByRole('link', { name: /自动注入读者画像/ })).toHaveAttribute('href', '/learning?tab=profiles');
   expect(card('数据库用户纠偏').getByRole('link', { name: /按主题注入读者画像/ })).toBeVisible();
   for (const text of ['系统纠偏', '用户目标', '待确认纠偏']) {
     expect(card(text).queryByRole('link', { name: /注入读者画像/ })).not.toBeInTheDocument();

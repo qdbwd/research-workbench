@@ -43,7 +43,7 @@ it('keeps review actions, pagination, cleanup and selection from attention',asyn
  render(<MemoryRouter><ApplicationActivity conversationIds={[]} version={0}><ActivityRunsPage/></ApplicationActivity></MemoryRouter>)
  await userEvent.click(screen.getByLabelText('运行类型'))
  await userEvent.click(await screen.findByRole('option',{name:'仅后台复盘任务'}))
- expect(await screen.findByRole('link',{name:'深度诊断'})).toHaveAttribute('href','/runs/root/diagnostics')
+ expect(await screen.findByRole('link',{name:'深度诊断'})).toHaveAttribute('href','/runs/root?tab=diagnostics')
  expect(screen.getByText('复盘内容').closest('article')?.querySelector('p.line-clamp-2')).toBeNull()
  expect(screen.queryByRole('button',{name:'展开子任务列表'})).toBeNull()
  expect(screen.getByRole('link',{name:'复盘记录'})).toHaveAttribute('href','/memories?tab=review')

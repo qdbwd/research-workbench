@@ -139,9 +139,9 @@ async function page(draft = false, readonly = false, refresh = vi.fn(), detail =
   );
   await act(async () => {});
 }
-async function system() {
+async function system(tab="integrations") {
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={["/system?tab="+tab]}>
       <SystemPage />
     </MemoryRouter>,
   );
@@ -723,16 +723,16 @@ it.each([
   ['online', '在线', '管理设置 ↓', 'bg-[#eef5f2]'],
 ])('P1-5 %s 摘要语义色和末尾动作链接', async (mode, label, action, color) => {
   stub({ ...status, bridge: { ...bridge, status: mode, online: mode === 'online' } });
-  await system();
-  const link = document.querySelector('a[href="#coding-bridge"]')!;
+  await system("health");
+  const link = document.querySelector('a[href="/system?tab=integrations#coding-bridge"]')!;
   expect(within(link.parentElement!.parentElement!).getByText(label)).toHaveClass(color);
   expect(link.textContent).toBe(action);
   expect(link.parentElement).toHaveClass('text-muted');
 });
 it('P1-5 停用摘要无超链接', async () => {
   stub({ ...status, feature_enabled: false });
-  await system();
-  expect(document.querySelector('a[href="#coding-bridge"]')).toBeNull();
+  await system("health");
+  expect(document.querySelector('a[href="/system?tab=integrations#coding-bridge"]')).toBeNull();
 });
 it('P1-6 关闭补充指示销毁草稿和写错误，重开空白', async () => {
   stub(status, [job], [], true);

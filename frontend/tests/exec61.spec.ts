@@ -67,7 +67,8 @@ test('EXEC-61 归档操作、材料确认、运行记录至系统清理及命令
     await link.click();
     await expect(card).toContainText(activity.token);
     await expect(page.locator('[aria-label="总体状态"] + [aria-label="后台清理异常"]')).toHaveCount(1);
-    await expect(page.locator('#coding-bridge + #external-mcp + [aria-label="备份与恢复"]')).toHaveCount(1);
+    await expect(page.getByRole('tab', {name:/运行与模型健康/,selected:true})).toContainText(/\d+/);
+    await expect(page.getByRole('tab',{name:/备份与恢复/})).toBeVisible();
     await expect(card).not.toContainText('/api/');
     await expect(page.getByText('有会话的后台清理未完成。')).toHaveCount(0);
     await card.evaluate(node => node.scrollIntoView({ block: 'center' }));

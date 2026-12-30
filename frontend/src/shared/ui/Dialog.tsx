@@ -135,6 +135,7 @@ export function Dialog({
         </div>
         {!confirmation && <Button
           type="button"
+          className="max-md:min-h-9 max-md:min-w-9"
           aria-label={`关闭${title}`}
           disabled={busy}
           onClick={onClose}

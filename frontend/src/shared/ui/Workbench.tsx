@@ -1,6 +1,6 @@
-import { useId, useState } from 'react';
+import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { ArrowLeft, CircleHelp } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import { Button } from './Button';
 import { Dialog } from './Dialog';
@@ -45,24 +45,9 @@ export function BackLink({
       ? nav.returnLabel
       : children;
   return (
-    <Link to={target} className={'button button-secondary ' + className}>
+    <Link to={target} className={'button button-secondary max-md:min-h-9 ' + className}>
       <ArrowLeft size={16} aria-hidden="true" /> {label}
     </Link>
-  );
-}
-
-export function HelpHint({ label, children }: { label: string; children: string }) {
-  const id = useId();
-  return (
-    <span className="group relative inline-flex">
-      <button type="button" className="rounded-lg p-1.5 text-control hover:bg-canvas"
-        aria-label={label} aria-describedby={id}>
-        <CircleHelp size={17} />
-      </button>
-      <span id={id} role="tooltip" className="pointer-events-none absolute top-full left-0 z-20 hidden w-[min(260px,calc(100vw_-_156px))] rounded-lg border border-line bg-white p-3 text-left text-xs font-normal text-ink shadow-md group-hover:block group-focus-within:block">
-        {children}
-      </span>
-    </span>
   );
 }
 

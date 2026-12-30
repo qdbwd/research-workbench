@@ -12,6 +12,7 @@ test('system page separates foundation readiness from worker readiness', async (
   const execution = page.getByRole('region', { name: '执行器与队列' });
   await expect(execution).toContainText(/Worker (未启动或已停止|空闲，可接单|正在执行任务)/);
   // 备份记录只读：列出本机命令产生的结果与状态，不提供下载或执行入口。
+  await page.getByRole('tab',{name:/备份与恢复/}).click();
   const backups = page.getByRole('region', { name: '备份与恢复' });
   await expect(backups).toContainText('已校验并有隔离恢复');
   await expect(backups).toContainText('未完成');

@@ -178,7 +178,7 @@ export function ResearchList() {
       {collection.loading && !collection.data.length && <Loading />}
       {!collection.loading && !collection.error && collection.data.length === 0 && (
         <Empty title="暂无研发任务">
-          <Link to="/conversations">打开会话启用研发</Link>
+          <Link to="/?search=1">打开会话启用研发</Link>
         </Empty>
       )}
 

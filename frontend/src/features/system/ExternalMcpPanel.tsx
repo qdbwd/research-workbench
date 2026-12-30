@@ -1,3 +1,4 @@
+import { useLocation } from 'react-router-dom';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Plus, RefreshCw, ShieldCheck, SlidersHorizontal } from 'lucide-react';
 import { Button } from '../../shared/ui/Button';
@@ -25,7 +26,7 @@ export function externalSummary({ data, error }: Resource): {
   action?: string;
 } {
   if (error || (data && !valid(data)))
-    return { tone: 'error', label: '状态读取失败', detail: '请查看下方卡片并重试' };
+    return { tone: 'error', label: '状态读取失败', detail: '请前往「外部接入与策略」重试' };
   if (!data) return { tone: 'idle', label: '检查中', detail: '正在获取接入状态…' };
   if (!data.feature_enabled)
     return {
@@ -192,6 +193,7 @@ export function ExternalMcpPanel({
   }, [version, clearError]);
   const { loading, data, error } = resource;
   const failed = !!error || (!!data && !valid(data));
+  const location = useLocation();
   const ready = !failed && valid(data);
   const locked = write.busy || loading;
   const enabled = data?.feature_enabled;
@@ -202,7 +204,7 @@ export function ExternalMcpPanel({
   useEffect(() => {
     if (location.hash === '#external-mcp')
       document.getElementById('external-mcp')?.scrollIntoView?.();
-  }, []);
+  }, [location.hash, ready]);
   useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(() => setNotice(''), 3500);

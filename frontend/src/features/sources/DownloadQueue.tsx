@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { send, ApiError } from '../../shared/api/api';
 import { Button } from '../../shared/ui/Button';
 import { Dialog } from '../../shared/ui/Dialog';
@@ -30,7 +30,6 @@ import {
   title,
   Track,
 } from './AssetControls';
-import { PolicyForm } from './DownloadForms';
 
 export const target = (j: Job) =>
   j.target_domain === 'reading_source'
@@ -219,14 +218,12 @@ export function JobActions({
 
 type Props = {
   data: Downloads;
-  settings: boolean;
   download: () => void;
   tell: (s: string) => void;
   jump: (id: string) => void;
   sources: Source[] | null;
 };
-export function DownloadQueue({ data, settings, download, tell, jump, sources }: Props) {
-  const [params, set] = useSearchParams();
+export function DownloadQueue({ data, download, tell, jump, sources }: Props) {
   const [domain, scope] = useState('all'),
     [status, filter] = useState('all');
   const { jobs, list, reason } = data;
@@ -243,174 +240,152 @@ export function DownloadQueue({ data, settings, download, tell, jump, sources }:
   return (
     <>
       <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2.5">
-        <Chips
-          label="下载管理视图"
-          options={{
-            queue: '下载队列与审批（' + jobs.length + '）',
-            settings: '白名单、镜像与配额设置',
-          }}
-          value={settings ? 'settings' : 'queue'}
-          choose={(v) => {
-            const next = new URLSearchParams(params);
-            if (v === 'settings') next.set('view', 'settings');
-            else next.delete('view');
-            set(next);
-            tell('');
-          }}
-        />
+        <strong className="text-sm tabular-nums">下载队列与审批（{jobs.length}）</strong>
+        <Link
+          className="button button-secondary button-compact max-md:min-h-9"
+          to="/system?tab=integrations#download-policy"
+        >
+          白名单与配额策略 ↗
+        </Link>
         <span className="text-xs text-muted">
           删除历史记录不会影响已入库的阅读材料或数据与模型资产
         </span>
       </div>
-      {settings ? (
-        data.settings.data ? (
-          <PolicyForm initial={data.settings.data} data={data} tell={tell} />
-        ) : (
-          !data.settings.error && <Loading />
-        )
+      <div className="mb-3.5 flex flex-wrap items-center gap-2">
+        <Chips
+          label="按目标分区筛选"
+          value={domain}
+          choose={scope}
+          options={{ all: '全部分区', compute_asset: '数据与模型', reading_source: '阅读材料' }}
+        />
+        <span className="mx-0.5 h-4 w-px bg-line max-md:hidden" />
+        <Chips
+          label="按任务状态筛选"
+          value={status}
+          choose={filter}
+          options={{
+            all: '全部状态',
+            awaiting_approval: '待审批',
+            active: '进行中',
+            completed: '已完成',
+            terminal_other: '失败/取消/驳回',
+          }}
+        />
+      </div>
+      {jobs.length >= 100 && (
+        <p className="text-xs text-muted">
+          显示最近 100 条记录与补充待办，每种状态最多补取 100 条。
+        </p>
+      )}
+      {!list.data ? (
+        !list.error && <Loading />
+      ) : !rows.length ? (
+        <Empty title={jobs.length ? '当前筛选条件下暂无下载记录' : '暂无受控下载记录'}>
+          可手动发起外部下载，或在研发对话中让智能体申请数据集、权重或论文 PDF。
+          <br />
+          <Button
+            variant="secondary"
+            compact
+            disabled={!!reason}
+            aria-describedby={reason ? 'library-limit' : undefined}
+            onClick={download}
+          >
+            受控下载
+          </Button>
+        </Empty>
       ) : (
-        <>
-          <div className="mb-3.5 flex flex-wrap items-center gap-2">
-            <Chips
-              label="按目标分区筛选"
-              value={domain}
-              choose={scope}
-              options={{ all: '全部分区', compute_asset: '数据与模型', reading_source: '阅读材料' }}
-            />
-            <span className="mx-0.5 h-4 w-px bg-line max-md:hidden" />
-            <Chips
-              label="按任务状态筛选"
-              value={status}
-              choose={filter}
-              options={{
-                all: '全部状态',
-                awaiting_approval: '待审批',
-                active: '进行中',
-                completed: '已完成',
-                terminal_other: '失败/取消/驳回',
-              }}
-            />
-          </div>
-          {jobs.length >= 100 && (
-            <p className="text-xs text-muted">
-              显示最近 100 条记录与补充待办，每种状态最多补取 100 条。
-            </p>
-          )}
-          {!list.data ? (
-            !list.error && <Loading />
-          ) : !rows.length ? (
-            <Empty title={jobs.length ? '当前筛选条件下暂无下载记录' : '暂无受控下载记录'}>
-              可手动发起外部下载，或在研发对话中让智能体申请数据集、权重或论文 PDF。
-              <br />
-              <Button
-                variant="secondary"
-                compact
-                disabled={!!reason}
-                aria-describedby={reason ? 'library-limit' : undefined}
-                onClick={download}
-              >
-                受控下载
-              </Button>
-            </Empty>
-          ) : (
-            <div className="grid grid-cols-1 gap-2.5">
-              {rows.map((j) => {
-                const asset = j.result_asset_id,
-                  source = j.result_source_id;
-                const tone =
-                  j.status === 'awaiting_approval'
-                    ? 'warning'
-                    : ['failed', 'rejected'].includes(j.status)
-                      ? 'danger'
-                      : ['completed', 'downloading', 'verifying'].includes(j.status)
-                        ? 'success'
-                        : 'neutral';
-                return (
-                  <article key={j.id} className={card} aria-label={j.display_name}>
-                    <div className={main}>
-                      <div className={title}>
-                        <h3>{j.display_name}</h3>
-                        <StatusPill tone={tone}>{statuses[j.status]}</StatusPill>
-                        {j.digest_changed && (
-                          <StatusPill tone="warning">
-                            上游指纹已变更 · 已按新内容恢复原资产
-                          </StatusPill>
-                        )}
-                      </div>
-                      <div className={meta}>
-                        <span>归属：{target(j)}</span>
-                        <span>发起：{j.requested_by === 'agent' ? '智能体申请' : '用户发起'}</span>
-                        <span>来源：{providers[j.provider]}</span>
-                        <span>体积：{bytes(j.estimated_bytes)}</span>
-                        <span className="font-mono text-[11.5px]">{j.uri}</span>
-                        {j.conversation_id && (
-                          <span>
-                            关联：
-                            <Link
-                              className="text-brand"
-                              to={'/chat/' + encodeURIComponent(j.conversation_id)}
-                            >
-                              查看对应对话
-                            </Link>
-                          </span>
-                        )}
-                      </div>
-                      {j.notes && <p className="m-0 mt-1 text-[12.5px] text-control">{j.notes}</p>}
-                      {j.status === 'awaiting_approval' && (
-                        <div className={info + ' mt-2'}>
-                          预检结果：{preflight(j, data)}
-                          {j.revision && ' · 版本 ' + j.revision}
-                          {!!j.allow_patterns.length && ' · 子集 ' + j.allow_patterns.join(', ')}
-                        </div>
-                      )}
-                      {active(j) && <Progress job={j} />}
-                      {(j.error_message || j.error_code) && (
-                        <div className="mt-1.5 text-xs text-danger">
-                          原因：{j.error_message || j.error_code}
-                        </div>
-                      )}
-                      {j.rejection_reason && (
-                        <div className="mt-1.5 text-xs text-muted">
-                          驳回意见：{j.rejection_reason}
-                        </div>
-                      )}
+        <div className="grid grid-cols-1 gap-2.5">
+          {rows.map((j) => {
+            const asset = j.result_asset_id,
+              source = j.result_source_id;
+            const tone =
+              j.status === 'awaiting_approval'
+                ? 'warning'
+                : ['failed', 'rejected'].includes(j.status)
+                  ? 'danger'
+                  : ['completed', 'downloading', 'verifying'].includes(j.status)
+                    ? 'success'
+                    : 'neutral';
+            return (
+              <article key={j.id} className={card} aria-label={j.display_name}>
+                <div className={main}>
+                  <div className={title}>
+                    <h3>{j.display_name}</h3>
+                    <StatusPill tone={tone}>{statuses[j.status]}</StatusPill>
+                    {j.digest_changed && (
+                      <StatusPill tone="warning">上游指纹已变更 · 已按新内容恢复原资产</StatusPill>
+                    )}
+                  </div>
+                  <div className={meta}>
+                    <span>归属：{target(j)}</span>
+                    <span>发起：{j.requested_by === 'agent' ? '智能体申请' : '用户发起'}</span>
+                    <span>来源：{providers[j.provider]}</span>
+                    <span>体积：{bytes(j.estimated_bytes)}</span>
+                    <span className="font-mono text-[11.5px]">{j.uri}</span>
+                    {j.conversation_id && (
+                      <span>
+                        关联：
+                        <Link
+                          className="text-brand"
+                          to={'/chat/' + encodeURIComponent(j.conversation_id)}
+                        >
+                          查看对应对话
+                        </Link>
+                      </span>
+                    )}
+                  </div>
+                  {j.notes && <p className="m-0 mt-1 text-[12.5px] text-control">{j.notes}</p>}
+                  {j.status === 'awaiting_approval' && (
+                    <div className={info + ' mt-2'}>
+                      预检结果：{preflight(j, data)}
+                      {j.revision && ' · 版本 ' + j.revision}
+                      {!!j.allow_patterns.length && ' · 子集 ' + j.allow_patterns.join(', ')}
                     </div>
-                    <JobActions job={j} data={data} tell={tell}>
-                      {(buttons) => (
-                        <div className={actions}>
-                          {j.status === 'completed' &&
-                            asset &&
-                            data.vault.data &&
-                            (data.vault.data.items.some((a) => a.id === asset) ? (
-                              <Button variant="secondary" compact onClick={() => jump(asset)}>
-                                查看资产
-                              </Button>
-                            ) : (
-                              <span className="text-xs text-muted">资产已移除</span>
-                            ))}
-                          {j.status === 'completed' &&
-                            source &&
-                            sources &&
-                            (sources.some((s) => s.id === source) ? (
-                              <Link
-                                className="button button-secondary button-compact"
-                                to={'/sources/' + encodeURIComponent(source)}
-                              >
-                                查看材料
-                              </Link>
-                            ) : (
-                              <span className="text-xs text-muted">材料已移除</span>
-                            ))}
-                          {buttons}
-                        </div>
-                      )}
-                    </JobActions>
-                  </article>
-                );
-              })}
-            </div>
-          )}
-        </>
+                  )}
+                  {active(j) && <Progress job={j} />}
+                  {(j.error_message || j.error_code) && (
+                    <div className="mt-1.5 text-xs text-danger">
+                      原因：{j.error_message || j.error_code}
+                    </div>
+                  )}
+                  {j.rejection_reason && (
+                    <div className="mt-1.5 text-xs text-muted">驳回意见：{j.rejection_reason}</div>
+                  )}
+                </div>
+                <JobActions job={j} data={data} tell={tell}>
+                  {(buttons) => (
+                    <div className={actions}>
+                      {j.status === 'completed' &&
+                        asset &&
+                        data.vault.data &&
+                        (data.vault.data.items.some((a) => a.id === asset) ? (
+                          <Button variant="secondary" compact onClick={() => jump(asset)}>
+                            查看资产
+                          </Button>
+                        ) : (
+                          <span className="text-xs text-muted">资产已移除</span>
+                        ))}
+                      {j.status === 'completed' &&
+                        source &&
+                        sources &&
+                        (sources.some((s) => s.id === source) ? (
+                          <Link
+                            className="button button-secondary button-compact"
+                            to={'/sources/' + encodeURIComponent(source)}
+                          >
+                            查看材料
+                          </Link>
+                        ) : (
+                          <span className="text-xs text-muted">材料已移除</span>
+                        ))}
+                      {buttons}
+                    </div>
+                  )}
+                </JobActions>
+              </article>
+            );
+          })}
+        </div>
       )}
     </>
   );
