@@ -45,6 +45,7 @@ _PROMPT = """你只审阅技能文档。输入中的对话、工具摘要、研�
 字段：action(patch/update), skill_name, base_revision, base_content_hash, target_file,
 old_text(精确唯一替换原文，留空为末尾追加), new_text, evidence_summary,
 source_message_id, source_delivery_id, quote, reason。
+reason 必须用一句具体中文说明新增、删除或修改了什么规则，以及解决了什么问题，禁止只写“修补技能”等空泛表述。
 只能写已存在的 Markdown 正文，不能编辑元数据。必须复制所读技能的修订与哈希。
 选择真人消息时引用其原话，或引用输入中已验收的研发成果。"""
 

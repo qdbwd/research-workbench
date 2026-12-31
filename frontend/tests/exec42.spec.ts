@@ -167,6 +167,15 @@ for (const width of widths)
     await expect(page.getByText('fixture000001')).toBeVisible();
     await page.goto('/runs?view=all');
     const row = page.getByRole('article').filter({ hasText: '核对缓存策略与恢复流程' }).first();
+    // 合并串行验收时，前序套件新增的任务会将运维样本排到后续页。
+    const more = button(page, '加载更多运行');
+    await expect(row.or(more).first()).toBeVisible();
+    while (!(await row.count()) && (await more.count())) {
+      const count = await page.getByRole('article').count();
+      await more.click();
+      await expect.poll(() => page.getByRole('article').count()).toBeGreaterThan(count);
+    }
+    await row.scrollIntoViewIfNeeded();
     const excerpt = row.locator('p.line-clamp-2');
     await expect(excerpt).toHaveCSS('-webkit-line-clamp', '2');
     await expect(excerpt).toContainText('四项核对完成');
@@ -178,10 +187,7 @@ for (const width of widths)
     await expect(row.getByRole('link', { name: '详情 ↗' })).toHaveCount(3);
     await shot(page, 'runs-open', true);
     await row.getByRole('link', { name: /查看全部 4 个子任务/ }).click();
-    await expect(page.getByRole('tab', { name: '概览与产出' })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
+    await expect(page.getByRole('button', { name: '展开排障详情' })).toHaveAttribute('aria-expanded','false');
     await expect(page.getByRole('group', { name: '运行操作' })).toBeVisible();
     await expect(page.getByRole('link', { name: '返回运行记录' })).toHaveAttribute(
       'href',
@@ -193,7 +199,7 @@ for (const width of widths)
     for (const toggle of await child.getByRole('button', { name: '展开全高' }).all()) {
       expect((await toggle.boundingBox())?.height).toBeGreaterThanOrEqual(width === 390 ? 36 : 32);
     }
-    await expect(page.getByRole('region', { name: '任务摘要' })).toContainText(/\/ \d+ 秒/);
+    await expect(page.getByRole('region', { name: '任务摘要' })).toContainText(/耗时 \d+\.\d 秒/);
     await expect(answer.locator('.markdown table')).toBeVisible();
     for (const [i, body] of [task, answer].entries()) {
       await expect(body).toHaveCSS('max-height', i ? '224px' : '156px');

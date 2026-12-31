@@ -23,13 +23,16 @@ it('distinguishes an empty run type filter from an empty view', async () => {
   render(<MemoryRouter><ApplicationActivity conversationIds={[]} version={0}>
     <ActivityRunsPage />
   </ApplicationActivity></MemoryRouter>);
-  expect(await screen.findByText('暂无待处理任务')).toBeVisible();
+  expect(await screen.findByText('暂无运行记录')).toBeVisible();
+  expect(screen.getByRole('button', { name: '全部 0' })).toHaveAttribute('aria-pressed', 'true');
+  await userEvent.click(screen.getByRole('button', { name: '需确认 0' }));
+  expect(await screen.findByText('暂无需人工确认的任务')).toBeVisible();
   await userEvent.click(screen.getByLabelText('运行类型'));
   await userEvent.click(await screen.findByRole('option', { name: '仅后台复盘任务' }));
   expect(await screen.findByText('暂无匹配记录')).toBeVisible();
   await userEvent.click(screen.getByLabelText('运行类型'));
   await userEvent.click(await screen.findByRole('option', { name: '全部运行类型' }));
-  expect(await screen.findByText('暂无全部任务')).toBeVisible();
+  expect(await screen.findByText('暂无运行记录')).toBeVisible();
 });
 
 it('keeps review actions, pagination, cleanup and selection from attention',async()=>{
@@ -43,15 +46,16 @@ it('keeps review actions, pagination, cleanup and selection from attention',asyn
  render(<MemoryRouter><ApplicationActivity conversationIds={[]} version={0}><ActivityRunsPage/></ApplicationActivity></MemoryRouter>)
  await userEvent.click(screen.getByLabelText('运行类型'))
  await userEvent.click(await screen.findByRole('option',{name:'仅后台复盘任务'}))
- expect(await screen.findByRole('link',{name:'深度诊断'})).toHaveAttribute('href','/runs/root?tab=diagnostics')
+ expect(await screen.findByRole('link',{name:'查看详情'})).toHaveAttribute('href','/runs/root')
  expect(screen.getByText('复盘内容').closest('article')?.querySelector('p.line-clamp-2')).toBeNull()
  expect(screen.queryByRole('button',{name:'展开子任务列表'})).toBeNull()
  expect(screen.getByRole('link',{name:'复盘记录'})).toHaveAttribute('href','/memories?tab=review')
- expect(screen.getByRole('button',{name:'全部 2'})).toHaveAttribute('aria-pressed','true')
+ expect(screen.queryByRole('button',{name:/^(进行中|需确认|全部) \d/})).toBeNull()
+ expect(screen.getByRole('button',{name:'全部'})).toHaveAttribute('aria-pressed','true')
  expect(screen.getByText('复盘内容').closest('article')?.querySelectorAll('.button:not(.button-secondary,.button-quiet,.button-danger)')).toHaveLength(0)
  await userEvent.click(screen.getByRole('button',{name:'加载更多运行'}))
  expect(requests.mock.calls.some(([url])=>url.endsWith('cursor=more'))).toBe(true)
- await userEvent.click(screen.getByRole('button',{name:'清理已结束旧记录'}))
+ await userEvent.click(screen.getByRole('button',{name:'清理旧记录'}))
  expect(await screen.findByRole('dialog')).toBeVisible()
 })
 
@@ -80,10 +84,10 @@ it('acknowledges only the displayed version and leaves a newer result unread wit
   expect(writes[0][1]?.body).toBe('{"version":1}');
   expect(screen.getByRole('button', { name: '标为已读' })).toBeInTheDocument();
   expect(screen.getByText('执行结果待核对')).toBeInTheDocument();
-  expect(screen.getByRole('link', { name: '查看并处理 →' })).toHaveAttribute('href', '/runs/root');
+  expect(screen.getByRole('link', { name: '查看详情' })).toHaveAttribute('href', '/runs/root');
 });
 
-it('keeps all four views reachable and paginates management notices beyond the compact global summary', async () => {
+it('keeps three views reachable and paginates management notices beyond the compact global summary', async () => {
   const notice = { id: 'notice', kind: 'mcp', status: 'failed', attention: true, label: '最近操作', href: '/mcp?operation=notice' };
   const requests = vi.fn(async (url: string) => {
     if (url.startsWith('/api/activity?')) return Response.json({ revision: 1, checked_at: '', conversations: {},
@@ -95,11 +99,12 @@ it('keeps all four views reachable and paginates management notices beyond the c
   });
   vi.stubGlobal('fetch', requests);
   render(<MemoryRouter><ApplicationActivity conversationIds={[]} version={0}><ActivityRunsPage /></ApplicationActivity></MemoryRouter>);
+  await userEvent.click(await screen.findByRole('button', {name:'需确认 0'}));
   await userEvent.click(await screen.findByRole('button', { name: '查看全部后台操作' }));
   await userEvent.click(await screen.findByRole('button', { name: '加载更多工具服务操作' }));
   const old = await screen.findByText('更早的失败');
-  expect(within(old.parentElement!).getByRole('link')).toHaveAttribute('href', '/mcp?operation=older');
+  expect(within(old.parentElement!).getByRole('link', { name: '前往处理 →' })).toHaveAttribute('href', '/mcp?operation=older');
   expect(screen.getByText('最近操作')).toBeInTheDocument();
-  for (const label of ['进行中 1', '新结果 0', '全部 1']) await userEvent.click(screen.getByRole('button', { name: label }));
+  for (const label of ['进行中 1', '需确认 0', '全部 1']) await userEvent.click(screen.getByRole('button', { name: label }));
   await waitFor(() => expect(requests.mock.calls.some(([url]) => url === '/api/activity/runs?view=all')).toBe(true));
 });

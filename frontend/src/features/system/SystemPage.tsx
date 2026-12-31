@@ -252,7 +252,7 @@ export function SystemPage() {
   const summary = bridgeSummary(coding.data, coding.error);
   const guide = useFeatureGuide('使用说明', {
     purpose:
-      '查看数据库、Redis、后台队列与执行器心跳等运行健康状态与近期备份核验记录，管理本机编码连接器与工作台外部接入服务。在运行记录中查看待处理事项。',
+      '查看数据库、Redis、后台队列与执行器心跳等运行健康状态与近期备份核验记录，管理本机编码连接器与工作台外部接入服务。在运行记录中查看需确认的任务。',
     steps: [
       '健康页每 5 秒检查基础依赖、队列、连接器与备份。接入页只轮询连接器，备份页只轮询备份。模型稳定性与外部接入服务只在打开页面、切换时间窗、重新检查、写操作或重试时更新。',
       '服务重启后中断的后台任务不会自动重跑，请前往「运行记录」按需手动恢复。',
@@ -313,6 +313,7 @@ export function SystemPage() {
           className="max-md:min-h-9"
           onClick={() => {
             if (tab === 'runs') {
+              // 嵌入列表只保留此刷新入口，同时复位分页并更新计数。
               refreshRuns((v) => v + 1);
               activity.refresh();
               return;

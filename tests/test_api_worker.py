@@ -444,3 +444,17 @@ def test_legacy_auxiliary_default_retry_does_not_rewrite_history(client, service
     assert client.post(url, json={**body, "knowledge_only": True}).status_code == 409
     assert client.post(url, json={**body, "auxiliary": True}).status_code == 422
     assert services.gateway.ledger.records() == []
+
+def test_run_detail_total_tokens_extends_only_model_usage(client, services):
+    _, run, _ = enqueue(client)
+    ledger = services.gateway.ledger
+    root = run["id"]
+    for total in (None, 123):
+        if total is not None:
+            call = ledger.reserve(root, "child", "agent", [], root_limit=40)
+            ledger.finish(call, response={}, usage={"total_tokens": total})
+        response = client.get(f"/api/runs/{root}")
+        assert response.is_success
+        assert set(response.json()) == {*services.jobs.get_run(root), "model_usage"}
+        assert set(ledger.summary(root)) == {"root_used", "root_limit"}
+        assert response.json()["model_usage"] == {**ledger.summary(root), "total_tokens": total}

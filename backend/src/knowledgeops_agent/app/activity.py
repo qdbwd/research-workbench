@@ -72,22 +72,21 @@ class ApplicationActivity:
     def __init__(self, sessions):
         self.sessions = sessions
 
-    @staticmethod
-    def _query():
+    @classmethod
+    def _query(cls):
         member = aliased(Run)
         flags = select(
             member.root_id.label("root_id"),
-            func.bool_or(member.status.in_(["paused", "waiting_input", "failed", "budget_exhausted", "interrupted"])).label("attention"),
-            func.bool_or(member.status.in_(["paused", "waiting_input", "interrupted"])).label("blocking"),
+            # 聚合与原因展示共用条件，历史失败只参与会话未读提示。
+            func.bool_or(or_(*cls._reason_conditions(member).values())).label("blocking"),
             func.bool_or(member.status.in_(["queued", "running", "waiting_children"])).label("active"),
         ).group_by(member.root_id).subquery()
-        attention = and_(Run.lifecycle_state == "active", Run.status.not_in(["completed", "cancelled"]), flags.c.attention.is_(True))
         blocking = and_(Run.lifecycle_state == "active", Run.status.not_in(["completed", "cancelled"]), flags.c.blocking.is_(True))
         active = and_(Run.lifecycle_state == "active", Run.status.not_in(["completed", "cancelled"]), flags.c.active.is_(True))
         unread = Run.result_version > func.coalesce(RunReadReceipt.version, 0)
         query = visible_runs(select(Run).join(flags, flags.c.root_id == Run.id).outerjoin(RunReadReceipt, RunReadReceipt.run_id == Run.id)).where(
             Run.parent_id.is_(None), Run.user_deleted_at.is_(None))
-        return query, {"attention": attention, "active": active, "unread": unread}, blocking
+        return query, {"attention": blocking, "active": active, "unread": unread}, blocking
 
     @staticmethod
     def _bounded(session):
@@ -214,15 +213,13 @@ class ApplicationActivity:
             return {"items": items, "next_cursor": next_cursor}
 
     @staticmethod
-    def _reason_conditions():
-        kind = func.coalesce(Run.outcome["kind"].astext, "")
+    def _reason_conditions(run=Run):
+        kind = func.coalesce(run.outcome["kind"].astext, "")
         return {
-            "approval": and_(Run.status == "interrupted", kind == "waiting_approval"),
-            "unknown": and_(Run.status == "interrupted", kind == "execution_unknown"),
-            "input": or_(Run.status == "waiting_input", and_(Run.status == "interrupted", kind == "waiting_input")),
-            "paused": Run.status == "paused",
-            "recovery": or_(Run.status.in_(["failed", "budget_exhausted"]),
-                and_(Run.status == "interrupted", kind.not_in(["waiting_approval", "execution_unknown", "waiting_input"]))),
+            "approval": and_(run.status == "interrupted", kind == "waiting_approval"),
+            "unknown": and_(run.status == "interrupted", kind == "execution_unknown"),
+            "input": or_(run.status == "waiting_input", and_(run.status == "interrupted", kind == "waiting_input")),
+            "paused": run.status == "paused",
         }
 
     def mark_read(self, root_id, version, *, preserve_manual_unread=False):

@@ -24,6 +24,7 @@ export type Budgets = {
 };
 export type Usage = {
   root_used: number;
+  total_tokens?: number | null;
   root_limit: number | null;
 };
 export type RunOutputCounts = {

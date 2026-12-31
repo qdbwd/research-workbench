@@ -187,11 +187,13 @@ it('saves only changed global flags and refreshes the saved preview', async () =
   const global = within(screen.getByRole('dialog', { name: '全局工具开关' }));
   await userEvent.click(global.getByRole('checkbox', { name: /read_source/ }));
   await userEvent.click(global.getByRole('button', { name: '完成' }));
+  expect(form.getByText('有未保存修改')).toBeVisible();
   await userEvent.click(form.getByRole('button', { name: '保存工具配置' }));
   await waitFor(() =>
     expect(sent).toEqual([{ expected_revision: 0, enabled: { 'builtin:read_source': false } }]),
   );
-  await screen.findByText('当前配置修订 1');
+  await waitFor(() => expect(screen.queryByText(/有未保存修改/)).toBeNull());
+  expect(screen.queryByText(/当前配置修订/)).toBeNull();
   await userEvent.click(screen.getByRole('button', { name: '查看有效工具' }));
   expect(
     await within(screen.getByRole('dialog', { name: '主智能体的有效工具' })).findByText(
@@ -211,7 +213,8 @@ it('distinguishes default inheritance, explicit empty selection and selected gro
   await waitFor(() =>
     expect(sent[0]).toEqual({ expected_revision: 0, main_tools: [], main_tool_groups: [] }),
   );
-  await screen.findByText('当前配置修订 1');
+  await waitFor(() => expect(screen.queryByText(/有未保存修改/)).toBeNull());
+  expect(screen.queryByText(/当前配置修订/)).toBeNull();
   form = within(screen.getByRole('form', { name: '工具策略配置' }));
   await userEvent.click(form.getByRole('button', { name: '配置选择' }));
   await userEvent.click(form.getByRole('button', { name: '选择工具组' }));
@@ -222,7 +225,8 @@ it('distinguishes default inheritance, explicit empty selection and selected gro
   await waitFor(() =>
     expect(sent[1]).toEqual({ expected_revision: 1, main_tool_groups: ['materials_read'] }),
   );
-  await screen.findByText('当前配置修订 2');
+  await waitFor(() => expect(screen.queryByText(/有未保存修改/)).toBeNull());
+  expect(screen.queryByText(/当前配置修订/)).toBeNull();
   form = within(screen.getByRole('form', { name: '工具策略配置' }));
   await userEvent.click(form.getByRole('button', { name: '配置选择' }));
   await userEvent.click(form.getByRole('checkbox', { name: '继承全局默认本地工具选择' }));
@@ -255,7 +259,8 @@ it('retains local edits on conflict and reloads only when explicitly discarded',
   expect(sent).toHaveLength(1);
   await userEvent.click(screen.getByRole('button', { name: '完成' }));
   await userEvent.click(form.getByRole('button', { name: '放弃本地修改并刷新' }));
-  await screen.findByText('当前配置修订 1');
+  await waitFor(() => expect(screen.queryByText(/有未保存修改/)).toBeNull());
+  expect(screen.queryByText(/当前配置修订/)).toBeNull();
   form = within(screen.getByRole('form', { name: '工具策略配置' }));
   await userEvent.click(form.getByRole('button', { name: '管理全部工具' }));
   expect(

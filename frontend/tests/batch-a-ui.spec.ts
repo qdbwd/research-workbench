@@ -61,22 +61,23 @@ test('evolution scroll panel, diff and protected cleanup follow the approved int
   await expect(panel.getByText('仅已结束且无待审核变更的任务可删除')).toBeVisible();
 });
 
-test('diagnostics collapses simple runs and shows translated events, adjacent durations and payload', async ({ page }) => {
+test('legacy diagnostics shows models and preserves event intervals and payload via export', async ({ page }) => {
   const fixture = await seed(page);
   await page.goto(`/runs/${fixture.run_id}/diagnostics`);
-  const toggle = page.getByRole('button', { name: '展开事件流（3 条）' });
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByRole('button', {name:'收起排障详情'})).toHaveAttribute('aria-expanded','true');
   await expect(page.getByRole('button', { name: /查看第 1 次模型请求/ })).toBeVisible();
-  await toggle.click();
-  await expect(page.getByText('入队排队')).toBeVisible();
-  await expect(page.getByText(/^\+0\.1s/)).toBeVisible();
-  await expect(page.getByText(/^\+9\.0s/)).toBeVisible();
+  await expect(page.getByText(/底层事件流|展开事件流/)).toHaveCount(0);
+  const exported = await (await page.request.get('/api/runs/'+fixture.run_id+'/export')).json();
+  expect(exported.events).toHaveLength(3);
+  const [queued,started,finished] = exported.events;
+  expect(started).toMatchObject({kind:'started',data:{status:'running'}});
+  expect(Date.parse(started.created_at)-Date.parse(queued.created_at)).toBe(120);
+  expect(Date.parse(finished.created_at)-Date.parse(started.created_at)).toBe(9000);
   await saveLayout(page, 'diagnostics');
   await saveLayout(page, 'diagnostics', 390);
-  await page.getByRole('button', { name: '查看事件 #2 载荷' }).click();
-  const payload = page.getByRole('dialog', { name: '事件 #2 原始载荷' });
-  await expect(payload).toContainText('"kind": "started"');
-  await expect(payload).toContainText('"status": "running"');
+  await page.getByRole('button', {name:/查看第 1 次模型请求/}).click();
+  const payload = page.getByRole('dialog', {name:/模型调用 #1/});
+  await expect(payload).toContainText('固定复盘证据');
   await page.keyboard.press('Escape');
   await expect(payload).toHaveCount(0);
   await page.goto(`/runs/${fixture.run_id}`);
@@ -138,7 +139,7 @@ test('run type filter and both safe cleanup previews use real eligible and prote
   await expect(page.getByRole('link', { name: '复盘记录' }).first()).toBeVisible();
   await expect(page.getByText('整理共享预算规则，先预览')).toHaveCount(0);
   await saveLayout(page, 'runs');
-  await page.getByRole('button', { name: '清理已结束旧记录' }).click();
+  await page.getByRole('button', { name: '清理旧记录' }).click();
   const cleanup = page.getByRole('dialog', { name: '清理已结束的旧运行记录' });
   await expect(cleanup.getByRole('status')).toContainText('本次预计清理');
   await cleanup.getByRole('radio', { name: /仅清理已结束的后台复盘运行/ }).check();
@@ -176,7 +177,7 @@ test('MCP permissions retain the chosen revision and effective tools filter thro
   await saveLayout(page, 'mcp');
   await page.goto('/tools');
   await page.getByRole('button', { name: '查看有效工具' }).click();
-  const tools = page.getByRole('dialog', { name: '主 Agent 的有效工具' });
+  const tools = page.getByRole('dialog', { name: '主智能体的有效工具' });
   await tools.getByRole('combobox', { name: '可用状态' }).click();
   await tools.getByRole('option', { name: '不可用', exact: true }).click();
   await expect(tools.getByRole('combobox', { name: '可用状态' })).toContainText('不可用');

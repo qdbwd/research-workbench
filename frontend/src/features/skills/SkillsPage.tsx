@@ -220,7 +220,6 @@ export function SkillsPage() {
                 <StatusPill tone={skill.archived_at ? 'neutral' : !skill.available ? 'warning' : skill.enabled ? 'success' : 'neutral'}>
                   {skill.archived_at ? '已归档' : !skill.available ? '不可用' : skill.enabled ? '已启用' : '已停用'}
                 </StatusPill>
-                <span className="text-xs text-muted tabular-nums">· 修订 {skill.revision}</span>
                 <ProtectionBadge level={skill.protection_level} />
               </div>
               <p className="m-0 mt-1 text-[12.5px] text-muted [overflow-wrap:anywhere]">

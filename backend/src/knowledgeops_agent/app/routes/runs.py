@@ -117,7 +117,11 @@ def runs_page(
 def run(run_id: str, request: Request):
     dependencies = svc(request)
     result = dependencies.jobs.get_run(run_id)
-    result["model_usage"] = dependencies.gateway.ledger.summary(result["root_id"])
+    ledger = dependencies.gateway.ledger
+    result["model_usage"] = {
+        **ledger.summary(result["root_id"]),
+        "total_tokens": ledger.total_tokens(result["root_id"]),
+    }
     return result
 
 

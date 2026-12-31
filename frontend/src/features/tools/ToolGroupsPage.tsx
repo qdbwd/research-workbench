@@ -226,11 +226,10 @@ function GroupEditor({
           {impact.affected.map((row) => (
             <article key={row.id} className="border-t border-line py-3 last:pb-0">
               <strong className="text-sm">{row.name}</strong>
-              <span className="ml-2 text-xs text-muted">当前修订 {row.revision}</span>
               {row.added.length > 0 && <p className="my-1 text-sm">新增：{names(row.added)}</p>}
               {row.removed.length > 0 && <p className="my-1 text-sm">移除：{names(row.removed)}</p>}
               {!row.added.length && !row.removed.length && (
-                <p className="my-1 text-sm text-muted">工具清单不变，保存配置新修订。</p>
+                <p className="my-1 text-sm text-muted">工具清单不变，保存后同步更新配置。</p>
               )}
             </article>
           ))}

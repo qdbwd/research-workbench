@@ -35,7 +35,7 @@ export function RuntimeResources({
   unavailable?: string;
 }) {
   return (
-    <section className="min-w-0 rounded-xl border border-line bg-white p-4 text-xs [overflow-wrap:anywhere]">
+    <section className="min-w-0 text-xs [overflow-wrap:anywhere]">
       <h2 className="mt-0 mb-3 text-sm font-semibold">本次运行依据</h2>
       {unavailable ? <p className="m-0 text-muted">{unavailable}</p> : <>
       {!resources ? (
@@ -63,14 +63,14 @@ export function RuntimeResources({
                 ))}
             </ul>
             <p className="muted text-muted">
-              已装载目录不代表已使用某项技能；实际读取见下方事件中的 skill_read 记录。
+              目录列出可用技能，实际读取情况可在导出的诊断 JSON 中核对。
             </p>
             <h3>冻结时有效的偏好</h3>
             {resources.content.preferences.length ? (
               <ul>
                 {resources.content.preferences.map((item) => (
                   <li key={item.id}>
-                    {item.content} · 修订 {item.revision}
+                    {item.content}
                     {item.topic && ` · 主题：${item.topic}`}
                   </li>
                 ))}
@@ -83,7 +83,7 @@ export function RuntimeResources({
               <ul>
                 {resources.content.mcp.map((item) => (
                   <li key={item.id}>
-                    {item.name} · 修订 {item.revision} ·{' '}
+                    {item.name} ·{' '}
                     {item.tools.filter((tool) => tool.permission !== 'deny').length} 个已许可工具
                   </li>
                 ))}

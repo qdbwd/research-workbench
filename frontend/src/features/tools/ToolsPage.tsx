@@ -6,6 +6,7 @@ import { Button } from '../../shared/ui/Button';
 import { ErrorBox, Loading, PageTitle } from '../../shared/ui/components';
 import { useFeatureGuide } from '../../shared/ui/FeatureGuide';
 import { Dialog, DialogSteps } from '../../shared/ui/Dialog';
+import { StatusPill } from '../../shared/ui/StatusPill';
 import { SettingsRow } from '../../shared/ui/SettingsRow';
 import { BrowserSettingsRow } from './BrowserSettingsDialog';
 import { AgentSettingsTabs } from './AgentSettingsTabs';
@@ -117,9 +118,7 @@ function PolicyEditor({
       <section className="rounded-xl border border-line bg-white" aria-label="内置工具">
         <header className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
           <h2 className="m-0 text-base font-semibold">工具配置</h2>
-          <p className="m-0 text-xs text-muted">
-            当前配置修订 {saved.revision}{changed ? ' · 有未保存修改' : ''}
-          </p>
+          {changed && <StatusPill tone="warning">有未保存修改</StatusPill>}
         </header>
         <BrowserSettingsRow />
         <SettingsRow title="全局工具开关" description={`已启用 ${local.filter((tool) => draft.enabled[tool.id]).length} 项工具 · 适用于主智能体和子智能体`}

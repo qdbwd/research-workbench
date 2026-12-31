@@ -45,7 +45,7 @@ export type Receipt = {
   result?: { error?: string; source_id?: string; source_version_id?: string };
 };
 
-/** 表单持有显示修订号；服务器拒绝旧页面覆盖新配置。连接测试与许可分开。 */
+/** 表单持有读取时的修订号；服务器拒绝旧页面覆盖新配置。连接测试与许可分开。 */
 function ConnectionCard({ row, changed }: { row: Connection; changed: () => void }) {
   const [editing, setEditing] = useState(false);
   const [credentials, setCredentials] = useState(false);
@@ -80,9 +80,7 @@ function ConnectionCard({ row, changed }: { row: Connection; changed: () => void
         <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           <h2 className="m-0 break-all text-[15px] font-semibold">{row.name}</h2>
           <StatusPill tone={row.enabled ? 'success' : 'neutral'}>{row.enabled ? '已启用' : '已停用'}</StatusPill>
-          <span className="rounded-full border border-line bg-white px-2 py-0.5 text-[11px] text-muted">
-            {row.config.transport === 'stdio' && 'stdio 预装锁定 · '}修订 {row.revision}
-          </span>
+          {row.config.transport === 'stdio' && <StatusPill>stdio 预装锁定</StatusPill>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button type="button" variant="secondary" compact disabled={busy} onClick={() => act({ expected_revision: row.revision }, true)}>
@@ -270,7 +268,7 @@ export function MCPApprovals({
             </strong>
             <p>{row.request.description}</p>
             <p className="muted text-muted">
-              连接修订 {row.connection_revision} · {({'pending':'待审批','approved':'已批准','rejected':'已驳回','cancelled':'已取消','expired':'已过期','executing':'执行中','completed':'已完成','failed':'失败'} as Record<string,string>)[row.status] ?? '状态待确认'}
+              {({'pending':'待审批','approved':'已批准','rejected':'已驳回','cancelled':'已取消','expired':'已过期','executing':'执行中','completed':'已完成','failed':'失败'} as Record<string,string>)[row.status] ?? '状态待确认'}
             </p>
             <pre>{JSON.stringify(row.request.arguments, null, 2)}</pre>
             {row.decision?.review?.result && (

@@ -49,7 +49,7 @@ test.describe('后台失败入口', () => {
     const approval = page.getByRole('article').filter({ hasText: `approval-${seed.token}` });
     await expect(approval).toBeVisible();
     await expect(approval.getByText('等待批准')).toBeVisible();
-    await expect(approval.getByRole('link', { name: '查看并处理 →' }))
+    await expect(approval.getByRole('link', { name: '查看详情' }))
       .toHaveAttribute('href', `/runs/${seed.approval}`);
 
     // 根任务为待批准，但"执行结果待核对"只发生在最早一个子任务上：
@@ -63,6 +63,7 @@ test.describe('后台失败入口', () => {
     // 后台删除失败展示原作业，并链接到系统与维护；不在此页自动重试。
     const management = page.getByRole('region', { name: '其他后台操作' });
     await expect(management).toContainText(`后台删除未完成-${seed.token}`);
+    await expect(management.getByRole('link', {name: '前往处理 →'}).first()).toBeVisible();
     await expect(management.locator(`a[href="/mcp?operation=${seed.failed_mcp}"]`)).toBeVisible();
     // 同类提示可能同时有 MCP 和删除两条，按链接目标区分，避免误点另一入口。
     await management.locator('a[href*="deletion="]').first().click();

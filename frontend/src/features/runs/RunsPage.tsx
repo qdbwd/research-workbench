@@ -2,8 +2,8 @@ import { displayKind } from '../../shared/utils/labels';
 import { formatDateTime } from '../../shared/utils/datetime';
 import { Button } from '../../shared/ui/Button';
 import { useEffect, useRef, useState } from 'react';
-import { Link, Navigate, useLocation, useParams, useSearchParams } from 'react-router-dom';
-import { RefreshCw, ArrowUpRight, RotateCcw, Square } from 'lucide-react';
+import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
+import { Download, RefreshCw, ArrowUpRight, RotateCcw, Square } from 'lucide-react';
 import { messageOf, send, statusText, terminal, useResource } from '../../shared/api/api';
 import { RunPauseControl } from './RunPauseControl';
 import {
@@ -20,7 +20,6 @@ import type { Budgets, Run } from '../../shared/types/types';
 import { ExecutionApprovals } from '../permissions/ExecutionApprovals';
 import { RunQuestions } from './RunQuestions';
 import { RunChildren } from './RunChildren';
-import { PageTabs } from '../../shared/ui/PageTabs';
 import { TaskActivity } from './TaskActivity';
 import { RunDiagnostics } from './RunDiagnostics';
 import { useRunDetails } from './useRunDetails';
@@ -142,17 +141,8 @@ export function RunPage() {
   const { result, refresh, key, detailsKey } = useRunDetails(runId);
   const [error, setError] = useState('');
   const [stopping, setStopping] = useState(false);
-  const [params, setParams] = useSearchParams();
-  const { state } = useLocation();
-  const viewTab = params.get('tab') === 'diagnostics' ? 'diagnostics' : 'overview';
-  const tabs = <PageTabs label="任务视图" active={viewTab}
-    tabs={[{id:'overview', title:'概览与产出'}, {id:'diagnostics', title:'深度诊断'}]}
-    select={id => {
-      const next = new URLSearchParams(params);
-      if (id === 'diagnostics') next.set('tab', id);
-      else next.delete('tab');
-      setParams(next, { state });
-    }} />;
+  const [params] = useSearchParams();
+  const legacyDiagnostics = params.get('tab') === 'diagnostics' || params.get('diagnostics') === '1';
   if (result.loading && result.data?.id !== runId) return <Loading />;
   if (!result.data) {
     return (
@@ -164,14 +154,7 @@ export function RunPage() {
   }
   const run = result.data;
   if (run.user_deleted_at) return <RemovedRun run={run} />;
-  if (run.details_available === false && viewTab === 'diagnostics')
-    return <>
-      <BackLink to="/system?tab=runs">返回运行记录</BackLink>
-      <PageTitle title="运行结果摘要" />
-      {tabs}
-      <p role="status" className="text-sm text-muted">诊断详情已过期或正在清理。</p>
-    </>;
-  if (run.kind === 'research_start' && viewTab === 'overview')
+  if (run.kind === 'research_start' && run.details_available !== false && !legacyDiagnostics)
     return (
       <>
         <BackLink to="/system?tab=runs">返回运行记录</BackLink>
@@ -205,7 +188,7 @@ export function RunPage() {
         <section className="card mb-5.5 rounded-[11px] border border-line bg-white p-6.5 max-md:p-4.5">
           <h2>{runTitle(run)}</h2>
           <Badge status={run.status} />
-          <p className="notice border-l-[3px] border-[#c0a76b] bg-[#fef3c7] px-4 py-3 text-[13px] [overflow-wrap:anywhere]">
+          <p role="status" className="notice border-l-[3px] border-[#c0a76b] bg-[#fef3c7] px-4 py-3 text-[13px] [overflow-wrap:anywhere]">
             完整执行详情已过期或正在清理，无法原地恢复或导出完整轨迹。下方保留简短结果，聊天和独立文档仍可继续使用。
           </p>
           {run.details_expires_at && (
@@ -214,7 +197,7 @@ export function RunPage() {
             </p>
           )}
           {run.outcome.answer && <Markdown text={run.outcome.answer} />}
-          {run.conversation_id && <Link to={`/chat/${run.conversation_id}`}>回到对话 →</Link>}
+          {run.conversation_id && run.kind !== 'evolution_review' && <Link to={`/chat/${run.conversation_id}`}>回到对话 →</Link>}
         </section>
         <TaskActivity key={`activity:${run.id}`} run={run} refreshKey={detailsKey} />
       </>
@@ -261,11 +244,19 @@ export function RunPage() {
                 <Square size={12} aria-hidden="true" /> 停止本次任务
               </Button>
             )}
-            <DeleteRunButton run={run} leave />
+            {run.conversation_id && run.kind !== 'evolution_review' && (
+              <Link className="button button-secondary button-compact" to={`/chat/${run.conversation_id}`}>
+                回到对话 <ArrowUpRight size={13} aria-hidden="true" />
+              </Link>
+            )}
+            <a className="button button-secondary button-compact" href={`/api/runs/${run.id}/export`}>
+              <Download size={14} aria-hidden="true" /> 导出诊断 JSON
+            </a>
             <Button variant="secondary" compact onClick={refresh}>
               <RefreshCw size={14} />
               刷新
             </Button>
+            <DeleteRunButton run={run} leave />
           </div>
         </PageTitle>
         <ErrorBox message={error || result.error} />
@@ -274,82 +265,32 @@ export function RunPage() {
           aria-label="任务摘要"
           className="mb-5 min-w-0 rounded-xl border border-line bg-white p-5 max-md:p-4"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line pb-3 text-xs">
-            <div className="flex flex-wrap items-center gap-2">
-              <StatusPill tone={tone}>{statusText[run.status] ?? run.status}</StatusPill>
-              <span className="rounded-full border border-line bg-canvas px-2 py-0.5 text-control">
-                {isAutomaticResearch(run) ? '研发自动任务' : runKindLabels[run.kind]}
-              </span>
-              <time dateTime={run.created_at} className="text-muted tabular-nums">
-                {new Date(run.created_at).toLocaleString('zh-CN')}
-              </time>
-            </div>
-            <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
-              {run.conversation_id && (
-                <Link
-                  className="button button-secondary button-compact text-xs"
-                  to={`/chat/${run.conversation_id}`}
-                >
-                  回到对话 <ArrowUpRight size={13} aria-hidden="true" />
-                </Link>
-              )}
-              {run.outcome.source_id && (
-                <Link
-                  className="button button-secondary button-compact text-xs"
-                  to={`/sources/${run.outcome.source_id}`}
-                >
-                  查看来源材料 →
-                </Link>
-              )}
-            </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted [overflow-wrap:anywhere]">
+            <StatusPill tone={tone}>{statusText[run.status] ?? run.status}</StatusPill>
+            <span className="font-medium text-control">{isAutomaticResearch(run) ? '研发自动任务' : runKindLabels[run.kind]}</span>
+            <span aria-hidden="true">·</span>
+            <time dateTime={run.created_at} className="tabular-nums">{formatDateTime(run.created_at)}</time>
+            {run.input?.research?.branch_name && <span>分支 {run.input.research.branch_name}</span>}
+            {run.outcome.source_id && <Link to={`/sources/${run.outcome.source_id}`}>查看来源材料 →</Link>}
           </div>
-          <h2 className="mt-3.5 mb-1 text-base leading-normal font-semibold whitespace-pre-wrap [overflow-wrap:anywhere]">
+          <h2 className="mt-2 mb-0 text-base leading-normal font-semibold whitespace-pre-wrap [overflow-wrap:anywhere]">
             {runTitle(run)}
           </h2>
-          {run.input?.research?.branch_name && (
-            <p className="mt-0 mb-3.5 text-xs text-muted">分支 {run.input.research.branch_name}</p>
-          )}
-          <div className="mt-3.5 grid grid-cols-2 gap-3 tabular-nums md:grid-cols-4">
-            {(
-              [
-                ['模型请求', run.model_usage?.root_used, run.budgets.model_requests],
-                ['工具尝试', run.tool_calls, run.budgets.tool_calls],
-                ['搜索调用', run.searches, run.budgets.searches],
-                ['活跃执行时间', run.active_ms / 1000, run.budgets.active_seconds],
-              ] as const
-            ).map(([label, used, limit], index) => {
-              const material = run.kind === 'material';
-              const ratio = limit && used != null ? Math.min(100, (100 * used) / limit) : 0;
-              return (
-                <div key={label} className="min-w-0 rounded-[10px] bg-canvas px-[13px] py-[11px]">
-                  <strong className="block text-xl leading-tight font-semibold text-ink">
-                    {used == null ? '—' : index === 3 ? used.toFixed(1) : used}
-                    <small className="text-xs font-normal text-muted">
-                      {material && index === 0 ? '' : ' / ' + limit}
-                      {index === 3 ? ' 秒' : ''}
-                    </small>
-                  </strong>
-                  <div className="mt-1 flex justify-between text-[11.5px] text-muted">
-                    <span>{label}</span>
-                    {!material && used != null && limit > 0 && <span>{Math.round(ratio)}%</span>}
-                  </div>
-                  {!material && (
-                    <div className="mt-[7px] h-1 overflow-hidden rounded-full bg-line">
-                      <span
-                        className={
-                          'block h-full rounded-full ' + (ratio >= 90 ? 'bg-[#b45309]' : 'bg-brand')
-                        }
-                        style={{ width: ratio + '%' }}
-                      />
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+          <div className="mt-2.5 flex flex-wrap items-center gap-x-3.5 gap-y-1.5 max-md:gap-x-2 border-t border-line pt-2.5 text-[13px] text-control tabular-nums [&_strong]:font-semibold [&_strong]:text-ink">
+            <span>耗时 <strong>{(run.active_ms / 1000).toFixed(1)} 秒</strong></span>
+            <span aria-hidden="true" className="text-line max-md:hidden">|</span>
+            {run.kind === 'material' ? <span>材料下载与解析不调用大模型</span> : (
+              <span>模型调用 <strong>{run.model_usage?.root_used ?? '—'} 次</strong>
+                {run.model_usage?.total_tokens != null && <> · 共 <strong>{run.model_usage.total_tokens.toLocaleString('zh-CN')} tokens</strong></>}
+              </span>
+            )}
+            {run.kind !== 'evolution_review' && (
+              <>
+                <span aria-hidden="true" className="text-line max-md:hidden">|</span>
+                <span>工具调用 <strong>{run.tool_calls} 次</strong></span>
+              </>
+            )}
           </div>
-          {run.kind === 'material' && (
-            <p className="mt-2 mb-0 text-xs text-muted">材料下载与解析不调用大模型。</p>
-          )}
           {run.stop_reason && (
             <p className="notice border-l-[3px] border-[#c0a76b] bg-[#fef3c7] px-4 py-3 text-[13px] [overflow-wrap:anywhere]">
               停止原因：{run.stop_reason}
@@ -357,25 +298,19 @@ export function RunPage() {
           )}
         </section>
       </div>
-      {tabs}
-      {viewTab === 'diagnostics' ? (
-        <RunDiagnostics key={`inline-diagnostics:${run.id}`} run={run} refreshKey={detailsKey} />
-      ) : (
-        <>
-          <ExecutionApprovals run={run} refreshKey={key} onChanged={refresh} />
-          <RunQuestions run={run} refreshKey={key} onChanged={refresh} />
-          <RunChildren key={`children:${run.id}`} run={run} refreshKey={key} onChanged={refresh} />
-          {terminal(run.status) &&
-            run.status !== 'completed' &&
-            run.resumable !== false &&
-            !run.parent_id &&
-            !['waiting_approval', 'execution_unknown'].includes(run.outcome.kind ?? '') && (
-              <ResumeControls key={`${run.id}:${run.generation}`} run={run} onChanged={refresh} />
-            )}
-          {run.outcome.answer && <RunResult key={run.id} answer={run.outcome.answer} />}
-          <TaskActivity key={`activity:${run.id}`} run={run} refreshKey={detailsKey} />
-        </>
-      )}
+      <ExecutionApprovals run={run} refreshKey={key} onChanged={refresh} />
+      <RunQuestions run={run} refreshKey={key} onChanged={refresh} />
+      <RunChildren key={`children:${run.id}`} run={run} refreshKey={key} onChanged={refresh} />
+      {terminal(run.status) &&
+        run.status !== 'completed' &&
+        run.resumable !== false &&
+        !run.parent_id &&
+        !['waiting_approval', 'execution_unknown'].includes(run.outcome.kind ?? '') && (
+          <ResumeControls key={`${run.id}:${run.generation}`} run={run} onChanged={refresh} />
+        )}
+      {run.outcome.answer && <RunResult key={run.id} answer={run.outcome.answer} />}
+      <TaskActivity key={`activity:${run.id}`} run={run} refreshKey={detailsKey} />
+      <RunDiagnostics key={`diagnostics:${run.id}:${legacyDiagnostics}`} run={run} refreshKey={detailsKey} legacy={legacyDiagnostics} />
     </>
   );
 }

@@ -84,8 +84,10 @@ test('compact tool settings retain conflict edits, empty selections, groups, and
   await expect(page.getByRole('region', { name: '有效工具预览' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '查看配置历史' })).toHaveCount(0);
   await select(page, '管理全部工具', '读取材料正文', false);
+  await expect(form).toContainText('有未保存修改');
   await form.getByRole('button', { name: '保存工具配置' }).click();
-  await expect(form).toContainText(`当前配置修订 ${base + 1}`);
+  await expect(form).not.toContainText(/有未保存修改|当前配置修订/);
+  expect((await (await page.request.get('/api/tools/policy')).json()).revision).toBe(base + 1);
   let view = await preview(page);
   let source = view
     .getByRole('listitem')
@@ -113,7 +115,8 @@ test('compact tool settings retain conflict edits, empty selections, groups, and
   ).not.toBeChecked();
   await page.getByRole('button', { name: '完成', exact: true }).click();
   await form.getByRole('button', { name: '放弃本地修改并刷新' }).click();
-  await expect(form).toContainText(`当前配置修订 ${base + 2}`);
+  await expect(form).not.toContainText(/有未保存修改|当前配置修订/);
+  expect((await (await page.request.get('/api/tools/policy')).json()).revision).toBe(base + 2);
   await page.getByRole('button', { name: '管理全部工具' }).click();
   await expect(page.getByRole('checkbox', { name: '读取文件与技能', exact: true })).toBeChecked();
   await page.getByRole('button', { name: '完成', exact: true }).click();
@@ -121,7 +124,8 @@ test('compact tool settings retain conflict edits, empty selections, groups, and
   await form.getByRole('checkbox', { name: '继承全局默认本地工具选择' }).uncheck();
   await form.getByRole('button', { name: '完成配置' }).click();
   await form.getByRole('button', { name: '保存工具配置' }).click();
-  await expect(form).toContainText(`当前配置修订 ${base + 3}`);
+  await expect(form).not.toContainText(/有未保存修改|当前配置修订/);
+  expect((await (await page.request.get('/api/tools/policy')).json()).revision).toBe(base + 3);
   expect(await (await page.request.get('/api/tools/policy')).json()).toMatchObject({
     main_tools: [],
     main_tool_groups: [],
@@ -145,7 +149,8 @@ test('compact tool settings retain conflict edits, empty selections, groups, and
   await page.getByRole('button', { name: '完成', exact: true }).click();
   await form.getByRole('button', { name: '完成配置' }).click();
   await form.getByRole('button', { name: '保存工具配置' }).click();
-  await expect(form).toContainText(`当前配置修订 ${base + 4}`);
+  await expect(form).not.toContainText(/有未保存修改|当前配置修订/);
+  expect((await (await page.request.get('/api/tools/policy')).json()).revision).toBe(base + 4);
   const grouped = await (await page.request.get('/api/tools/policy')).json();
   expect(grouped.resolved_main_tools).toEqual([
     'builtin:list_materials',
@@ -169,7 +174,8 @@ test('compact tool settings retain conflict edits, empty selections, groups, and
   await form.getByRole('checkbox', { name: '继承全局默认本地工具选择' }).check();
   await form.getByRole('button', { name: '完成配置' }).click();
   await form.getByRole('button', { name: '保存工具配置' }).click();
-  await expect(form).toContainText(`当前配置修订 ${base + 5}`);
+  await expect(form).not.toContainText(/有未保存修改|当前配置修订/);
+  expect((await (await page.request.get('/api/tools/policy')).json()).revision).toBe(base + 5);
   expect(await (await page.request.get('/api/tools/policy')).json()).toMatchObject({
     main_tools: null,
     main_tool_groups: null,
@@ -239,7 +245,8 @@ test('role selections use the same picker and old preview URLs open the precise 
   await closePreview(page, true);
   await card.getByRole('button', { name: '停用', exact: true }).click();
   await expect(card.getByText('已停用', { exact: true })).toBeVisible();
-  await expect(card.getByText('修订 3', { exact: true })).toBeVisible();
+  await expect(card).not.toContainText('修订 3');
+  expect((await (await page.request.get('/api/subagents/'+created.id)).json()).revision).toBe(3);
   await card.getByRole('button', { name: '查看有效工具', exact: true }).click();
   await expect(page.getByRole('dialog', { name: '角色的有效工具' })).toContainText(
     '该角色已停用或删除',

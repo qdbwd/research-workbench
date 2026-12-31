@@ -50,7 +50,6 @@ function RoleCard({ row, changed }: { row: Role; changed: () => void }) {
             <h2 className="m-0 text-[15px] font-semibold [overflow-wrap:anywhere]">{row.display_name}</h2>
             <code className="break-all rounded border border-line bg-white px-1.5 py-0.5 text-[11.5px] text-muted">{row.name}</code>
             <StatusPill tone={row.enabled ? 'success' : 'neutral'}>{row.enabled ? '已启用' : '已停用'}</StatusPill>
-            <StatusPill>修订 {row.revision}</StatusPill>
           </div>
           <p className="m-0 text-[13px] text-control [overflow-wrap:anywhere]">{row.description}</p>
           <p className="m-0 text-xs text-muted">

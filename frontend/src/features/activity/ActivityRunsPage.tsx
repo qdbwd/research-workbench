@@ -1,4 +1,5 @@
-import { Users, AlertTriangle, RefreshCw } from 'lucide-react';
+import { formatDateTime } from '../../shared/utils/datetime';
+import { Users, AlertTriangle, ArrowUpRight } from 'lucide-react';
 import { statusText } from '../../shared/api/api';
 import { stripMarkdownSummary } from '../../shared/ui/stripMarkdownSummary';
 import { useEffect, useState } from 'react';
@@ -40,9 +41,8 @@ type ActivityRun = {
   children: { position: number; id: string; task: string; status: string; answer: string | null }[];
 };
 const views: [View, string][] = [
-  ['attention', '待处理'],
   ['active', '进行中'],
-  ['unread', '新结果'],
+  ['attention', '需确认'],
   ['all', '全部'],
 ];
 const reasons: Record<string, string> = {
@@ -50,7 +50,6 @@ const reasons: Record<string, string> = {
   input: '等待回答',
   unknown: '执行结果待核对',
   paused: '已暂停',
-  recovery: '需要核对或恢复',
 };
 const kinds: Record<string, string> = {
   agent: '智能体任务',
@@ -83,7 +82,8 @@ function ChildSummary({ run }: { run: ActivityRun }) {
           </span>
         </span>
         <Button
-          className="button-quiet text-xs"
+          variant="secondary"
+          className="max-md:min-h-9"
           compact
           aria-expanded={open}
           onClick={() => toggle(!open)}
@@ -100,13 +100,13 @@ function ChildSummary({ run }: { run: ActivityRun }) {
               <span className="min-w-0 flex-1 truncate" title={child.task}>
                 {child.task}
               </span>
-              <Link state={back} className="shrink-0 text-brand" to={'/runs/' + child.id}>
+              <Link state={back} className={rowButton + ' shrink-0'} to={'/runs/' + child.id}>
                 详情 ↗
               </Link>
             </div>
           ))}
           {partial && (
-            <Link state={back} className="text-brand" to={run.href}>
+            <Link state={back} className={rowButton + ' justify-self-start'} to={run.href}>
               查看全部 {run.child_count} 个子任务 →
             </Link>
           )}
@@ -130,7 +130,11 @@ function RunList({
   const { version } = useWorkspace();
   const [refresh, setRefresh] = useState(0);
   const [expanded, setExpanded] = useState(false);
-  const [seen, setSeen] = useState({ activity: activity.change, workspace: version, signal: refreshSignal });
+  const [seen, setSeen] = useState({
+    activity: activity.change,
+    workspace: version,
+    signal: refreshSignal,
+  });
   const [error, setError] = useState('');
   const [reading, setReading] = useState<string | null>(null);
   const changed = seen.activity !== activity.change || seen.workspace !== version;
@@ -155,17 +159,11 @@ function RunList({
   }
   return (
     <>
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <p className="m-0 text-[12.5px] text-muted">
-          {expanded && changed
-            ? '任务状态有更新，刷新后显示最新列表。'
-            : '查看结果与批准、回答、恢复任务相互独立。'}
+      {expanded && changed && (
+        <p role="status" className="mt-0 mb-3 text-[12.5px] text-muted">
+          任务状态有更新，刷新后显示最新列表。
         </p>
-        <Button compact variant="secondary" onClick={reload}>
-          <RefreshCw size={14} />
-          刷新任务列表
-        </Button>
-      </div>
+      )}
       <ErrorBox message={error || rows.error || activity.error} />
       {view === 'attention' && <ManagementActivity />}
       <div
@@ -182,17 +180,17 @@ function RunList({
               key={run.id}
               className="grid min-w-0 grid-cols-1 gap-2 px-[18px] py-[15px] max-md:px-3.5 max-md:py-[13px]"
             >
-              <div className="flex items-start justify-between gap-3 max-lg:flex-col">
+              <div className="flex items-start justify-between gap-3.5 max-md:flex-col max-md:gap-2.5">
                 <div className="min-w-0 flex-1">
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <StatusPill
-                      square
-                      tone={run.kind.startsWith('research') ? 'success' : 'neutral'}
-                    >
+                    <span className="text-xs font-medium text-control">
                       {run.kind === 'evolution_review' ? '后台复盘' : (kinds[run.kind] ?? run.kind)}
-                    </StatusPill>
+                    </span>
+                    <span aria-hidden="true" className="text-xs text-muted">
+                      ·
+                    </span>
                     <time className="text-xs text-muted tabular-nums" dateTime={run.created_at}>
-                      {new Date(run.created_at).toLocaleString('zh-CN')}
+                      {formatDateTime(run.created_at)}
                     </time>
                     <Badge status={run.status} />
                     {run.unread && <StatusPill tone="success">新结果</StatusPill>}
@@ -201,10 +199,11 @@ function RunList({
                     {runTitle(run)}
                   </h2>
                 </div>
-                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <div className="flex max-w-full shrink-0 flex-wrap items-center gap-1.5">
                   {run.unread && (
                     <Button
-                      className="button-quiet"
+                      variant="secondary"
+                      className="max-md:min-h-9"
                       compact
                       disabled={reading === run.id}
                       onClick={async () => {
@@ -228,27 +227,17 @@ function RunList({
 
                   {run.kind === 'evolution_review' ? (
                     <Link className={rowButton} to="/memories?tab=review">
-                      复盘记录 <span aria-hidden="true">↗</span>
+                      复盘记录 <ArrowUpRight size={13} aria-hidden="true" />
                     </Link>
                   ) : (
                     run.conversation_id && (
                       <Link className={rowButton} to={`/chat/${run.conversation_id}`}>
-                        回到对话 <span aria-hidden="true">↗</span>
+                        回到对话 <ArrowUpRight size={13} aria-hidden="true" />
                       </Link>
                     )
                   )}
-                  <Link
-                    className={rowButton}
-                    state={back}
-                    to={
-                      run.kind === 'evolution_review' ? `/runs/${run.id}?tab=diagnostics` : run.href
-                    }
-                  >
-                    {run.kind === 'evolution_review'
-                      ? '深度诊断'
-                      : run.attention
-                        ? '查看并处理 →'
-                        : '查看任务详情'}
+                  <Link className={rowButton} state={back} to={'/runs/' + run.id}>
+                    查看详情
                   </Link>
                 </div>
               </div>
@@ -272,10 +261,19 @@ function RunList({
       {!rows.loading && !rows.error && !rows.data.length && (
         <Empty
           title={
-            runType === 'all' ? `暂无${views.find(([id]) => id === view)?.[1]}任务` : '暂无匹配记录'
+            runType !== 'all'
+              ? '暂无匹配记录'
+              : {
+                  active: '当前没有进行中的任务',
+                  attention: '暂无需人工确认的任务',
+                  unread: '暂无新结果',
+                  all: '暂无运行记录',
+                }[view]
           }
         >
-          可以通过上方分类查看其他任务。{view === 'attention' && '已读不会隐藏仍需处理的事项。'}
+          {view === 'attention' && runType === 'all'
+            ? '这里显示等待审批、等待回答、结果待核对或已暂停的任务。'
+            : '可以切换上方筛选条件查看其他记录。'}
         </Empty>
       )}
       {rows.next && (
@@ -303,11 +301,12 @@ export function ActivityRunsPage({
 }) {
   const [params, setParams] = useSearchParams();
   const raw = params.get('view');
-  const view: View = views.some(([id]) => id === raw) ? (raw as View) : 'attention';
+  const view: View = raw === 'unread' || raw === 'active' || raw === 'attention' ? raw : 'all';
   const { data } = useApplicationActivity();
   const { refresh } = useWorkspace();
   const kind = params.get('type');
   const runType: RunType = kind === 'conversation' || kind === 'evolution' ? kind : 'all';
+  const counts = runType === 'all' ? data?.counts : undefined;
   const [cleanup, setCleanup] = useState(false);
   const [notice, setNotice] = useState('');
   function changeView(id: View) {
@@ -325,77 +324,66 @@ export function ActivityRunsPage({
         value={runType}
         onValueChange={(value) => {
           const next = new URLSearchParams(params);
-          if (value==='all') next.delete('type'); else next.set('type',value);
-          if (value==='evolution') next.set('view','all');setParams(next);
+          if (value === 'all') next.delete('type');
+          else next.set('type', value);
+          if (value === 'evolution') next.set('view', 'all');
+          setParams(next);
         }}
       >
         <Select.Option value="all">全部运行类型</Select.Option>
         <Select.Option value="conversation">仅对话与研发任务</Select.Option>
         <Select.Option value="evolution">仅后台复盘任务</Select.Option>
       </Select>
-      <small className="text-muted">分类数字为全部类型；列表按当前筛选显示。</small>
       <Button
         type="button"
-        variant="danger"
+        variant="secondary"
         className="max-md:min-h-9"
         compact
         onClick={() => setCleanup(true)}
       >
-        清理已结束旧记录
+        清理旧记录
       </Button>
     </div>
   );
   const navigation = (
-    <nav
-      className={
-        embedded
-          ? 'flex flex-wrap gap-0.5 rounded-lg border border-line bg-canvas p-0.5'
-          : 'mb-4 flex gap-5 overflow-x-auto border-b border-line max-md:gap-3'
-      }
-      aria-label="任务分类"
+    <div
+      role="group"
+      aria-label="任务筛选"
+      className="flex flex-wrap items-center gap-[3px] rounded-[9px] border border-line bg-canvas p-[3px]"
     >
       {views.map(([id, label]) => (
         <button
           type="button"
           key={id}
-          className={
-            embedded
-              ? 'group button button-compact button-secondary min-h-8 tabular-nums aria-pressed:border-[#cde0d8] aria-pressed:bg-[#eef5f2] aria-pressed:font-semibold aria-pressed:text-brand max-md:min-h-9'
-              : 'group inline-flex min-h-[38px] shrink-0 items-center gap-1.5 border-b-2 border-transparent px-0.5 py-2 text-[13.5px] font-medium text-muted hover:text-ink aria-pressed:border-brand aria-pressed:font-semibold aria-pressed:text-brand'
-          }
-          aria-label={data ? label + ' ' + data.counts[id] : label}
+          className="group inline-flex min-h-[30px] cursor-pointer items-center gap-[5px] rounded-[7px] border border-transparent px-[11px] text-[12.5px] font-medium text-control tabular-nums hover:text-ink aria-pressed:border-[#cde0d8] aria-pressed:bg-white aria-pressed:font-semibold aria-pressed:text-brand max-md:min-h-9"
+          aria-label={counts ? label + ' ' + counts[id] : label}
           aria-pressed={id === view}
           onClick={() => changeView(id)}
         >
           {label}
-          {data &&
-            (embedded ? (
-              <span>{data.counts[id]}</span>
-            ) : (
-              <span className="rounded-full border border-line bg-canvas px-1.5 text-[11px] leading-normal font-medium tabular-nums group-aria-pressed:border-[#cde0d8] group-aria-pressed:bg-[#eef5f2]">
-                {data.counts[id]}
-              </span>
-            ))}
+          {counts && (
+            <span
+              className={
+                id === 'attention' && counts[id] > 0
+                  ? 'min-w-[18px] rounded-full border border-[#fde68a] bg-[#fef3c7] px-[5px] text-[11.5px] text-[#b45309]'
+                  : 'text-[11.5px] text-muted group-aria-pressed:text-brand'
+              }
+            >
+              {counts[id]}
+            </span>
+          )}
         </button>
       ))}
-    </nav>
+    </div>
   );
   return (
     <>
-      {embedded ? (
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          {navigation}
-          {controls}
-        </div>
-      ) : (
-        <>
-          <PageTitle title="运行记录">{controls}</PageTitle>
-          {navigation}
-        </>
-      )}
-      <p className="mt-0 mb-4 text-[13px] text-muted">
-        列表展示纯文本摘要与子任务状态概览。完整正文、子任务指令与深度诊断请查看「任务详情」。
-      </p>
+      {!embedded && <PageTitle title="运行记录" />}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        {navigation}
+        {controls}
+      </div>
+      {view === 'unread' && <p className="text-xs text-muted">仅显示未读结果</p>}
       {notice && (
         <p className="text-xs text-brand" role="status">
           {notice}

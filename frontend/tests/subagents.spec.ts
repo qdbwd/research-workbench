@@ -52,16 +52,19 @@ test('subagent configuration persists revisions, conflict recovery and deleted h
   });
   const card = page.getByRole('region', { name: '浏览器夹具核对员', exact: true });
   await expect(card.getByText('已启用', { exact: true })).toBeVisible();
-  await expect(card.getByText('修订 1', { exact: true })).toBeVisible();
+  await expect(card).not.toContainText('修订 1');
+  expect((await (await page.request.get('/api/subagents/'+created.id)).json()).revision).toBe(1);
   await page.reload();
   await expect(card).toBeVisible();
   await card.getByRole('link', { name: '编辑配置', exact: true }).click();
   const editor = page.getByRole('form', { name: '编辑 浏览器夹具核对员', exact: true });
+  await expect(editor).toContainText('当前配置已同步');
   await expect(editor.getByLabel('稳定名称')).toHaveAttribute('readonly', '');
   await editor.getByLabel('角色提示').fill('保存精确条件与引用，不扩展结论。');
   await editor.getByRole('button', { name: '保存配置', exact: true }).click();
   await expect(card.getByText('已启用', { exact: true })).toBeVisible();
-  await expect(card.getByText('修订 2', { exact: true })).toBeVisible();
+  await expect(card).not.toContainText('修订 2');
+  expect((await (await page.request.get('/api/subagents/'+created.id)).json()).revision).toBe(2);
   await card.getByRole('link', { name: '编辑配置', exact: true }).click();
   await editor.getByLabel('角色提示').fill('这段本地输入必须在冲突后保留');
   const competitorHttp = await page.request.patch(`/api/subagents/${created.id}`, {
@@ -84,7 +87,8 @@ test('subagent configuration persists revisions, conflict recovery and deleted h
   await editor.getByRole('button', { name: '取消', exact: true }).click();
   await card.getByRole('button', { name: '停用', exact: true }).click();
   await expect(card.getByText('已停用', { exact: true })).toBeVisible();
-  await expect(card.getByText('修订 4', { exact: true })).toBeVisible();
+  await expect(card).not.toContainText('修订 4');
+  expect((await (await page.request.get('/api/subagents/'+created.id)).json()).revision).toBe(4);
   await expect(page.getByRole('dialog', { name: '配置历史', exact: true })).toHaveCount(0);
   await page.goto(`/subagents?history=${created.id}`);
   const history = page.getByRole('dialog', { name: '配置历史', exact: true });

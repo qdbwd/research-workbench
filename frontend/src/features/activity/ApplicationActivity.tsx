@@ -165,7 +165,7 @@ function ManagementList({ kind }: { kind: 'mcp' | 'deletion' }) {
 function Notice({ item }: { item: ManagementNotice }) {
   return <div className="my-2 flex flex-wrap items-center gap-2 text-sm">
     <span className="break-words">{item.label}</span><span className="text-muted">{item.attention ? '需要处理' : item.status === 'waiting' ? '等待依赖解除' : '进行中'}</span>
-    <Link className="button button-secondary button-compact" to={item.kind === 'deletion' && !item.href.startsWith('/system') ? '/system' : item.href}>查看并处理 →</Link>
+    <Link className="button button-secondary button-compact" to={item.kind === 'deletion' && !item.href.startsWith('/system') ? '/system' : item.href}>前往处理 →</Link>
   </div>;
 }
 

@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest';
 import { afterEach, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { RunPage } from './RunsPage';
 
 afterEach(() => {
@@ -21,7 +21,7 @@ const completedRun = {
   generation: 0,
   checkpoint_id: 'checkpoint',
   budgets: { model_requests: 40, tool_calls: 80, searches: 20, active_seconds: 1200 },
-  model_usage: { root_used: 4 },
+  model_usage: { root_used: 4, total_tokens: 400 },
   tool_calls: 3,
   searches: 0,
   active_ms: 10000,
@@ -110,10 +110,10 @@ it('never duplicates task activity after repeated diagnostics or leaves it in th
   await screen.findByRole('region', { name: '任务产出与活动' });
   expect(screen.queryByRole('link', { name: '诊断' })).not.toBeInTheDocument();
   for (let cycle = 0; cycle < 3; cycle++) {
-    await userEvent.click(screen.getByRole('tab', { name: '深度诊断' }));
-    await screen.findByRole('heading', { name: '模型调用 4 次' });
-    expect(screen.queryByRole('region', { name: '任务产出与活动' })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('tab', { name: '概览与产出' }));
+    await userEvent.click(screen.getByRole('button', { name: '展开排障详情' }));
+    await screen.findByRole('heading', { name: '模型调用（4 次）' });
+    expect(screen.getAllByRole('region', { name: '任务产出与活动' })).toHaveLength(1);
+    await userEvent.click(screen.getByRole('button', { name: '收起排障详情' }));
     await screen.findByRole('region', { name: '任务产出与活动' });
     expect(screen.getAllByRole('region', { name: '任务产出与活动' })).toHaveLength(1);
   }
@@ -182,11 +182,12 @@ it('waits for explicit diagnostic opening even when the initial run status arriv
   await screen.findByRole('heading', { name: '任务详情' });
   expect(recordReads).toBe(0);
   expect(screen.queryByText('运行标识与检查点')).not.toBeInTheDocument();
-  await userEvent.click(screen.getByRole('tab', { name: '深度诊断' }));
-  expect(await screen.findByRole('heading', { name: '模型调用 4 次' })).toBeInTheDocument();
-  expect(screen.getByText(/事件 29–29 \/ 29/)).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: '展开排障详情' }));
+  expect(await screen.findByRole('heading', { name: '模型调用（4 次）' })).toBeInTheDocument();
+  expect(screen.getByRole('region', { name: '任务摘要' })).toHaveTextContent(/模型调用 4 次.*共 400 tokens/);
+  expect(screen.queryByText(/底层事件流/)).toBeNull();
   expect(recordReads).toBe(1);
-  await userEvent.click(screen.getByRole('tab', { name: '概览与产出' }));
+  await userEvent.click(screen.getByRole('button', { name: '收起排障详情' }));
   expect(screen.queryByRole('region', { name: '任务诊断' })).not.toBeInTheDocument();
 });
 
@@ -208,14 +209,52 @@ it('does not present loading diagnostics as zero calls and aborts the request wh
   renderRun();
   await screen.findByText('本次问答已经完成');
   expect(signal).toBeUndefined();
-  await userEvent.click(screen.getByRole('tab', { name: '深度诊断' }));
-  expect(await screen.findByRole('heading', { name: /模型调用/ })).toHaveTextContent('加载中');
+  await userEvent.click(screen.getByRole('button', { name: '展开排障详情' }));
+  expect(await screen.findByText(/诊断记录加载中/)).toBeVisible();
+  expect(screen.queryByText('模型调用（0 次）')).toBeNull();
   expect(screen.queryByText(/此运行尚未冻结资源/)).not.toBeInTheDocument();
   expect(screen.queryByText(/事件 0–0 \/ 0/)).not.toBeInTheDocument();
+  expect(signal?.aborted).toBe(false);
+  const first = signal;
+  await userEvent.click(screen.getByRole('button', {name: '收起排障详情'}));
+  expect(first?.aborted).toBe(true);
+  await userEvent.click(screen.getByRole('button', {name: '展开排障详情'}));
   expect(signal?.aborted).toBe(false);
   await userEvent.click(screen.getByRole('link', { name: /回到对话/ }));
   expect(signal?.aborted).toBe(true);
   expect(screen.queryByRole('region', { name: '任务诊断' })).not.toBeInTheDocument();
+});
+
+it('aborts diagnostics on a run switch and distinguishes zero tokens from unknown usage', async () => {
+  const requests: AbortSignal[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
+    if (url.includes('/records')) {
+      requests.push(options!.signal!);
+      return new Promise<Response>(() => {});
+    }
+    if (url.endsWith('/summary')) return Response.json(emptySummary);
+    if (url.endsWith('/approvals')) return Response.json({ actions: [], commands: [], mcp: [] });
+    const id = url.split('/').at(-1);
+    return Response.json({
+      ...completedRun, id, root_id: id, task: id === 'root' ? '旧任务' : '新任务',
+      model_usage: { root_used: 1, total_tokens: id === 'root' ? 0 : null },
+    });
+  }));
+  render(
+    <MemoryRouter initialEntries={['/runs/root?diagnostics=1']}>
+      <Link to="/runs/next">切换任务</Link>
+      <Routes><Route path="/runs/:runId" element={<RunPage />} /></Routes>
+    </MemoryRouter>,
+  );
+  expect(await screen.findByRole('region', { name: '任务摘要' })).toHaveTextContent('共 0 tokens');
+  await waitFor(() => expect(requests).toHaveLength(1));
+  expect(requests[0].aborted).toBe(false);
+  await userEvent.click(screen.getByRole('link', { name: '切换任务' }));
+  await screen.findByRole('heading', { name: '新任务' });
+  expect(requests[0].aborted).toBe(true);
+  expect(requests).toHaveLength(1);
+  expect(screen.getByRole('region', { name: '任务摘要' })).not.toHaveTextContent('tokens');
+  expect(screen.getByRole('button', { name: '展开排障详情' })).toHaveAttribute('aria-expanded', 'false');
 });
 
 it('keeps task results available when diagnostics fail and supports an explicit retry', async () => {
@@ -234,48 +273,59 @@ it('keeps task results available when diagnostics fail and supports an explicit 
     }),
   );
   renderRun();
-  await userEvent.click(await screen.findByRole('tab', { name: '深度诊断' }));
+  await userEvent.click(await screen.findByRole('button', { name: '展开排障详情' }));
   await screen.findByText('诊断读取暂时失败');
   await userEvent.click(screen.getByRole('button', { name: '重试加载诊断' }));
   await waitFor(() =>
-    expect(screen.getByRole('heading', { name: '模型调用 4 次' })).toBeInTheDocument(),
+    expect(screen.getByRole('heading', { name: '模型调用（4 次）' })).toBeInTheDocument(),
   );
   expect(reads).toBe(2);
-  await userEvent.click(screen.getByRole('tab', { name: '概览与产出' }));
+  await userEvent.click(screen.getByRole('button', { name: '收起排障详情' }));
   expect(await screen.findByText('本次问答已经完成')).toBeInTheDocument();
 });
 
-it('opens diagnostics directly and does not load task activity or approval controls', async () => {
-  const fetcher = vi.fn(async (url: string) =>
-    Response.json(url === '/api/runs/root' ? completedRun : finalRecords),
-  );
+function serveDiagnosticPage(records: object = finalRecords) {
+  const fetcher = vi.fn(async (url: string) => {
+    if (url.endsWith('/summary')) return Response.json(emptySummary);
+    if (url.endsWith('/approvals')) return Response.json({actions: [], commands: [], mcp: []});
+    if (url.includes('/records')) return Response.json(records);
+    return Response.json(url === '/api/runs/root' ? completedRun : []);
+  });
   vi.stubGlobal('fetch', fetcher);
-  renderRun('/runs/root?tab=diagnostics');
-  await screen.findByRole('heading', { name: '模型调用 4 次' });
-  expect(screen.getByRole('tab', { name: '深度诊断', selected: true })).toBeInTheDocument();
+  return fetcher;
+}
+
+it.each(['tab=diagnostics', 'diagnostics=1'])('opens legacy %s alongside task results', async (query) => {
+  const fetcher = serveDiagnosticPage();
+  renderRun('/runs/root?' + query);
+  await screen.findByRole('heading', { name: '模型调用（4 次）' });
+  expect(screen.getByRole('button', {name: '收起排障详情'})).toHaveAttribute('aria-expanded','true');
+  expect(screen.queryByRole('tab')).toBeNull();
   expect(screen.getByRole('link', { name: '回到对话' })).toHaveAttribute(
     'href',
     '/chat/conversation',
   );
-  expect(screen.getByRole('link', { name: '导出诊断记录' })).toHaveAttribute(
+  expect(screen.getByRole('link', { name: '导出诊断 JSON' })).toHaveAttribute(
     'href',
     '/api/runs/root/export',
   );
-  expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
-    '/api/runs/root',
+  expect(fetcher.mock.calls.map(([url]) => url).filter(url => url.includes('/records'))).toEqual([
     '/api/runs/root/records?after=0',
   ]);
-  expect(screen.queryByRole('region', { name: '任务产出与活动' })).not.toBeInTheDocument();
+  expect(screen.getByRole('region', { name: '任务产出与活动' })).toBeVisible();
+  await userEvent.click(screen.getByRole('button', {name: '收起排障详情'}));
+  expect(screen.queryByText('运行标识与检查点')).toBeNull();
 });
 
 it('does not fetch expired diagnostics even when visiting a saved diagnostic URL', async () => {
-  const fetcher = vi.fn(async () => Response.json({ ...completedRun, details_available: false }));
+  const fetcher = vi.fn(async (url: string) => Response.json(url.endsWith('/summary') ? emptySummary : { ...completedRun, details_available: false }));
   vi.stubGlobal('fetch', fetcher);
   renderRun('/runs/root?tab=diagnostics');
-  await screen.findByText('诊断详情已过期或正在清理。');
-  expect(screen.getByRole('status')).toHaveTextContent('诊断详情已过期或正在清理');
-  expect(screen.queryByRole('link', { name: '导出诊断记录' })).not.toBeInTheDocument();
-  expect(fetcher).toHaveBeenCalledTimes(1);
+  await screen.findByRole('heading', {name:'运行结果摘要'});
+  expect(screen.getByRole('status')).toHaveTextContent('完整执行详情已过期或正在清理，无法原地恢复或导出完整轨迹。');
+  expect(screen.queryByRole('link', { name: '导出诊断 JSON' })).not.toBeInTheDocument();
+  expect(screen.queryByText(/排障用/)).toBeNull();
+  expect(fetcher.mock.calls.map(([url]) => url)).toEqual(['/api/runs/root', '/api/runs/root/summary']);
 });
 
 it('keeps empty deliveries compact and filters or reverses tool activity', async () => {
@@ -313,10 +363,11 @@ it('keeps empty deliveries compact and filters or reverses tool activity', async
 });
 
 it('uses a scrollable long result and responds when the Markdown shrinks', async () => {
-  let measure: ResizeObserverCallback = () => {};
+  const observers = new Map<Element, ResizeObserverCallback>();
   vi.stubGlobal('ResizeObserver', class {
-    constructor(callback: ResizeObserverCallback) { measure = callback; }
-    observe() {}
+    callback: ResizeObserverCallback;
+    constructor(callback: ResizeObserverCallback) { this.callback = callback; }
+    observe(node: Element) { observers.set(node, this.callback); }
     disconnect() {}
   });
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
@@ -327,6 +378,8 @@ it('uses a scrollable long result and responds when the Markdown shrinks', async
   renderRun();
   const markdown = (await screen.findByText(completedRun.outcome.answer)).closest('.markdown')!;
   expect(screen.queryByRole('button', { name: '展开全高' })).not.toBeInTheDocument();
+  await waitFor(() => expect(observers.has(markdown)).toBe(true));
+  const measure = observers.get(markdown)!;
   Object.defineProperty(markdown, 'scrollHeight', { value: 800, configurable: true });
   act(() => measure([], {} as ResizeObserver));
   const expand = screen.getByRole('button', { name: '展开全高' });
@@ -340,7 +393,7 @@ it('uses a scrollable long result and responds when the Markdown shrinks', async
   expect(screen.queryByRole('button', { name: '展开全高' })).not.toBeInTheDocument();
 });
 
-it('filters only the displayed event page and leaves diagnostics export intact', async () => {
+it('omits the event pager and leaves diagnostics export intact', async () => {
   const kinds = ['model_finished', 'model_delta', 'reasoning_delta', 'tool_finished', 'finished'];
   const records = {
     ...finalRecords,
@@ -350,34 +403,17 @@ it('filters only the displayed event page and leaves diagnostics export intact',
     })),
     event_page: { after: 0, next_after: 200, total: 300 },
   };
-  const fetcher = vi.fn(async (url: string) => Response.json(url === '/api/runs/root' ? completedRun : records));
-  vi.stubGlobal('fetch', fetcher);
+  const fetcher = serveDiagnosticPage(records);
   renderRun('/runs/root?tab=diagnostics');
-  await screen.findByText('事件 1–5 / 300');
-  expect(screen.queryByText('模型输出片段')).not.toBeInTheDocument();
-  expect(screen.queryByText('推理输出片段')).not.toBeInTheDocument();
-  const toolEvent = screen.getByText('工具调用结束').closest('li')!;
-  expect(toolEvent).toHaveTextContent('+3.0s');
-  await userEvent.click(screen.getByRole('button',{name:/展开事件流/}));
-  await userEvent.click(screen.getByRole('checkbox', { name: /隐藏流式碎片/ }));
-  expect(screen.getByText('模型输出片段')).toBeVisible();
-  expect(screen.getByText('推理输出片段')).toBeVisible();
-  expect(toolEvent).toHaveTextContent('+1.0s');
-  await userEvent.click(screen.getByRole('button', { name: /^工具 \(/ }));
-  expect(screen.getByText('工具调用结束')).toBeVisible();
-  expect(screen.queryByText('模型调用结束')).not.toBeInTheDocument();
-  const search = screen.getByRole('searchbox', { name: '搜索当前页事件' });
-  await userEvent.type(search, '回滚');
-  expect(screen.getByText('工具调用结束')).toBeVisible();
-  await userEvent.type(search, '无匹配');
-  expect(screen.queryByText('工具调用结束')).not.toBeInTheDocument();
-  expect(screen.getByText('事件 1–5 / 300')).toBeVisible();
-  expect(screen.getByRole('button', { name: '下一页事件' })).toBeEnabled();
-  expect(screen.getByRole('link', { name: '导出诊断记录' })).toHaveAttribute('href', '/api/runs/root/export');
-  expect(fetcher).toHaveBeenCalledTimes(2);
+  await screen.findByText('模型调用（4 次）');
+  expect(screen.queryByText(/模型输出片段|推理输出片段|工具调用结束|状态流转事件|底层事件流/)).toBeNull();
+  expect(screen.queryByRole('searchbox', {name:'搜索当前页事件'})).toBeNull();
+  expect(screen.queryByRole('button', {name:/展开事件流|下一页事件|上一页事件/})).toBeNull();
+  expect(screen.getByRole('link', { name: '导出诊断 JSON' })).toHaveAttribute('href', '/api/runs/root/export');
+  expect(fetcher.mock.calls.map(([url]) => url).filter(url => url.includes('/records'))).toEqual(['/api/runs/root/records?after=0']);
 });
 
-it('expands tool error details in place, saves captured sources, previews screenshots, and switches diagnostics tab', async () => {
+it('expands tool error details in place, saves captured sources, previews screenshots, and retains tool details while inspecting diagnostics', async () => {
   const savedCalls: string[] = [];
   vi.stubGlobal(
     'fetch',
@@ -449,11 +485,10 @@ it('expands tool error details in place, saves captured sources, previews screen
   expect(screen.getByText(/"segment_id": "085805e9-seg"/)).toBeVisible();
   expect(screen.getByText(/错误原因：PermissionError: 该材料片段已在知识库中排除检索，不可读取。/)).toBeVisible();
 
-  // 同页切换至「深度诊断」标签无需跳页，再切回「概览与产出」卸载诊断
-  await user.click(screen.getByRole('tab', { name: '深度诊断' }));
-  expect(await screen.findByRole('heading', { name: '模型调用 4 次' })).toBeVisible();
-  expect(screen.queryByRole('region', { name: '任务产出与活动' })).not.toBeInTheDocument();
-  await user.click(screen.getByRole('tab', { name: '概览与产出' }));
+  await user.click(screen.getByRole('button', { name: '展开排障详情' }));
+  expect(await screen.findByRole('heading', { name: '模型调用（4 次）' })).toBeVisible();
+  expect(screen.getByText('调用入参（read_source）')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: '收起排障详情' }));
   expect(await screen.findByRole('region', { name: '任务产出与活动' })).toBeVisible();
 });
 

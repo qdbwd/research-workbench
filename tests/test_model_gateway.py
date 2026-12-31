@@ -233,3 +233,23 @@ def test_request_evidence_contains_tools_and_stream_updates(ledger):
     record = ledger.records()[0]
     assert record["request"]["tools"][0]["function"]["name"] == "lookup"
     assert fragments == ["可见片段"]
+
+def test_total_tokens_uses_only_valid_usage_for_this_scope_and_root(ledger):
+    from knowledgeops_agent.harness.models.gateway import ModelLedger
+
+    def record(target, root, usage):
+        call = target.reserve(root, uuid4().hex, "agent", [], root_limit=20)
+        target.finish(call, response={}, usage=usage)
+
+    record(ledger, "other", {"total_tokens": 98})
+    record(ModelLedger(ledger.engine, scope="other"), "root", {"total_tokens": 99})
+    for value in (None, True, -1, "19", 0.5):
+        record(ledger, "root", {"total_tokens": value})
+    record(ledger, "root", None)
+    assert ledger.total_tokens("root") is None
+    record(ledger, "root", {"total_tokens": 0})
+    assert ledger.total_tokens("root") == 0
+    for value in (11, 7):
+        record(ledger, "root", {"total_tokens": value})
+    assert ledger.total_tokens("root") == 18
+    assert ledger.summary("root") == {"root_used": 9, "root_limit": 20}

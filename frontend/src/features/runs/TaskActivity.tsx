@@ -157,14 +157,14 @@ export function TaskActivity({ run, refreshKey }: { run: Run; refreshKey: string
       className="mb-6 min-w-0 rounded-xl border border-line bg-white p-5 max-md:p-4"
       aria-label="任务产出与活动"
     >
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="m-0 text-base font-semibold">任务产出与活动</h2>
+      {!data?.evolution_review && <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="m-0 text-[15px] font-semibold">本次产出与工具活动</h2>
         <div className="flex flex-wrap items-center gap-3 text-xs">
           <Link className="button button-secondary button-compact" to="/sources">
             材料库 →
           </Link>
         </div>
-      </div>
+      </div>}
       <ErrorBox message={result.error} />
       {result.error && (
         <Button className="secondary button-secondary" onClick={() => setRetry((n) => n + 1)}>
@@ -228,7 +228,7 @@ export function TaskActivity({ run, refreshKey }: { run: Run; refreshKey: string
             </section>
           )}
           {hasDeliveries ? <div className="mb-4 rounded-lg border border-line bg-canvas p-3">
-            <h3 className="mt-0 mb-2 text-sm font-semibold">任务产出</h3>
+            <h3 className="mt-0 mb-2 text-sm font-semibold">本次产出</h3>
             <div className="scrollbar-subtle grid max-h-[260px] gap-3 overflow-y-auto overscroll-contain pr-1 text-sm">
               {capturedSources.length > 0 && <div>
                 <h4 className="my-1 text-xs font-semibold text-control">抓取与读取的来源材料</h4>
@@ -278,12 +278,12 @@ export function TaskActivity({ run, refreshKey }: { run: Run; refreshKey: string
                 {data.drafts_truncated && <Link className="button button-secondary button-compact" to="/knowledge/reviews">查看全部知识变更 →</Link>}
               </div>}
             </div>
-          </div> : <p className="mt-0 mb-3 text-xs text-muted">本次任务暂无文件或知识草稿。</p>}
-          {run.details_available !== false && (
+          </div> : !data.evolution_review && <p className="mt-0 mb-3 text-xs text-muted">本次任务暂无文件或知识草稿。</p>}
+          {run.details_available !== false && (!data.evolution_review || tools.length > 0) && (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
-                <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
-                  <h3 className="m-0 text-sm font-semibold text-ink">工具活动</h3>
+                <div className="flex flex-wrap items-center gap-2 text-xs text-muted tabular-nums">
+                  <h3 className="m-0 text-sm font-semibold text-ink">工具活动时间线</h3>
                   <span>{tools.length} 步</span>
                   {errors > 0 && <span className="text-danger">{errors} 步出错或待核对</span>}
                   {timed.length > 0 && <span>可观测耗时 {formatDuration(total)}</span>}
@@ -379,7 +379,7 @@ export function TaskActivity({ run, refreshKey }: { run: Run; refreshKey: string
                 </Button>
               )}
               {data.tools_truncated && (
-                <p className="mb-0 text-xs text-muted">显示最近 50 项工具活动 · <Link to={`/runs/${run.id}?tab=diagnostics`}>查看完整事件诊断 →</Link></p>
+                <p className="mb-0 text-xs text-muted">显示最近 50 项工具活动。如需完整记录请点击顶部导出诊断 JSON。</p>
               )}
             </>
           )}

@@ -168,6 +168,7 @@ export function ChangeCard({ change, refreshed, jobRunId, compactDiff = false, h
   const runId = change.run_id ?? jobRunId;
   const statusTone = pending ? 'warning' : applied ? 'success' : change.review_state === 'rejected' ? 'danger' : 'neutral';
   const summary = [reasonLabels[reason_code], reason].filter(Boolean).join(' · ');
+  const hasDiff = hasEvolutionDiff(change.diff_summary, compactDiff);
   const subsection = 'mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-muted before:inline-block before:size-1.5 before:rounded-full before:bg-brand';
   return <article className={'min-w-0 overflow-hidden rounded-xl border bg-white [overflow-wrap:anywhere] ' + (pending ? 'border-[#fde68a]' : 'border-line')}>
     <header className={'flex flex-wrap items-center justify-between gap-2 border-b px-3.5 py-[11px] ' + (pending ? 'border-[#fde68a] bg-[#fef3c7]/35' : 'border-line bg-canvas')}>
@@ -189,6 +190,11 @@ export function ChangeCard({ change, refreshed, jobRunId, compactDiff = false, h
       <section>
         <h4 className={subsection}>改动说明</h4>
         <p className="m-0 text-[13.5px] leading-relaxed">{summary || actions[change.action] || change.action}</p>
+        {change.conversation_deleted && !summary && !hasDiff && (
+          <p className="mt-1 mb-0 text-xs leading-relaxed text-muted">
+            早期历史记录的改动说明与差异已在旧版删除原会话时清理；新生成的变更均完整保留改动理由与逐行对比。
+          </p>
+        )}
       </section>
       {(quote || telemetry || typeof similarity === 'number') && <section>
         <h4 className={subsection}>{quote ? '触发依据（来源会话用户原话）' : telemetry ? '使用遥测依据' : '触发依据'}</h4>
@@ -198,7 +204,7 @@ export function ChangeCard({ change, refreshed, jobRunId, compactDiff = false, h
         </p>}
         {typeof similarity === 'number' && <p className="m-0 mt-1 text-xs text-muted">相似度 {Math.round(similarity * 100)}%</p>}
       </section>}
-      {hasEvolutionDiff(change.diff_summary, compactDiff) && <section>
+      {hasDiff && <section>
         <h4 className={subsection}>改动内容对比（Diff）</h4>
         <EvolutionDiffView diff={change.diff_summary} compact={compactDiff} />
       </section>}
@@ -210,8 +216,8 @@ export function ChangeCard({ change, refreshed, jobRunId, compactDiff = false, h
     {(pending || applied || rollback_revision) && <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-canvas px-3.5 py-2.5">
       <span className="text-xs text-muted">
         {targetPurged && applied ? '目标记忆已彻底删除，无法回滚'
-          : rollback_revision ? '回滚修订 ' + rollback_revision : applied && change.applied_revision
-            ? (skill ? '已写入技能版本 r' : '已写入记忆修订 r') + change.applied_revision : pending ? '批准后写入不可变修订，支持单项回滚' : ''}
+          : rollback_revision ? '已回滚此次变更' : applied && change.applied_revision
+            ? '已生效，支持单项回滚' : pending ? '批准后立即生效，支持单项回滚' : ''}
       </span>
       <div className="flex flex-wrap gap-2">
         {pending && <>

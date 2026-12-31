@@ -365,6 +365,9 @@ it('运行记录切视图保留 tab，手动刷新列表且不探测系统', asy
     </MemoryRouter>,
   );
   expect(screen.getByRole('tab', { name: /运行记录/, selected: true })).toBeVisible();
+  expect(screen.queryByRole('button', { name: '刷新任务列表' })).toBeNull();
+  expect(screen.getByRole('button', { name: /^全部(?: |$)/ })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('button', { name: '清理旧记录' })).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: /^进行中/ }));
   await act(() => vi.advanceTimersByTimeAsync(10500));
   expect(screen.getByText('?tab=runs&keep=yes&view=active')).toBeVisible();

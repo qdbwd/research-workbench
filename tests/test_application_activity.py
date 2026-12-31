@@ -46,7 +46,7 @@ def test_root_results_are_unread_and_late_read_cannot_clear_newer_version(client
     assert feed.status_code == 200
     feed = feed.json()
     first_clock = feed["revision"]
-    assert feed["counts"]["attention"] == 1 and feed["counts"]["unread"] == 1
+    assert feed["counts"]["attention"] == 0 and feed["counts"]["unread"] == 1
     shown = client.get("/api/activity/runs?view=unread").json()["items"][0]
     assert shown["id"] == run["id"] and shown["result_version"] > 0
     old_version = shown["result_version"]
@@ -57,7 +57,7 @@ def test_root_results_are_unread_and_late_read_cannot_clear_newer_version(client
     client.post(f"/api/activity/runs/{run['id']}/read", json={"version": old_version})
     assert client.get("/api/activity").json()["revision"] == read_clock
     assert services.jobs.get_run(run["id"])["status"] == first["status"]
-    assert client.get("/api/activity").json()["counts"]["attention"] == 1
+    assert client.get("/api/activity").json()["counts"]["attention"] == 0
     resumed = services.jobs.resume(run["id"])
     finish(services.jobs, resumed)
     stale = client.post(f"/api/activity/runs/{run['id']}/read", json={"version": old_version})
@@ -171,7 +171,7 @@ def test_conversation_attention_clears_after_reading_historical_failure_but_keep
     before_payload = client.get("/api/activity", params={"conversation_ids": chat["id"]}).json()
     before = before_payload["conversations"][chat["id"]]
     assert before["attention"] is True and before["unread"] is True
-    assert before_payload["counts"]["attention"] == 1
+    assert before_payload["counts"]["attention"] == 0
 
     # 模拟点进会话自动消未读：历史失败查看后，会话级橙点与绿点消退，但全局 Run 级 APP-02 计数合同维持不变。
     ack = client.patch(f"/api/conversations/{chat['id']}", json={"manual_unread": False})
@@ -179,7 +179,7 @@ def test_conversation_attention_clears_after_reading_historical_failure_but_keep
     after_read_payload = client.get("/api/activity", params={"conversation_ids": chat["id"]}).json()
     after_read = after_read_payload["conversations"][chat["id"]]
     assert after_read["attention"] is False and after_read["unread"] is False
-    assert after_read_payload["counts"]["attention"] == 1
+    assert after_read_payload["counts"]["attention"] == 0
 
     # 原地续发新消息：即使旧失败未单独标记已读，新轮次成功完成后旧失败橙点也被覆盖消退（不篡改既有已读回执）。
     followup_chat, old_failed = queued(client, "续发新消息会话")
@@ -207,3 +207,35 @@ def test_conversation_attention_clears_after_reading_historical_failure_but_keep
     assert client.patch(f"/api/conversations/{blocker_chat['id']}", json={"manual_unread": False}).status_code == 200
     blocker_state = client.get("/api/activity", params={"conversation_ids": blocker_chat["id"]}).json()["conversations"][blocker_chat["id"]]
     assert blocker_state["attention"] is True and blocker_state["unread"] is False
+
+def test_only_live_blockers_count_globally_and_survive_read(client, services):
+    cases = [
+        ("paused", "", "paused"),
+        ("waiting_input", "", "input"),
+        ("interrupted", "waiting_input", "input"),
+        ("interrupted", "waiting_approval", "approval"),
+        ("interrupted", "execution_unknown", "unknown"),
+        ("interrupted", "restart", None),
+        ("interrupted", "", None),
+        ("failed", "waiting_approval", None),
+        ("budget_exhausted", "", None),
+    ]
+    expected = {}
+    for status, kind, reason in cases:
+        chat, run = queued(client, f"{status}-{kind}")
+        with services.sessions.begin() as session:
+            row = session.get(db.Run, run["id"])
+            row.status = status
+            row.outcome = {"kind": kind} if kind else {}
+            row.result_version = 1
+        url = f"/api/activity?conversation_ids={chat['id']}"
+        before = client.get(url).json()["conversations"][chat["id"]]
+        assert before["attention"] is (bool(reason) or status in {"failed", "budget_exhausted"})
+        assert client.post(f"/api/activity/runs/{run['id']}/read", json={"version": 1}).is_success
+        after = client.get(url).json()["conversations"][chat["id"]]
+        assert after["attention"] is bool(reason) and not after["unread"]
+        if reason:
+            expected[run["id"]] = [reason]
+    assert client.get("/api/activity").json()["counts"]["attention"] == len(expected)
+    rows = client.get("/api/activity/runs?view=attention").json()["items"]
+    assert {row["id"]: row["attention_reasons"] for row in rows} == expected

@@ -109,8 +109,8 @@ export function EffectiveCapabilities({
           <ErrorBox message={result.error} />
           {result.data && !result.loading && !result.error && (
             <>
-              <p className="text-xs text-muted">
-                当前配置修订 {result.data.policy_revision} · 可用{' '}
+              <p className="text-xs text-muted tabular-nums">
+                共可用{' '}
                 {result.data.tools.filter((item) => item.available).length} 项
               </p>
               <p className="text-xs text-muted">

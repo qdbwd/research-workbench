@@ -254,7 +254,6 @@ function PreferenceCard({
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           {protection && protection !== 'normal' && <span className="text-xs text-control">{locked ? '已锁定' : '已固定'}</span>}
-          <span className="text-xs text-muted">r{row.revision}</span>
           {row.status !== 'deleted' && <Button type="button" variant="secondary" compact className="min-h-8"
             aria-expanded={editing} aria-controls={editorId} disabled={locked || busy}
             title={locked ? '请先解锁后再编辑' : undefined} onClick={toggleEditor}>
@@ -407,7 +406,7 @@ function PreferenceCard({
               disabled={busy || locked} value={draft.topic} onChange={e => edit({ topic: e.target.value })} />
           </label>}
           <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
-            <span className="text-xs text-muted">按修订 r{base.revision} 乐观锁提交；展示类别独立于底层语义类别</span>
+            <span className="text-xs text-muted">展示类别独立于底层语义类别</span>
             <div className="flex gap-2">
               <Button type="button" variant="secondary" compact className="min-h-8" disabled={busy}
                 onClick={() => { accept(row); onEdit(false); }}>取消</Button>

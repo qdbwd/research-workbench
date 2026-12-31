@@ -871,6 +871,19 @@ class ModelLedger:
                     .values(request_limit=request_limit)
                 )
 
+    def total_tokens(self, root_id: str) -> int | None:
+        """仅汇总同一根任务实报的用量，区分零消耗与没有有效记录。"""
+        query = select(requests.c.usage).where(
+            requests.c.scope == self.scope, requests.c.root_id == root_id,
+        )
+        total = None
+        with self.engine.connect() as connection:
+            for usage in connection.scalars(query):
+                value = usage.get("total_tokens") if isinstance(usage, dict) else None
+                if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                    total = (total or 0) + value
+        return total
+
     def summary(self, root_id: str | None = None) -> dict:
         """正常应用只返回指定任务预算，不构造项目累计或历史用量统计。"""
         with self.engine.connect() as connection:

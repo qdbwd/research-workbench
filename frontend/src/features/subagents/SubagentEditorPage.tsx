@@ -150,7 +150,7 @@ function RoleEditor({
               : dirty
                 ? '有未保存的修改'
                 : role
-                  ? `当前修订 ${role.revision}`
+                  ? '当前配置已同步'
                   : '保存不会启动任务'}
           </span>
           <div className="flex gap-3">

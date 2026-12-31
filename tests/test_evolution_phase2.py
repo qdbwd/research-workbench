@@ -595,3 +595,11 @@ def test_skill_replacement_reconciles_immediately_after_commit_and_rollback(
     approved = client.post(f"/api/evolution/changes/{pending['id']}/approve")
     assert approved.status_code == 200, approved.text
     assert_reconciled(4, pending["diff_summary"]["candidate_hash"])
+
+def test_skill_review_reason_prompt_requires_specific_change_and_problem():
+    from knowledgeops_agent.evolution.skill_review import _PROMPT
+
+    assert any(
+        all(word in line for word in ("reason", "一句具体中文", "规则", "解决", "问题", "修补技能"))
+        for line in _PROMPT.splitlines()
+    )
