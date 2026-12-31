@@ -158,7 +158,7 @@ describe('RetrievalPage', () => {
     expect(overview.getByText('13 / 15 分块')).toBeTruthy();
     expect(overview.getByText('口径：已发布知识 + 已入库材料（不含临时快照）')).toBeTruthy();
 
-    fireEvent.click(screen.getByLabelText(/入库自动异步向量化/));
+    fireEvent.click(await screen.findByLabelText(/入库自动异步向量化/));
     const hybridCheckbox = screen.getByLabelText(/启用向量混合检索/);
     fireEvent.click(hybridCheckbox);
     fireEvent.click(screen.getByRole('button', { name: '保存设置' }));

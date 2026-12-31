@@ -322,6 +322,7 @@ it('does not fetch expired diagnostics even when visiting a saved diagnostic URL
   vi.stubGlobal('fetch', fetcher);
   renderRun('/runs/root?tab=diagnostics');
   await screen.findByRole('heading', {name:'运行结果摘要'});
+  await screen.findByText('本次任务暂无文件或知识草稿。');
   expect(screen.getByRole('status')).toHaveTextContent('完整执行详情已过期或正在清理，无法原地恢复或导出完整轨迹。');
   expect(screen.queryByRole('link', { name: '导出诊断 JSON' })).not.toBeInTheDocument();
   expect(screen.queryByText(/排障用/)).toBeNull();
