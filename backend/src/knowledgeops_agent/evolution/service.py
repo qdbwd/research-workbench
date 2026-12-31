@@ -22,6 +22,7 @@ from knowledgeops_agent.persistence.models import (
     Run,
     RunDispatch,
     RunEvent,
+    SkillPackageState,
     new_id,
 )
 
@@ -106,7 +107,71 @@ def job_view(row):
 CURATOR_RECEIPT_PREFIX = "curator:"
 
 
-def change_view(row, *, job_type=None, run_id=None, target_available=None, conversation_deleted=None):
+def _rollback_targets(session, changes):
+    """列表共享最多三次查询（还原合并时须同时检查被合并的来源），不读取记忆正文。"""
+    skills, memories = {}, {}
+    if session is None:
+        return skills, memories
+    names = {r.target_id for r in changes if r.target_kind == "skill" and r.target_id}
+    if names:
+        for r in session.execute(select(SkillPackageState.name, SkillPackageState.revision,
+                                        SkillPackageState.removed, SkillPackageState.protection_level,
+                                        SkillPackageState.archived_at).where(SkillPackageState.name.in_(names))):
+            skills[r.name] = r
+    ids = {part for r in changes if r.target_kind == "memory" and r.target_id for part in r.target_id.split("/") if part}
+
+    def read_memories(keys):
+        if keys:
+            query = select(Preference.id, Preference.status, Preference.revision, Preference.protection_level,
+                           Preference.source["merged_from"].label("merged_from")).where(Preference.id.in_(keys))
+            memories.update((r.id, r) for r in session.execute(query))
+
+    read_memories(ids)
+    sources = {source["id"] for r in changes if r.target_kind == "memory" and r.action == "merge"
+               and r.review_state in {"approved", "applied"} and r.target_id in memories
+               for source in memories[r.target_id].merged_from or []}
+    read_memories(sources - memories.keys())
+    return skills, memories
+
+
+def _rollback_view(row, targets):
+    skills, memories = targets
+    eligible = row.review_state in {"applied", "approved"}
+    if row.target_kind == "skill":
+        target = skills.get(row.target_id)
+        available = target is not None and not target.removed
+        if not eligible:
+            return available, False, None
+        if not available:
+            return False, False, "removed"
+        if target.protection_level == "locked":
+            return True, False, "locked"
+        if row.action != "archive" and target.archived_at is not None:
+            return True, False, "archived"
+    else:
+        ids = (row.target_id or "").split("/") if row.target_id else []
+        available = all(i in memories for i in ids)
+        if not eligible:
+            return available, False, None
+        target = memories.get(row.target_id)
+        if not available or target is None:
+            return False, False, "removed"
+        sources = (target.merged_from or []) if row.action == "merge" else []
+        if any(source["id"] not in memories for source in sources):
+            return False, False, "removed"
+        if any(memories[i].protection_level == "locked" for i in [*ids, *(item["id"] for item in sources)]):
+            return True, False, "locked"
+        if row.action == "merge" and (not sources or target.status != "active" or any(
+            memories[item["id"]].revision != item["withdrawn_revision"] or memories[item["id"]].status != "inactive"
+            for item in sources
+        )):
+            return True, False, "superseded"
+    if row.applied_revision is None or row.applied_revision != target.revision:
+        return True, False, "superseded"
+    return True, True, None
+
+
+def change_view(row, *, job_type=None, run_id=None, targets=None, conversation_deleted=None):
     fields = (
         "id",
         "job_id",
@@ -144,17 +209,15 @@ def change_view(row, *, job_type=None, run_id=None, target_available=None, conve
         if job_type != "curator":
             run_id = None
             value["evidence_refs"] = {}
-    if target_available is None:
-        if row.target_kind == "memory" and row.target_id and session is not None:
-            ids = [part for part in row.target_id.split("/") if part]
-            existing = set(session.scalars(select(Preference.id).where(Preference.id.in_(ids)))) if ids else set()
-            target_available = all(part in existing for part in ids)
-        else:
-            target_available = True
+    available, can_rollback, reason = _rollback_view(
+        row, targets if targets is not None else _rollback_targets(session, [row]),
+    )
     value.update(
         job_type=job_type,
         run_id=run_id,
-        target_available=target_available,
+        target_available=available,
+        can_rollback=can_rollback,
+        rollback_unavailable_reason=reason,
         conversation_deleted=bool(conversation_deleted),
     )
     if row.diff_artifact_path:
@@ -593,18 +656,7 @@ class EvolutionService:
             rows = session.execute(
                 query.order_by(change.created_at.desc(), change.id.desc()).limit(limit)
             ).all()
-            memory_ids = {
-                part
-                for row, _, _, _ in rows
-                if row.target_kind == "memory" and row.target_id
-                for part in row.target_id.split("/")
-                if part
-            }
-            existing_memories = (
-                set(session.scalars(select(Preference.id).where(Preference.id.in_(memory_ids))))
-                if memory_ids
-                else set()
-            )
+            targets = _rollback_targets(session, [row for row, _, _, _ in rows])
             return [
                 change_view(
                     row,
@@ -613,11 +665,7 @@ class EvolutionService:
                     conversation_deleted=bool(
                         row.conversation_id is not None and conv_state is not None and conv_state != "active"
                     ),
-                    target_available=(
-                        all(part in existing_memories for part in row.target_id.split("/") if part)
-                        if row.target_kind == "memory" and row.target_id
-                        else True
-                    ),
+                    targets=targets,
                 )
                 for row, kind, run_id, conv_state in rows
             ]

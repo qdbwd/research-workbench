@@ -1,6 +1,7 @@
 """技能文件包管理入口；上传仅处理字节，确认与权限开关相互独立。"""
 
 import asyncio
+from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
@@ -43,6 +44,57 @@ def manager(request: Request) -> SkillManagement:
 class SkillRevision(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_revision: int = Field(ge=0)
+
+
+class SkillContentUpdateRequest(SkillRevision):
+    path: str = Field(default="SKILL.md", max_length=512)
+    content: str
+    description: str | None = Field(default=None, max_length=1024)
+
+
+class SkillResourceInfo(BaseModel):
+    path: str
+    size: int
+    binary: bool
+
+
+class SkillUsageView(BaseModel):
+    load_count: int
+    success_run_count: int
+    failed_run_count: int
+    correction_count: int
+    last_used_at: datetime | None
+    last_updated_at: datetime | None
+
+
+class SkillDetailResponse(BaseModel):
+    name: str
+    description: str
+    version: str
+    resource: str
+    enabled: bool
+    unavailable_reason: str | None
+    availability_status: str
+    feature_pack: str | None = None
+    display_name: str
+    summary: str
+    available: bool
+    revision: int
+    policy_revision: int
+    managed: bool
+    archived_at: datetime | None
+    protection_level: Literal["normal", "pinned", "locked"]
+    telemetry: SkillUsageView | None
+    content: str
+    body: str
+    compatibility: str
+    resources: list[SkillResourceInfo]
+
+
+class SkillContentUpdateResult(BaseModel):
+    skill: SkillDetailResponse
+    path: str
+    changed: bool
 
 
 class SkillProtection(SkillRevision):
@@ -137,12 +189,22 @@ def skills(request: Request, include_archived: bool = False):
         raise HTTPException(503, "技能配置不可用，请检查部署目录或重试恢复") from exc
 
 
-@router.get("/api/skills/{name}")
+@router.get("/api/skills/{name}", response_model=SkillDetailResponse, response_model_exclude_unset=True)
 def skill_details(name: str, request: Request):
     try:
         return manager(request).detail(name)
     except (OSError, ValueError, RuntimeError) as exc:
         raise HTTPException(503, "技能包暂时无法读取，请检查目录及资源格式") from exc
+
+
+@router.patch("/api/skills/{name}/content", response_model=SkillContentUpdateResult, response_model_exclude_unset=True)
+def update_skill_content(name: str, body: SkillContentUpdateRequest, request: Request):
+    try:
+        return manager(request).update_content(name, **body.model_dump())
+    except SkillPackageError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(503, "技能包写入失败，请稍后重试") from exc
 
 
 @router.get("/api/skills/{name}/resource")

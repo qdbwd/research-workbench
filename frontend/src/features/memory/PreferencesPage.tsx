@@ -540,7 +540,7 @@ export function PreferencesPage() {
   const { version, refresh } = useWorkspace();
   const [params, setParams] = useSearchParams();
   const rawTab = params.get('tab');
-  const tab: Tab = rawTab === 'review' || rawTab === 'journey' ? 'review' : rawTab === 'curator' ? 'curator' : 'memory';
+  const tab: Tab = rawTab === 'review' || rawTab === 'reviews' || rawTab === 'journey' ? 'review' : rawTab === 'curator' ? 'curator' : 'memory';
   const kind = params.get('kind');
   const initialKind = kind === 'memory' || kind === 'skill' ? kind : 'all';
   const chooseTab = (next: Tab) => {

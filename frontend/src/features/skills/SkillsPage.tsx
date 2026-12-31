@@ -1,7 +1,7 @@
 import { MoreActions } from '../../shared/ui/ActionDisclosure';
 import { request } from '../../shared/auth/auth';
-import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Upload } from 'lucide-react';
 import { messageOf, send, useResource } from '../../shared/api/api';
 import { useWorkspace } from '../../shared/state/workspace';
@@ -18,10 +18,22 @@ import {
 import { PendingCount, type Change } from '../evolution/LearningJourneyList';
 import { AgentSettingsTabs } from '../tools/AgentSettingsTabs';
 import { CapabilityDetails } from '../tools/CapabilityDetails';
+import { SkillEditorDialog } from './SkillEditorDialog';
 import { SkillImportDialog } from './SkillImportDialog';
 import type { SkillEntry } from './types';
 
+function editReason(skill: SkillEntry) {
+  if (!skill.managed) return '该技能尚未托管，请先重新导入接管后再编辑。';
+  if (skill.archived_at) return '该技能已归档，请先恢复归档后再编辑。';
+  if (skill.protection_level === 'locked') return '技能锁定中，请先解锁再编辑正文。';
+  return '';
+}
+
 export function SkillsPage() {
+  const [params,setParams] = useSearchParams();
+  const editName = params.get('edit');
+  const [contentSkill,setContentSkill] = useState<SkillEntry | null>(null);
+  const [linkWarning,setLinkWarning] = useState('');
   const { version, refresh } = useWorkspace();
   const guide = useFeatureGuide('使用说明', {
     purpose: '管理可复用的 Markdown 工作方法与操作手册，任务匹配时由助手按需读取。',
@@ -34,7 +46,7 @@ export function SkillsPage() {
   const [includeArchived, setIncludeArchived] = useState(false);
   const viewVersion = String(version) + ':' + String(local);
   const catalog = useResource<SkillEntry[]>(
-    includeArchived ? '/api/skills?include_archived=true' : '/api/skills',
+    includeArchived || editName !== null ? '/api/skills?include_archived=true' : '/api/skills',
     viewVersion,
   );
   const pending = useResource<Change[]>(
@@ -53,6 +65,21 @@ export function SkillsPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  // 深链一次读取包含归档的目录。只有成功读到目录，才能判定不存在；
+  // 仍保留常规页面原有筛选及普通入口的懒加载行为。
+  const linked = editName !== null ? catalog.data?.find(s=>s.name===editName) : null;
+  const editing = editName !== null ? (linked && !editReason(linked) ? linked : null) : contentSkill;
+  useEffect(()=>{
+    if(editName === null || catalog.loading || !catalog.data || catalog.error) return;
+    const reason = linked ? editReason(linked) : '要编辑的技能不存在，可能已被移除。';
+    if(!reason) return;
+    setLinkWarning(reason);
+    setParams(prev=>{ const next=new URLSearchParams(prev); next.delete('edit'); return next; },{replace:true});
+  },[editName, linked, catalog.data, catalog.loading, catalog.error, setParams]);
+  function closeContent() {
+    setContentSkill(null);
+    if(editName!==null) setParams(prev=>{ const next=new URLSearchParams(prev); next.delete('edit'); return next; },{replace:true});
+  }
   const reload = () => {
     setLocal((value) => value + 1);
     refresh();
@@ -191,6 +218,9 @@ export function SkillsPage() {
           </Button>
         </div>
       </div>
+      {linkWarning && <div role="alert" className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#fde68a] bg-[#fffbeb] px-3 py-2 text-sm text-control">
+        <span>{linkWarning}</span><Button type="button" compact variant="secondary" aria-label="关闭提示" onClick={()=>setLinkWarning('')}>关闭</Button>
+      </div>}
       {!confirm && <ErrorBox message={error} />}
       <ErrorBox message={catalog.error} />
       {(busy || notice) && (
@@ -244,6 +274,9 @@ export function SkillsPage() {
               </span>
               <div className="flex flex-wrap items-center gap-1.5">
                 <Button type="button" compact variant="secondary" onClick={() => setDetail(skill)}>查看正文</Button>
+                <Button type="button" compact variant="secondary" disabled={Boolean(editReason(skill))}
+                  aria-describedby={editReason(skill) ? 'edit-reason-'+skill.name : undefined}
+                  onClick={()=>{setContentSkill(skill);setLinkWarning('');}}>编辑正文</Button>
                 <Button type="button" compact variant="secondary"
                   aria-describedby={skill.archived_at || !skill.available ? 'enable-reason-'+skill.name : undefined}
                   disabled={busy || catalog.loading || !skill.available || Boolean(skill.archived_at)}
@@ -306,12 +339,15 @@ export function SkillsPage() {
               </div>
             </div>
             {(skill.archived_at || !skill.available) && <p className="text-xs text-muted" id={'enable-reason-'+skill.name}>{skill.archived_at ? '请先恢复归档再启用。' : '当前技能不可用，无法启停。'}</p>}
+            {editReason(skill) && <p id={'edit-reason-'+skill.name} className="m-0 text-xs text-muted">{editReason(skill)}</p>}
             {!skill.managed && (
               <p className="mb-0 text-xs text-muted">部署接管尚未完成，包更新与移除暂不可用。</p>
             )}
           </article>
         ))}
       </div>
+      {editing && <SkillEditorDialog key={editing.name} skill={editing} onClose={closeContent}
+        onSaved={message=>{closeContent(); setNotice(message); reload();}}/>}
       {editor && (
         <SkillImportDialog
           skill={editor.skill}
@@ -327,10 +363,12 @@ export function SkillsPage() {
         <CapabilityDetails
           choice={{
             ...detail,
+            unavailable_reason: detail.unavailable_reason ?? undefined,
             id: detail.name,
             detail_url: `/api/skills/${encodeURIComponent(detail.name)}`,
           }}
           onClose={() => setDetail(null)}
+          onEdit={editReason(detail) ? undefined : ()=>{setDetail(null); setContentSkill(detail);}}
         />
       )}
       {confirm && (

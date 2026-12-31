@@ -15,7 +15,12 @@ from pathlib import Path
 
 from sqlalchemy import delete, select
 
-from knowledgeops_agent.harness.skills.imports import inspect_package, package_digest
+from knowledgeops_agent.harness.skills.imports import (
+    FRONTMATTER,
+    inspect_package,
+    package_digest,
+    safe_relative_path,
+)
 from knowledgeops_agent.harness.skills.packages import SkillPackageError, package_catalog
 from knowledgeops_agent.harness.skills.presentation import present_skill
 from knowledgeops_agent.harness.skills.storage import FORMAT, SkillStorage, sync_directory
@@ -86,6 +91,67 @@ class SkillManagement:
             return detail if resource is not None else self._present(
                 detail, state, read_policy(session), telemetry_map(session).get(name),
             )
+
+    def update_content(self, name: str, *, expected_revision: int, content: str,
+                       path: str = "SKILL.md", description: str | None = None) -> dict:
+        """仅替换已存在的 Markdown；沿用包事务日志，不向运行中的任务追加权限。"""
+        if safe_relative_path(path) != path or not path.lower().endswith(".md"):
+            raise SkillPackageError("仅支持编辑技能包内已存在的 Markdown 文件")
+        if not isinstance(content, str) or not content.strip() or "\x00" in content:
+            raise SkillPackageError("正文必须是非空文本")
+        if description is not None:
+            if path != "SKILL.md":
+                raise SkillPackageError("仅编辑 SKILL.md 时支持修改用途说明")
+            if not isinstance(description, str) or not 1 <= len(description.strip()) <= 1024:
+                raise SkillPackageError("用途说明不能为空且不超过 1024 字符")
+            description = description.strip()
+        changed = False
+        try:
+            with self.sessions.begin() as session:
+                lock_configuration(session)
+                self.storage.initialize()
+                self._recover_in(session)
+                row = session.get(SkillPackageState, name)
+                if row is None:
+                    if self.storage.package(name).exists():
+                        raise ValueError("仅托管技能支持在线编辑，请先重新导入接管")
+                    raise KeyError("技能不存在")
+                if row.removed:
+                    raise KeyError("技能不存在")
+                if row.archived_at is not None:
+                    raise ValueError("该技能已归档，请先恢复归档后再编辑")
+                if row.protection_level == "locked":
+                    raise ValueError("该技能已锁定，请先解锁后再编辑")
+                _, directory = self._current(session, name, expected_revision)
+                files = self.storage.read_files(directory)
+                if path not in files:
+                    raise SkillPackageError("仅支持编辑技能包内已存在的 Markdown 文件")
+                try:
+                    original = files[path].decode("utf-8")
+                    if path == "SKILL.md":
+                        header = FRONTMATTER.match(original)
+                        if not header:
+                            raise SkillPackageError("无法读取技能元信息")
+                        # 只有用途真正变化时，由全包检查器重写原 YAML；否则保留注释、字段顺序。
+                        content = original[:header.end()] + content.replace("\r\n", "\n").replace("\r", "\n")
+                    files[path] = content.encode("utf-8")
+                except UnicodeError as exc:
+                    raise SkillPackageError("仅支持 UTF-8 Markdown 文本") from exc
+                inspected = inspect_package(list(files.items()), name=row.name, description=description)
+                if inspected.digest != row.content_hash:
+                    operation = ExtensionOperation(
+                        id=new_id(), kind="skill_import", target=row.name, status="ready",
+                        expected_revision=expected_revision, parameters={"current_hash": row.content_hash}, result={},
+                    )
+                    session.add(operation)
+                    self._replace_in(session, operation, inspected, source_kind="manual_import", inline=True)
+                    changed = True
+            if changed:
+                self.recover()
+        except (OSError, SkillPackageError):
+            self.recover()
+            raise
+        return {"skill": self.detail(name), "path": path, "changed": changed}
 
     def _record_revision(self, session, row, files, source_kind, *, change_id=None):
         snapshot_path, snapshot_sha256 = self.storage.write_revision(row.name, row.revision, files)

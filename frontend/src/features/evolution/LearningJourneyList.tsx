@@ -33,6 +33,9 @@ export type Change = {
   target_kind?: 'memory' | 'skill';
   target_id?: string | null;
   target_available?: boolean;
+  can_rollback?: boolean;
+  rollback_unavailable_reason?: 'superseded' | 'locked' | 'removed' | 'archived' | null;
+  resolved_at?: string | null;
   conversation_id: string | null;
   conversation_deleted?: boolean;
   action: string;
@@ -163,7 +166,21 @@ export function ChangeCard({ change, refreshed, jobRunId, compactDiff = false, h
   const pending = change.review_state === 'pending_review';
   const applied = ['applied', 'approved'].includes(change.review_state);
   const skill = change.target_kind === 'skill';
-  const targetPurged = !skill && change.target_available === false;
+  const unavailable = change.target_available === false ? 'removed'
+    : change.can_rollback === false ? change.rollback_unavailable_reason : null;
+  const rollbackAllowed = applied && !unavailable && change.can_rollback !== false;
+  const memoryLink = '/memories', toSkills = '/skills';
+  const remedies = {
+    removed: [skill ? '原技能已被移除，无法回滚或编辑' : '目标记忆已彻底删除，无法回滚', '', ''],
+    superseded: skill
+      ? ['后续已有新改动，无法直接一键回滚；可打开技能正文按需调整', '去编辑技能 ↗',
+        change.target_id ? toSkills+'?edit='+encodeURIComponent(change.target_id) : toSkills]
+      : ['该记忆后续已有新改动，无法直接一键回滚；可在记忆清单中查看修订历史或编辑', '去编辑记忆 ↗', memoryLink],
+    locked: skill ? ['该技能已锁定，请先解锁后再回滚或编辑', '前往技能管理 ↗', toSkills]
+      : ['该记忆已锁定，请先解锁后再回滚或编辑', '前往记忆清单 ↗', memoryLink],
+    archived: ['该技能已归档，请先恢复归档后再回滚或编辑', '前往技能管理 ↗', toSkills],
+  };
+  const remedy = applied && unavailable ? remedies[unavailable] : null;
   const curator = change.job_type === 'curator';
   const runId = change.run_id ?? jobRunId;
   const statusTone = pending ? 'warning' : applied ? 'success' : change.review_state === 'rejected' ? 'danger' : 'neutral';
@@ -215,8 +232,8 @@ export function ChangeCard({ change, refreshed, jobRunId, compactDiff = false, h
     </div>
     {(pending || applied || rollback_revision) && <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-canvas px-3.5 py-2.5">
       <span className="text-xs text-muted">
-        {targetPurged && applied ? '目标记忆已彻底删除，无法回滚'
-          : rollback_revision ? '已回滚此次变更' : applied && change.applied_revision
+        {remedy ? remedy[0]
+          : rollback_revision ? '已回滚此次变更' : rollbackAllowed
             ? '已生效，支持单项回滚' : pending ? '批准后立即生效，支持单项回滚' : ''}
       </span>
       <div className="flex flex-wrap gap-2">
@@ -224,9 +241,9 @@ export function ChangeCard({ change, refreshed, jobRunId, compactDiff = false, h
           <Button type="button" variant="danger" compact className="min-h-8" disabled={busy} onClick={() => void resolve('reject')}>驳回建议</Button>
           <Button type="button" compact className="min-h-8" disabled={busy} onClick={() => void resolve('approve')}>批准并应用</Button>
         </>}
-        {applied && <Button type="button" variant="danger" compact className="min-h-8"
-          disabled={busy || targetPurged}
-          title={targetPurged ? '目标记忆已彻底删除，无法回滚' : undefined}
+        {remedy && remedy[2] && <Link className="button button-secondary button-compact max-md:min-h-9" to={remedy[2]}>{remedy[1]}</Link>}
+        {rollbackAllowed && <Button type="button" variant="danger" compact className="min-h-8"
+          disabled={busy}
           onClick={() => void resolve('rollback')}>单项回滚</Button>}
       </div>
     </footer>}

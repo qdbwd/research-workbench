@@ -72,8 +72,10 @@ def _entry(root: Path, directory: Path, disabled: dict, *, include_excerpt: bool
     resource = f"/skills/{directory.name}/SKILL.md"
     try:
         content = raw.decode("utf-8")
-        parts = content.split("---", 2)
-        meta = yaml.safe_load(parts[1]) if len(parts) == 3 and not parts[0].strip() else {}
+        from knowledgeops_agent.harness.skills.imports import FRONTMATTER
+
+        match = FRONTMATTER.match(content)
+        meta = yaml.safe_load(match[1]) if match else {}
     except (UnicodeError, yaml.YAMLError) as error:
         raise SkillPackageError(f"技能声明无效：{resource}") from error
     if (
@@ -101,7 +103,7 @@ def _entry(root: Path, directory: Path, disabled: dict, *, include_excerpt: bool
         "unavailable_reason": reason, "availability_status": status,
         **({"feature_pack": meta["metadata"]["feature_pack"]}
            if isinstance(meta.get("metadata", {}).get("feature_pack"), str) else {}),
-        **({"instructions_excerpt": parts[2].strip()[:1200]} if include_excerpt else {}),
+        **({"instructions_excerpt": content[match.end():].strip()[:1200]} if include_excerpt else {}),
     }
 
 

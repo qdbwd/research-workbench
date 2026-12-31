@@ -82,6 +82,7 @@ function ParameterSchema({ schema }: { schema: unknown }) {
 type Detail = {
   definition?: { name: string; description: string; parameters?: unknown };
   content?: string;
+  body?: string;
   version?: string;
   compatibility?: string;
   resources?: { path: string; size: number; binary: boolean }[];
@@ -91,9 +92,11 @@ type Detail = {
 export function CapabilityDetails({
   choice,
   onClose,
+  onEdit,
 }: {
   choice: CapabilityChoice;
   onClose: () => void;
+  onEdit?: () => void;
 }) {
   const [retry, setRetry] = useState(0);
   const [resource, setResource] = useState<string | null>(null);
@@ -126,7 +129,8 @@ export function CapabilityDetails({
         {choice.name !== title && <code className="max-w-full break-all rounded-md border border-line bg-canvas px-2 py-0.5 text-[11.5px] text-brand">{choice.name}</code>}
         {type && <StatusPill tone="success">{type}</StatusPill>}
       </>}
-      footer={<Button type="button" variant="secondary" compact onClick={closeDetail}>关闭</Button>}>
+      footer={<><Button type="button" variant="secondary" compact onClick={closeDetail}>关闭</Button>
+        {onEdit && !resource && <Button type="button" variant="secondary" compact onClick={onEdit}>编辑正文</Button>}</>}>
       <div className="space-y-4">
         {purpose && <section className="rounded-xl border border-line bg-canvas px-4 py-3">
           <h3 className="m-0 mb-1 text-[11.5px] font-semibold text-muted">完整用途</h3>
@@ -150,7 +154,7 @@ export function CapabilityDetails({
                 '详细要求见技能正文。启用技能不会安装依赖或授予工具权限。'}
             </p>
             <h3>技能正文</h3>
-            <Markdown text={detail.data.content.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')} />
+            <Markdown text={detail.data.body ?? detail.data.content.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')} />
             <h3>配套资源</h3>
             <ul className="list-none space-y-2 p-0">
               {detail.data.resources?.map((item) => (

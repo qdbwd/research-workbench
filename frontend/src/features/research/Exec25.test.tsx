@@ -497,7 +497,7 @@ describe('EXEC-25 F5–F6: 记忆回收站、复盘清理、Toggle 弹窗、学�
       </MemoryRouter>,
     );
     expect(screen.getByText('目标记忆已彻底删除，无法回滚')).toBeVisible();
-    expect(screen.getByRole('button', { name: '单项回滚' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: '单项回滚' })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: '清理已驳回 / 无效记录' }));
     const dialog = within(screen.getByRole('dialog', { name: '清理已驳回 / 无效变更记录' }));

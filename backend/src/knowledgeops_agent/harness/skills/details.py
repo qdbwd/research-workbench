@@ -5,6 +5,7 @@ from pathlib import Path, PurePosixPath
 
 import yaml
 
+from knowledgeops_agent.harness.skills.imports import FRONTMATTER
 from knowledgeops_agent.harness.skills.packages import (
     _entry,
     _package_resources,
@@ -34,11 +35,15 @@ def package_detail(root: Path, name: str, *, resource: str | None = None) -> dic
             "binary": row["encoding"] != "utf-8",
         }
     content = files["SKILL.md"]["content"]
-    metadata = yaml.safe_load(content.split("---", 2)[1])
+    match = FRONTMATTER.match(content)
+    # _entry 已验证首部；不按正文内的分隔线或 YAML 字符串中的连字符截断。
+    assert match is not None
+    metadata = yaml.safe_load(match[1])
     compatibility = metadata.get("compatibility", "")
     return {
         **entry,
         "content": content,
+        "body": content[match.end():],
         "compatibility": compatibility if isinstance(compatibility, str) else "",
         "resources": [
             {

@@ -1,6 +1,7 @@
 """自进化设置、复盘任务和变更审核接口。"""
 
-from typing import Literal
+from datetime import datetime
+from typing import Any, Literal
 
 from fastapi import APIRouter, Query, Request
 from pydantic import Field
@@ -26,6 +27,29 @@ ReviewState = Literal[
     "rolled_back",
     "skipped_conflict",
 ]
+
+
+class ChangeView(InputModel):
+    id: str
+    job_id: str | None
+    job_type: JobType | None
+    run_id: str | None
+    conversation_id: str | None
+    conversation_deleted: bool
+    target_kind: Literal["memory", "skill"]
+    target_id: str | None
+    target_available: bool
+    action: str
+    review_state: ReviewState
+    base_revision: int | None
+    applied_revision: int | None
+    diff_summary: dict[str, Any]
+    evidence_refs: dict[str, Any]
+    security_scan_result: dict[str, Any]
+    created_at: datetime
+    resolved_at: datetime | None
+    can_rollback: bool
+    rollback_unavailable_reason: Literal["superseded", "locked", "removed", "archived"] | None
 
 
 class CuratorInput(InputModel):
@@ -115,7 +139,7 @@ def delete_history(job_id: str, request: Request):
     return delete_job(svc(request).sessions, job_id)
 
 
-@router.get("/changes")
+@router.get("/changes", response_model=list[ChangeView])
 def changes(
     request: Request,
     target_kind: Literal["memory", "skill"] | None = None,
@@ -143,16 +167,16 @@ def cleanup_change_history(body: ChangeCleanupInput, request: Request):
     return cleanup_changes(services.sessions, now=services.jobs.now, **body.model_dump())
 
 
-@router.post("/changes/{change_id}/approve")
+@router.post("/changes/{change_id}/approve", response_model=ChangeView)
 def approve(change_id: str, request: Request):
     return resolve_change(svc(request), change_id, "approve")
 
 
-@router.post("/changes/{change_id}/reject")
+@router.post("/changes/{change_id}/reject", response_model=ChangeView)
 def reject(change_id: str, request: Request):
     return resolve_change(svc(request), change_id, "reject")
 
 
-@router.post("/changes/{change_id}/rollback")
+@router.post("/changes/{change_id}/rollback", response_model=ChangeView)
 def rollback(change_id: str, request: Request):
     return resolve_change(svc(request), change_id, "rollback")

@@ -1,0 +1,23 @@
+/* 保留共享 Dialog 的原生焦点管理与固定页脚；仅此编辑器采用批准稿尺寸。 */
+dialog:has(.skill-editor-fields) {
+  width: min(780px, calc(100% - 32px));
+}
+dialog:has(.skill-editor-fields) > header {
+  padding: 14px 18px;
+}
+dialog:has(.skill-editor-fields) > .scrollbar-subtle {
+  padding: 16px 18px;
+}
+dialog:has(.skill-editor-fields) > footer {
+  padding: 12px 18px;
+  background-color: white;
+}
+@media (width < 760px) {
+  dialog:has(.skill-editor-fields) {
+    width: min(100% - 16px, 780px);
+    border-radius: 14px;
+  }
+  dialog:has(.skill-editor-fields) > :is(header, .scrollbar-subtle, footer) {
+    padding-inline: 14px;
+  }
+}

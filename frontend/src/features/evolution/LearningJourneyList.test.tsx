@@ -43,3 +43,18 @@ it('仅旧版删会话后理由与差异均为空时解释缺失，保留回滚�
   expect(screen.getByText('已回滚此次变更')).toBeVisible();
   expect(screen.queryByText(/回滚修订 33/)).toBeNull();
 });
+
+it.each([
+  ['skill','superseded','去编辑技能 ↗','/skills?edit=field-notes'],
+  ['memory','superseded','去编辑记忆 ↗','/memories'],
+  ['skill','locked','前往技能管理 ↗','/skills'], ['memory','locked','前往记忆清单 ↗','/memories'],
+  ['skill','archived','前往技能管理 ↗','/skills'],
+  ['skill','removed','原技能已被移除，无法回滚或编辑',null],
+  ['memory','removed','目标记忆已彻底删除，无法回滚',null],
+] as const)('历史变更 %s %s 不提供无效回滚', (target_kind, reason, label, href) => {
+  const data = {...change, target_kind, target_id:'field-notes', can_rollback:false, rollback_unavailable_reason:reason};
+  render(<MemoryRouter><ChangeCard change={data} refreshed={()=>{}} /></MemoryRouter>);
+  expect(screen.queryByRole('button',{name:'单项回滚'})).toBeNull();
+  if(href) expect(screen.getByRole('link',{name:label})).toHaveAttribute('href',href);
+  else expect(screen.getByText(label)).toBeVisible();
+});

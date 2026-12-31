@@ -7,7 +7,7 @@ export type SkillEntry = {
   description: string;
   enabled: boolean;
   available: boolean;
-  unavailable_reason?: string;
+  unavailable_reason?: string | null;
   managed: boolean;
   revision: number;
   policy_revision: number;
@@ -37,4 +37,28 @@ export type SkillPreview = {
     total_bytes: number;
     resources: { path: string; size: number; binary: boolean }[];
   };
+};
+
+/** 逐字段对应 GET /api/skills/{name} 和在线保存回执。 */
+export type SkillDetail = Omit<SkillEntry, 'telemetry' | 'archived_at' | 'protection_level' | 'unavailable_reason'> & {
+  content: string;
+  body: string;
+  version: string;
+  compatibility: string;
+  resource: string;
+  availability_status: string;
+  feature_pack?: string | null;
+  unavailable_reason: string | null;
+  protection_level: ProtectionLevel;
+  archived_at: string | null;
+  telemetry: (NonNullable<SkillEntry['telemetry']> & { last_updated_at: string | null }) | null;
+  resources: { path: string; size: number; binary: boolean }[];
+};
+export type SkillContentUpdateResult = { skill: SkillDetail; path: string; changed: boolean };
+
+export type SkillContentUpdateRequest = {
+  expected_revision: number;
+  path?: string;
+  content: string;
+  description?: string | null;
 };

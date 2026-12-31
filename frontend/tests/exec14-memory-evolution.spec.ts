@@ -180,8 +180,19 @@ for (const width of [1440, 390]) {
     await expect(changes.getByText('检测到疑似凭据模式').first()).toBeVisible();
     await chooseSelect(states, 'applied');
     const reviewConflict = changes.getByRole('article').filter({ hasText: '自动应用的复盘修订' + fixture.suffix });
-    await reviewConflict.getByRole('button', { name: '单项回滚' }).click();
-    await expect(reviewConflict.getByRole('alert')).toContainText('目标记忆修订已变化');
+    await expect(reviewConflict.getByRole('button', { name: '单项回滚' })).toHaveCount(0);
+    await expect(reviewConflict.getByText('该记忆后续已有新改动，无法直接一键回滚；可在记忆清单中查看修订历史或编辑')).toBeVisible();
+    const reviewConflictLink = reviewConflict.getByRole('link', { name: '去编辑记忆 ↗' });
+    await expect(reviewConflictLink).toBeVisible();
+    await expect(reviewConflictLink).toHaveAttribute('href', '/memories');
+    const reviewConflictRows = await page.request.get('/api/evolution/changes?job_type=memory_review');
+    expect(reviewConflictRows.ok()).toBe(true);
+    const reviewConflictMatches = ((await reviewConflictRows.json()) as Array<{ id: string; target_id: string; diff_summary: { reason: string } }>)
+      .filter(row => row.target_id === fixture.user.id && row.diff_summary.reason === '自动应用的复盘修订' + fixture.suffix);
+    expect(reviewConflictMatches).toHaveLength(1);
+    const reviewConflictRollback = await page.request.post('/api/evolution/changes/' + reviewConflictMatches[0].id + '/rollback');
+    expect(reviewConflictRollback.status()).toBe(409);
+    expect(await reviewConflictRollback.json()).toMatchObject({ detail: '目标记忆修订已变化，请刷新后再回滚' });
     await capture(page, 'review-conflict', width);
 
     await tab('周期整理').click();
@@ -197,8 +208,19 @@ for (const width of [1440, 390]) {
     await capture(page, 'curator-dropdown', width, false);
     await curatorMenu.getByRole('option', { name: /^已应用/ }).click();
     const curatorConflict = history.getByRole('article').filter({ hasText: '已应用的整理历史' + fixture.suffix });
-    await curatorConflict.getByRole('button', { name: '单项回滚' }).click();
-    await expect(curatorConflict.getByRole('alert')).toContainText('目标记忆修订已变化');
+    await expect(curatorConflict.getByRole('button', { name: '单项回滚' })).toHaveCount(0);
+    await expect(curatorConflict.getByText('该记忆后续已有新改动，无法直接一键回滚；可在记忆清单中查看修订历史或编辑')).toBeVisible();
+    const curatorConflictLink = curatorConflict.getByRole('link', { name: '去编辑记忆 ↗' });
+    await expect(curatorConflictLink).toBeVisible();
+    await expect(curatorConflictLink).toHaveAttribute('href', '/memories');
+    const curatorConflictRows = await page.request.get('/api/evolution/changes?job_type=curator');
+    expect(curatorConflictRows.ok()).toBe(true);
+    const curatorConflictMatches = ((await curatorConflictRows.json()) as Array<{ id: string; target_id: string; diff_summary: { reason: string } }>)
+      .filter(row => row.target_id === fixture.user.id && row.diff_summary.reason === '已应用的整理历史' + fixture.suffix);
+    expect(curatorConflictMatches).toHaveLength(1);
+    const curatorConflictRollback = await page.request.post('/api/evolution/changes/' + curatorConflictMatches[0].id + '/rollback');
+    expect(curatorConflictRollback.status()).toBe(409);
+    expect(await curatorConflictRollback.json()).toMatchObject({ detail: '目标记忆修订已变化，请刷新后再回滚' });
     await capture(page, 'curator-conflict', width);
     await expect(page.locator('select, details')).toHaveCount(0);
   });
